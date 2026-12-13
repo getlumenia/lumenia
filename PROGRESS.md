@@ -294,7 +294,7 @@ posture: [SECURITY.md](SECURITY.md).
 | Check | Result |
 |---|---|
 | Contract tests (unit + property-based) | **11 -> 29**, covering a written **14-invariant** specification |
-| Mutation testing (`cargo mutants`) | 58 mutants - **51 caught**, 1 missed (a deliberately redundant defense-in-depth guard, documented in the source), 6 unviable |
+| Mutation testing (`cargo mutants`) | 58 mutants - **51 caught**, 1 missed (a deliberately redundant defense-in-depth guard, documented in the source), 6 unviable. Corrected 2026-12-13: that mutant is not equivalent, and a test now catches it (`security/REMEDIATION_LOG.md`, P1-55) |
 | Coverage | **99.16%** lines overall (95.2% on the contract library) |
 | CoinFabrik Scout | **0 findings** (was 2 Critical + 1 Medium) |
 | Strict clippy / cargo-deny / cargo-geiger | 0 warnings, ok, **0 `unsafe`** in the contract crate |

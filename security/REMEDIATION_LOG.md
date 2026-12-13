@@ -20,6 +20,7 @@ monitor IDs to [MONITORING_PLAN.md](MONITORING_PLAN.md).
 | 2026-12-11 | This package's review, and a re-check of every row below | `PK-n` |
 | 2026-12-11 | Review of the failover layer, the same evening | `FO-n` |
 | 2026-12-11 | Adversarial review of the Worker's own mint on Base, the same night | `BM-n` |
+| 2026-12-13 | A re-read of this package against the committed files | `PK-20` |
 
 The "Found" column gives the review that first recorded the finding.
 
@@ -40,7 +41,8 @@ section 7 was added. The testnet Worker was redeployed from the working tree as 
 was re-read that day.
 
 Changed on 2026-12-13: PK-19, after the first runs of CI's `contract-pin` job on the public
-runner. No other row was re-read that day.
+runner; P1-55, after the missing test was added and the mutation run repeated; and PK-20, which is
+new. No other row was re-read that day.
 
 Two caveats apply to the whole log:
 
@@ -79,14 +81,14 @@ low.
 |---|---|---|---|---|---|---|---|---|
 | P0 (2026-11-02) | 23 | 15 | 7 | 0 | 0 | 0 | 1 | 0 |
 | Delta review, 2026-11-08 | 20 | 5 | 6 | 0 | 6 | 0 | 3 | 0 |
-| Sponsor, ops, CI, contract (P1, P2) | 40 | 2 | 1 | 0 | 6 | 30 | 0 | 1 |
+| Sponsor, ops, CI, contract (P1, P2) | 40 | 2 | 1 | 0 | 7 | 29 | 0 | 1 |
 | Web client and extension (P1, P2) | 29 | 0 | 0 | 0 | 1 | 27 | 1 | 0 |
-| Package review, 2026-12-11 | 19 | 0 | 5 | 6 | 1 | 6 | 1 | 0 |
+| Package review, 2026-12-11 | 20 | 0 | 5 | 7 | 1 | 6 | 1 | 0 |
 | Failover review, 2026-12-11 | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
 | Base mint review, 2026-12-11 | 21 | 0 | 0 | 15 | 1 | 5 | 0 | 0 |
-| **Total** | **157** | **22** | **19** | **26** | **15** | **68** | **6** | **1** |
+| **Total** | **158** | **22** | **19** | **27** | **16** | **67** | **6** | **1** |
 
-In short: of 157 rows, 67 are closed in code (22 wherever they apply, 19 on testnet only, 26 in the working tree only), 15 are partly fixed, 68 are open, 6 wait on an owner action, and 1 cannot be verified.
+In short: of 158 rows, 68 are closed in code (22 wherever they apply, 19 on testnet only, 27 in the working tree only), 16 are partly fixed, 67 are open, 6 wait on an owner action, and 1 cannot be verified.
 
 ## 1. P0 findings (2026-11-02 numbering)
 
@@ -167,7 +169,7 @@ N6 and N7 were local tooling notes.
 | P1-52 | 2026-10-11 | P1 | CI | Scout cannot build its detectors (an upstream break since 2026-07-27), and the weekly contract-security workflow cannot fail. | | open |
 | P1-53 | 2026-11-02 | P1 | build | The two networks' pins came from different CLI versions for the same source, and no CI job rebuilt and compared a hash. | CI pins stellar-cli 30.0.1 (`3cc07c4`). The release workflow compares the built hash with `release-pins.txt` (uncommitted, never run). The mainnet pin reproduces with `ops/wasm-normalize-cliver.py`. CI still builds with a floating toolchain (PK-19). | partly fixed |
 | P1-54 | 2026-11-02 | P1 | contract | The seven-day timelock was justified by seven-day links, but the contract accepted expiry up to 30 days. | `MAX_EXPIRY_HORIZON` is 7 days plus 1 hour (`da04a00`). Mainnet's 0.2.0 still accepts 30 days. | fixed, testnet only |
-| P1-55 | 2026-10-11 | P1 | contract tests | The one missed mutant (`\|\|` to `&&` in the `DropEmpty` guard of `claim_share`) is not equivalent: a pool can keep a leftover, and the mutant pays one more share. The comment calls the second arm redundant and the mutant equivalent. | The shipped code is correct. In 0.4.0 the mutant still survives (`src/lib.rs:581`), the deterministic test is still missing, and the comment at `src/lib.rs:575-580` still overstates the equivalence ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md), rows 11 and 12). | open |
+| P1-55 | 2026-10-11 | P1 | contract tests | The one missed mutant (`\|\|` to `&&` in the `DropEmpty` guard of `claim_share`) is not equivalent: a pool can keep a leftover, and the mutant pays one more share. The comment calls the second arm redundant and the mutant equivalent. | The shipped code is correct. The deterministic test was added on 2026-12-13: `pool_with_a_leftover_refuses_a_claim_past_its_slots` in `src/test.rs` (5 over 3 slots: a fourth claim is refused and the sender takes back the leftover). It fails on the mutant, and the mutation run now catches all 112 viable mutants ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md), rows 19 and 20). **What remains:** the comment at `src/lib.rs:575-580` still calls the mutant equivalent. `lib.rs` is frozen at the pinned and proposed 0.4.0 build, so the comment is corrected with the next contract version. | partly fixed |
 | P1-56 | 2026-10-11 | P1 | contract tests | Archiving then restoring an unclaimed link is asserted harmless and never exercised. | | open |
 | P1-57 | 2026-10-11 | P1 | contract README | The crate that holds mainnet USDC said "TESTNET only" and described a timelock that did not exist. | README rewritten (`da04a00`). It has since drifted again (PK-7). | fixed |
 | P1-58 | 2026-11-02 | P1 | review package | The earlier handoff package for an external review was stale (an archived contract id, old counts, an upgrade flow the code lacked) and not frozen. | This package replaces it. It closes when the owner commits and tags it. | open |
@@ -247,6 +249,7 @@ N6 and N7 were local tooling notes.
 | PK-17 | 2026-12-11 | low | monitoring | The GitHub heartbeat workflow prints the halt flag but does not open an issue for it. A halt set through the store pages nothing that runs today; only the planned second watcher reads it (DoS.9.M.1). | The workflow's probe reads `ok`, `signer.available`, `halt.source` and `halt.reason` from `/health`. A halted Worker, or one that cannot sign, fails the run even when every stamp is fresh, and the run opens or updates one issue titled for what failed ("Sponsor is HALTED: every value-moving route answers 503", "Sponsor cannot sign: every value route fails"); the next healthy run closes it. A planned halt is reported like any other. Checked by `test:heartbeat-workflow` (45/45), which takes both scripts out of the workflow file and runs them against a local server and a stand-in GitHub client. It takes effect when the workflow file is on `main`. Limit: GitHub ran this schedule about twice a day in the two weeks to 2026-12-11, so the second watcher stays the timely reader of a halt. | fixed, uncommitted |
 | PK-18 | 2026-12-11 | low | return sweep | The return sweep counts parked and overdue links on `/health` and pages nobody (DoS.8.M.1). | A watchdog check (`returns`, every 15 minutes) reads the return index and the sweep's own stamp. A parked link is a page ("Expired links could not be returned and are PARKED"), mailed when the number parked changes and once a week while it does not. A link more than six hours past its time is a page ("Expired links are overdue for their return") that says whether the sweep stopped, ends early or cannot drain its queue. An escrow older than 0.4.0, which has no return entrypoint, is an information line and not a page. None of them halts the sponsor. Checked by `test:watchdog-offline` section 36 and `test:v2-return` (145/145). Live on the testnet Worker since version `f30c0ad0` (deployed 2026-12-11 23:59:42 UTC; its first full run, 2026-12-12 00:00:21 UTC, paged nothing). The mainnet Worker gets it with its deploy (PK-10). Uncommitted. | fixed, testnet only |
 | PK-19 | 2026-12-11 | medium | build | CI builds LumenDrop with the floating stable Rust toolchain. On 2026-11-18 its Linux build of the committed 0.3.0 source printed `04cbc72f...` (23,090 bytes), not the 0.3.0 pin `eaa7113b...` that runs on testnet. With a different compiler that difference is expected, so CI's hash is no reproduction check. Only the release workflow pins rustc 1.96.0; it is uncommitted and has never run, so a Linux build matching the macOS-built 0.4.0 pin is unproven. | Pin the toolchain in CI and compare with `release-pins.txt`; or run the release workflow before relying on the pin. A `contract-pin` job was added to `.github/workflows/ci.yml` (uncommitted): it builds on Linux with rustc 1.96.0 and the sha256-pinned stellar-cli, as the release does, and fails unless the wasm hash equals the line for the crate's version in `release-pins.txt`. **First runs, 2026-12-13:** on `6735f11` the job built the 0.3.0 source to `a51afdd3...` (23,108 bytes) on the Linux runner, not the macOS-built pin `eaa7113b...` (the same size): the pin did not reproduce (run 49161640680). The pins now carry the runner's hashes: 0.3.0 `a51afdd3...` (`c7438ef`, reproduced by a second run, 49162532961) and 0.4.0 `f09e9f14...` (run 49162706681; macOS gives `29828751...`), so the release workflow can reach them, and mainnet gets only released files (`ops/mainnet-owner.sh fetch`). What stays open: testnet runs the macOS builds (0.3.0 installed, 0.4.0 proposed), which no public build reproduces and which carry no attestation, and the upgrade rehearsal has not been repeated on the released files. | partly fixed |
+| PK-20 | 2026-12-13 | low | review package | README.md and TOOL_OUTPUTS.md gave `src/test.rs` as sha256 `6c376341...`, the file the 2026-12-11 tool outputs were recorded with. PK-4's comment move, made later that evening, changed the file to `91418e89...`, which is what `2a5e0ba` committed, so the committed file never matched the package's hash table, and README.md said the source hashes had been re-read and had not changed. The test line numbers in INVARIANTS.md, and its note on invariant 16, were from before that move as well. | The hash table gives the file at the branch tip and both earlier values, and TOOL_OUTPUTS.md says which run was made with which file. Undoing the one comment move on the committed file reproduces `6c376341...`, so the 2026-12-11 outputs differ from the committed file by that comment alone. The tests, the coverage, the mutation run and a clean build were repeated on 2026-12-13 with the test added for P1-55 (TOOL_OUTPUTS.md, rows 17 to 21), and INVARIANTS.md cites the current lines of all 63 tests. | fixed, uncommitted |
 
 ## 6. Findings of the 2026-12-11 failover review
 

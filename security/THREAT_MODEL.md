@@ -481,8 +481,8 @@ remains.
 - **Tamper.3.R.1**: tests and tools.
   - 23 invariants, each tied to the code and the tests that hold it
     ([INVARIANTS.md](INVARIANTS.md)).
-  - 61 unit and property tests and 95.26% line coverage of `lib.rs`.
-  - 111 of 112 viable mutants caught.
+  - 62 unit and property tests and 95.26% line coverage of `lib.rs`.
+  - All 112 viable mutants caught (2026-12-13; one was missed until a test was added for it that day).
   - Strict clippy, and checked arithmetic in the release profile
     ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md)).
 - **Tamper.3.R.2**: the upgrade path was rehearsed on recorded mainnet and testnet state: 0.2.0 to
@@ -491,8 +491,9 @@ remains.
   runs in the weekly CI.
 - **Residual (open):**
   - No third-party audit.
-  - One surviving mutant shows that a deterministic test for invariant 7 on a pool with a leftover
-    is missing (P1-55).
+  - The comment above the `DropEmpty` guard of `claim_share` still calls one mutant equivalent. It
+    is not, and since 2026-12-13 a test catches it; the comment stays until the next contract
+    version (P1-55).
   - 0.4.0 has not been fuzzed or scanned yet, and Scout cannot run (PK-3, P1-52).
   - Archive-then-restore of an unclaimed link is untested (P1-56).
   - No live monitor compares the escrow's balance with its open links (PK-13).

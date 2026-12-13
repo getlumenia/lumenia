@@ -17,8 +17,8 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model, in the Stellar docs' STRIDE template, with the data-flow diagram. Covers threats, mitigations with file references, and residual risk. |
 | MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the links to it in the other files do not resolve yet. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
-| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). |
-| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-11), with its fix and status. Open findings are stated as open. |
+| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21). |
+| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-13), with its fix and status. Open findings are stated as open. |
 
 ## Scope
 
@@ -61,6 +61,12 @@ rest and the 0.4.0 pin, and the tip of that branch is what `lumen-drop-v0.4.0` n
 package says "uncommitted" or "the working tree", it means those commits: the words were left as
 they were checked, and committing deployed nothing.
 
+Two later commits on the branch touch what this package covers without touching `src/lib.rs` or
+`Cargo.lock`: `fa31f24` adds a JSON copy of the risk page's reads, and the commit after it adds one
+contract test (`src/test.rs`), the runs repeated with it, and corrections to this package
+(REMEDIATION_LOG.md, P1-55 and PK-20). A test file is not an input to the wasm, so the build and
+its pin are the same; TOOL_OUTPUTS.md, row 21, measures that on macOS.
+
 When the tag is pushed, `.github/workflows/contract-release.yml` does the following:
 
 1. It checks that the tag names the crate's version.
@@ -85,13 +91,23 @@ public build reproduces and which carry no attestation; mainnet is to get only r
 | LumenDrop 0.4.0 wasm, the macOS arm64 build (proposed on testnet), sha256 | `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06` (34,602 bytes) |
 | Wasm metadata | `binver: 0.4.0`, `source_repo: github:getlumenia/lumenia`, `rsver: 1.96.0`, `cliver: 30.0.1#f2a7b741...` |
 | `contracts/lumen-drop/src/lib.rs`, sha256 | `3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6` |
-| `contracts/lumen-drop/src/test.rs`, sha256 | `6c376341f6c94b5ffd84da44facd5c38c6e941170a43d4f52b17c7814f510c0d` |
+| `contracts/lumen-drop/src/test.rs`, sha256 | `692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538` (two earlier values, see below) |
 | `contracts/lumen-drop/Cargo.lock`, sha256 | `07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291` |
 | LumenDrop 0.3.0 wasm, the public build (release pin; the mainnet install is next), sha256 | `a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366` (23,108 bytes) |
 | LumenDrop 0.3.0 wasm, the macOS arm64 build (testnet today), sha256 | `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes) |
 | LumenDrop 0.2.0 wasm (mainnet today), sha256 | `38941538...ec6a`, the full value in `apps/sponsor/wrangler.toml` (`LUMENDROP_WASM_HASH`, mainnet block) |
 
-The three source hashes were re-read at the end of the work on 2026-12-11 and had not changed.
+`src/lib.rs` and `Cargo.lock` have not changed since the first tool run on 2026-12-11. `src/test.rs`
+has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20):
+
+- the tool outputs of 2026-12-11 were recorded with `6c376341...`;
+- later that evening the doc comment for invariant 16 was moved onto the test that proves it
+  (PK-4), which gave `91418e89...`, the file commit `2a5e0ba` carries. Undoing that one move on
+  the committed file gives `6c376341...` again;
+- on 2026-12-13 one test was added (P1-55), which gives the value in the table.
+
+[TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
+which file.
 
 ### What runs where (2026-12-11)
 
@@ -185,7 +201,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
   publicly or goes to reviewers on request. Until then it is not in the repository.
-- **Open findings are open.** REMEDIATION_LOG.md has 157 rows; 68 are open and 15 partly fixed.
+- **Open findings are open.** REMEDIATION_LOG.md has 158 rows; 67 are open and 16 partly fixed.
 
 ## Reporting a vulnerability
 
