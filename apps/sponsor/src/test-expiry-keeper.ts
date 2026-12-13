@@ -41,6 +41,7 @@ import {
   type KeeperRpc,
   type WatchedEntry,
 } from "./lib/expiry-keeper.js";
+import { KEEPER_HOURS_UTC, MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, WATCHDOG_CRON, scheduledJob } from "./lib/schedule.js";
 import type { SponsorSigner } from "./lib/signer.js";
 import { mailEventAlerts, resetWatchdogMemory, type Alert } from "./lib/watchdog.js";
 
@@ -555,6 +556,19 @@ async function main(): Promise<void> {
     delete process.env.RESEND_API_KEY;
     delete process.env.ALERT_NOTIFY_TO;
     check("with delivery not configured nothing is mailed", (await mailEventAlerts(pages, "mainnet", { now: nextDay + 86_400_000 })).length === 0);
+  }
+
+  /* ------------------------------------ [6] the schedule ------------------------------------ */
+  console.log("[6] the keeper's slots");
+  {
+    const at = (h: number, m: number) => Date.UTC(2026, 11, 12, h, m);
+    check(
+      "minute 48 of 03, 09, 15 and 21 UTC runs the keeper on both Workers",
+      KEEPER_HOURS_UTC.every((h) => scheduledJob(TESTNET_SWEEP_CRON, at(h, 48)) === "expiry-keeper" && scheduledJob(MAINNET_SWEEP_CRON, at(h, 48)) === "expiry-keeper"),
+    );
+    check("the same minute at another hour is still the return sweep", scheduledJob(MAINNET_SWEEP_CRON, at(4, 48)) === "return-sweep" && scheduledJob(TESTNET_SWEEP_CRON, at(22, 48)) === "return-sweep");
+    check("the keeper's hours leave the other minutes alone", scheduledJob(TESTNET_SWEEP_CRON, at(3, 37)) === "near-practice-sweep" && scheduledJob(MAINNET_SWEEP_CRON, at(3, 33)) === "return-sweep");
+    check("the watchdog's trigger is never the keeper", scheduledJob(WATCHDOG_CRON, at(3, 45)) === "watchdog");
   }
 
   /* ------------------------------ [7] every outcome is keyed ------------------------------ */

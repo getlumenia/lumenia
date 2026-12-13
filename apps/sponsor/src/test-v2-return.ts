@@ -506,6 +506,7 @@ async function main() {
   /* ------------------------------ [1] the schedule ------------------------------ */
   console.log("[1] which job a trigger runs, and wrangler.toml agrees");
   {
+    // 10 UTC: not one of the state-expiry keeper's hours, which take the sweep's minute 48 (checked below).
     const at = (minute: number) => Date.UTC(2026, 11, 11, 10, minute);
     check("the watchdog's trigger runs the watchdog", scheduledJob(WATCHDOG_CRON, at(15)) === "watchdog");
     const testnetJobs = [3, 7, 18, 22, 33, 37, 48, 52].map((m) => `${m}:${scheduledJob(TESTNET_SWEEP_CRON, at(m))}`).join(" ");
@@ -517,6 +518,13 @@ async function main() {
     check("mainnet's second trigger only ever runs the return sweep", [3, 7, 18, 22].every((m) => scheduledJob(MAINNET_SWEEP_CRON, at(m)) === "return-sweep"));
     check("an expression this module does not know runs the watchdog, never nothing", scheduledJob("0 * * * *", at(0)) === "watchdog" && scheduledJob(undefined, undefined) === "watchdog");
     check("the shared trigger with no time on the event runs the return sweep, which can only pay a link's own sender", scheduledJob(TESTNET_SWEEP_CRON, undefined) === "return-sweep");
+    const keeperAt = (hour: number) => Date.UTC(2026, 11, 11, hour, 48);
+    check(
+      "the state-expiry keeper takes the sweep's minute 48 at 03, 09, 15 and 21 UTC, on both Workers, and nowhere else",
+      [3, 9, 15, 21].every((h) => scheduledJob(TESTNET_SWEEP_CRON, keeperAt(h)) === "expiry-keeper" && scheduledJob(MAINNET_SWEEP_CRON, keeperAt(h)) === "expiry-keeper") &&
+        [0, 4, 10, 22].every((h) => scheduledJob(MAINNET_SWEEP_CRON, keeperAt(h)) === "return-sweep") &&
+        scheduledJob(WATCHDOG_CRON, Date.UTC(2026, 11, 11, 3, 45)) === "watchdog",
+    );
     const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
     const [testnetPart = "", mainnetPart = ""] = toml.split("\n[env.mainnet]\n");
     const crons = (part: string) => {

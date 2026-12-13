@@ -12,6 +12,10 @@
  *     accounts that funded them (lib/return-sweep.ts);
  *   - the NEAR PRACTICE SWEEP, seven minutes after the watchdog, testnet only
  *     (lib/near-practice-sweep.ts);
+ *   - the STATE-EXPIRY KEEPER, four times a day on both networks (lib/expiry-keeper.ts). It needs no
+ *     trigger of its own: at 48 minutes past 03, 09, 15 and 21 UTC it takes the return sweep's slot
+ *     over, and the sweep runs again fifteen minutes later. Its reads, simulation and payment get an
+ *     invocation, and so a subrequest budget, of their own.
  *
  * So mainnet has two triggers and testnet has two: its second one carries BOTH sweeps and the
  * minute of the run tells them apart. Four of the five are used, and one is left.
@@ -31,7 +35,11 @@ export const TESTNET_SWEEP_CRON = "3,7,18,22,33,37,48,52 * * * *";
 export const RETURN_SWEEP_OFFSET_MINUTES = 3;
 export const PRACTICE_SWEEP_OFFSET_MINUTES = 7;
 
-export type ScheduledJob = "watchdog" | "return-sweep" | "near-practice-sweep";
+/** The keeper's slots: the return sweep's minute 48 at these hours (UTC). */
+export const KEEPER_HOURS_UTC: readonly number[] = [3, 9, 15, 21];
+export const KEEPER_MINUTE = 48;
+
+export type ScheduledJob = "watchdog" | "return-sweep" | "near-practice-sweep" | "expiry-keeper";
 
 /**
  * The job for one scheduled event. `cron` is the trigger's own expression and `scheduledTime` the
@@ -44,6 +52,7 @@ export function scheduledJob(cron: unknown, scheduledTime: unknown): ScheduledJo
   if (cron !== MAINNET_SWEEP_CRON && cron !== TESTNET_SWEEP_CRON) return "watchdog";
   const at = typeof scheduledTime === "number" ? new Date(scheduledTime) : null;
   const minute = at ? at.getUTCMinutes() : Number.NaN;
+  if (minute === KEEPER_MINUTE && at && KEEPER_HOURS_UTC.includes(at.getUTCHours())) return "expiry-keeper";
   if (cron === TESTNET_SWEEP_CRON && minute % 15 === PRACTICE_SWEEP_OFFSET_MINUTES) return "near-practice-sweep";
   return "return-sweep";
 }

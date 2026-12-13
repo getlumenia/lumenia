@@ -16,7 +16,7 @@ import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit
 import { ChannelManager } from "./lib/channels.js";
 import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
-import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge } from "./lib/watchdog.js";
+import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge, mailEventAlerts } from "./lib/watchdog.js";
 import { createAccountHandler } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { sendLinkHandler } from "./lib/send.js";
@@ -45,6 +45,7 @@ import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } 
 import { flushSignLatency } from "./lib/sign-latency.js";
 import { indexHealth, type IndexHealth } from "./lib/return-index.js";
 import { sweepReturns } from "./lib/return-sweep.js";
+import { KEEPER_MAIL_HOLD_MS, describeKeeperOutcome, keeperAlerts, runKeeper } from "./lib/expiry-keeper.js";
 import { scheduledJob } from "./lib/schedule.js";
 import { withSubrequestMeter } from "./lib/subrequests.js";
 import { returnBudgetFromEnv, returnRouteHandler } from "./lib/v2-return.js";
@@ -1710,6 +1711,13 @@ const handlers = {
       flushLatencyAfter(ctx);
       return;
     }
+    if (job === "expiry-keeper") {
+      const keep = withSubrequestMeter(() => runExpiryKeeper());
+      ctx.waitUntil(keep);
+      await keep;
+      flushLatencyAfter(ctx);
+      return;
+    }
     /* The watchdog needs the ACCOUNT, never the signer: built without a signer and without a single
        KMS call, so a KMS outage cannot stop the one stop that needs no store (lib/service.ts). This
        is the Worker's own scheduled run, the only caller that may halt and write the heartbeat:
@@ -1746,6 +1754,36 @@ async function runReturnSweep(): Promise<void> {
     );
   } catch (e) {
     console.error(`[return-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * One run of the state-expiry keeper (lib/expiry-keeper.ts): the escrow's instance, code, USDC balance
+ * entry and a pending upgrade's code are extended before they archive, inside the month's budget, or a
+ * person is paged with the simulated cost. Mainnet's default budget is zero: a dry run that signs
+ * nothing, and the signer is not even built until a payment is about to be made. Skipped while the
+ * sponsor is halted (the halt means this key signs nothing; the watchdog still pages 21 days ahead).
+ * Never throws.
+ */
+async function runExpiryKeeper(): Promise<void> {
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (!config.lumendropContract) return;
+    if (await isHalted()) {
+      console.log("[keeper] skipped: the sponsor is halted");
+      return;
+    }
+    const outcome = await runKeeper(config, {
+      signer: async () => {
+        const svc = await getServiceAsync();
+        return { signer: svc.signer, channels: svc.channels };
+      },
+    });
+    console.log(`[keeper] ${describeKeeperOutcome(outcome)}`);
+    const mailed = await mailEventAlerts(keeperAlerts(outcome, config.network), config.network, { holdMs: KEEPER_MAIL_HOLD_MS });
+    if (mailed.length > 0) console.log(`[keeper] mailed: ${mailed.map((a) => a.title).join(", ")}`);
+  } catch (e) {
+    console.error(`[keeper] ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

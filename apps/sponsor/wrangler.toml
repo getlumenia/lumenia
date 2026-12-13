@@ -74,6 +74,14 @@ SPONSOR_MIN_XLM = "50"
 # contract's instance or code is fewer than this many days from Soroban state archival.
 SPONSOR_MIN_RECIPIENTS = "25"
 SPONSOR_MIN_TTL_DAYS = "21"
+# State-expiry keeper (lib/expiry-keeper.ts, SOW 3 D3): at 03/09/15/21:48 UTC it reads when the
+# escrow's instance, running code, a pending upgrade's code and its USDC balance archive, and
+# extends every entry under 28 days to 120 days, paying from the sponsor inside this monthly
+# budget and never more than the per-run cap in one transaction. Above either it pages instead of
+# paying. Testnet rent runs about 4.5 times mainnet per byte-day (157 XLM simulated 2026-12-11 for
+# two code entries plus the instance and the balance), so these are the code defaults made explicit.
+KEEPER_MONTHLY_BUDGET_XLM = "250"
+KEEPER_MAX_RUN_XLM = "250"
 # EVENT 19-20 Sept 2026: the venue is one NAT address and one claim costs three sponsor requests
 # (/create-account, /feebump, /v2-claim), so the 30/min default 429s a crowd. The per-account cap
 # is raised with it, because all three calls key on the SAME fresh recipient key and at 5 a single
@@ -240,6 +248,12 @@ SPONSOR_MIN_XLM = "3"
 # spendable at 1.50004 XLM per onboarding = 22 recipients left, so this fires until the top-up.
 SPONSOR_MIN_RECIPIENTS = "25"
 SPONSOR_MIN_TTL_DAYS = "21"
+# State-expiry keeper on mainnet: a DRY RUN until the owner sets a budget. With 0 it simulates the
+# extension at each slot and pages "Escrow state extension needs approval" with the measured cost
+# instead of paying (the 2026-09-09 extension was 28.1 XLM for 3M ledgers of code). The per-run cap
+# is the ceiling once a budget is set; the day fee budget above is also weighed before any payment.
+KEEPER_MONTHLY_BUDGET_XLM = "0"
+KEEPER_MAX_RUN_XLM = "50"
 # Pilot mode ON for mainnet: only owner-approved wallets may move value here.
 PILOT_MODE = "1"
 
