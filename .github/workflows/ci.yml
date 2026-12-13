@@ -87,6 +87,7 @@ jobs:
           pnpm --filter @lumenia/sponsor test:identity
           pnpm --filter @lumenia/sponsor test:identity-routes
           pnpm --filter @lumenia/sponsor test:soroban-relay
+          pnpm -C apps/sponsor run test:v2-return
           pnpm --filter @lumenia/sponsor test:protocol-tripwire
           pnpm --filter @lumenia/sponsor test:sign-latency
           pnpm --filter @lumenia/sponsor test:signer-health

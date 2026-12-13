@@ -1,0 +1,902 @@
+/**
+ * RETURN TESTS: expired v2 links going back to their senders with nobody's signature (offline).
+ *
+ * LumenDrop 0.4.0 lets anyone call `return_drop` / `return_pool` once a link has expired, and the
+ * escrow can only pay the sender it stored. The sponsor makes that call on a schedule and when the
+ * sender's app asks. This suite holds the four pieces that do it to what they promise:
+ *
+ *   lib/return-index.ts  the rows of links waiting for their return, in a sorted set
+ *   lib/v2-return.ts     one return: read the record, build ONE call, bound its fee, pay, watch
+ *
+ * THE MODEL. The fake RPC holds a small escrow: links with a kind, a sender, an amount, an expiry
+ * and a settled flag, read back through the same `get_drop` / `get_pool` encoding the contract
+ * returns. A return that lands settles the link, so the next read says so, as the ledger would.
+ * The store is an in-memory Upstash pipeline with the commands these modules send, so a test reads
+ * the rows a run left behind. Nothing here touches a network.
+ *
+ * RUN: pnpm --filter @lumenia/sponsor test:v2-return
+ */
+import { readFileSync } from "node:fs";
+import {
+  Account,
+  Address,
+  Asset,
+  Keypair,
+  Operation,
+  SorobanDataBuilder,
+  TransactionBuilder,
+  nativeToScVal,
+  rpc,
+  xdr,
+  type FeeBumpTransaction,
+  type Transaction,
+} from "@stellar/stellar-sdk";
+import { FEE_BUDGET_REFUSAL, feeDayKey } from "./lib/caps.js";
+import type { ChannelManager } from "./lib/channels.js";
+import { makeConfig, type SponsorConfig } from "./lib/config.js";
+import { haltKey, resetHaltCache } from "./lib/kill-switch.js";
+import {
+  dueKey,
+  dueLinks,
+  indexCounts,
+  indexHealth,
+  isReturnKind,
+  linkOfMember,
+  lookupLink,
+  memberOf,
+  parkedKey,
+  recordLink,
+  retryLink,
+  returnBacklog,
+  settleLink,
+  deferLink,
+  sweepStampKey,
+  triesKey,
+  unparkLink,
+  ReturnIndexMissingError,
+  parseReceipt,
+  receiptKey,
+  RECEIPT_TTL_SECONDS,
+  type IndexScope,
+  type IndexedLink,
+} from "./lib/return-index.js";
+import { resetServiceCache } from "./lib/service.js";
+import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
+import { setRelayPollMsForTests, type RelayRpc } from "./lib/soroban-relay.js";
+import { subrequestsUsed, withSubrequestMeter } from "./lib/subrequests.js";
+import {
+  RETURN_BLOCKED_WAIT_SECONDS,
+  RETURN_GRACE_SECONDS,
+  RETURN_MAX_TRIES,
+  RETURN_UNDECIDED_WAIT_SECONDS,
+  V2_RETURN_FEE_CAP,
+  V2_RETURN_INCLUSION_FEE,
+  __resetReturnBudgetForTests,
+  applyOutcome,
+  readLinkState,
+  relayReturn,
+  returnBudgetFromEnv,
+  returnDayKey,
+  returnRouteHandler,
+  type ReturnDeps,
+  type ReturnOutcome,
+} from "./lib/v2-return.js";
+
+let pass = 0;
+let fail = 0;
+const check = (name: string, ok: boolean, detail = "") => {
+  console.log(`  ${ok ? "✔" : "✗"} ${name}${detail ? `  (${detail})` : ""}`);
+  if (ok) pass++;
+  else fail++;
+};
+
+const sponsor = Keypair.random();
+const issuer = Keypair.random();
+const alice = Keypair.random();
+const bob = Keypair.random();
+const CONTRACT = "CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3";
+
+function configFor(network: "testnet" | "mainnet"): SponsorConfig {
+  return makeConfig({ network, sponsorSecret: sponsor.secret(), usdcIssuer: issuer.publicKey(), lumendropContract: CONTRACT });
+}
+const TESTNET = configFor("testnet");
+const MAINNET = configFor("mainnet");
+const SCOPE: IndexScope = { network: "testnet", contract: CONTRACT };
+
+/** The suite's clock: 2027-01-15T08:00:00Z, and every expiry is set against it. */
+const T0 = 1_800_000_000;
+let nowSeconds = T0;
+const clock = () => nowSeconds * 1000;
+// Every module reads the suite's clock, the caps module's day keys included: a fee-day key built from
+// the wall clock and one built from T0 name different days, and a check would read the wrong one.
+Date.now = clock;
+
+const hexLink = () => Buffer.from(Keypair.random().rawPublicKey()).toString("hex");
+const drop = (linkHex = hexLink()): IndexedLink => ({ kind: "drop", linkHex });
+const pool = (linkHex = hexLink()): IndexedLink => ({ kind: "pool", linkHex });
+
+/* ------------------------------ the store ------------------------------ */
+
+type Reply = { result?: unknown; error?: string };
+
+/**
+ * An in-memory Upstash: strings and sorted sets, the commands lib/return-index.ts, lib/v2-return.ts,
+ * the fee budget, the limiter and the halt read send. `down` makes every request fail the way a
+ * stalled or erroring store does. A counted RPC host is answered here too, so a test can put the
+ * fake RPC's calls on the Worker's subrequest meter.
+ */
+function installStore() {
+  const strings = new Map<string, string>();
+  /** The seconds a SET ... EX gave a key, so a check can read what was asked for. */
+  const ttls = new Map<string, number>();
+  const zsets = new Map<string, Map<string, number>>();
+  const pipelines: string[][][] = [];
+  const state = { down: false as false | "500" | "throw" };
+  const zset = (k: string) => {
+    let m = zsets.get(k);
+    if (!m) {
+      m = new Map();
+      zsets.set(k, m);
+    }
+    return m;
+  };
+  const ordered = (m: Map<string, number>) => [...m.entries()].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const bound = (raw: string) => {
+    const ex = raw.startsWith("(");
+    const body = ex ? raw.slice(1) : raw;
+    return { v: body === "-inf" ? -Infinity : body === "+inf" ? Infinity : Number(body), ex };
+  };
+  const within = (s: number, lo: { v: number; ex: boolean }, hi: { v: number; ex: boolean }) =>
+    (lo.ex ? s > lo.v : s >= lo.v) && (hi.ex ? s < hi.v : s <= hi.v);
+  const score = (n: number) => (Number.isInteger(n) ? n.toFixed(0) : String(n));
+  const run = (c: string[]): Reply => {
+    const [op, key = "", ...a] = c;
+    switch (op) {
+      case "ZADD": {
+        let i = 0;
+        let nx = false;
+        let xx = false;
+        while (a[i] === "NX" || a[i] === "XX") (a[i++] === "NX" ? (nx = true) : (xx = true));
+        const m = zset(key);
+        let added = 0;
+        for (; i + 1 < a.length; i += 2) {
+          const member = a[i + 1]!;
+          const has = m.has(member);
+          if ((has && nx) || (!has && xx)) continue;
+          if (!has) added++;
+          m.set(member, Number(a[i]));
+        }
+        return { result: added };
+      }
+      case "ZINCRBY": {
+        const m = zset(key);
+        const next = (m.get(a[1]!) ?? 0) + Number(a[0]);
+        m.set(a[1]!, next);
+        return { result: score(next) };
+      }
+      case "ZREM": {
+        const m = zset(key);
+        let n = 0;
+        for (const member of a) if (m.delete(member)) n++;
+        return { result: n };
+      }
+      case "ZSCORE": {
+        const s = zsets.get(key)?.get(a[0]!);
+        return { result: s === undefined ? null : score(s) };
+      }
+      case "ZCARD":
+        return { result: zsets.get(key)?.size ?? 0 };
+      case "ZCOUNT": {
+        const lo = bound(a[0]!);
+        const hi = bound(a[1]!);
+        return { result: ordered(zset(key)).filter(([, s]) => within(s, lo, hi)).length };
+      }
+      case "ZRANGEBYSCORE": {
+        const lo = bound(a[0]!);
+        const hi = bound(a[1]!);
+        let withScores = false;
+        let offset = 0;
+        let count = Infinity;
+        for (let i = 2; i < a.length; i++) {
+          if (a[i] === "WITHSCORES") withScores = true;
+          else if (a[i] === "LIMIT") {
+            offset = Number(a[i + 1]);
+            count = Number(a[i + 2]);
+            i += 2;
+          }
+        }
+        const hits = ordered(zset(key)).filter(([, s]) => within(s, lo, hi)).slice(offset, offset + count);
+        return { result: withScores ? hits.flatMap(([m, s]) => [m, score(s)]) : hits.map(([m]) => m) };
+      }
+      case "SET": {
+        strings.set(key, a[0]!);
+        const ex = a.indexOf("EX");
+        if (ex >= 0) ttls.set(key, Number(a[ex + 1]));
+        else ttls.delete(key);
+        return { result: "OK" };
+      }
+      case "GET":
+        return { result: strings.get(key) ?? null };
+      case "DEL":
+        return { result: strings.delete(key) ? 1 : 0 };
+      case "INCR":
+      case "DECR":
+      case "INCRBY": {
+        const d = op === "INCR" ? 1n : op === "DECR" ? -1n : BigInt(a[0]!);
+        const next = BigInt(strings.get(key) ?? "0") + d;
+        strings.set(key, next.toString());
+        return { result: Number(next) };
+      }
+      case "EXPIRE":
+      case "PEXPIRE":
+        return { result: 1 };
+      default:
+        return { error: `UNSUPPORTED ${op}` };
+    }
+  };
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const u = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (u.origin === "https://rpc.counted.test") return Response.json({});
+    if (u.origin !== "https://fake-kv.test") throw new Error(`unexpected fetch ${u.href}`);
+    if (state.down === "throw") throw new TypeError("fetch failed");
+    if (state.down === "500") return new Response("{}", { status: 500 });
+    if (u.pathname === "/pipeline") {
+      const cmds = (JSON.parse(String(init?.body ?? "[]")) as unknown[][]).map((c) => c.map(String));
+      pipelines.push(cmds);
+      return Response.json(cmds.map(run));
+    }
+    const segs = u.pathname.split("/").slice(1).map(decodeURIComponent);
+    return Response.json(run([segs[0]!.toUpperCase(), ...segs.slice(1)]));
+  }) as typeof fetch;
+  const install = () => {
+    process.env.KV_REST_API_URL = "https://fake-kv.test";
+    process.env.KV_REST_API_TOKEN = "t";
+    globalThis.fetch = fakeFetch;
+  };
+  install();
+  return {
+    strings,
+    zsets,
+    pipelines,
+    state,
+    install,
+    reset() {
+      strings.clear();
+      ttls.clear();
+      zsets.clear();
+      pipelines.length = 0;
+      state.down = false;
+    },
+    score(key: string, member: string): number | undefined {
+      return zsets.get(key)?.get(member);
+    },
+    count(key: string): number {
+      return Number(strings.get(key) ?? "0");
+    },
+    ttl(key: string): number | undefined {
+      return ttls.get(key);
+    },
+  };
+}
+
+function withoutStore<T>(run: () => Promise<T>): Promise<T> {
+  const url = process.env.KV_REST_API_URL;
+  const token = process.env.KV_REST_API_TOKEN;
+  delete process.env.KV_REST_API_URL;
+  delete process.env.KV_REST_API_TOKEN;
+  return run().finally(() => {
+    process.env.KV_REST_API_URL = url;
+    process.env.KV_REST_API_TOKEN = token;
+  });
+}
+
+/* ------------------------------ the escrow and its RPC ------------------------------ */
+
+interface ModelLink {
+  kind: "drop" | "pool";
+  sender: string;
+  amount: bigint;
+  expiry: number;
+  settled: boolean;
+}
+
+type SendPlan = "PENDING" | "TRY_AGAIN_LATER" | "ERROR" | "THROW_UNANSWERED";
+type GetPlan = "SUCCESS" | "FAILED" | "NOT_FOUND";
+
+const sym = (s: string) => xdr.ScVal.scvSymbol(s);
+const field = (k: string, v: xdr.ScVal) => new xdr.ScMapEntry({ key: sym(k), val: v });
+const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
+const u64 = (n: number) => nativeToScVal(BigInt(n), { type: "u64" });
+const POOL_SLOTS = 4;
+
+/** A stored record exactly as `#[contracttype]` encodes it: a map of its fields, keys in name order. */
+function recordOf(l: ModelLink): xdr.ScVal {
+  const sender = Address.fromString(l.sender).toScVal();
+  if (l.kind === "drop") {
+    return xdr.ScVal.scvMap([field("amount", i128(l.amount)), field("claimed", xdr.ScVal.scvBool(l.settled)), field("expiry", u64(l.expiry)), field("sender", sender)]);
+  }
+  return xdr.ScVal.scvMap([
+    field("amount_per", i128(l.amount / BigInt(POOL_SLOTS))),
+    field("claimed", xdr.ScVal.scvU32(l.settled ? POOL_SLOTS : 1)),
+    field("expiry", u64(l.expiry)),
+    field("remaining", i128(l.settled ? 0n : l.amount)),
+    field("sender", sender),
+    field("slots", xdr.ScVal.scvU32(POOL_SLOTS)),
+  ]);
+}
+
+const simError = (error: string) => ({ _parsed: true, latestLedger: 1, events: [], error }) as unknown as rpc.Api.SimulateTransactionResponse;
+const simOk = (resourceFee: number, retval: xdr.ScVal, extra: Record<string, unknown> = {}) =>
+  ({
+    _parsed: true,
+    latestLedger: 1,
+    events: [],
+    minResourceFee: String(resourceFee),
+    transactionData: new SorobanDataBuilder().setResourceFee(resourceFee),
+    result: { auth: [], retval },
+    ...extra,
+  }) as unknown as rpc.Api.SimulateTransactionResponse;
+
+function invokeOf(tx: Transaction): { contract: string; fn: string; args: xdr.ScVal[]; auth: unknown[] } {
+  const op = tx.operations[0] as { func?: xdr.HostFunction; auth?: unknown[] };
+  const ic = op.func!.invokeContract();
+  return { contract: Address.fromScAddress(ic.contractAddress()).toString(), fn: ic.functionName().toString(), args: ic.args(), auth: op.auth ?? [] };
+}
+
+/**
+ * The escrow behind a fake Soroban RPC. `plan` is what the next calls answer: the ledger's clock
+ * (behind ours, to reach the contract's own NotExpired), a contract refusal for chosen links, the
+ * old wasm with no return entrypoint, recorded authorization, a restore, the resource fee, and what
+ * sending and polling answer. `counted` puts every call on the Worker's subrequest meter.
+ */
+function fakeEscrow() {
+  const links = new Map<string, ModelLink>();
+  const calls = { getAccount: 0, view: 0, simulate: 0, send: 0, get: 0 };
+  const plan = {
+    ledgerNow: () => nowSeconds,
+    refuse: new Map<string, string>(),
+    missingFunction: false,
+    auth: false,
+    restore: false,
+    resourceFee: 60_000,
+    send: "PENDING" as SendPlan,
+    get: (_n: number): GetPlan => "SUCCESS",
+    viewRaw: undefined as xdr.ScVal | undefined,
+    viewError: undefined as string | undefined,
+    counted: false,
+  };
+  const sent: Array<Transaction | FeeBumpTransaction> = [];
+  const pending = new Map<string, string>();
+  const polls = new Map<string, number>();
+  const hop = async (m: string) => {
+    if (plan.counted) await fetch(`https://rpc.counted.test/${m}`);
+  };
+  const rpcClient: RelayRpc = {
+    async getAccount(a) {
+      await hop("getAccount");
+      calls.getAccount++;
+      return new Account(a, "100");
+    },
+    async simulateTransaction(tx) {
+      await hop("simulateTransaction");
+      const { fn, args } = invokeOf(tx as Transaction);
+      const hex = Buffer.from(args[0]!.bytes()).toString("hex");
+      const l = links.get(hex);
+      if (fn === "get_drop" || fn === "get_pool") {
+        calls.view++;
+        if (plan.viewError) return simError(plan.viewError);
+        const match = l && l.kind === (fn === "get_drop" ? "drop" : "pool");
+        return simOk(0, plan.viewRaw ?? (match ? recordOf(l) : xdr.ScVal.scvVoid()));
+      }
+      calls.simulate++;
+      if (plan.missingFunction) return simError("HostError: Error(WasmVm, MissingValue)\n\nEvent log (newest first):\n   0: [Diagnostic Event] ...");
+      if (!l) return simError("HostError: Error(Contract, #2)");
+      if (l.settled) return simError(`HostError: Error(Contract, #${l.kind === "drop" ? 3 : 7})`);
+      if (plan.ledgerNow() < l.expiry) return simError("HostError: Error(Contract, #4)");
+      const refusal = plan.refuse.get(hex);
+      if (refusal) return simError(`${refusal}\n\nEvent log (newest first):\n   0: [Diagnostic Event] topics:[error] data:[${l.sender}, ${l.amount}]`);
+      const extra: Record<string, unknown> = {};
+      if (plan.auth) {
+        extra.result = {
+          auth: [
+            new xdr.SorobanAuthorizationEntry({
+              credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+              rootInvocation: new xdr.SorobanAuthorizedInvocation({
+                function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+                  new xdr.InvokeContractArgs({ contractAddress: Address.fromString(CONTRACT).toScAddress(), functionName: fn, args }),
+                ),
+                subInvocations: [],
+              }),
+            }),
+          ],
+          retval: xdr.ScVal.scvVoid(),
+        };
+      }
+      if (plan.restore) extra.restorePreamble = { minResourceFee: "100000", transactionData: new SorobanDataBuilder() };
+      return simOk(plan.resourceFee, xdr.ScVal.scvVoid(), extra);
+    },
+    async sendTransaction(tx) {
+      await hop("sendTransaction");
+      calls.send++;
+      sent.push(tx);
+      if (plan.send === "THROW_UNANSWERED") throw new TypeError("fetch failed: socket hang up");
+      const hash = tx.hash().toString("hex");
+      const inner = "innerTransaction" in tx ? tx.innerTransaction : tx;
+      pending.set(hash, Buffer.from(invokeOf(inner).args[0]!.bytes()).toString("hex"));
+      return { status: plan.send, hash, latestLedger: 1, latestLedgerCloseTime: 0, ...(plan.send === "ERROR" ? { errorResult: { code: "txBadSeq" } } : {}) } as unknown as rpc.Api.SendTransactionResponse;
+    },
+    async getTransaction(hash) {
+      await hop("getTransaction");
+      calls.get++;
+      const n = (polls.get(hash) ?? 0) + 1;
+      polls.set(hash, n);
+      const st = plan.get(n);
+      if (st === "SUCCESS") {
+        const hex = pending.get(hash);
+        const l = hex ? links.get(hex) : undefined;
+        if (l) l.settled = true;
+      }
+      return {
+        status: rpc.Api.GetTransactionStatus[st],
+        txHash: hash,
+        latestLedger: 1,
+        latestLedgerCloseTime: 0,
+        oldestLedger: 1,
+        oldestLedgerCloseTime: 0,
+      } as unknown as rpc.Api.GetTransactionResponse;
+    },
+  };
+  const add = (link: IndexedLink, o: Partial<ModelLink> = {}) => {
+    links.set(link.linkHex, { kind: link.kind, sender: alice.publicKey(), amount: 50_000_000n, expiry: T0 - 3_600, settled: false, ...o });
+    return link;
+  };
+  return { links, calls, plan, sent, rpcClient, add, deps: (): ReturnDeps => ({ rpc: () => rpcClient, pollMs: 0, maxPolls: 3, now: clock }) };
+}
+
+/** The real sponsor signer behind a recorder; `throws` makes it fail the way an unreachable KMS does. */
+function recordingSigner(throws = false) {
+  const signed: Array<Transaction | FeeBumpTransaction> = [];
+  const real = signerFromSecret(sponsor.secret());
+  const signer: SponsorSigner = {
+    publicKey: () => sponsor.publicKey(),
+    sign: (tx) => {
+      if (throws) throw new Error("kms: the key could not be reached");
+      signed.push(tx);
+      return real.sign(tx);
+    },
+  };
+  return { signer, signed };
+}
+
+/** A one-channel pool that counts its leases and releases (the relays only use `enabled` and `lease`). */
+function oneChannel() {
+  const channel = Keypair.random();
+  const state = { leased: 0, released: 0 };
+  const manager = {
+    enabled: true,
+    async lease() {
+      state.leased++;
+      return { keypair: channel, publicKey: channel.publicKey(), release: async () => void state.released++ };
+    },
+  } as unknown as ChannelManager;
+  return { manager, state, channel };
+}
+
+async function main() {
+  console.log("============================================================");
+  console.log(" V2 RETURN TESTS (offline)");
+  console.log("============================================================\n");
+  process.env.STELLAR_NETWORK = "testnet";
+  delete process.env.CAPS_FAIL_CLOSED;
+  delete process.env.MAX_DAY_RETURNS;
+  delete process.env.MAX_DAY_FEE_XLM;
+  setRelayPollMsForTests(0);
+  const realFetch = globalThis.fetch;
+  const kv = installStore();
+
+  /* ------------------------------ [2] the index ------------------------------ */
+  console.log("\n[2] the return index: one sorted set of due rows, a try count, a parked set");
+  {
+    kv.reset();
+    const a = drop();
+    check("a member is the kind's letter and the link id, and reads back", JSON.stringify(linkOfMember(memberOf(a))) === JSON.stringify(a) && memberOf(pool(a.linkHex)).startsWith("p:"));
+    check(
+      "anything this module did not write reads as nothing",
+      [`x:${a.linkHex}`, `d:${a.linkHex.slice(1)}`, `d:${a.linkHex.toUpperCase()}`, `d-${a.linkHex}`, 7, null].every((m) => linkOfMember(m) === null),
+    );
+    check("a kind is 'drop' or 'pool' and nothing else, a prototype key included", isReturnKind("drop") && isReturnKind("pool") && !isReturnKind("toString") && !isReturnKind("DROP"));
+    check("the first record of a link is written", (await recordLink(SCOPE, a, T0 + 100)) === true && kv.score(dueKey(SCOPE), memberOf(a)) === T0 + 100);
+    check("a replayed record does not move the row (NX: the first write is the truth)", (await recordLink(SCOPE, a, T0 + 999)) === false && kv.score(dueKey(SCOPE), memberOf(a)) === T0 + 100);
+    let threw = "";
+    try {
+      await recordLink(SCOPE, drop(), -5);
+    } catch (e) {
+      threw = (e as Error).message;
+    }
+    check("a score that is not a whole number of seconds is refused, never written", /whole number of seconds/.test(threw) && kv.pipelines.length === 2, threw);
+
+    kv.reset();
+    const [r1, r2, r3] = [drop(), pool(), drop()];
+    await recordLink(SCOPE, r3, T0 + 300);
+    await recordLink(SCOPE, r1, T0 + 100);
+    await recordLink(SCOPE, r2, T0 + 200);
+    kv.zsets.get(dueKey(SCOPE))!.set("junk-member", T0);
+    const due = await dueLinks(SCOPE, T0 + 250, 10);
+    check("the due rows come oldest first, a future row and a foreign member left out", due.map((d) => d.linkHex).join() === [r1, r2].map((d) => d.linkHex).join() && due[1]!.kind === "pool" && due[0]!.dueAt === T0 + 100);
+    check("a member this code cannot read is dropped by the read that met it, so it never holds the head", kv.score(dueKey(SCOPE), "junk-member") === undefined);
+    check("and `limit` bounds the read", (await dueLinks(SCOPE, T0 + 1_000, 1)).length === 1);
+    const look = await lookupLink(SCOPE, r3);
+    check("a listed row says when it is due", look.indexed && !look.parked && look.dueAt === T0 + 300);
+    check("an unknown link is not listed", !(await lookupLink(SCOPE, drop())).indexed);
+
+    await deferLink(SCOPE, r1, T0 + 5_000);
+    check("a deferral moves the row's time", kv.score(dueKey(SCOPE), memberOf(r1)) === T0 + 5_000);
+    await settleLink(SCOPE, r1);
+    await deferLink(SCOPE, r1, T0 + 9_000);
+    check("a deferral never brings back a row that was settled (XX)", kv.score(dueKey(SCOPE), memberOf(r1)) === undefined && !(await lookupLink(SCOPE, r1)).indexed);
+
+    let last = { parked: false, tries: 0 };
+    for (let i = 0; i < 3; i++) last = await retryLink(SCOPE, r2, T0 + 10_000, 2, T0);
+    check("a link that keeps failing is counted, then parked past its tries", last.parked && last.tries === 3 && kv.score(dueKey(SCOPE), memberOf(r2)) === undefined && kv.score(parkedKey(SCOPE), memberOf(r2)) === T0);
+    const parked = await lookupLink(SCOPE, r2);
+    check("a parked link is still listed (the route may give it one more try), with no due time", parked.indexed && parked.parked && parked.dueAt === null);
+    await unparkLink(SCOPE, r2, T0 + 20_000);
+    check("unparking puts it back on the schedule with its tries forgotten", kv.score(dueKey(SCOPE), memberOf(r2)) === T0 + 20_000 && kv.score(parkedKey(SCOPE), memberOf(r2)) === undefined && kv.score(triesKey(SCOPE), memberOf(r2)) === undefined);
+    await settleLink(SCOPE, r2);
+    check("settling drops a link from all three sets", [dueKey, triesKey, parkedKey].every((k) => kv.score(k(SCOPE), memberOf(r2)) === undefined));
+
+    kv.reset();
+    await recordLink(SCOPE, drop(), T0 - 10);
+    await recordLink(SCOPE, drop(), T0 + 10);
+    const parkMe = drop();
+    await recordLink(SCOPE, parkMe, T0 - 5);
+    await retryLink(SCOPE, parkMe, T0, 0, T0);
+    const counts = await indexCounts(SCOPE, T0);
+    check("the counts: waiting rows, due rows among them, parked rows", counts.waiting === 2 && counts.due === 1 && counts.parked === 1, JSON.stringify(counts));
+    kv.strings.set(sweepStampKey(SCOPE), JSON.stringify({ at: "2027-01-15T08:00:00.000Z", looked: 2 }));
+    const health = await indexHealth(SCOPE, T0);
+    check("/health's reading is the counts and the last run's stamp, in one round trip", health.lastSweep?.looked === 2 && health.due === 1 && kv.pipelines.at(-1)!.length === 4);
+    const backlog = await returnBacklog(SCOPE, T0);
+    check(
+      "the watchdog's reading adds the head of the queue (the row that has waited longest), still in one round trip",
+      backlog.waiting === 2 && backlog.due === 1 && backlog.parked === 1 && backlog.lastSweep?.looked === 2 && backlog.oldestDueAt === T0 - 10 && kv.pipelines.at(-1)!.length === 5,
+      JSON.stringify(backlog),
+    );
+    kv.reset();
+    await recordLink(SCOPE, drop(), T0 + 900);
+    const ahead = await returnBacklog(SCOPE, T0);
+    check("a queue whose head lies ahead: nothing is due, and the head says when", ahead.due === 0 && ahead.waiting === 1 && ahead.oldestDueAt === T0 + 900 && ahead.lastSweep === null, JSON.stringify(ahead));
+    kv.reset();
+    const none = await returnBacklog(SCOPE, T0);
+    check("an empty index: zero everywhere and no head", none.waiting === 0 && none.due === 0 && none.parked === 0 && none.oldestDueAt === null && none.lastSweep === null, JSON.stringify(none));
+    kv.state.down = "500";
+    const backlogDown = await returnBacklog(SCOPE, T0).then(() => "", (e: unknown) => (e as Error).message);
+    kv.state.down = false;
+    check("and a store that answers 500 is an error for it too, never an empty backlog", /returned 500/.test(backlogDown), backlogDown);
+
+    const missing = await withoutStore(() => dueLinks(SCOPE, T0, 5).then(() => null, (e: unknown) => e));
+    check("with no store configured the index says so with its own error", missing instanceof ReturnIndexMissingError);
+    kv.state.down = "500";
+    const down = await dueLinks(SCOPE, T0, 5).then(() => "", (e: unknown) => (e as Error).message);
+    kv.state.down = false;
+    check("a store that answers 500 is an error, never an empty list", /returned 500/.test(down), down);
+  }
+
+  /* ------------------------------ [3] reading the record ------------------------------ */
+  console.log("\n[3] what the escrow holds for a link, from its own read");
+  {
+    const esc = fakeEscrow();
+    const open = esc.add(drop(), { expiry: T0 - 60, amount: 12_345n });
+    const settled = esc.add(drop(), { settled: true });
+    const openPool = esc.add(pool());
+    const emptyPool = esc.add(pool(), { settled: true });
+    const s1 = await readLinkState(esc.rpcClient, TESTNET, open);
+    check("an open one-to-one link: its sender, its amount and its expiry", s1.state === "open" && s1.sender === alice.publicKey() && s1.amountStroops === 12_345n && s1.expiry === T0 - 60, JSON.stringify(s1, (_k, v) => (typeof v === "bigint" ? String(v) : v)));
+    check("a one-to-one link whose flag is set is settled", (await readLinkState(esc.rpcClient, TESTNET, settled)).state === "settled");
+    const s3 = await readLinkState(esc.rpcClient, TESTNET, openPool);
+    check("an open group link reads its remainder", s3.state === "open" && s3.amountStroops === 50_000_000n);
+    check("a group link with nothing left is settled", (await readLinkState(esc.rpcClient, TESTNET, emptyPool)).state === "settled");
+    check("a link the escrow does not hold is missing", (await readLinkState(esc.rpcClient, TESTNET, drop())).state === "missing");
+    check("a drop id read as a pool is missing (the kinds are separate stores)", (await readLinkState(esc.rpcClient, TESTNET, pool(open.linkHex))).state === "missing");
+    check("a read signs nothing and sends nothing", esc.calls.send === 0 && esc.calls.simulate === 0 && esc.calls.view === 6);
+  }
+
+  /* ------------------------------ [4] one return ------------------------------ */
+  console.log("\n[4] one return: one call, built here, bounded, paid once, watched");
+  {
+    kv.reset();
+    __resetReturnBudgetForTests();
+    const esc = fakeEscrow();
+    const link = esc.add(drop(), { expiry: T0 - 600 });
+    const rec = recordingSigner();
+    const out = await relayReturn(TESTNET, rec.signer, link, undefined, esc.deps());
+    check("an open, expired link goes home: returned, with the transaction's hash", out.status === "returned" && /^[0-9a-f]{64}$/.test((out as { hash: string }).hash), JSON.stringify(out));
+    const tx = rec.signed[0] as Transaction;
+    const inv = invokeOf(tx);
+    check("the sponsor signed exactly one transaction", rec.signed.length === 1 && esc.calls.send === 1);
+    check(
+      "it is ONE call: return_drop on the current escrow with the link id as its only argument",
+      tx.operations.length === 1 && inv.contract === CONTRACT && inv.fn === "return_drop" && inv.args.length === 1 && Buffer.from(inv.args[0]!.bytes()).toString("hex") === link.linkHex,
+      `${inv.fn} ${inv.args.length}`,
+    );
+    check("sourced by the sponsor, and carrying no authorization entry", tx.source === sponsor.publicKey() && inv.auth.length === 0);
+    check("its fee is the simulation's resource fee plus the return's own inclusion bid", tx.fee === String(60_000 + V2_RETURN_INCLUSION_FEE), tx.fee);
+    check("the day's return counter took one", kv.count(returnDayKey(clock(), "testnet")) === 1);
+    check("the fee budget counted the bid", kv.count(feeDayKey(clock(), "testnet")) === 60_000 + V2_RETURN_INCLUSION_FEE);
+    check("and the escrow now reads the link as settled", (await readLinkState(esc.rpcClient, TESTNET, link)).state === "settled");
+
+    const p = esc.add(pool(), { expiry: T0 - 600 });
+    const rec2 = recordingSigner();
+    const outPool = await relayReturn(TESTNET, rec2.signer, p, undefined, esc.deps());
+    check("a group link goes home through return_pool", outPool.status === "returned" && invokeOf(rec2.signed[0] as Transaction).fn === "return_pool");
+
+    const ch = oneChannel();
+    const viaChannel = esc.add(drop(), { expiry: T0 - 600 });
+    const rec3 = recordingSigner();
+    const outCh = await relayReturn(TESTNET, rec3.signer, viaChannel, ch.manager, esc.deps());
+    const bump = rec3.signed[0] as FeeBumpTransaction;
+    check(
+      "with the channel pool on: the channel sources the call, the sponsor pays through a fee bump, the lease is freed once",
+      outCh.status === "returned" && "innerTransaction" in bump && bump.feeSource === sponsor.publicKey() && bump.innerTransaction.source === ch.channel.publicKey() && ch.state.leased === 1 && ch.state.released === 1,
+    );
+
+    const before = { send: esc.calls.send, simulate: esc.calls.simulate };
+    const nothing = await relayReturn(TESTNET, recordingSigner().signer, drop(), undefined, esc.deps());
+    check("a link the escrow does not hold: nothing to return, and no return simulated", nothing.status === "nothing" && (nothing as { why: string }).why === "not-found" && esc.calls.simulate === before.simulate);
+    const done = await relayReturn(TESTNET, recordingSigner().signer, link, undefined, esc.deps());
+    check("a settled link: nothing to return", done.status === "nothing" && (done as { why: string }).why === "settled" && esc.calls.send === before.send);
+
+    const fresh = esc.add(drop(), { expiry: T0 + 3_600 });
+    const early = await relayReturn(TESTNET, recordingSigner().signer, fresh, undefined, esc.deps());
+    check("before its expiry (plus the grace): not due, with the second it becomes due", early.status === "not-due" && (early as { dueAt: number }).dueAt === T0 + 3_600 + RETURN_GRACE_SECONDS);
+    const justAt = esc.add(drop(), { expiry: T0 - 10 });
+    check("inside the grace after its expiry: still not due (the ledger's clock may be behind)", (await relayReturn(TESTNET, recordingSigner().signer, justAt, undefined, esc.deps())).status === "not-due");
+
+    const behind = esc.add(drop(), { expiry: T0 - 600 });
+    esc.plan.ledgerNow = () => T0 - 700;
+    const ledgerBehind = await relayReturn(TESTNET, recordingSigner().signer, behind, undefined, esc.deps());
+    esc.plan.ledgerNow = () => nowSeconds;
+    check("the ledger's clock behind ours (the contract's own NotExpired): not due, nothing signed", ledgerBehind.status === "not-due");
+
+    esc.plan.missingFunction = true;
+    const old = await relayReturn(TESTNET, recordingSigner().signer, behind, undefined, esc.deps());
+    esc.plan.missingFunction = false;
+    check("an escrow older than 0.4.0 (no return entrypoint): unsupported", old.status === "unsupported");
+
+    const cannot = esc.add(drop(), { expiry: T0 - 600 });
+    esc.plan.refuse.set(cannot.linkHex, "HostError: Error(Contract, #10)");
+    const rec4 = recordingSigner();
+    const blocked = await relayReturn(TESTNET, rec4.signer, cannot, undefined, esc.deps());
+    check("a return the contract refuses for this link: blocked, nothing signed", blocked.status === "blocked" && rec4.signed.length === 0, JSON.stringify(blocked));
+    check("and the reason carries the first line only: not the sender's address, not the amount", !(blocked as { reason: string }).reason.includes(alice.publicKey()) && !(blocked as { reason: string }).reason.includes("50000000"), (blocked as { reason: string }).reason);
+    esc.plan.refuse.clear();
+
+    esc.plan.auth = true;
+    const rec5 = recordingSigner();
+    const asks = await relayReturn(TESTNET, rec5.signer, cannot, undefined, esc.deps());
+    esc.plan.auth = false;
+    check("a simulation that records an authorization is refused: the sponsor never gives one", asks.status === "blocked" && /authorization/.test((asks as { reason: string }).reason) && rec5.signed.length === 0);
+    esc.plan.restore = true;
+    const archived = await relayReturn(TESTNET, recordingSigner().signer, cannot, undefined, esc.deps());
+    esc.plan.restore = false;
+    check("a simulation that asks for a restore first: blocked, for an operator", archived.status === "blocked" && /restore/.test((archived as { reason: string }).reason));
+    const countBefore = kv.count(returnDayKey(clock(), "testnet"));
+    esc.plan.resourceFee = V2_RETURN_FEE_CAP;
+    const rec6 = recordingSigner();
+    const dear = await relayReturn(TESTNET, rec6.signer, cannot, undefined, esc.deps());
+    esc.plan.resourceFee = 60_000;
+    check("a return whose fee would pass the ceiling is not paid, and takes no slot of the day", dear.status === "blocked" && rec6.signed.length === 0 && kv.count(returnDayKey(clock(), "testnet")) === countBefore, JSON.stringify(dear));
+
+    // Under the ceiling for the inner, over it for what the fee bump bids: the channel path is refused.
+    esc.plan.resourceFee = V2_RETURN_FEE_CAP - 150_000;
+    const chCap = oneChannel();
+    const rec6b = recordingSigner();
+    const dearBump = await relayReturn(TESTNET, rec6b.signer, cannot, chCap.manager, esc.deps());
+    esc.plan.resourceFee = 60_000;
+    check(
+      "on the channel path the ceiling holds for the fee bump's bid (one inclusion bid above the inner's), the lease given back",
+      dearBump.status === "blocked" && rec6b.signed.length === 0 && kv.count(returnDayKey(clock(), "testnet")) === countBefore && chCap.state.released === 1,
+      JSON.stringify(dearBump),
+    );
+
+    process.env.MAX_DAY_RETURNS = String(countBefore);
+    const rec7 = recordingSigner();
+    const over = await relayReturn(TESTNET, rec7.signer, cannot, undefined, esc.deps());
+    delete process.env.MAX_DAY_RETURNS;
+    check("past the day's return budget: refused before the signature, and the counter given back", over.status === "budget" && rec7.signed.length === 0 && kv.count(returnDayKey(clock(), "testnet")) === countBefore);
+
+    kv.strings.set(feeDayKey(clock(), "testnet"), String(10n ** 15n));
+    const rec8 = recordingSigner();
+    const feeSpent = await relayReturn(TESTNET, rec8.signer, cannot, undefined, esc.deps());
+    kv.strings.delete(feeDayKey(clock(), "testnet"));
+    check("the day's sponsor fee budget spent: budget, nothing signed, the return slot given back", feeSpent.status === "budget" && (feeSpent as { reason: string }).reason === FEE_BUDGET_REFUSAL && rec8.signed.length === 0 && kv.count(returnDayKey(clock(), "testnet")) === countBefore);
+
+    esc.plan.send = "TRY_AGAIN_LATER";
+    const busy = await relayReturn(TESTNET, recordingSigner().signer, cannot, undefined, esc.deps());
+    esc.plan.send = "PENDING";
+    check("the network will not queue it: busy, and the slot comes back (nothing is on the network)", busy.status === "busy" && kv.count(returnDayKey(clock(), "testnet")) === countBefore);
+
+    const ch2 = oneChannel();
+    esc.plan.get = () => "NOT_FOUND";
+    const unseen = await relayReturn(TESTNET, recordingSigner().signer, cannot, ch2.manager, esc.deps());
+    esc.plan.get = () => "SUCCESS";
+    check("sent and not seen to land: unconfirmed with the hash, the slot kept, the channel lease kept", unseen.status === "unconfirmed" && /^[0-9a-f]{64}$/.test((unseen as { hash: string }).hash) && kv.count(returnDayKey(clock(), "testnet")) === countBefore + 1 && ch2.state.released === 0);
+
+    const ch3 = oneChannel();
+    esc.plan.send = "THROW_UNANSWERED";
+    const lost = await relayReturn(TESTNET, recordingSigner().signer, cannot, ch3.manager, esc.deps());
+    esc.plan.send = "PENDING";
+    check("a send whose answer was lost: unconfirmed with the hash, the lease kept", lost.status === "unconfirmed" && !!(lost as { hash?: string }).hash && ch3.state.released === 0);
+
+    esc.plan.get = () => "FAILED";
+    const failed = await relayReturn(TESTNET, recordingSigner().signer, cannot, undefined, esc.deps());
+    esc.plan.get = () => "SUCCESS";
+    check("included and failed (somebody settled it first): failed, with the hash", failed.status === "failed" && !!(failed as { hash?: string }).hash);
+
+    const before2 = kv.count(returnDayKey(clock(), "testnet"));
+    const ch4 = oneChannel();
+    const kms = recordingSigner(true);
+    const faulted = await relayReturn(TESTNET, kms.signer, cannot, ch4.manager, esc.deps()).then(() => "", (e: unknown) => (e as Error).message);
+    check("a signer that cannot sign is a fault of the run, thrown, the slot and the lease given back", /kms/.test(faulted) && kv.count(returnDayKey(clock(), "testnet")) === before2 && ch4.state.released === 1, faulted);
+
+    const badKind = await relayReturn(TESTNET, recordingSigner().signer, { kind: "toString" as "drop", linkHex: cannot.linkHex }, undefined, esc.deps()).then(() => "", (e: unknown) => (e as Error).message);
+    const badHex = await relayReturn(TESTNET, recordingSigner().signer, { kind: "drop", linkHex: cannot.linkHex.toUpperCase() }, undefined, esc.deps()).then(() => "", (e: unknown) => (e as Error).message);
+    check("a kind or a link id that is not one is refused before any read", /kind/.test(badKind) && /lowercase hex/.test(badHex));
+
+    esc.plan.viewRaw = xdr.ScVal.scvU32(7);
+    const odd = await relayReturn(TESTNET, recordingSigner().signer, cannot, undefined, esc.deps());
+    esc.plan.viewRaw = undefined;
+    check("a read that answers something that is not a record: blocked, never read as settled", odd.status === "blocked");
+
+    check("the budget defaults: 500 a day on testnet, 60 on mainnet, mainnet fails closed", returnBudgetFromEnv("testnet").maxDayReturns === 500 && returnBudgetFromEnv("mainnet").maxDayReturns === 60 && returnBudgetFromEnv("mainnet").failClosed && !returnBudgetFromEnv("testnet").failClosed);
+    const mainEsc = fakeEscrow();
+    const mainLink = mainEsc.add(drop(), { expiry: T0 - 600 });
+    const recM = recordingSigner();
+    const noCounter = await withoutStore(() => relayReturn(MAINNET, recM.signer, mainLink, undefined, mainEsc.deps()));
+    check("on mainnet with no counter store: no return is sent (fail-closed)", noCounter.status === "budget" && recM.signed.length === 0);
+    kv.install();
+  }
+
+  /* ------------------------------ [5] the row after an outcome ------------------------------ */
+  console.log("\n[5] the row after an outcome: the same rule for the sweep and the route");
+  {
+    kv.reset();
+    const fresh = async () => {
+      const l = drop();
+      await recordLink(SCOPE, l, T0 - 100);
+      return l;
+    };
+    const rowOf = (l: IndexedLink) => kv.score(dueKey(SCOPE), memberOf(l));
+    const cases: Array<[ReturnOutcome, (l: IndexedLink, move: string) => boolean, string]> = [
+      [{ status: "returned", hash: "h" }, (l, m) => m === "settled" && rowOf(l) === undefined, "returned: the row is gone"],
+      [{ status: "nothing", why: "settled" }, (l, m) => m === "settled" && rowOf(l) === undefined, "nothing to return: the row is gone"],
+      [{ status: "unconfirmed", hash: "h" }, (l, m) => m === "deferred" && rowOf(l) === T0 + RETURN_UNDECIDED_WAIT_SECONDS, "unconfirmed: looked at again in five minutes"],
+      [{ status: "failed", hash: "h" }, (l, m) => m === "deferred" && rowOf(l) === T0 + RETURN_UNDECIDED_WAIT_SECONDS, "failed: looked at again in five minutes (the next read says why)"],
+      [{ status: "not-due", dueAt: T0 + 900 }, (l, m) => m === "deferred" && rowOf(l) === T0 + 900, "not due: looked at again when it is"],
+      [{ status: "not-due", dueAt: T0 - 50 }, (l, m) => m === "deferred" && rowOf(l) === T0 + RETURN_GRACE_SECONDS, "not due with a time already past: never sooner than the grace"],
+      [{ status: "blocked", reason: "r" }, (l, m) => m === "retry" && rowOf(l) === T0 + RETURN_BLOCKED_WAIT_SECONDS && kv.score(triesKey(SCOPE), memberOf(l)) === 1, "blocked: one try counted, six hours"],
+      [{ status: "unsupported" }, (l, m) => m === "kept" && rowOf(l) === T0 - 100, "unsupported: nothing learned about the link, the row stays"],
+      [{ status: "budget", reason: "r" }, (l, m) => m === "kept" && rowOf(l) === T0 - 100, "budget: the row stays"],
+      [{ status: "busy" }, (l, m) => m === "kept" && rowOf(l) === T0 - 100, "busy: the row stays"],
+    ];
+    for (const [outcome, ok, name] of cases) {
+      const l = await fresh();
+      const move = await applyOutcome(SCOPE, l, outcome, T0);
+      check(name, ok(l, move), `${move} ${rowOf(l)}`);
+    }
+    const home = await fresh();
+    await applyOutcome(SCOPE, home, { status: "returned", hash: "ab".repeat(32) }, T0);
+    const homeLook = await lookupLink(SCOPE, home);
+    check(
+      "a return keeps its receipt with the hash and the second, in the settle's own round trip",
+      !homeLook.indexed && homeLook.receipt?.status === "returned" && homeLook.receipt.hash === "ab".repeat(32) && homeLook.receipt.at === T0 && kv.ttl(receiptKey(SCOPE, home)) === RECEIPT_TTL_SECONDS,
+      JSON.stringify(homeLook),
+    );
+    const gone = await fresh();
+    await applyOutcome(SCOPE, gone, { status: "nothing", why: "settled" }, T0);
+    check("nothing to return keeps a receipt that says so, with no hash", (await lookupLink(SCOPE, gone)).receipt?.status === "nothing");
+    const waiting = await fresh();
+    await applyOutcome(SCOPE, waiting, { status: "unconfirmed", hash: "cd".repeat(32) }, T0);
+    check("an undecided return keeps no receipt: only the ledger can say it landed", (await lookupLink(SCOPE, waiting)).receipt === null);
+    check(
+      "a stored receipt is read strictly: a bad hash, a missing second or a stranger's shape is no receipt",
+      parseReceipt(JSON.stringify({ status: "returned", hash: "AB".repeat(32), at: 1 })) === null &&
+        parseReceipt(JSON.stringify({ status: "returned", hash: "ab".repeat(32) })) === null &&
+        parseReceipt(JSON.stringify({ status: "nothing", why: "lost", at: 1 })) === null &&
+        parseReceipt("not json") === null &&
+        parseReceipt(null) === null,
+    );
+
+    const stubborn = await fresh();
+    let move = "";
+    for (let i = 0; i <= RETURN_MAX_TRIES; i++) move = await applyOutcome(SCOPE, stubborn, { status: "blocked", reason: "r" }, T0);
+    check(`blocked ${RETURN_MAX_TRIES + 1} times: parked, off the schedule`, move === "parked" && rowOf(stubborn) === undefined && kv.score(parkedKey(SCOPE), memberOf(stubborn)) === T0);
+  }
+
+  /* ------------------------------ [7] the route ------------------------------ */
+  console.log("\n[7] /v2-return: the sender's app asks, and the answer never guesses");
+  {
+    kv.reset();
+    __resetReturnBudgetForTests();
+    const esc = fakeEscrow();
+    const call = (body: Record<string, unknown>, signer = recordingSigner().signer) => returnRouteHandler(TESTNET, signer, body, undefined, esc.deps());
+    const bad1 = await call({ linkHex: "zz", kind: "drop" });
+    const bad2 = await call({ linkHex: hexLink(), kind: "toString" });
+    check("a link id that is not 32 bytes of hex, or a kind that is not one: 400", bad1.http === 400 && bad2.http === 400);
+    const views = esc.calls.view;
+    const stranger = await call({ linkHex: hexLink(), kind: "drop" });
+    check("a link this service never carried: 404, and the escrow is not even read", stranger.http === 404 && stranger.body.status === "not-listed" && esc.calls.view === views);
+
+    const early = esc.add(drop(), { expiry: T0 + 3_600 });
+    await recordLink(SCOPE, early, T0 + 3_600);
+    const wait = await call({ linkHex: early.linkHex, kind: "drop" });
+    check("a link that has not expired: 200 waiting with its time, answered from the index alone", wait.http === 200 && wait.body.status === "waiting" && wait.body.dueAt === T0 + 3_600 && esc.calls.view === views);
+
+    const due = esc.add(drop(), { expiry: T0 - 600 });
+    await recordLink(SCOPE, due, T0 - 600);
+    const upper = await call({ linkHex: due.linkHex.toUpperCase(), kind: "drop" });
+    check("an expired one goes home: 200 returned with the hash (upper-case hex is read as the same link)", upper.http === 200 && upper.body.status === "returned" && /^[0-9a-f]{64}$/.test(String(upper.body.hash)), JSON.stringify(upper.body));
+    check("and leaves the index", !(await lookupLink(SCOPE, due)).indexed);
+    const viewsBefore = esc.calls.view;
+    const sendsBefore = esc.calls.send;
+    const repeat = await call({ linkHex: due.linkHex, kind: "drop" });
+    check(
+      "asked again later: 200 returned with the SAME hash and the second it happened, from the receipt, with no read and no transaction",
+      repeat.http === 200 && repeat.body.status === "returned" && repeat.body.hash === upper.body.hash && repeat.body.at === T0 && esc.calls.view === viewsBefore && esc.calls.send === sendsBefore,
+      JSON.stringify(repeat.body),
+    );
+
+    const slow = esc.add(drop(), { expiry: T0 - 600 });
+    await recordLink(SCOPE, slow, T0 - 600);
+    esc.plan.get = () => "NOT_FOUND";
+    const first = await call({ linkHex: slow.linkHex, kind: "drop" });
+    esc.plan.get = () => "SUCCESS";
+    const sends = esc.calls.send;
+    const again = await call({ linkHex: slow.linkHex, kind: "drop" });
+    check("sent and not seen to land: 202 with the hash", first.http === 202 && first.body.status === "unconfirmed" && !!first.body.hash);
+    check("asked again at once: 200 waiting, and NO second transaction (one link is never paid for twice)", again.http === 200 && again.body.status === "waiting" && esc.calls.send === sends && again.body.dueAt === T0 + RETURN_UNDECIDED_WAIT_SECONDS);
+
+    const stuck = esc.add(drop(), { expiry: T0 - 600 });
+    await recordLink(SCOPE, stuck, T0 - 600);
+    esc.plan.refuse.set(stuck.linkHex, "HostError: Error(Contract, #10)");
+    const blocked = await call({ linkHex: stuck.linkHex, kind: "drop" });
+    check("one that cannot go home: 409 with a sentence that says nothing about the sender's account", blocked.http === 409 && blocked.body.status === "blocked" && !JSON.stringify(blocked.body).includes("#10"), JSON.stringify(blocked.body));
+
+    await retryLink(SCOPE, stuck, T0 - 1, 0, T0);
+    check("(parked after its tries)", (await lookupLink(SCOPE, stuck)).parked);
+    const byName = await call({ linkHex: stuck.linkHex, kind: "drop" });
+    check("a parked link asked for by name is tried again, and when still blocked is put back on the schedule", byName.http === 409 && !(await lookupLink(SCOPE, stuck)).parked && kv.score(dueKey(SCOPE), memberOf(stuck)) === T0 + RETURN_BLOCKED_WAIT_SECONDS);
+    esc.plan.refuse.clear();
+    nowSeconds = T0 + RETURN_BLOCKED_WAIT_SECONDS + 1;
+    const healed = await call({ linkHex: stuck.linkHex, kind: "drop" });
+    nowSeconds = T0;
+    check("and once it can, it goes home", healed.http === 200 && healed.body.status === "returned");
+
+    const claimedLink = esc.add(drop(), { settled: true });
+    await recordLink(SCOPE, claimedLink, T0 - 600);
+    const claimedAnswer = await call({ linkHex: claimedLink.linkHex, kind: "drop" });
+    check("a link that was claimed in time: 200 nothing, and the row is gone", claimedAnswer.http === 200 && claimedAnswer.body.status === "nothing" && !(await lookupLink(SCOPE, claimedLink)).indexed);
+    const claimedAgain = await call({ linkHex: claimedLink.linkHex, kind: "drop" });
+    check("and asked again: still 200 nothing from its receipt, never a 404 that would call it a stranger", claimedAgain.http === 200 && claimedAgain.body.status === "nothing");
+
+    const none = await withoutStore(() => call({ linkHex: hexLink(), kind: "drop" }));
+    kv.install();
+    check("a deployment with no store: 503, returns are not available there", none.http === 503 && none.body.status === "unavailable");
+    kv.state.down = "500";
+    const stalled = await call({ linkHex: hexLink(), kind: "drop" });
+    kv.state.down = false;
+    check("a store that fails: 503, try again shortly", stalled.http === 503 && /shortly/.test(String(stalled.body.error)));
+  }
+
+  globalThis.fetch = realFetch;
+  setRelayPollMsForTests(null);
+  console.log("\n============================================================");
+  console.log(fail === 0 ? ` ✅ V2 RETURN TESTS PASS (${pass}/${pass + fail})` : ` ❌ ${fail} FAILURES (${pass} passed)`);
+  console.log("============================================================");
+  process.exit(fail === 0 ? 0 : 1);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
