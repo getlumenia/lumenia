@@ -93,6 +93,7 @@ jobs:
           pnpm --filter @lumenia/sponsor test:protocol-tripwire
           pnpm --filter @lumenia/sponsor test:sign-latency
           pnpm --filter @lumenia/sponsor test:signer-health
+          pnpm --filter @lumenia/sponsor test:cctp-outbound
           pnpm --filter @lumenia/sponsor test:failover
           pnpm --filter @lumenia/sponsor test:owner-watch
           pnpm --filter @lumenia/sponsor test:watchdog-offline

@@ -67,6 +67,7 @@
     "test:integration": "tsx src/test-integration.ts",
     "test:events": "tsx src/test-events.ts",
     "test:cctp": "tsx src/test-cctp-relay.ts",
+    "test:cctp-outbound": "tsx src/test-cctp-outbound.ts",
     "test:near-relay": "tsx src/test-near-relay.ts",
     "aid": "tsx src/aid.ts",
     "sign-latency": "tsx src/cli/sign-latency.ts",
