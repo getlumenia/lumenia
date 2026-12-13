@@ -19,6 +19,7 @@
  * Server-only: called from the /stats server component with `revalidate = 300`, so
  * the ledger walk runs at most once every 5 minutes regardless of traffic.
  */
+import { failoverFetch, linkOnPrimary } from "./failover";
 import { ACTIVE, mainnetConfig } from "./network";
 
 const SPONSOR_URL = process.env.NEXT_PUBLIC_SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
@@ -81,7 +82,8 @@ async function loadStatsFor(horizonUrl: string, sponsorUrl: string): Promise<Sta
   let pages = 0;
   try {
     while (url && pages < MAX_PAGES) {
-      const res: Response = await fetch(url, { next: { revalidate: REVALIDATE } });
+      // Through lib/failover.ts: a Horizon that is down is read past, through the second provider.
+      const res: Response = await failoverFetch(url, { next: { revalidate: REVALIDATE } });
       if (!res.ok) {
         // A 404 = the sponsor account has no history yet (fresh key): honest zeros.
         if (res.status === 404) break;
@@ -107,9 +109,11 @@ async function loadStatsFor(horizonUrl: string, sponsorUrl: string): Promise<Sta
       if (records.length < 200) break; // short page = last page
       // The next page's URL comes out of the response BODY and this fetch runs server-side, so an
       // upstream that is compromised or spoofed could otherwise walk this function onto the
-      // platform's link-local metadata endpoint. Follow it only while it stays on Horizon.
+      // platform's link-local metadata endpoint. Follow it only while it stays on Horizon: a link
+      // on the primary or on one of the providers behind it, put back under the primary
+      // (linkOnPrimary), so the next page goes through the failover again; any other host stops here.
       const next = data._links?.next?.href ?? null;
-      url = next && next.startsWith(`${HORIZON_URL}/`) ? next : null;
+      url = next ? linkOnPrimary(next, HORIZON_URL) : null;
     }
     if (pages >= MAX_PAGES) {
       console.log(`[stats] hit MAX_PAGES (${MAX_PAGES}) — totals are a floor, add cursoring`);

@@ -8,12 +8,13 @@
  */
 import {
   BASE_FEE,
-  Horizon,
+  type Horizon,
   Keypair,
   Operation,
   TransactionBuilder,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import { failoverHorizon } from "./failover";
 import { activeNetwork, type NetworkConfig } from "./network";
 import type { Signer } from "./signer";
 import { assertSponsoredOnboarding, assertSponsoredTrustline, pinnedUsdcIssuer } from "./tx-guard";
@@ -90,7 +91,7 @@ export async function runClaim({
   network: net,
 }: ClaimParams): Promise<ClaimOutcome> {
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const claimKey = Keypair.fromSecret(bearerSecret);
   const pub = claimKey.publicKey();
   const base = sponsorUrl.replace(/\/$/, "");
@@ -156,7 +157,7 @@ export async function prepareAccount({
 }): Promise<{ hash: string }> {
   const net = netOverride ?? activeNetwork();
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const base = sponsorUrl.replace(/\/$/, "");
   const created = (await postJson(`${base}/create-account`, {
     recipientPublicKey: signer.publicKey(),

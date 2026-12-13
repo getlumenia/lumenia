@@ -23,7 +23,6 @@
 import {
   Asset,
   BASE_FEE,
-  Horizon,
   Memo,
   MuxedAccount,
   Operation,
@@ -32,6 +31,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
 import { loadTransfer } from "./horizon";
+import { failoverFetch, failoverHorizon } from "./failover";
 import { activeNetwork } from "./network";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
 
@@ -185,7 +185,7 @@ export async function checkDestination(address: string, issuer: string): Promise
     ? MuxedAccount.fromAddress(address, "0").baseAccount().accountId()
     : address;
 
-  const res = await fetch(`${HORIZON_URL}/accounts/${underlying}`);
+  const res = await failoverFetch(`${HORIZON_URL}/accounts/${underlying}`);
   if (res.status === 404) return { exists: false, canHoldDollars: false, memoRequired: false };
   if (!res.ok) throw new Error(`could not read the destination account (${res.status})`);
   const acc = (await res.json()) as {
@@ -337,7 +337,7 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
   const USDC = new Asset("USDC", pinnedUsdcIssuer(net.id));
   const sender = opts.signer.publicKey();
 
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const acc = await server.loadAccount(sender);
   const builder = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
     .addOperation(

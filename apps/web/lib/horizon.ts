@@ -4,7 +4,8 @@
  * server"). Balance + activity are REAL testnet data (no-mock-data rule); an
  * account that doesn't exist yet returns an honest null / empty list.
  */
-import { Horizon } from "@stellar/stellar-sdk";
+import type { Horizon } from "@stellar/stellar-sdk";
+import { failoverFetch, failoverHorizon, primaryHorizon } from "./failover";
 import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
 
@@ -43,8 +44,9 @@ export interface ReclaimableSend {
   reclaimableAt: string;
 }
 
+/** The active network's Horizon, failing over to the second provider behind it (lib/failover.ts). */
 function server(): Horizon.Server {
-  return new Horizon.Server(activeNetwork().horizonUrl);
+  return failoverHorizon(activeNetwork().horizonUrl);
 }
 
 // USDC carries 7 decimals; sum in integer stroops so many small balances add up
@@ -302,7 +304,8 @@ export function claimableAmountFrom(record: unknown, issuer: string, claimant?: 
  * The network is PASSED, never read off the device (activeNetwork): a v1 link lives on the test
  * network whatever this phone is switched to, exactly as runClaim is told. Plain fetch rather than
  * Horizon.Server, so the 404 that means "gone" is read off the response itself, and so a read that
- * hangs can be abandoned: after `timeoutMs` it is "unknown", never an endless skeleton.
+ * hangs can be abandoned: after `timeoutMs` it is "unknown", never an endless skeleton. The default
+ * fetch is lib/failover.ts failoverFetch, so a primary that is down is read past.
  * `fetchImpl` exists for the self-test; the page never passes it.
  */
 export async function loadClaimableAmount(
@@ -312,7 +315,7 @@ export async function loadClaimableAmount(
 ): Promise<ClaimableAmount> {
   // Destructured, never called as `opts.fetchImpl(...)`: a browser's fetch invoked as a method of
   // another object throws "Illegal invocation".
-  const { claimant, timeoutMs = 10_000, fetchImpl = fetch } = opts;
+  const { claimant, timeoutMs = 10_000, fetchImpl = failoverFetch } = opts;
   if (!balanceId) return UNKNOWN;
   // AbortController + setTimeout rather than AbortSignal.timeout, which older in-app browsers lack.
   const abort = new AbortController();

@@ -15,7 +15,6 @@
 import {
   rpc,
   Account,
-  Horizon,
   Address,
   Contract,
   Keypair,
@@ -27,6 +26,7 @@ import {
   type Transaction,
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
+import { failoverHorizon, failoverRpc, primaryRpc } from "./failover";
 import { resolveNetwork, activeNetwork, USDC_ISSUER, type NetworkConfig } from "./network";
 import { deriveLinkKey, makeLinkSeed, passwordFragment } from "./claim-password";
 import { assertSponsoredOnboarding } from "./tx-guard";
@@ -443,7 +443,7 @@ export async function createV2Link(opts: {
   // A bad `src` is a bug in the caller. Say so before a key is derived (Argon2id, with a password)
   // or the RPC is asked, not after.
   if (opts.src !== undefined) assertLinkSrc(opts.src);
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   // No password ⇒ a random ephemeral key that IS the fragment (the fast default).
   // A password ⇒ a key derived from a random seed + the password; the seed is the fragment.
   const seed = opts.password ? makeLinkSeed() : null;
@@ -606,7 +606,7 @@ export async function createV2GroupLink(opts: {
     throw new Error(`A group link holds between ${MIN_POOL_SLOTS} and ${ceiling} shares.`);
   }
 
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const seed = opts.password ? makeLinkSeed() : null;
   const link = seed ? await deriveLinkKey(seed, opts.password!) : Keypair.random();
   const linkHex = Buffer.from(link.rawPublicKey()).toString("hex");
@@ -721,7 +721,7 @@ export async function claimV2(opts: {
   group?: boolean;
 }): Promise<{ hash: string; confirmed: boolean }> {
   const net = opts.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const link = Keypair.fromSecret(opts.linkSecret);
   const linkHex = Buffer.from(link.rawPublicKey()).toString("hex");
   const kind = opts.group ? 2 : 1;
@@ -1179,7 +1179,7 @@ export async function claimV2ToSponsoredAccount(opts: {
 }): Promise<V2ClaimOutcome> {
   const net = opts.net ?? defaultNet();
   const base = (opts.sponsorUrl || net.sponsorUrl).replace(/\/$/, "");
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const linkHex = Buffer.from(Keypair.fromSecret(opts.linkSecret).rawPublicKey()).toString("hex");
 
   /* THE LATCH IS A RESUME ONLY WHILE THIS DEVICE STILL HOLDS THE KEY IT NAMES (review P0-8). The
@@ -1231,7 +1231,7 @@ export async function claimV2ToSponsoredAccount(opts: {
     payout = Keypair.random();
     payoutPublic = payout.publicKey();
     try {
-      const horizon = new Horizon.Server(net.horizonUrl);
+      const horizon = failoverHorizon(net.horizonUrl);
 
       // 1. sponsor creates the account + USDC trustline (recipient holds 0 XLM); recipient co-signs.
       const created = (await (
@@ -1391,7 +1391,7 @@ export async function loadPool(
 ): Promise<PoolState | null> {
   if (!isLinkHex(linkHex)) return null;
   const net = opts?.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const nowSec = Math.floor(Date.now() / 1000);
   let unread = false;
   for (const contract of dropContracts(net)) {
@@ -1453,7 +1453,7 @@ export async function loadDrop(
 ): Promise<DropState | null> {
   if (!isLinkHex(linkHex)) return null;
   const net = opts?.net ?? defaultNet();
-  const d = await readDrop(new rpc.Server(net.rpcUrl), linkHex, net, opts?.sourceAccount);
+  const d = await readDrop(failoverRpc(net.rpcUrl), linkHex, net, opts?.sourceAccount);
   if (!d) return null;
   return {
     linkHex,
@@ -1541,7 +1541,7 @@ export async function readClaimProgress(
   let claimable: boolean | null = null;
   if (payoutUsd !== null && usdcStroops(payoutUsd) === 0n) {
     try {
-      const server = new rpc.Server(net.rpcUrl);
+      const server = failoverRpc(net.rpcUrl);
       const probe = await readClaimState(server, linkHex, opts?.group ?? (latch.link === "group"), net);
       claimable = probe.state === "claimable";
     } catch {
@@ -1565,7 +1565,7 @@ export async function readClaimProgress(
  */
 async function loadPayoutUsd(address: string, net: NetworkConfig): Promise<string | null> {
   try {
-    const acc = await new Horizon.Server(net.horizonUrl).loadAccount(address);
+    const acc = await failoverHorizon(net.horizonUrl).loadAccount(address);
     // Pinned by issuer, the same way lib/horizon.ts pins it: a look-alike token is not this money.
     const lines = acc.balances.filter((b) => "asset_code" in b && b.asset_code === "USDC") as {
       balance: string;
@@ -1731,7 +1731,7 @@ export async function loadV2DropStatus(
       // Still the sender's business while shares are open OR while there is a leftover to take back.
       return pool.status === "open" || pool.status === "expired" ? "pending" : "settled";
     }
-    const server = new rpc.Server(net.rpcUrl);
+    const server = failoverRpc(net.rpcUrl);
     const drop = await readDrop(server, linkHex, net, sourceAccount);
     // No escrow holds it ⇒ it has been claimed or reclaimed and cleared — the same conclusion the
     // classic path draws from a 404.
@@ -1806,7 +1806,7 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
     }
   }
   if (links.size === 0) return [];
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const nowSec = Math.floor(Date.now() / 1000);
   // Parallel per-drop reads (bounded by the local send count) so the bell poll stays light.
   const results = await Promise.all(
@@ -1865,7 +1865,7 @@ export async function reclaimV2(opts: {
   onPosting?: () => void;
 }): Promise<{ hash: string; confirmed?: boolean }> {
   const net = opts.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const sender = opts.signer.publicKey();
   /* A wrong answer here cannot move money the wrong way - the contract simply refuses a `reclaim`
      on a link it holds no Drop for - so an escrow we could not read falls back to the one-to-one

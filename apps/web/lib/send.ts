@@ -18,12 +18,12 @@ import {
   Asset,
   BASE_FEE,
   Claimant,
-  Horizon,
   Keypair,
   Operation,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
+import { failoverHorizon } from "./failover";
 import { activeNetwork } from "./network";
 import { claimFragment } from "./link-fragment";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
@@ -125,7 +125,7 @@ async function submitSponsoredCB(opts: {
   const USDC = new Asset("USDC", issuer);
   const sender = opts.signer.publicKey();
 
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const acc = await server.loadAccount(sender);
   const claimants = [
     new Claimant(opts.claimantDestination, Claimant.predicateUnconditional()),
