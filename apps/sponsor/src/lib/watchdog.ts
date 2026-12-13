@@ -38,6 +38,7 @@ import { CCTP_FORWARDERS } from "./cctp-relay.js";
 import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.js";
 import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
+import { failoverFetch } from "./failover.js";
 
 /**
  * What the sponsor legitimately SOURCES. Every other operation it sources is the signature of a
@@ -574,7 +575,7 @@ async function fetchJson<T>(url: string): Promise<T> {
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (attempt > 1) await new Promise((r) => setTimeout(r, retryPauseMs(attempt, retryAfter)));
     try {
-      const res = await fetch(url);
+      const res = await failoverFetch(url);
       if (!res.ok) {
         lastError = `${new URL(url).host} answered ${res.status}`;
         // A 4xx other than a throttle is an answer about what was asked (a missing account), not a busy source.
@@ -920,7 +921,7 @@ async function rpcCall<T>(url: string, method: string, params?: unknown): Promis
     let status = 0;
     let body: string;
     try {
-      const res = await fetch(url, {
+      const res = await failoverFetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params === undefined ? {} : { params }) }),

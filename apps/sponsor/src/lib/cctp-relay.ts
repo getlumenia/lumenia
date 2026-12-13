@@ -30,6 +30,7 @@ import { rpc, Contract, StrKey, TransactionBuilder, xdr, type Transaction, type 
 import type { SponsorConfig } from "./config.js";
 import type { SponsorSigner } from "./signer.js";
 import { isSubmitUnconfirmed } from "./stellar.js";
+import { failoverRpc } from "./failover.js";
 import { feeBumpBase, payAndSubmit, simErrorHead, type RelayDeps, type RelayRpc } from "./soroban-relay.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
 
@@ -151,7 +152,7 @@ export async function relayCctpHandler(
   const header = checkCctpMessage(found.message, found.attestation, forwarder);
 
   const relay = opts.relay ?? {};
-  const server: RelayRpc = relay.rpc ? relay.rpc(config.sorobanRpcUrl) : new rpc.Server(config.sorobanRpcUrl);
+  const server: RelayRpc = relay.rpc ? relay.rpc(config.sorobanRpcUrl) : failoverRpc(config.sorobanRpcUrl);
   const lease = opts.channels?.enabled ? await opts.channels.lease() : null;
   // An undecided mint may still land on this channel's sequence within its timebound: keep the
   // lease and let its TTL lapse, exactly as the claim relay does (soroban-relay.ts).

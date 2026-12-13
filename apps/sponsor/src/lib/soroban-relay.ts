@@ -16,6 +16,7 @@ import type { SponsorSigner } from "./signer.js";
 import { feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
 import { subrequestsLeft } from "./subrequests.js";
+import { failoverRpc } from "./failover.js";
 
 const ALLOWED_METHODS = new Set<string>(["claim", "claim_share"]);
 /**
@@ -115,14 +116,14 @@ export interface RelayRpc {
 }
 
 export interface RelayDeps {
-  /** Builds the RPC client for a url. Defaults to `new rpc.Server(url)`. */
+  /** Builds the RPC client for a url. Defaults to `failoverRpc(url)` (lib/failover.ts). */
   rpc?: (url: string) => RelayRpc;
   /** Confirm-wait tuning for tests only; production keeps the values below. */
   pollMs?: number;
   maxPolls?: number;
 }
 
-const defaultRpc = (url: string): RelayRpc => new rpc.Server(url);
+const defaultRpc = (url: string): RelayRpc => failoverRpc(url);
 
 /**
  * The RPC declined to QUEUE a transaction (`sendTransaction` status TRY_AGAIN_LATER): the network
