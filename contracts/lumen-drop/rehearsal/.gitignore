@@ -1,0 +1,4 @@
+# Live network state and wasm builds for the upgrade rehearsal: regenerated, never committed.
+*.snap
+*.wasm
+.build-*/

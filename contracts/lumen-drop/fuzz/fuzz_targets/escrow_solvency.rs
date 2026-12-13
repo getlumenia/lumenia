@@ -3,8 +3,9 @@
 //!
 //! The libFuzzer counterpart to the `global_solvency_exact_over_mixed_population` proptest:
 //! the fuzzer drives a coverage-guided search over sequences of deposits, claims, reclaims,
-//! group creates, share claims and pool reclaims (with arbitrary amounts, slot counts and
-//! expiry crossings) and asserts, after EVERY step, the master invariant:
+//! group creates, share claims, pool reclaims and the two 0.4.0 returns that anyone may call
+//! (with arbitrary amounts, slot counts and expiry crossings) and asserts, after EVERY step,
+//! the master invariant:
 //!
 //!   USDC.balance(contract) == Σ unclaimed single-drop amounts + Σ pool remainings
 //!
@@ -28,6 +29,8 @@ enum Op {
     CreatePool { who: u8, amount: i64, slots: u8 },
     ClaimShare { who: u8 },
     ReclaimPool { who: u8 },
+    ReturnDrop { who: u8 },
+    ReturnPool { who: u8 },
     AdvanceTime,
 }
 
@@ -129,6 +132,20 @@ fuzz_target!(|input: Input| {
             Op::ReclaimPool { who } => {
                 let i = who as usize % SLOTS;
                 if client.try_reclaim_pool(&link_of(SLOTS + i)).is_ok() {
+                    if let Some((per, _)) = pools[i] {
+                        pools[i] = Some((per, 0));
+                    }
+                }
+            }
+            Op::ReturnDrop { who } => {
+                let i = who as usize % SLOTS;
+                if client.try_return_drop(&link_of(i)).is_ok() {
+                    singles[i] = None;
+                }
+            }
+            Op::ReturnPool { who } => {
+                let i = who as usize % SLOTS;
+                if client.try_return_pool(&link_of(SLOTS + i)).is_ok() {
                     if let Some((per, _)) = pools[i] {
                         pools[i] = Some((per, 0));
                     }

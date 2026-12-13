@@ -9,7 +9,18 @@ ignore = [
     # bytecode on the ledger. No soroban-env-host release up to 30.0.0 moves to the fixed 0.7 line.
     # Ignored 2026-11-10.
     "RUSTSEC-2026-0387",
+    # RUSTSEC-2026-0620: curve25519-dalek 4.1.3, a scalar multiplication bug in the AVX-512 backend
+    # (2026-12). Host-only, like the entry above: it reaches this crate through soroban-env-host's
+    # ed25519-dalek 2.2, the test and simulation host, and `cargo tree --target wasm32v1-none -e
+    # normal -i curve25519-dalek` prints nothing, so it is not in the bytecode on the ledger. The fix
+    # is only in 5.1, which ed25519-dalek 2 cannot take. Ignored 2026-12-11; re-check on every SDK bump.
+    "RUSTSEC-2026-0620",
     # RUSTSEC-2024-0436: `paste` unmaintained (a warning, not a vulnerability), transitive via
     # soroban-sdk; the same entry deny.toml carries.
     "RUSTSEC-2024-0436",
 ]
+# NOT ignored, on purpose: heapless 0.8.0, nine unsound advisories (RUSTSEC-2026-0574 to 0582), in the
+# wasm32v1-none graph through stellar-strkey 0.0.16. `cargo audit` prints them as warnings and should
+# keep doing so. Assessed 2026-12-12: no heapless or stellar-strkey code is in the contract's wasm,
+# because soroban-sdk 26.1.1 names stellar-strkey only under cfg(not(target_family = "wasm"))
+# (security/TOOL_OUTPUTS.md, row 16). Repeat that reading on every SDK bump.
