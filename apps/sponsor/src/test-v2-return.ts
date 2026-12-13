@@ -7,6 +7,7 @@
  *
  *   lib/return-index.ts  the rows of links waiting for their return, in a sorted set
  *   lib/v2-return.ts     one return: read the record, build ONE call, bound its fee, pay, watch
+ *   lib/return-sweep.ts  the scheduled run over the due rows, and when it stops
  *
  * THE MODEL. The fake RPC holds a small escrow: links with a kind, a sender, an amount, an expiry
  * and a settled flag, read back through the same `get_drop` / `get_pool` encoding the contract
@@ -60,6 +61,7 @@ import {
   type IndexScope,
   type IndexedLink,
 } from "./lib/return-index.js";
+import { RETURN_SWEEP_MAX_SUBMITS, sweepReturns } from "./lib/return-sweep.js";
 import { resetServiceCache } from "./lib/service.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import { setRelayPollMsForTests, type RelayRpc } from "./lib/soroban-relay.js";
@@ -811,6 +813,87 @@ async function main() {
     let move = "";
     for (let i = 0; i <= RETURN_MAX_TRIES; i++) move = await applyOutcome(SCOPE, stubborn, { status: "blocked", reason: "r" }, T0);
     check(`blocked ${RETURN_MAX_TRIES + 1} times: parked, off the schedule`, move === "parked" && rowOf(stubborn) === undefined && kv.score(parkedKey(SCOPE), memberOf(stubborn)) === T0);
+  }
+
+  /* ------------------------------ [6] the sweep ------------------------------ */
+  console.log("\n[6] the scheduled sweep: due rows oldest first, bounded, and it never throws");
+  {
+    kv.reset();
+    __resetReturnBudgetForTests();
+    const esc = fakeEscrow();
+    const claimed = esc.add(drop(), { settled: true });
+    const a = esc.add(drop(), { expiry: T0 - 900 });
+    const p = esc.add(pool(), { expiry: T0 - 800 });
+    const stuck = esc.add(drop(), { expiry: T0 - 700 });
+    const later = esc.add(drop(), { expiry: T0 + 3_600 });
+    esc.plan.refuse.set(stuck.linkHex, "HostError: Error(Contract, #10)");
+    // The link that cannot go home is due before the two that can: the run stops at its submit bound
+    // after the second return, so a row after them would wait for the next run (checked below).
+    for (const [l, at] of [[claimed, T0 - 1_000], [stuck, T0 - 950], [a, T0 - 900], [p, T0 - 800], [later, T0 + 3_600]] as const) await recordLink(SCOPE, l, at);
+    const lines: string[] = [];
+    const rec = recordingSigner();
+    const run = await sweepReturns(TESTNET, rec.signer, undefined, { log: (l) => lines.push(JSON.stringify(l)) }, esc.deps());
+    check("it read the four due rows, oldest first, and not the future one", run.looked === 4 && lines.length === 4 && esc.links.get(later.linkHex)!.settled === false, JSON.stringify(run));
+    check("the claimed link was dropped from the index without a transaction", kv.score(dueKey(SCOPE), memberOf(claimed)) === undefined && run.settled === 1);
+    check("the open drop and the open pool went home", run.returned === 2 && esc.links.get(a.linkHex)!.settled && esc.links.get(p.linkHex)!.settled && rec.signed.length === 2);
+    check("the link that cannot go home waits six hours with one try counted", kv.score(dueKey(SCOPE), memberOf(stuck)) === T0 + RETURN_BLOCKED_WAIT_SECONDS && kv.score(triesKey(SCOPE), memberOf(stuck)) === 1 && run.waiting === 1);
+    check("the future row is untouched", kv.score(dueKey(SCOPE), memberOf(later)) === T0 + 3_600);
+    check("one line per decision, with eight characters of the link id and never the whole key", lines.every((l) => !l.includes(a.linkHex)) && lines.some((l) => l.includes(a.linkHex.slice(0, 8))));
+    const stamp = JSON.parse(kv.strings.get(sweepStampKey(SCOPE)) ?? "{}") as Record<string, unknown>;
+    check("the run left its stamp for /health", stamp.looked === 4 && stamp.returned === 2 && typeof stamp.at === "string" && stamp.stopped === undefined, JSON.stringify(stamp));
+
+    kv.reset();
+    const many = Array.from({ length: 5 }, (_, i) => esc.add(drop(), { expiry: T0 - 600 + i }));
+    for (const [i, l] of many.entries()) await recordLink(SCOPE, l, T0 - 600 + i);
+    const capped = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { noStamp: true, log: () => undefined }, esc.deps());
+    check(`at most ${RETURN_SWEEP_MAX_SUBMITS} returns are sent in one run, and it says why it stopped`, capped.returned === RETURN_SWEEP_MAX_SUBMITS && /bound of one run/.test(capped.stopped ?? ""), JSON.stringify(capped));
+
+    kv.reset();
+    const x = esc.add(drop(), { expiry: T0 - 600 });
+    const y = esc.add(drop(), { expiry: T0 - 500 });
+    await recordLink(SCOPE, x, T0 - 600);
+    await recordLink(SCOPE, y, T0 - 500);
+    esc.plan.missingFunction = true;
+    const old = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { noStamp: true, log: () => undefined }, esc.deps());
+    esc.plan.missingFunction = false;
+    check("an escrow older than 0.4.0 ends the run at the first link, and keeps every row", old.looked === 1 && /older than 0.4.0/.test(old.stopped ?? "") && kv.score(dueKey(SCOPE), memberOf(x)) === T0 - 600 && kv.score(dueKey(SCOPE), memberOf(y)) === T0 - 500);
+
+    esc.plan.get = () => "NOT_FOUND";
+    const unseen = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { noStamp: true, log: () => undefined }, esc.deps());
+    esc.plan.get = () => "SUCCESS";
+    check("a return not seen to land ends the run (the next one would share its sequence), its row deferred", unseen.looked === 1 && unseen.unconfirmed === 1 && /not seen to land/.test(unseen.stopped ?? "") && kv.score(dueKey(SCOPE), memberOf(x)) === T0 + RETURN_UNDECIDED_WAIT_SECONDS);
+
+    kv.state.down = "throw";
+    const storeDown = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { log: () => undefined }, esc.deps());
+    kv.state.down = false;
+    check("a store that is down ends the run with a reason, and nothing is thrown", storeDown.looked === 0 && /the run failed/.test(storeDown.stopped ?? ""), storeDown.stopped);
+
+    kv.reset();
+    for (let i = 0; i < 6; i++) await recordLink(SCOPE, esc.add(drop(), { settled: true }), T0 - 100 + i);
+    for (let i = 0; i < 3; i++) await recordLink(SCOPE, esc.add(drop(), { expiry: T0 - 600 }), T0 - 50 + i);
+    esc.plan.counted = true;
+    const meteredRun = (limit: number) =>
+      withSubrequestMeter(async () => {
+        const r = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { maxLooks: 9, log: () => undefined }, esc.deps());
+        return { r, used: subrequestsUsed() };
+      }, limit);
+    const TIGHT = 26;
+    const tight = await meteredRun(TIGHT);
+    const left = kv.zsets.get(dueKey(SCOPE))?.size ?? 0;
+    check(
+      `inside a ${TIGHT}-subrequest invocation it starts no link it could not finish, and never passes the limit`,
+      /subrequest limit/.test(tight.r.stopped ?? "") && tight.used <= TIGHT && tight.r.looked >= 1 && tight.r.looked < 9,
+      `${tight.used} used, ${JSON.stringify(tight.r)}`,
+    );
+    check("the rows it never reached are still due, for the next run", left === 9 - tight.r.settled - tight.r.returned, `${left} left`);
+    const FREE_PLAN = 50;
+    const free = await meteredRun(FREE_PLAN);
+    esc.plan.counted = false;
+    check(
+      `inside the Free plan's ${FREE_PLAN} subrequests the rest of the rows fit: the run ends at its submit bound, not at the limit`,
+      free.used <= FREE_PLAN && free.r.returned === RETURN_SWEEP_MAX_SUBMITS && !/subrequest limit/.test(free.r.stopped ?? ""),
+      `${free.used} used, ${JSON.stringify(free.r)}`,
+    );
   }
 
   /* ------------------------------ [7] the route ------------------------------ */
