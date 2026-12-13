@@ -846,6 +846,27 @@ async function main(): Promise<void> {
   const afterLocal = await failoverFetch(`${primary.url}/accounts/${known}`);
   check("...so the next call still asks the primary first", afterLocal.status === 200 && ((await afterLocal.json()) as { name?: string }).name === "primary" && primary.hits.length === 1);
 
+  console.log("[7] every runtime client goes through failover");
+  const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  const libFiles = ["stellar", "soroban-relay", "v2-return", "expiry-keeper", "cctp-relay", "cctp-outbound", "watchdog", "service", "channels"];
+  const bare = libFiles.filter((f) => /new (rpc|Horizon)\.Server\(/.test(src(`./lib/${f}.ts`)));
+  check("no bare new rpc.Server / new Horizon.Server left in the runtime modules", bare.length === 0, bare.join(","));
+  check(
+    "the relays, the return sweep, the keeper and CCTP default to failoverRpc",
+    ["soroban-relay", "v2-return", "expiry-keeper", "cctp-outbound"].every((f) => /const defaultRpc = \(url: string\): \w+ => failoverRpc\(url\);/.test(src(`./lib/${f}.ts`))) &&
+      /: failoverRpc\(config\.sorobanRpcUrl\)/.test(src("./lib/cctp-relay.ts")),
+  );
+  check("lib/stellar.ts horizon() is failoverHorizon", /return failoverHorizon\(config\.horizonUrl\);/.test(src("./lib/stellar.ts")));
+  const wd = src("./lib/watchdog.ts");
+  check("the watchdog's Horizon and RPC reads use failoverFetch", /await failoverFetch\(url\);/.test(wd) && /await failoverFetch\(url, \{\s*method: "POST"/.test(wd));
+  check(
+    "the watchdog's scan of the sponsor's operations is a history list, so it is the primary's alone (a second provider's shorter list can never hide an operation)",
+    /const opsUrl = `\$\{base\}\/accounts\/\$\{sponsorPublicKey\}\/operations`;/.test(wd) &&
+      isHistoryList(`/accounts/${known}/operations?order=desc&limit=200`) &&
+      isHistoryList(`/accounts/${known}/operations?order=asc&limit=200&cursor=1`),
+  );
+  check("config.ts reads the two fallback variables", /process\.env\.HORIZON_FALLBACK_URL/.test(src("./lib/config.ts")) && /process\.env\.SOROBAN_RPC_FALLBACK_URL/.test(src("./lib/config.ts")));
+
   for (const p of all) await p.close();
   console.log(fail === 0 ? `\n FAILOVER TESTS PASS (${pass}/${pass})` : `\n FAILOVER TESTS: ${fail} FAILED (${pass} passed)`);
   process.exit(fail > 0 ? 1 : 0);
