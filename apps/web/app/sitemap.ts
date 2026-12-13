@@ -37,6 +37,7 @@ const MODIFIED: Record<string, string> = {
   "/brand": "2026-07-16",
   "/privacy": "2026-10-09", // T-D2-07 rewrite, then the D3 records and no name by default
   "/terms": "2026-10-04", // privacy cross-link
+  "/safety": "2026-12-11", // SOW 3 D3: the public risk page, read live from the ledger and /health
 };
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -74,5 +75,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/brand", 0.3, "monthly"),
     page("/privacy", 0.3, "monthly"),
     page("/terms", 0.3, "monthly"),
+    page("/safety", 0.5, "weekly"),
   ];
 }
