@@ -42,6 +42,7 @@
     "test:caps": "tsx src/test-caps.ts",
     "test:soroban-relay": "tsx src/test-soroban-relay.ts",
     "test:v2-return": "tsx src/test-v2-return.ts",
+    "test:expiry-keeper": "tsx src/test-expiry-keeper.ts",
     "test:protocol-tripwire": "tsx src/test-protocol-tripwire.ts",
     "test:failover": "tsx src/test-failover.ts",
     "test:pilot": "tsx src/test-pilot.ts",
