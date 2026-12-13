@@ -122,6 +122,9 @@ jobs:
           pnpm --filter @lumenia/web test:claimledger
           pnpm --filter @lumenia/web test:claimhome
           pnpm --filter @lumenia/web test:pilotaccess
+          # SOW 3 D2: the sender's side of LumenDrop 0.4.0 returns (the sponsor's answer read strictly,
+          # the escrow asked whether it sends links home, the on-open ask, and what /sent may say).
+          pnpm --filter @lumenia/web test:linkreturn
       # SOW 2, D3 (open-mainnet readiness). One step, named as the SOW names it, listing the suites
       # that lock each hardening item (the same mapping as the table in the readiness report, D3.2):
       #   (a) relay simulation + fee bounds -> test:soroban-relay, test:cctp
