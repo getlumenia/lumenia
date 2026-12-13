@@ -1,0 +1,1139 @@
+# STRIDE threat model: LumenDrop 0.4.0 and the sponsor policy surface
+
+This file follows the Stellar docs'
+[STRIDE Threat Model Template](https://developers.stellar.org/docs/build/security-docs/threat-modeling/STRIDE-template).
+It has four parts:
+
+1. What we are working on, with the data-flow diagram.
+2. The threat table.
+3. What we are going to do about each threat.
+4. Did we do a good job?
+
+Threat IDs (`Spoof.1`, `Tamper.4`, ...) are stable. [INVARIANTS.md](INVARIANTS.md),
+[MONITORING_PLAN.md](MONITORING_PLAN.md) and [REMEDIATION_LOG.md](REMEDIATION_LOG.md) cite them.
+Finding IDs (`P0-13`, `S1`, `PK-5`, ...) are rows of the remediation log.
+
+This model covers two things:
+
+- **The code this package is frozen at.** That is LumenDrop 0.4.0; [README.md](README.md) gives
+  its hashes and tag.
+- **The deployments as they stood on 2026-12-11, read between 20:38 and 21:00 UTC.** Four
+  residuals were brought up to date on 2026-12-12 (the owner watch, the issuer's flags, the return
+  backlog, the halt in the heartbeat workflow); each says so.
+
+It is our own work, written with AI assistance. It is not a third-party audit, and no
+third-party audit has been done yet.
+
+Each mitigation carries one of these status words:
+
+- **contract**: enforced by the LumenDrop 0.4.0 bytecode. Where mainnet's 0.2.0 differs, the text
+  says so.
+- **both Workers**: live on the testnet and the mainnet sponsor.
+- **testnet Worker**: in code and live on the testnet sponsor only. The mainnet sponsor still runs
+  the 2026-10-10 build (version `dd9408b4`, commit `c961c69`).
+- **web**: in the web app on `main`, which the web host deploys.
+- **code only**: written but not deployed, and uncommitted at writing unless a commit is named.
+- **open**: not done.
+
+## 1. What are we working on?
+
+### 1.1 The system
+
+Lumenia sends USDC by link.
+
+**Sending a link.**
+
+1. The sender's browser (the web app, or the browser extension) makes a fresh Ed25519 "link key".
+2. It signs a `deposit` (one recipient) or `create_drop` (a group link with N equal shares). This
+   moves the sender's own USDC into the LumenDrop escrow contract under that link key's public
+   key.
+3. The link key's secret travels only in the URL fragment, after `#`. The sender shares the URL
+   through any messaging app.
+
+**Claiming a link.**
+
+1. The recipient opens the link in a browser.
+2. If the recipient has no Stellar account, a sponsor creates one with 0 XLM of its own.
+3. The browser signs a claim with the link key, for a payout address chosen at claim time.
+4. The sponsor fee-bumps the transaction, so the recipient pays no gas.
+
+**Expiry.** A link expires within 7 days plus one hour. From 0.4.0, anyone may send an expired
+link's money back, and it can go only to the stored sender.
+
+**The sponsor** is a Cloudflare Worker. There are two deployments from one codebase: a testnet one
+and a mainnet one, which runs a capped, hand-approved pilot.
+
+- It never holds user funds and is never a signer on a user account.
+- It checks every transaction it pays for (the anti-drain validator and the relay policies).
+- It caps volumes, can be halted with a kill switch, and runs a watchdog every 15 minutes.
+
+**The escrow's owner** is a 2-of-3 Stellar account.
+
+- In 0.4.0 the owner can pause new links, lower the escrow's limits at once, raise them only after
+  seven days, and install new code only after a seven-day public notice.
+- A proposal lapses 14 days after its notice ends.
+- Pausing never blocks an exit, and the limits never gate one.
+
+**Two other paths**, plus one option:
+
+- A send to a known address uses a protocol-native claimable balance (v1). It has the recipient
+  as one claimant and a sender reclaim after at most 7 days as the other.
+- A recipient may land the money on Base through Circle CCTP. The recipient signs the burn and the
+  sponsor fee-bumps it. This is off for real money.
+
+### 1.2 Deployment state (2026-12-11)
+
+Each value below was read from the network or from the Workers' public `/health`:
+
+- the running code: `stellar contract fetch`, then sha256 and the contract's own `binver` metadata;
+- `get_owner`, `pending_upgrade` and `paused`: read-only simulation;
+- the owner's thresholds and signers: Horizon.
+
+| | Testnet | Mainnet |
+|---|---|---|
+| Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
+| Running code | LumenDrop 0.3.0, sha256 `eaa7113b...89e1`, installed 2026-12-11 | LumenDrop 0.2.0, sha256 `38941538...ec6a` |
+| Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
+| Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
+| Paused | no | no |
+| Sponsor Worker | version `f30c0ad0`, deployed 2026-12-11 23:59:42 UTC from uncommitted code (`e9990d9f` ran from 2026-12-11 18:43:52 UTC until then) | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
+| Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
+| Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
+
+What this means: every sponsor fix made since 2026-10-10, and every escrow feature after 0.2.0,
+is not live on mainnet. That covers the upgrade notice, the limits and the self-returning links.
+REMEDIATION_LOG.md marks each affected row.
+
+### 1.3 Data-flow diagram
+
+```mermaid
+flowchart LR
+  subgraph TB1["TB1 user devices"]
+    SND["Sender: web app or extension"]
+    RCP["Recipient: web app claim page"]
+    BST[("Browser storage: keystore, sealed links, sent records")]
+  end
+  subgraph TB6["TB6 owner keys, offline"]
+    OWK["Owner account, 2 of 3 signers"]
+  end
+  subgraph TB2["TB2 Cloudflare, project-operated"]
+    WRK["Sponsor Worker: relays, anti-drain, caps, pilot list, kill switch, signer"]
+    CRN["Worker crons: watchdog, return sweep, expiry keeper"]
+  end
+  subgraph TB3["TB3 managed store"]
+    KV[("Upstash: rate windows, caps, pilot list, halt flag, return index, ciphertext boxes, names")]
+  end
+  subgraph TB7["TB7 watchers outside Cloudflare"]
+    GHA["GitHub Actions: heartbeat, live claim test"]
+    SWH["Second watcher host: heartbeat, canary, OZ Monitor (planned)"]
+  end
+  subgraph TB4["TB4 Stellar network"]
+    ESC["LumenDrop escrow"]
+    SAC["USDC token contract, Circle issuer"]
+    TMM["CCTP TokenMessengerMinter"]
+  end
+  subgraph TB5["TB5 third parties"]
+    PRV["Horizon and RPC: primary and second provider"]
+    MAIL["Resend mail"]
+    CIR["Circle attestation and Forwarding Service"]
+    BASE["Base"]
+    HOST["Web host and extension stores"]
+  end
+  SND -->|"F3 link URL, secret after the fragment mark, out of band"| RCP
+  SND -->|"F1 sender-signed deposit"| WRK
+  RCP -->|"F4 reads, claim_message simulation"| PRV
+  RCP -->|"F5 account setup, link signature and payout"| WRK
+  RCP -->|"F7 burn to Base, signed by the payout account"| WRK
+  RCP -->|"F12 backup boxes, names, one-time codes"| WRK
+  WRK -->|"F2 fee-bumped transactions"| PRV
+  CRN -->|"F6 returns of expired links"| PRV
+  CRN -->|"F10 reads"| PRV
+  PRV -->|"submit and read"| ESC
+  ESC -->|"pays the payout or the stored sender"| SAC
+  PRV -->|"F7 burn"| TMM
+  TMM -.->|"F7 attest and forward"| CIR
+  CIR -.->|"F7 mint"| BASE
+  OWK -->|"F8 pause, upgrade, limits, ownership"| PRV
+  WRK -->|"F9 read and write"| KV
+  CRN -->|"F10 auto-halt flag, cursors"| KV
+  CRN -->|"F10 pages"| MAIL
+  WRK -->|"F12 one-time codes"| MAIL
+  GHA -->|"F11 GET /health"| WRK
+  SWH -.->|"F11 heartbeat and canary"| WRK
+  HOST -->|"F13 app code"| SND
+  HOST -->|"F13 app code"| RCP
+  SND -->|"local"| BST
+  RCP -->|"local"| BST
+```
+
+| Flow | From, to | What crosses |
+|---|---|---|
+| F1 | Sender client to Worker | `/v2-deposit`: a link funded by a sender-signed `deposit` or `create_drop`. `/send-link`: a v1 claimable balance to a known address. `/create-account` and `/feebump`. All are value routes behind the kill switch, the caps and, on mainnet, the pilot list. |
+| F2 | Worker to RPC or Horizon to the network | Fee-bumped transactions. The fee source is the sponsor, or a channel account that the sponsor fee-bumps. |
+| F3 | Sender to recipient | The link URL. After `#` sits the link secret, or a seed when the link has a password. This flow is outside every system the project runs. |
+| F4 | Recipient browser to RPC or Horizon | Link status, balances and history. The deployed site also reads the `claim_message` bytes it signs here; the working tree builds them in the browser (Tamper.4). |
+| F5 | Recipient browser to Worker | `/create-account`: a sponsored 0-XLM account and a USDC trustline. `/v2-claim`: the link public key, the signature and the payout. |
+| F6 | Worker cron, or anyone, to the network | `return_drop` / `return_pool` after expiry (0.4.0), directly or through `/v2-return`. The sender's own `reclaim` goes through `/v2-reclaim`. |
+| F7 | Recipient (payout account) to Worker to network to Circle to Base | `/cctp-burn`: `approve` and `deposit_for_burn(_with_hook)` signed by the payout account. Circle attests the burn, and its Forwarding Service mints on Base. A plain burn (no hook, fee 0) is minted by whoever submits Circle's attested message; where the Worker holds a Base key (`CCTP_BASE_MINTER_KEY`, set on no deployed Worker) it submits that mint itself for the burns it relayed. |
+| F8 | Owner keys to the network | `pause`, `unpause`, `propose_upgrade`, `cancel_upgrade`, `upgrade`, the limits calls and the ownership calls. Two of three keys sign them, and they never pass through the Worker. |
+| F9 | Worker to Upstash | Rate windows, caps and budgets, the pilot list, the halt flag, the return index, backup boxes (ciphertext only), the name registry, analytics events and watchdog state. |
+| F10 | Worker crons to providers, mail and store | Watchdog reads: sponsor operations, escrow events, the running code hash, time-to-live of contract state, balances. Pages go out by mail. The crons also write the auto-halt flag, run the return sweep and run the expiry keeper. |
+| F11 | Outside watchers to Worker | `GET /health`, and canary links through `/v2-deposit` and `/v2-claim`. The second watcher is planned. |
+| F12 | Browser to Worker to mail | Backup box writes and reads, gated by an email one-time code. Name registry writes, authorized by an account signature. Pilot requests. |
+| F13 | Web host and extension stores to devices | The code of the web app and the extension. |
+
+Trust boundaries:
+
+| Boundary | What it is |
+|---|---|
+| TB1 | The user's device and browser. |
+| TB2 | The Cloudflare account that runs both Workers. |
+| TB3 | The managed store. |
+| TB4 | The public network: anyone can read it, submit to it or front-run on it. |
+| TB5 | Third-party services. |
+| TB6 | The owner's signing keys. |
+| TB7 | The watchers that run outside Cloudflare. |
+
+### 1.4 Assets
+
+| ID | Asset |
+|---|---|
+| A1 | USDC held by the escrow. The mainnet snapshot of 2026-12-11 (ledger 65,943,801) holds 1.50 USDC in 3 open links, and the mainnet pilot caps a link at $5. |
+| A2 | Link secrets and claim passwords. |
+| A3 | Users' account keys, in the browser keystore and in backup boxes, and the money in those accounts. |
+| A4 | The sponsor key, the channel-account keys and the sponsor's XLM float. |
+| A5 | The owner keys: code, pause, limits and ownership. |
+| A6 | Worker secrets: the store token, the mail key, the sponsor secret and the approval-link key. Where it is set, the Base minter key and the ETH it holds for gas; it never holds a user's USDC. |
+| A7 | Personal data: email addresses (one-time codes, pilot requests, waitlist) and names linked to addresses. |
+| A8 | The availability of claims and returns, and the integrity of monitoring. |
+
+### 1.5 Assumptions and scope
+
+**Assumptions:**
+
+- The network and its smart-contract host behave as specified: signature checks, authorization
+  and state expiry.
+- Circle runs USDC, CCTP and its attestation service honestly. Circle can freeze balances
+  (Elevation.4).
+- The platforms (Cloudflare, the web host, Upstash, Resend, GitHub, the extension stores) are not
+  malicious. Securing the project's accounts on them is the project's job (Elevation.3).
+- RPC and Horizon providers answer honestly. Tamper.4 and Tamper.8 cover the case where they do
+  not.
+- The user's device is not compromised. Malware on the device defeats every client-side control.
+
+**Out of scope:**
+
+- A testnet-only experimental payment rail that shares the Worker. Its two routes answer 503 on
+  mainnet, and it has one testnet cron slot.
+- The dead v1 bearer-link code (`createSendLink`).
+- The contract spike in `contracts/lumen-drop-commit`.
+- Legal and regulatory questions.
+- Marketing copy, except where it describes custody (P1-6, P1-44, P1-61, P1-72).
+
+## 2. Threat table
+
+Severity uses the scale of the Stellar monitoring template:
+
+- **Critical**: large-scale loss of funds or control.
+- **High**: serious impact on funds, users or availability.
+- **Medium**: limited or containable impact.
+- **Low**: minor.
+
+### Spoofing
+
+| ID | Issue | Flows | Severity |
+|---|---|---|---|
+| Spoof.1 | **Link theft.** Whoever holds a link URL can claim it, and the contract cannot tell them from the intended recipient. The URL can leak through a forwarded message, a shared or lost device, browser history, a hostile extension or an in-app browser. | F3, F5 | High |
+| Spoof.2 | **Payout substitution.** A relayer, the sponsor or anyone in the path changes the payout of a claim the recipient signed. | F5 | Critical |
+| Spoof.3 | **Forged sender authority.** Someone funds, takes back or returns a link without the sender's signature, or makes the sponsor pay for transactions the named sender never authorized. | F1, F6 | High |
+| Spoof.4 | **Impersonating Lumenia or a person.** A lookalike claim page or domain, a lookalike payment name (`@name`), or a link minted on a preview host. | F3, F12 | Medium |
+| Spoof.5 | **Impersonating a user to the backup, name or pilot routes.** Asking for someone's backup box, writing a name for an account one does not control, or approving pilot access. | F12 | Medium |
+
+### Tampering
+
+| ID | Issue | Flows | Severity |
+|---|---|---|---|
+| Tamper.1 | A malicious or compromised sponsor answers with a transaction that does more than the user expects (account setup, trustline), and the browser signs it. | F5 | High |
+| Tamper.2 | A crafted inner transaction makes the sponsor sign or pay for a value-moving operation, or for a call into a contract other than the escrow. | F1, F5, F6, F7 | High |
+| Tamper.3 | A flaw in the escrow's logic pays twice, pays the wrong party, overruns a group link's slots, or lets one link draw on another's escrow. | contract | Critical |
+| Tamper.4 | A web client that signs the `claim_message` bytes an RPC returns, without building them itself, lets a dishonest RPC obtain a link signature that names its own payout. The deployed site does this until the fix in the working tree ships. | F4, F5 | High |
+| Tamper.5 | Someone with write access to the store edits the halt flag, caps and budgets, the pilot list, the return index or the name registry. | F9 | High |
+| Tamper.6 | **Supply chain:** a dependency, the toolchain, CI or the installed wasm differs from the reviewed source. | build, F8 | Critical |
+| Tamper.7 | The web app's code is tampered with (an injected script or a malicious deploy) and reads keys or link secrets in the browser. | F13 | Critical |
+| Tamper.8 | A data provider returns false reads (balances, claim state, events) that mislead the UI or blind the watchdog. | F4, F10 | Medium |
+
+### Repudiation
+
+| ID | Issue | Flows | Severity |
+|---|---|---|---|
+| Repudiate.1 | A sender or recipient disputes what happened to a link: claimed, taken back or returned, and to which address. | contract | Low |
+| Repudiate.2 | A governance action (pause, upgrade proposal, limits change, ownership transfer) is denied afterwards, or goes unnoticed. | F8 | Medium |
+| Repudiate.3 | Sponsor-side actions cannot be reconstructed afterwards: which request led to which fee bump, or whether a page was delivered. | F2, F10 | Low |
+
+### Information disclosure
+
+| ID | Issue | Flows | Severity |
+|---|---|---|---|
+| Info.1 | The link secret leaks through referrer headers, server or analytics logs, link previews, error logs or the preview-image route. | F3, F5 | High |
+| Info.2 | A locked link leaks, and its claim password is guessed offline. | F3 | Medium |
+| Info.3 | A backup box (ciphertext) reaches an attacker through the store or a hijacked mailbox, which allows offline password guessing. | F9, F12 | Medium |
+| Info.4 | Personal data the project holds leaks: emails, names linked to addresses, or an OAuth ticket in a URL. | F9, F12 | Medium |
+| Info.5 | The public ledger shows amounts, senders, payouts and timing, and a published name ties an address's whole history to a person. | network | Low |
+| Info.6 | This package maps what is and is not monitored. | docs | Low |
+
+### Denial of service
+
+| ID | Issue | Flows | Severity |
+|---|---|---|---|
+| DoS.1 | The sponsor's XLM float is drained by mass onboarding or sponsored sends. | F1, F5 | High |
+| DoS.2 | **Fee griefing.** Transactions that pass simulation and then fail, or concurrent duplicate claims, bill the sponsor. Once the day's fee budget is spent, it refuses every relayed exit. | F5, F6 | Medium |
+| DoS.3 | **Targeted lockout** through limits keyed on unauthenticated input: a known sender's key, an email's one-time-code budget, or shared IP buckets. | F1, F12 | Medium |
+| DoS.4 | **Store or mail failure.** A store outage or exhausted quota fails mainnet's caps and pilot closed, and an exhausted mail quota silences pages. | F9, F10 | High |
+| DoS.5 | An RPC or Horizon outage, or a protocol upgrade the SDK cannot read, blocks claims and blinds the watchdog. | F2, F4, F10 | Medium |
+| DoS.6 | **The escrow becomes unusable:** a pause (new links only), archival of its instance, code or USDC balance entry, or a hostile upgrade. | contract, F8 | High |
+| DoS.7 | **Link-id griefing:** someone funds first under a link key seen in flight, or makes a 1-stroop single link that shadows a group link's id. | F1 | Low |
+| DoS.8 | **An exit cannot complete** because the stored sender can no longer receive USDC. USDC sent to the contract outside its two funding entrypoints can never leave. | F6 | Medium |
+| DoS.9 | **Kill switch misuse or failure:** someone with store access halts every value route, or a store error lets the halt read fail open. | F9 | High |
+| DoS.10 | **Silent monitoring failure:** the watchdog stops, or its pages are not delivered, so every other threat goes unseen. | F10, F11 | High |
+| DoS.11 | A user loses the only copy of a key on a device: eviction, in-app browser storage, a failed save, a removed account. | F5, F13 | High |
+
+### Elevation of privilege
+
+| ID | Issue | Flows | Severity |
+|---|---|---|---|
+| Elevation.1 | **Owner quorum compromise or a malicious upgrade.** Two of the three owner keys replace the escrow's rules. | F8 | Critical |
+| Elevation.2 | **Sponsor key compromise.** The environment hot key lets an attacker spend the float, sponsor reserves and sign fee bumps as Lumenia. | F1, F2, F5 | High |
+| Elevation.3 | **Platform account takeover.** Cloudflare, the web host, GitHub, Upstash, Resend or the extension stores give an attacker code, secrets or release control. | F2, F9, F13 | Critical |
+| Elevation.4 | **USDC issuer freeze.** Circle's issuer can freeze balances, including the escrow's: `auth_revocable` is set and clawback is disabled (Horizon, 2026-12-11). | network | High |
+| Elevation.5 | **Cross-chain trust.** The CCTP path depends on Circle's contracts, attestation and Forwarding Service, and a wrong Base address is unrecoverable. Where the Worker mints a plain burn itself, a hot Base key spends ETH on gas. | F7 | Medium |
+
+## 3. What are we going to do about it?
+
+Each threat lists its remediations (`<ThreatID>.R.<n>`), their status, and the risk that
+remains.
+
+### Spoofing
+
+**Spoof.1, link theft (High)**
+
+- **Spoof.1.R.1** (web): the secret lives only in the URL fragment.
+  - Browsers do not send the fragment to servers (`apps/web/lib/link-fragment.ts`).
+  - The claim routes answer with `Referrer-Policy: no-referrer` and
+    `X-Robots-Tag: noindex, nofollow` (`apps/web/next.config.ts`).
+- **Spoof.1.R.2** (web, extension): an optional claim password.
+  - With a password, the fragment carries only a seed, and the link key is derived from seed and
+    password with Argon2id (`apps/web/lib/claim-password.ts`).
+  - Argon2id runs with 48 MiB, t=2, p=1 (`apps/web/lib/argon.ts`).
+  - The web and extension send screens turn the password on by default for real money
+    (`draft.lock ?? real`).
+- **Spoof.1.R.3** (contract): a short life.
+  - Expiry is at most 7 days plus one hour (`check_expiry` and `MAX_EXPIRY_HORIZON` in
+    `contracts/lumen-drop/src/lib.rs`).
+  - From 0.4.0, a single link cannot be claimed at or after its expiry, and anyone can send it
+    back to the sender (`return_drop`).
+  - Mainnet's 0.2.0 differs: it accepts 30 days, and an expired link stays claimable until the
+    sender reclaims it.
+- **Spoof.1.R.4** (both Workers, mainnet values): bounded value on mainnet.
+  - Hand-approved wallets only.
+  - $5 per link, $50 per day, $25 per sender per day.
+  - Caps fail closed.
+  - Sources: `apps/sponsor/wrangler.toml` `[env.mainnet.vars]`, `apps/sponsor/src/lib/caps.ts`,
+    `apps/sponsor/src/lib/pilot.ts`.
+- **Residual: accepted.** A link is cash in transit, and whoever opens it first wins.
+  - A group link lets one holder take every share by claiming once per slot with a different
+    payout each time. This is by design: invariant 6 stops only a repeat by the same payout.
+  - A password helps only against someone who has the link but not the password (Info.2).
+
+**Spoof.2, payout substitution (Critical)**
+
+- **Spoof.2.R.1** (contract): the signature binds the payout.
+  - The link key signs `tag || network id || contract address || link public key || payout`.
+  - `claim` and `claim_share` verify that signature with `ed25519_verify` before any write.
+  - The transfer goes to that same payout (`message`, `claim` and `claim_share` in `lib.rs`;
+    invariants 3, 4 and 12).
+- **Spoof.2.R.2** (both Workers): the relay builds the call itself.
+  - It uses the four request fields and allows only `claim` or `claim_share`, only on the
+    current escrow or a listed legacy one.
+  - It simulates before paying and caps the fee (`relayClaimHandler` in
+    `apps/sponsor/src/lib/soroban-relay.ts`).
+- **Residual:** none found on chain. The off-chain gap is Tamper.4, on the deployed site until
+  its fix ships.
+
+**Spoof.3, forged sender authority (High)**
+
+- **Spoof.3.R.1** (contract; returns from 0.4.0): the contract checks who may move a link's money.
+  - `deposit` and `create_drop` require the sender's authorization.
+  - `reclaim` and `reclaim_pool` require the stored sender's authorization, after expiry
+    (invariant 5).
+  - `return_drop` and `return_pool` need no authorization, and they can pay only the stored sender
+    (invariant 18).
+- **Spoof.3.R.2** (testnet Worker): `/v2-deposit` and `/v2-reclaim` refuse an inner transaction
+  whose authorization does not come from the named sender, before any fee is paid
+  (`refuseUnauthorizedInner` in `apps/sponsor/src/lib/soroban-relay.ts`, finding S1).
+- **Spoof.3.R.3**: classic transactions the sponsor co-signs pass the anti-drain validator
+  (Tamper.2.R.1).
+- **Residual, until the mainnet Worker is deployed:** any funded account can make the mainnet
+  sponsor pay failed fees through `/v2-reclaim` (S1).
+  - This is bounded by the 15 XLM day fee budget.
+  - Once that budget is spent, it refuses every relayed exit for the rest of the day (DoS.2).
+  - After the deploy, a link's own sender can still do this, for its own links only, within the
+    same budget.
+
+**Spoof.4, impersonating Lumenia or a person (Medium)**
+
+- **Spoof.4.R.1** (testnet Worker): lookalike names are refused.
+  - A name is refused when its confusable skeleton collides with an existing or reserved name.
+  - Official words are matched as prefixes, and brand words anywhere in the name
+    (`apps/sponsor/src/lib/handles.ts`, P0-17).
+- **Spoof.4.R.2** (web): links are minted against the configured site origin, not the page's
+  origin (`linkOrigin` in `apps/web/lib/lumendrop.ts`, W6).
+- **Spoof.4.R.3** (web): the app cannot be framed (`frame-ancestors 'none'`,
+  `X-Frame-Options: DENY`).
+- **Residual:**
+  - A copy of the claim page on another domain needs nothing but the link.
+  - No lookalike-domain watch is configured in the repository, and no www-to-apex redirect (W6).
+  - The mainnet Worker still runs the name rules from before P0-17.
+
+**Spoof.5, impersonating a user to the backup, name or pilot routes (Medium)**
+
+- **Spoof.5.R.1** (both Workers): name writes are signatures.
+  - The account's own key signs a message that names the action.
+  - Proofs have a 5-minute clock window, and a used proof is remembered so it cannot be replayed
+    (`apps/sponsor/src/lib/handles.ts`).
+- **Spoof.5.R.2** (both Workers): backup boxes are protected.
+  - A box is released only after an email one-time code (`apps/sponsor/src/lib/recovery-otp.ts`).
+  - The store holds ciphertext only (`apps/sponsor/src/lib/recovery-store.ts`; Info.3).
+- **Spoof.5.R.3** (HMAC on both Workers; mail budget on the testnet Worker): approval links and
+  owner mails.
+  - Pilot approval links carry an HMAC over the action, the key and an expiry
+    (`apps/sponsor/src/lib/pilot.ts`).
+  - Owner mails count against a budget (`apps/sponsor/src/lib/mail-budget.ts`).
+- **Residual (open):**
+  - The unsigned legacy `/pilot-request` stays open unless `PILOT_REQUIRE_PROOF=1`, and unsigned
+    first backups are accepted unless `RECOVERY_REQUIRE_OWNER=1` (P1-13). Neither flag is set in
+    `wrangler.toml`, and the live secret values were not checked.
+  - Approval tokens are not bound to a network (P2-33).
+
+### Tampering
+
+**Tamper.1, a sponsor-built transaction does more than expected (High)**
+
+- **Tamper.1.R.1** (web): before the browser signs a transaction the sponsor built,
+  `apps/web/lib/tx-guard.ts` checks it (W1):
+  - its source, with muxed forms reduced to the account;
+  - its operation types, assets and parameters;
+  - a trust limit equal to the SDK's maximum.
+- **Tamper.1.R.2**: the sponsor is never a signer on a user account. Every value operation is
+  sourced by the user's own account.
+- **Residual:**
+  - A fee-bump envelope as the answer throws a TypeError that is filed as retryable (P2-6). That
+    is a refusal, not a bypass.
+  - Contract calls are built in the browser, not by the sponsor.
+
+**Tamper.2, a crafted inner transaction makes the sponsor pay for value moves (High)**
+
+- **Tamper.2.R.1** (both Workers): the anti-drain validator (`apps/sponsor/src/lib/anti-drain.ts`;
+  tests in `apps/sponsor/src/test-antidrain.ts`). It is strict by default: a missing constraint
+  rejects.
+  - The sponsor may source only begin-sponsoring and `createAccount` with a starting balance of 0.
+  - `changeTrust` must match the asset and be sourced by the recipient.
+  - Payments may go only to allowlisted destinations.
+  - The claimable balance id and the sponsored id are pinned.
+  - Muxed addresses are refused.
+  - `/send-link` has its own tighter policy: an exact claimant count, one unconditional recipient,
+    and a sender reclaim no later than 7 days.
+  - Testnet Worker only: the `/send-link` claimant-shape pin and the send budget (S4).
+- **Tamper.2.R.2** (relay policies):
+  - **Contract relays** (claims and links: both Workers). Method allowlists (`claim` /
+    `claim_share`; `deposit` / `create_drop`), a contract allowlist (the current escrow plus listed
+    legacy ones), a simulation before payment, and a fee ceiling taken from the simulation
+    (`apps/sponsor/src/lib/soroban-relay.ts`).
+  - **CCTP burns** (code only, uncommitted; off on mainnet). Every check runs before any fee
+    (`apps/sponsor/src/lib/cctp-outbound.ts`):
+    - one operation;
+    - the pinned USDC token contract and TokenMessengerMinter;
+    - source-account authorization for exactly that call;
+    - destination domain 6 only;
+    - mint-recipient checks;
+    - caps and a day budget.
+  - **The inbound CCTP relay** is testnet-only, with a pinned forwarder and method
+    (`apps/sponsor/src/lib/cctp-relay.ts`).
+- **Tamper.2.R.3** (testnet Worker; mainnet runs a 9-type denylist): every operation the sponsor
+  sources is checked against an allowlist every 15 minutes. A forbidden operation less than 24
+  hours old halts every value route (`SPONSOR_ALLOWED_OPS` in `apps/sponsor/src/lib/watchdog.ts`,
+  P0-13). The mainnet denylist misses:
+  - a funded `create_account`;
+  - a token transfer through `invoke_host_function`;
+  - `change_trust`;
+  - a liquidity-pool deposit.
+- **Tamper.2.R.4** (both Workers; the mainnet drill has not been run): a kill switch on every
+  value route (`apps/sponsor/src/lib/kill-switch.ts`, `VALUE_ROUTES` in
+  `apps/sponsor/src/worker.ts`). The timed testnet drill reached a 503 on every value route in
+  3.61 s and resumed in 4.94 s (`evidence/sow3/halt-drill.md`).
+- **Residual:**
+  - Every value route depends on the one validator module, so a logic slip there is the main
+    sponsor-side risk. Its tests are the only second check.
+  - A liquidity-pool trustline makes it throw, which is a refusal, and the sponsor-signer check is
+    skipped when it is not configured (P2-32).
+
+**Tamper.3, a flaw in the escrow's logic (Critical)**
+
+- **Tamper.3.R.1**: tests and tools.
+  - 23 invariants, each tied to the code and the tests that hold it
+    ([INVARIANTS.md](INVARIANTS.md)).
+  - 61 unit and property tests and 95.26% line coverage of `lib.rs`.
+  - 111 of 112 viable mutants caught.
+  - Strict clippy, and checked arithmetic in the release profile
+    ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md)).
+- **Tamper.3.R.2**: the upgrade path was rehearsed on recorded mainnet and testnet state: 0.2.0 to
+  0.3.0, the 7-day notice, 0.4.0, then every open link returned (`contracts/lumen-drop/rehearsal/`).
+- **Tamper.3.R.3**: a solvency fuzz target (`contracts/lumen-drop/fuzz/fuzz_targets/escrow_solvency.rs`)
+  runs in the weekly CI.
+- **Residual (open):**
+  - No third-party audit.
+  - One surviving mutant shows that a deterministic test for invariant 7 on a pool with a leftover
+    is missing (P1-55).
+  - 0.4.0 has not been fuzzed or scanned yet, and Scout cannot run (PK-3, P1-52).
+  - Archive-then-restore of an unclaimed link is untested (P1-56).
+  - No live monitor compares the escrow's balance with its open links (PK-13).
+
+**Tamper.4, the web client signs RPC-returned claim bytes (High)**
+
+- **Tamper.4.R.1** (fixed in the working tree, uncommitted and not deployed): the browser builds
+  the message itself and signs only those bytes (PK-1).
+  - **The inputs**, all held by the browser before it asks any server: the tag, the network id
+    (the SHA-256 of the passphrase), the escrow address from local configuration, the link public
+    key, and the payout.
+  - **The code:** `claimMessageBytes` in `apps/web/lib/lumendrop.ts`; `claimV2` no longer calls
+    `claim_message`. With one escrow configured, as on mainnet, the claim asks the RPC nothing
+    before it posts to the sponsor.
+  - **Held to the contract:** the builder gives, byte for byte, what the five deployed escrows
+    return from `claim_message` (four on testnet, one on mainnet; single link, group share, account
+    and contract payouts; read on 2026-12-11). Six of those answers are test vectors in
+    `test:group` (`apps/web`) and `test:canary` (`apps/sponsor`). The contract pins the same layout
+    in its own test `claim_message_layout_binds_full_context`.
+  - **Proven on the ledger:** two testnet claims signed over locally built bytes landed on
+    2026-12-11 at 22:59 UTC (`ba80caa3...fae2`, `0ec0c157...2da7`,
+    `evidence/sow3/second-watcher.md`).
+- **Tamper.4.R.2**: the canary compares (Tamper.4.M.1). After each of its claims it reads the
+  escrow's own `claim_message` and compares it with the bytes it signed. A difference pages as
+  `claim_message_mismatch`: either the escrow's message changed, and browsers' claims would be
+  refused, or the RPC answered with bytes the escrow never produced.
+- **Tamper.4.R.3**: what limited it before the fix, and still does on the deployed site.
+  - The escrow address comes from local configuration, not from the RPC.
+  - `connect-src` limits the browser to the configured providers.
+  - Transport is HTTPS.
+  - The sponsor's own simulation refuses a signature that does not match the payout it was sent.
+- **Residual:**
+  - Until the web deploy, the live site still signs the bytes an RPC returns. A dishonest or
+    compromised RPC provider that also sees the resulting signature can claim that link to its own
+    payout. It could see the signature, for example, when the sponsor simulates through the same
+    provider, and the second provider added for failover (DoS.5) is one more party in that
+    position.
+  - After the deploy, an RPC can still lie about which escrow holds a link or whether it is a
+    group link. Either lie makes the claim fail; neither moves money.
+  - The extension has no claim path.
+
+**Tamper.5, store tampering (High)**
+
+- **Tamper.5.R.1**: what the store cannot change.
+  - Store credentials are Worker secrets, separate for each Worker.
+  - The store holds no signing key and no plaintext user key: backup boxes are ciphertext.
+  - The contract enforces every money rule, whatever the store says.
+  - Caps fail closed on mainnet.
+- **Residual (open):** whoever can write the store can:
+  - halt every value route or clear a halt (DoS.9);
+  - reset caps counters and budgets, which lifts the off-chain caps (mainnet's 0.2.0 has no limits
+    of its own);
+  - edit the pilot list;
+  - rewrite the name registry. The registry checks a signature on every write, but a read returns
+    the stored address with no proof the client can check. So a direct store write, or altered
+    Worker code, can point a name at another address and redirect payments made by name (PK-14).
+
+**Tamper.6, supply chain (Critical)**
+
+- **Tamper.6.R.1**: exact version pins and lockfiles. CI installs with a frozen lockfile and
+  builds the contract with `--locked` (`.github/workflows/ci.yml`).
+- **Tamper.6.R.2** (code only; the workflow has never run, because no `lumen-drop-v*` tag exists
+  yet): the release workflow (`.github/workflows/contract-release.yml`).
+  - It builds a `lumen-drop-v<version>` tag with the sha256-checked stellar-cli 30.0.1 release
+    binary and rustc 1.96.0.
+  - It refuses a wasm whose hash differs from `contracts/lumen-drop/release-pins.txt`.
+  - It then attests the build (SEP-55, `actions/attest-build-provenance`) and publishes it.
+  - 0.4.0 names its source in its metadata (`source_repo=github:getlumenia/lumenia`).
+  - CI's `contract-pin` job runs the same build on every push and compares it with the pin. Its
+    first runs (2026-12-13) showed that the pins, first written from macOS builds, did not
+    reproduce on the Linux runner; they now carry the runner's hashes (PK-19).
+- **Tamper.6.R.3**: the watchdog pins the escrow's running code hash and halts on a change
+  (Elevation.1.R.4).
+- **Tamper.6.R.4**: secret scanning and push protection are on (GitHub settings, read
+  2026-12-11), and a gitleaks workflow runs on pushes.
+- **Residual (open):**
+  - 102 open Dependabot alerts, 41 of them high and 2 critical. One critical is in a
+    development-only dependency, the other in a crate outside this package.
+  - No Dependabot pull request has been merged since 2026-09-27, and `dependabot.yml` has no
+    cargo entry (P1-51).
+  - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
+  - The weekly contract-security workflow cannot fail, and its scanner and nightly toolchain are
+    unpinned (P1-52).
+  - The gitleaks binary is fetched without a checksum (P2-44).
+  - `heapless 0.8.0`, with nine unsound advisories, is in the wasm dependency graph. Assessed on
+    2026-12-12: none of its code is in the contract's wasm (TOOL_OUTPUTS.md, row 16), and both
+    advisory configs carry a dated note. What stays open is the reading itself, which has to be
+    repeated on every SDK bump (PK-2).
+  - Testnet runs macOS builds of 0.3.0 (installed) and 0.4.0 (proposed) that no public build
+    reproduces: the Linux runner builds the same source to other bytes, and the pins were
+    corrected to the runner's hashes on 2026-12-13. Those two builds carry no attestation;
+    mainnet is to get only released files (PK-19).
+
+**Tamper.7, web app code tampering (Critical)**
+
+- **Tamper.7.R.1** (web): the Content-Security-Policy (`apps/web/next.config.ts`).
+  - `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'`, so no remote script.
+  - `connect-src` limited to the configured sponsor, Horizon and RPC origins.
+  - `frame-ancestors 'none'`, `base-uri 'none'`, `object-src 'none'`.
+- **Tamper.7.R.2** (web): keys at rest (`apps/web/lib/keystore.ts`).
+  - Phase 1: a non-extractable WebCrypto AES-GCM key in IndexedDB.
+  - Phase 2: an Argon2id-derived key-encryption key.
+  - Secrets are wiped in `finally` blocks (W4).
+- **Residual:**
+  - `'unsafe-inline'` lets an injected inline script run. The config says so itself, and names a
+    nonce-based policy as the next step.
+  - Phase 1 protects keys on disk, not from script running in the page.
+  - A malicious deploy, through `main` or the hosting account, ships code that can read keys and
+    send them to any allowed origin (Elevation.3).
+
+**Tamper.8, false provider reads (Medium)**
+
+- **Tamper.8.R.1** (web): display reads are three-valued, so a failed read shows "unknown", never
+  $0.00 (`apps/web/lib/balance-headline.ts`, P0-9).
+- **Tamper.8.R.2** (both Workers): the watchdog confirms a code-hash change with a second read,
+  about 2 s later, before it halts.
+- **Tamper.8.R.3** (code only, uncommitted): a second provider says what is there, never what is
+  not (`lib/failover.ts` rules 7 to 9, the same in `apps/sponsor` and `apps/web`; FO-1, FO-2).
+  - The second providers are public services that can lag a few ledgers, and the mainnet Horizon
+    one keeps about a month of history. A record they hold is taken as a fact. A 404 or 410 from
+    one is not an answer: the read goes on to the primary, and if the primary cannot answer, the
+    caller gets the primary's failure, never "not found".
+  - A list of history (an account's operations, effects, payments, transactions or trades, and
+    the network-wide lists) is read from the primary alone. The watchdog's scan of the sponsor's
+    operations is such a list, so a provider with a shorter history can never hide an operation
+    from it; with the primary down the scan reports a busy source instead of a clean run.
+  - The readers that conclude "nothing happened" ask the primary alone for that half: the outcome
+    of a payment whose answer was lost (`loadSubmitOutcome`), a deposit the escrow does not show
+    (`v2DepositLanded`), a balance that did not grow, and a cash-out's "never arrived". With the
+    primary down they say "unknown" or "not yet", never "failed".
+- **Residual:**
+  - There is still no cross-provider comparison. A provider that fabricates a record that is not
+    on the ledger (a balance, a landed payment, an event) is believed, and the primary is believed
+    about everything, so a lying primary can still hide events from the watchdog or show a claim
+    as settled.
+  - The case that was exploitable is Tamper.4, closed in the working tree: the browser signs only
+    bytes it built.
+
+### Repudiation
+
+**Repudiate.1, disputes over a link (Low)**
+
+- **Repudiate.1.R.1**: the ledger records every exit.
+  - Every exit emits an event that names the link and the receiving address (`claim`, `share`,
+    `reclaim`, `repool`, `returned`, `pool_returned` in `lib.rs`).
+  - Every transaction stays in the public ledger history.
+- **Repudiate.1.R.2**: receipts and honest wording.
+  - The return route gives a receipt for each link (`apps/sponsor/src/lib/v2-return.ts`).
+  - The web says "Taken back" only from its own record of a take-back, and "Settled" otherwise
+    (`apps/web/lib/taken-back.ts`, P0-10).
+- **Residual:**
+  - The `claimed` flag alone does not say how a link settled; the event does.
+  - RPC providers serve events only for a retention window: 120,960 ledgers, about seven days,
+    on the second testnet provider.
+  - The project keeps no event archive of its own.
+
+**Repudiate.2, governance actions denied or unnoticed (Medium)**
+
+- **Repudiate.2.R.1**: the owner is a 2-of-3 account (thresholds 2/2/2, three signers of weight
+  1; Horizon, 2026-12-11). Each governance transaction therefore carries the signatures that
+  authorized it.
+- **Repudiate.2.R.2**: every governance action emits an event, and the watchdog pages each one
+  ([MONITORING_PLAN.md](MONITORING_PLAN.md)).
+
+  | Version | Events |
+  |---|---|
+  | all | `paused`, `unpaused`, the three ownership events |
+  | from 0.3.0 | `upgrade_proposed`, `upgrade_cancelled`, `upgraded` |
+  | from 0.4.0 | the four limits events |
+
+  The owner scripts write evidence files (`ops/mainnet-owner.sh`, `ops/testnet-owner-rehearsal.sh`).
+- **Residual:**
+  - All three signer keys are controlled by one person today, so a signature shows which key
+    acted, not which person.
+  - On mainnet's 0.2.0, an upgrade emits no event. Only the code-hash pin sees it, after the fact.
+
+**Repudiate.3, sponsor actions cannot be reconstructed (Low)**
+
+- **Repudiate.3.R.1**: what is recorded.
+  - Every sponsor-paid transaction is public, because the sponsor is its fee source.
+  - The watchdog keeps its cursors and alert state in the store.
+  - A signing-latency recorder writes daily hashes (`apps/sponsor/src/lib/sign-latency.ts`). It
+    goes live with the next testnet deploy.
+- **Residual (open):**
+  - Request logs exist only in the Worker's log stream: `wrangler.toml` configures no log export
+    or retention.
+  - A mail the provider refuses is only logged (P1-4), so whether a page was delivered cannot be
+    shown afterwards.
+
+### Information disclosure
+
+**Info.1, link-secret leakage (High)**
+
+- **Info.1.R.1** (web): the secret stays out of every request and log.
+  - It lives only in the fragment, and the claim routes send `no-referrer` (Spoof.1.R.1).
+  - The claim page's analytics beacon and metadata never carry the secret.
+  - Previews and the image route read the ledger, never a query parameter
+    (`apps/web/lib/link-privacy.selftest.ts` and the claim-metadata self-tests).
+  - Errors are logged as their class and a record id, never the URL (W5).
+- **Info.1.R.2** (web, extension): sent links are stored encrypted on the sender's device
+  (`apps/web/lib/sent-links.ts`), and the extension keeps sealed copies.
+- **Residual:**
+  - A user can paste a full link anywhere that logs it.
+  - Browser history and in-app browsers keep it (W3).
+
+**Info.2, offline password guessing (Medium)**
+
+- **Info.2.R.1**: Argon2id with 48 MiB, t=2, p=1, salted with a value bound to the link's seed
+  (`apps/web/lib/claim-password.ts`).
+- **Residual:**
+  - The parameters are tuned for phones, so a weak password falls to an offline GPU attacker.
+  - No rate limit can apply offline.
+
+**Info.3, backup box exposure (Medium)**
+
+- **Info.3.R.1**: the server holds ciphertext only.
+  - A backup is two ciphertext copies: one under an Argon2id password key, one under a
+    WebAuthn-PRF key (`apps/web/lib/recovery.ts`).
+  - The server stores only ciphertext, behind a write gate (`apps/sponsor/src/lib/recovery-store.ts`).
+  - A download needs an email one-time code.
+- **Residual:**
+  - Access to the store or the user's mailbox gives up the ciphertext, which allows offline guessing
+    of the password copy.
+  - The one-time-code budget can lock the owner out (DoS.3).
+  - The first box write has no set-if-absent (P2-33).
+
+**Info.4, personal data (Medium)**
+
+- **Info.4.R.1**: data kept to a minimum.
+  - Analytics keep only allowlisted fields and drop others, such as amounts
+    (`apps/sponsor/src/lib/events.ts`).
+  - Names are opt-in and releasable, and the product says what publishing one costs
+    (`apps/sponsor/src/lib/handles.ts`).
+- **Residual (open):**
+  - The store holds email addresses: one-time codes, pilot requests, and a waitlist that grows
+    without a cap (P1-17).
+  - It also holds names linked to addresses.
+  - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string (P1-19).
+  - A pending pilot status has no expiry (P1-13).
+
+**Info.5, ledger transparency (Low)**
+
+- **Accepted by design.** "Private links" keep the amount and names out of the URL and the
+  preview, not off the ledger.
+- A published name makes an address's history attributable, and the product says so when a name
+  is claimed.
+
+**Info.6, this package maps the gaps (Low)**
+
+- **Info.6.R.1**: only facts that are already public in the source and on chain are recorded.
+- **Info.6.R.2**: the owner decides before the tag whether MONITORING_PLAN.md ships in the
+  public tag or goes to reviewers on request, as the Stellar template advises (see its
+  publication note).
+- **Info.6.R.3**: deploy the mainnet Worker before publishing, because several rows describe gaps
+  that are live on mainnet today.
+
+### Denial of service
+
+**DoS.1, sponsor float exhaustion (High)**
+
+- **DoS.1.R.1**: limits on onboarding and sending (mainnet values).
+  - Onboarding is open only to hand-approved wallets (`PILOT_MODE=1`, `apps/sponsor/src/lib/pilot.ts`).
+  - Day caps: 60 new accounts (8 per source), 6 group slots, and a 15 XLM fee budget.
+  - On the hardened build, a send budget: 40 a day, 5 per sender (`apps/sponsor/src/lib/send-budget.ts`, S4).
+  - The watchdog pages when the float drops below 3 XLM or 25 onboardings.
+  - Status: caps and pilot list on both Workers; send budget on the testnet Worker.
+- **Residual:**
+  - The float is finite and topped up by hand.
+  - Because the caps fail closed, exhaustion ends in refusals, not in losses.
+
+**DoS.2, fee griefing (Medium)**
+
+- **DoS.2.R.1**: a simulation before payment, fee ceilings, the day fee budget, and the
+  sender-authorization guard (S1).
+- **Residual (open):**
+  - Concurrent `/v2-claim` calls on one link are not serialized. The losers fail on chain, and the
+    sponsor pays each fee (P1-20).
+  - S1 is not on the mainnet Worker.
+
+**DoS.3, targeted lockout (Medium)**
+
+- **DoS.3.R.1** (testnet Worker): strkeys are validated before they key a rate window (S7).
+- **Residual (open):**
+  - The per-account window on `/send-link`, `/v2-deposit` and `/v2-reclaim` is keyed on the body's
+    `senderPublicKey` before any signature check, so anyone can rate-limit a known sender (P1-14).
+  - The one-time-code verify budget is spent before the record is read, so 12 wrong guesses lock
+    the owner out for an hour (P1-18).
+  - Non-money routes share the money routes' default IP bucket (P1-16).
+  - Rate keys carry no network tag (P1-15).
+
+**DoS.4, store or mail failure (High)**
+
+- **DoS.4.R.1**: store behaviour under failure.
+  - Store calls in the money path have a 2-second deadline (`apps/sponsor/src/lib/store-fetch.ts`, S2).
+  - Caps fail closed on mainnet, by design: refuse rather than over-spend.
+  - The halt read fails open (DoS.9).
+- **DoS.4.R.2** (testnet Worker): mail budgets.
+  - Budgets per route, per inbox and per day, kept apart from watchdog pages
+    (`apps/sponsor/src/lib/mail-budget.ts`, P0-15).
+  - One page per store outage (S3).
+- **Residual (open):**
+  - Metered routes write to the store even when they answer 429. An unauthenticated flood can
+    therefore spend the store's command quota and fail mainnet's pilot and caps closed. This needs
+    a rate rule at the edge (S5, owner action).
+  - Some store calls still have no deadline: names, identity links, backups, feedback, the waitlist
+    and the demo pool.
+  - P0-15, S2 and S3 are not deployed on mainnet.
+
+**DoS.5, provider outage or protocol change (Medium)**
+
+- **DoS.5.R.1** (code only, uncommitted; deployment not recorded): failover.
+  - A second keyless provider per network, with automatic failover in the Worker and in the browser
+    (`lib/failover.ts` in `apps/sponsor` and in `apps/web`).
+  - The providers were chosen on 2026-12-11 from the Stellar docs' provider lists.
+  - A read moves on when an endpoint fails: no answer, a 5xx, a 429, a second provider asking for
+    a key, or a body that stalls. A failed endpoint is skipped for 60 seconds, 10 after a 429, and
+    a read with no answer asks a skipped primary once before giving up.
+  - A send moves on only after a refusal that came before anything was done (a 429, or a second
+    provider's 401 or 403). A send that may have reached the network is never sent again; it is
+    looked up on the ledger instead.
+  - In the Worker a further attempt is made only while more than five subrequests of the
+    invocation's budget remain, and a refusal by the runtime itself skips no endpoint.
+  - Proven by tests that take the primary away, on local servers
+    (`apps/web/lib/failover.selftest.ts`, `apps/sponsor/src/test-failover.ts`) and live against
+    both networks with reads only (`evidence/sow3/failover-live.md`).
+- **DoS.5.R.2**: pages for blind checks and protocol changes.
+  - **Blind check** (both Workers): the watchdog pages when a check has been unable to read for 45
+    minutes.
+  - **Protocol tripwire** (code only; live with the next testnet deploy): it pages when testnet
+    runs a newer protocol than mainnet, or when a network runs a protocol this build was not
+    verified against (`apps/sponsor/src/lib/protocol-tripwire.ts`, `VERIFIED_PROTOCOL = 30`).
+- **Residual:**
+  - With a primary down, what only the primary may say is not available: lists of history (the
+    watchdog's operations scan, the activity list, the public numbers) are not read, and the
+    "nothing happened" verdicts stay "unknown" (Tamper.8.R.3). The scan's blindness pages after 45
+    minutes (DoS.5.R.2).
+  - The mainnet Horizon fallback keeps only about a month of history, which is why no list of
+    history is read from it.
+  - Failover adds one more provider to trust for what it shows (Tamper.8, and Tamper.4 until its
+    fix ships).
+
+**DoS.6, the escrow becomes unusable (High)**
+
+- **DoS.6.R.1** (contract): a pause gates only new links, and the limits never gate an exit
+  (invariant 14).
+- **DoS.6.R.2**: state expiry (`apps/sponsor/src/lib/watchdog.ts`, `apps/sponsor/src/lib/expiry-keeper.ts`,
+  `ops/RUNBOOK_STATE_EXPIRY.md`).
+  - **Watched entries:** the time-to-live of the escrow's instance, its running code, a pending
+    upgrade's code and the escrow's USDC balance entry. The watchdog pages under 21 days.
+  - **The keeper** extends any of them that has under 28 days to 120 days, within a monthly
+    budget: 250 XLM on testnet, and 0 on mainnet, where it only pages.
+  - **Mainnet was extended by hand:** the instance to ledger 67,352,276, the code to 66,952,291,
+    and the USDC balance entry to 68,409,016 (about 2027-05-03). The keeper's mainnet dry run on
+    2026-12-11 read 81.4, 58.3 and 142.6 days left.
+  - **Status:** testnet Worker. The mainnet 2026-10-10 build reads only the instance and the code,
+    and has no keeper.
+- **Residual:**
+  - Archive-then-restore of an unclaimed link is untested (P1-56).
+  - A hostile upgrade is Elevation.1.
+
+**DoS.7, link-id griefing (Low)**
+
+- **Accepted.**
+  - A deposit under a link key that someone saw in flight fails with `AlreadyExists`, nothing
+    moves, and the client makes a new link.
+  - A 1-stroop single link under a group link's id blocks that id (P2-43).
+
+**DoS.8, an exit cannot complete (Medium)**
+
+- **DoS.8.R.1**: the limit is known and documented.
+  - It is in [INVARIANTS.md](INVARIANTS.md), "Known limits".
+  - The rehearsal counts blocked returns: one testnet link of 1.00 test USDC, whose sender closed
+    its account on 2026-09-19.
+- **DoS.8.R.2** (fixed in the working tree, uncommitted and not deployed): the home page never
+  closes an account a link was sent from (PK-5).
+  - **The merge:** the home page merges throwaway accounts into the home account, which closes
+    them.
+  - **What was wrong:** the guard that skips an account a link was sent from never matched. Sent
+    records kept the typed display name in `from`, not the funding address.
+  - **The fix:** a record now holds the funding account, written from the signed deposit
+    (`fromAddress` in `apps/web/lib/sent-links.ts`), and the guard matches on it.
+  - **Older records:** each is settled once by asking the ledger who funded it
+    (`apps/web/lib/sent-senders.ts`): the escrow's stored sender while the link still holds money,
+    or the reclaim claimant of a classic balance. "Nothing of this send can come back" is taken
+    from the primary provider only (Tamper.8.R.3). While any record is unsettled, the page closes
+    nothing on that visit.
+  - **Checked by:** `test:claimhome` and `test:failover` in `apps/web`.
+- **Residual:**
+  - A sender that closes its account, or removes its USDC trustline, before expiry strands its own
+    links.
+  - The issuer can revoke authorization (Elevation.4).
+  - Until 2026-12-12 the return sweep counted parked and overdue links on `/health` and paged
+    nobody. The watchdog now pages a parked link and a link more than six hours overdue
+    (DoS.8.M.1, PK-18; testnet since version `f30c0ad0`, mainnet with that Worker's deploy). The page tells a person;
+    it does not make a refused return succeed.
+
+**DoS.9, kill switch misuse or failure (High)**
+
+- **DoS.9.R.1**: three switches, read with a 5-second cache (`apps/sponsor/src/lib/kill-switch.ts`):
+  - `SPONSOR_HALT=1` in the Worker environment, the hard stop;
+  - a store key per network;
+  - a legacy global store key.
+
+  The watchdog writes the auto-halt (Tamper.2.R.3, Elevation.1.R.4).
+- **Residual:**
+  - Whoever can write the store can halt, or clear a halt (Tamper.5). A halt set that way pages
+    nothing that runs today. The heartbeat workflow opens an issue for it from the push that
+    carries the new workflow file (PK-17), about twice a day as GitHub runs it; the planned
+    second watcher reads the flag every 15 minutes.
+  - A store error makes the halt read fail open. That is the decided posture: a store outage alone
+    must not stop claims and returns.
+  - The mainnet halt drill has not been run.
+
+**DoS.10, silent monitoring failure (High)**
+
+- **DoS.10.R.1** (both Workers; GitHub workflow live): self-reporting and an outside heartbeat.
+  - The watchdog reports its own missing mail settings ("Watchdog cannot deliver alerts").
+  - `/health` exposes `lastRun`, `lastFullRun`, the halt and `alerting.configured`.
+  - A GitHub workflow reads them every 30 minutes, nominally (`.github/workflows/watchdog-heartbeat.yml`).
+    GitHub actually ran it about twice a day in the two weeks to 2026-12-11. It opens one issue on
+    an unreachable `/health`, a stale stamp, or unconfigured mail on mainnet. The file on `main`
+    prints the halt flag and opens no issue for it; the working tree's also fails the run, and
+    opens the issue, for a halted Worker or one that cannot sign (PK-17, checked by
+    `test:heartbeat-workflow`).
+  - A one-shot check runs a full watchdog cycle after a deploy (`apps/sponsor/src/lib/deploy-check.ts`).
+- **DoS.10.R.2** (code only; not installed on any host): a second watcher on a host outside
+  Cloudflare and GitHub.
+  - A 15-minute heartbeat runs the same checks, plus clock skew.
+  - A canary moves one cent through `/v2-deposit` and `/v2-claim` at least twice a day.
+  - OpenZeppelin Monitor configurations exist for both networks.
+  - Sources: `apps/sponsor/src/lib/heartbeat.ts`, `apps/sponsor/src/lib/canary.ts`,
+    `apps/sponsor/src/cli/`, and `ops/monitor/` (installer and systemd units in
+    `ops/monitor/second-watcher/`, written on 2026-12-11).
+- **Residual (open):**
+  - GitHub fired the scheduled heartbeat about twice a day, against 48 scheduled runs (30 runs from
+    2026-11-28 to 2026-12-11), so a dead watchdog can go unnoticed for half a day (N3).
+  - A halt set through the store pages nothing that runs today; the heartbeat workflow reports it
+    from the push that carries the new file (PK-17).
+  - `alerting.configured` only checks that the settings exist, and a refused mail is only logged
+    (P1-4).
+  - Neither heartbeat reads `ok` or `signer.available` (P1-48).
+
+**DoS.11, user key loss (High)**
+
+- **DoS.11.R.1** (web): keys are saved before money moves.
+  - A claim's key is saved before the claim is relayed, and a blocked save stops the claim
+    (`apps/web/lib/claim-key.ts`, P0-7).
+  - A resumed claim requires the key (P0-8).
+  - A link and its record are saved before the funding request (P0-1, P0-4).
+  - An in-app browser gets a warning and a backup nudge (`apps/web/lib/webview.ts`, W3).
+  - Backups are kept as boxes (Info.3).
+- **Residual (open):**
+  - `navigator.storage.persist()` is never requested, so a key not yet backed up sits in storage
+    the browser may evict (P1-21).
+  - A new account's key is saved before the account is opened, with no cleanup, and an undecided
+    open can strand a reserve (P1-42).
+  - The in-app browser path has not been checked on a real phone (W3).
+
+### Elevation of privilege
+
+**Elevation.1, owner quorum compromise or a malicious upgrade (Critical)**
+
+- **Elevation.1.R.1**: the owner is a 2-of-3 account on both networks (Horizon, 2026-12-11).
+- **Elevation.1.R.2** (contract; testnet runs 0.3.0 with 0.4.0 pending, installable from
+  2026-12-18 18:09:11 UTC): two-step upgrades with a 7-day notice, from 0.3.0 (invariants 11, 15
+  to 17 and 23).
+  - `propose_upgrade` records the hash and `not_before`. Only one proposal can be pending at a
+    time.
+  - `upgrade` installs only that exact hash, and only after the notice. `cancel_upgrade` clears
+    the proposal.
+  - 0.4.0 lets a proposal lapse 14 days after `not_before`. It also raises limits only after the
+    same delay, and lowers them at once.
+  - A link lives at most the delay plus one hour. A link alive when a proposal is made can
+    therefore be returned before the new code can run.
+- **Elevation.1.R.3** (contract): in this bytecode the owner can never move escrowed funds, and
+  pause and limits never block an exit (invariants 13 and 14).
+- **Elevation.1.R.4**: watching ([MONITORING_PLAN.md](MONITORING_PLAN.md)).
+  - `upgrade_proposed` and `limits_proposed` page CRITICAL.
+  - Any change of the running code hash halts the sponsor, unless it was announced in
+    `LUMENDROP_WASM_NEXT`.
+  - Pause and ownership events page.
+  - Status: the testnet Worker has all of this. The mainnet 2026-10-10 build has the code-hash
+    halt, the pause pages, and the completed or renounced ownership pages.
+- **Elevation.1.R.5**: public evidence during the notice.
+  - Release pins and the SEP-55 attestation let anyone match a proposed hash to public source
+    (Tamper.6.R.2). The 0.4.0 hash proposed on testnet on 2026-12-11 is a macOS build without
+    one (PK-19).
+  - A public risk page shows the owner, its signers and thresholds, pending proposals, and an Atom
+    feed of governance events (`apps/web/app/(site)/safety/`, `apps/web/lib/safety/`). It is built
+    and not live yet.
+- **Elevation.1.R.6** (planned):
+  - Renounce to immutable code after a third-party audit (the posture in
+    `contracts/lumen-drop/README.md`).
+  - Signer keys held by separate people or devices.
+- **Residual:**
+  - **Mainnet runs 0.2.0 today.** Two of three keys can install new code at once, with no notice
+    and no event; only the code-hash pin sees it, afterwards.
+  - **One person controls all three signer keys.**
+  - **The mainnet owner's key history is not documented.** The owner account's `home_domain` names
+    a third-party wallet (N2).
+  - **Ownership transfer has no delay.** `transfer_ownership` is two-step, and the mainnet watchdog
+    misses the first step (P0-14).
+  - **The owner account is watched by state, not by operation.** Since 2026-12-12 the watchdog
+    compares the escrow's owner and that account's master weight, thresholds and signers with a
+    pinned line every 15 minutes and mails CRITICAL on any difference (Elevation.1.M.7, PK-11;
+    testnet since version `f30c0ad0`, mainnet with that Worker's deploy). It does not halt, it does not
+    see a change undone inside one interval, and a page after the fact does not stop two stolen
+    keys.
+
+**Elevation.2, sponsor key compromise (High)**
+
+- **Elevation.2.R.1**: narrow powers.
+  - The sponsor is never a signer on a user account.
+  - It is not the contract owner; the two keys were separated on 2026-08-08.
+  - It cannot move escrowed funds.
+  - It holds only its XLM float and the reserves it sponsors.
+- **Elevation.2.R.2**: the allowlist tripwire with auto-halt (Tamper.2.R.3), float and capacity
+  floors that page, and the day fee budget.
+- **Elevation.2.R.3** (not provisioned): the KMS signer is code-complete.
+  - AWS KMS Ed25519 raw signing sits behind `apps/sponsor/src/lib/signer.ts`
+    (`apps/sponsor/src/lib/kms-signer.ts`).
+  - A KMS failure answers 503, and `/health` reports the signer unavailable
+    (`apps/sponsor/src/lib/signer-health.ts`).
+  - A cutover runbook and script exist (`ops/RUNBOOK_SPONSOR_KEY.md` section 2, `ops/kms/cutover.sh`).
+  - Both Workers still sign with an environment hot key: KMS-ready, not KMS-backed.
+- **Residual:**
+  - Theft of the environment secret, through the Cloudflare account or a malicious deploy, gives
+    the attacker the float, sponsored account creation and the fee budget.
+  - Until the deploy, the mainnet denylist misses several value-moving shapes (P0-13).
+
+**Elevation.3, platform account takeover (Critical)**
+
+- **Elevation.3.R.1**: separate secrets per Worker, release attestations that bind the contract
+  wasm to a workflow run at a commit, secret scanning and push protection.
+- **Residual (open):**
+  - The account security of these platforms (second factors, who has access) is not recorded in
+    the repository and was not checked for this package.
+  - No required status check on `main` (P1-49).
+  - A compromised Worker can sign anything the hot key can sign (Elevation.2), and can answer
+    browsers maliciously; Tamper.1.R.1 limits that.
+  - A compromised web deploy is Tamper.7.
+
+**Elevation.4, USDC issuer freeze (High)**
+
+- **The fact:** Circle's mainnet USDC issuer has `auth_revocable` set and `auth_clawback_enabled`
+  unset (Horizon, 2026-12-11). It can freeze the escrow's balance, or any account's.
+- **Elevation.4.R.1**: it is disclosed. The pitch deck's custody note names it (PITCH-3), and the
+  risk page reads the issuer's flags.
+- **Residual: accepted.** The risk comes with using USDC.
+  - A freeze is seen, not prevented: since 2026-12-12 the watchdog reads the `authorized` and
+    `clawback` flags of the escrow's balance entry every 15 minutes and mails CRITICAL on a freeze
+    (Elevation.4.M.1, PK-12; testnet since version `f30c0ad0`, mainnet with that Worker's deploy). Nobody at
+    Lumenia can undo a freeze.
+
+**Elevation.5, cross-chain trust (Medium)**
+
+- **Elevation.5.R.1**: the user stays in control of the burn.
+  - The user signs the burn, and the sponsor only fee-bumps it after its policy (Tamper.2.R.2).
+  - The claim screen shows Circle's fee and the amount before confirming.
+  - It refuses Circle's own Base contracts as recipients (`apps/web/lib/base-landing.ts`,
+    `apps/web/components/claim/BaseLanding.tsx`).
+- **Elevation.5.R.2**: off for real money unless switched on, in the Worker (`CCTP_BURN_ENABLED`)
+  and in the web (`NEXT_PUBLIC_BASE_LANDING`).
+- **Elevation.5.R.3** (code only; the minter key is set on no deployed Worker): the Worker's own
+  mint of a plain burn (`apps/sponsor/src/lib/cctp-base-mint.ts`), reviewed on 2026-12-11
+  (REMEDIATION_LOG.md, section 7).
+  - It can pay only the recipient the attested burn names: the mint is Circle's `receiveMessage`
+    with Circle's message and attestation, and the Base key holds ETH for gas, never a user's
+    USDC. A stolen minter key costs its ETH balance.
+  - It mints only burns this sponsor relayed: the envelope the Stellar RPC returns must hash to
+    the burn hash asked for and carry a signature of a key that signs for the sponsor (BM-12).
+  - It reads the halt fresh from the store before it spends; a store that cannot answer stops
+    it (BM-9).
+  - Its spend is bounded: a gas price ceiling, a ceiling per mint, mints and wei per day, and one
+    fenced record per burn, so two requests cannot both send (BM-4, BM-15).
+  - **Checked by:** `test:cctp-base-mint` in `apps/sponsor`, and one real mint through a local
+    Worker on testnet before the review (`evidence/sow3/cctp-outbound-testnet.md`, run 3).
+- **Residual:**
+  - Trust in Circle's contracts, attestation and Forwarding Service, which takes about 0.05 USDC
+    per forwarded burn (quoted 2026-12-11).
+  - Forwarding from Stellar mainnet is unverified until a $1.00 proof.
+  - A mistyped Base address cannot be recovered.
+  - The Worker's mint: a final record is never re-opened (BM-11), nothing pages for a low minter
+    balance or an unmined transaction (BM-13), a stuck transaction is not replaced (BM-18), and
+    its assumptions about a live Base endpoint are unverified (BM-21). When it does not mint,
+    anyone can submit the mint with the message and attestation the status answer carries.
+  - The code is uncommitted at writing.
+
+## 4. Did we do a good job?
+
+**Has the data flow diagram been referenced since it was created?**
+
+It was drawn for this package on 2026-12-11.
+
+- Every threat names the flows it crosses.
+- The monitoring plan's inventory uses the same components.
+- Earlier reviews worked from the code without a diagram.
+
+**Did the STRIDE model uncover new design issues?**
+
+Yes. These are logged in REMEDIATION_LOG.md:
+
+- the RPC-returned claim bytes (Tamper.4, PK-1);
+- the name registry's unverifiable reads (Tamper.5, PK-14);
+- the unmonitored owner account (PK-11) and issuer freeze (PK-12), both watched on testnet since 2026-12-12;
+- the missing live solvency check (PK-13);
+- the ineffective merge guard (DoS.8, PK-5);
+- the channel accounts outside the operation scan (Elevation.2, PK-16).
+
+**Did the treatments address the issues?**
+
+For the contract and the sponsor's value paths, largely yes, in code. Not yet for:
+
+- **The deployment lag:** the mainnet Worker runs the 2026-10-10 build, and mainnet runs
+  LumenDrop 0.2.0 (PK-10).
+- **Key custody:** one person holds the three owner keys, and KMS is not provisioned.
+- **Open findings:** the rate-limit lockouts (DoS.3), the quota flood (S5), and alert delivery
+  (DoS.10).
+- **Fixed in the working tree only:** the claim bytes (Tamper.4), the merge guard (DoS.8) and
+  the failover rules (Tamper.8, DoS.5). They are live nowhere until they are committed and
+  deployed.
+
+**Have additional issues been found after the threat model?**
+
+Yes. Writing the monitoring plan and the package index turned up three more, all logged:
+
+- a halt set through the store pages nothing that runs today (DoS.9, PK-17; the heartbeat
+  workflow reports it from the push that carries the new file);
+- the return sweep paged nobody about links it cannot return (DoS.8, PK-18; the watchdog pages
+  them, on testnet since 2026-12-12);
+- the wasm pins came from macOS builds, which the public Linux runner does not reproduce. CI
+  now rebuilds with the release's compiler on every push and the pins carry the runner's
+  hashes; testnet still runs the macOS builds (Tamper.6, PK-19).
+
+Two reviews made after this model was written logged more: the failover layer (FO-1 to FO-5) and
+the Worker's own mint on Base (BM-1 to BM-21, Elevation.5.R.3).
+
+New findings go to REMEDIATION_LOG.md, with the threat they belong to.
+
+**Thoughts on the process**
+
+- The model is only as current as the deployments, so section 1.2 should be re-read at every
+  deploy and every escrow upgrade.
+- The threat IDs must stay stable, because three other files cite them.
