@@ -30,6 +30,7 @@
     "provision-channels": "tsx src/cli/provision-channels.ts",
     "concurrency-check": "tsx src/cli/concurrency-check.ts",
     "reserve-report": "tsx src/cli/reserve-report.ts",
+    "return-backfill": "tsx src/cli/return-backfill.ts",
     "pilot": "tsx src/cli/pilot.ts",
     "add-signer": "tsx src/cli/add-signer.ts",
     "kms-check": "tsx src/cli/kms-check.ts",

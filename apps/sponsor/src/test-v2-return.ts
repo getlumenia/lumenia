@@ -9,6 +9,7 @@
  *   lib/return-index.ts  the rows of links waiting for their return, in a sorted set
  *   lib/v2-return.ts     one return: read the record, build ONE call, bound its fee, pay, watch
  *   lib/return-sweep.ts  the scheduled run over the due rows, and when it stops
+ *   lib/return-backfill.ts  links deposited before the index existed, found in the sponsor's history
  *
  * plus the `/v2-return` route and the scheduled handler through the Worker itself.
  *
@@ -64,6 +65,7 @@ import {
   type IndexScope,
   type IndexedLink,
 } from "./lib/return-index.js";
+import { backfill, depositsInEnvelope, type BackfillRow } from "./lib/return-backfill.js";
 import { RETURN_SWEEP_MAX_SUBMITS, sweepReturns } from "./lib/return-sweep.js";
 import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, WATCHDOG_CRON, scheduledJob } from "./lib/schedule.js";
 import { resetServiceCache } from "./lib/service.js";
@@ -1079,6 +1081,150 @@ async function main() {
     } finally {
       Object.assign(proto, saved);
     }
+  }
+
+  /* ------------------------------ [9] the backfill ------------------------------ */
+  console.log("\n[9] the backfill: links deposited before the index existed, found in the sponsor's history");
+  {
+    kv.install();
+    kv.reset();
+    nowSeconds = T0;
+    const OTHER_CONTRACT = Address.contract(Buffer.alloc(32, 7)).toString();
+    const bytes = (hex: string) => xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
+    const from = () => Address.fromString(alice.publicKey()).toScVal();
+    const depositArgs = (link: IndexedLink, expiry: number): xdr.ScVal[] =>
+      link.kind === "drop" ? [from(), bytes(link.linkHex), i128(50_000_000n), u64(expiry)] : [from(), bytes(link.linkHex), i128(12_500_000n), xdr.ScVal.scvU32(POOL_SLOTS), u64(expiry)];
+    const call = (contract: string, fn: string, args: xdr.ScVal[]) => Operation.invokeContractFunction({ contract, function: fn, args });
+    const deposit = (link: IndexedLink, expiry: number, contract = CONTRACT) => call(contract, link.kind === "drop" ? "deposit" : "create_drop", depositArgs(link, expiry));
+    /** A sender's transaction as the relay carried it: fee-bumped by the sponsor, or (bump=false) plain. */
+    const envelope = (op: xdr.Operation, bump = true): string => {
+      const inner = new TransactionBuilder(new Account(alice.publicKey(), "41"), { fee: "100", networkPassphrase: TESTNET.networkPassphrase }).addOperation(op).setTimeout(0).build();
+      return (bump ? TransactionBuilder.buildFeeBumpTransaction(sponsor.publicKey(), "2000", inner, TESTNET.networkPassphrase) : inner).toEnvelope().toXDR("base64");
+    };
+
+    const d1 = drop();
+    const p1 = pool();
+    const seenD = depositsInEnvelope(envelope(deposit(d1, T0 + 999)), CONTRACT);
+    check(
+      "a fee-bumped deposit: its link, kind, method and the expiry it asked for",
+      seenD.length === 1 && seenD[0]!.kind === "drop" && seenD[0]!.linkHex === d1.linkHex && seenD[0]!.method === "deposit" && seenD[0]!.expiry === T0 + 999,
+      JSON.stringify(seenD),
+    );
+    const seenP = depositsInEnvelope(envelope(deposit(p1, T0 + 777), false), CONTRACT);
+    check("a plain transaction's group deposit is read too, its expiry from the fifth argument", seenP.length === 1 && seenP[0]!.kind === "pool" && seenP[0]!.method === "create_drop" && seenP[0]!.expiry === T0 + 777);
+    check("a deposit into another escrow is not this one's", depositsInEnvelope(envelope(deposit(d1, T0 + 999, OTHER_CONTRACT)), CONTRACT).length === 0);
+    check("a claim on the escrow is no deposit", depositsInEnvelope(envelope(call(CONTRACT, "claim", [bytes(d1.linkHex), from()])), CONTRACT).length === 0);
+    check("a deposit with the wrong number of arguments is no deposit", depositsInEnvelope(envelope(call(CONTRACT, "deposit", depositArgs(d1, T0 + 999).slice(0, 3))), CONTRACT).length === 0);
+    check(
+      "a link id that is not 32 bytes, or an expiry of zero, is no deposit",
+      depositsInEnvelope(envelope(call(CONTRACT, "deposit", [from(), bytes("ab".repeat(31)), i128(1n), u64(T0)])), CONTRACT).length === 0 &&
+        depositsInEnvelope(envelope(call(CONTRACT, "deposit", [from(), bytes(d1.linkHex), i128(1n), u64(0)])), CONTRACT).length === 0,
+    );
+    check(
+      "a classic payment the sponsor paid the fee for carries no deposit",
+      depositsInEnvelope(envelope(Operation.payment({ destination: bob.publicKey(), asset: Asset.native(), amount: "1" })), CONTRACT).length === 0,
+    );
+    check("an envelope that does not decode is no deposit, and nothing throws", depositsInEnvelope("AAAA", CONTRACT).length === 0 && depositsInEnvelope("", CONTRACT).length === 0);
+
+    // The escrow: what the ledger holds for each link the history shows.
+    const esc = fakeEscrow();
+    const open = esc.add(drop(), { expiry: T0 + 86_400 });
+    const openPool = esc.add(pool(), { expiry: T0 + 172_800 });
+    const claimed = esc.add(drop(), { settled: true });
+    const neverLanded = drop();
+    const relayListed = esc.add(drop(), { expiry: T0 + 3_000 });
+    const parked = esc.add(drop(), { expiry: T0 - 600 });
+    const receipted = esc.add(drop(), { expiry: T0 - 900 });
+    const unreadable = esc.add(drop(), { expiry: T0 + 50 });
+    await recordLink(SCOPE, relayListed, T0 + 5);
+    await recordLink(SCOPE, parked, T0 - 600);
+    await retryLink(SCOPE, parked, T0, 0, T0);
+    await settleLink(SCOPE, receipted, { status: "returned", hash: "cd".repeat(32), at: T0 - 100 });
+
+    const history = [
+      { hash: "01".repeat(32), envelopeXdr: envelope(deposit(open, T0 + 999)) },
+      { hash: "02".repeat(32), envelopeXdr: envelope(deposit(openPool, T0 + 172_800)) },
+      { hash: "03".repeat(32), envelopeXdr: envelope(deposit(claimed, T0 - 5)) },
+      { hash: "04".repeat(32), envelopeXdr: envelope(deposit(neverLanded, T0 + 10)) },
+      { hash: "05".repeat(32), envelopeXdr: envelope(deposit(relayListed, T0 + 3_000)) },
+      { hash: "06".repeat(32), envelopeXdr: envelope(deposit(parked, T0 - 600)) },
+      { hash: "07".repeat(32), envelopeXdr: envelope(deposit(receipted, T0 - 900)) },
+      { hash: "08".repeat(32), envelopeXdr: envelope(deposit(unreadable, T0 + 50)) },
+      { hash: "09".repeat(32), envelopeXdr: envelope(deposit(open, T0 + 999)) }, // the same link, carried again
+      { hash: "0a".repeat(32), envelopeXdr: envelope(Operation.payment({ destination: bob.publicKey(), asset: Asset.native(), amount: "1" })) },
+    ];
+    let reads = 0;
+    let records = 0;
+    const deps = {
+      async *transactions() {
+        for (const t of history) yield t;
+      },
+      read: async (link: IndexedLink) => {
+        reads += 1;
+        if (link.linkHex === unreadable.linkHex) throw new Error("the RPC timed out");
+        return readLinkState(esc.rpcClient, TESTNET, link);
+      },
+      lookup: (link: IndexedLink) => lookupLink(SCOPE, link),
+      record: (link: IndexedLink, expiry: number) => {
+        records += 1;
+        return recordLink(SCOPE, link, expiry);
+      },
+    };
+    const actionOf = (rows: BackfillRow[], link: IndexedLink) => rows.find((r) => r.linkHex === link.linkHex)?.action;
+    const dueBefore = new Map(kv.zsets.get(dueKey(SCOPE)) ?? []);
+
+    const dry = await backfill(deps, CONTRACT, { apply: false });
+    check("every transaction is read, and a link carried twice is one row read once", dry.scanned === history.length && dry.rows.length === 8 && reads === 8, `scanned=${dry.scanned} rows=${dry.rows.length} reads=${reads}`);
+    check(
+      "a dry run says what it would do with each link",
+      actionOf(dry.rows, open) === "would-list" &&
+        actionOf(dry.rows, openPool) === "would-list" &&
+        actionOf(dry.rows, claimed) === "settled" &&
+        actionOf(dry.rows, neverLanded) === "missing" &&
+        actionOf(dry.rows, relayListed) === "already-listed" &&
+        actionOf(dry.rows, parked) === "parked" &&
+        actionOf(dry.rows, receipted) === "done" &&
+        actionOf(dry.rows, unreadable) === "unread",
+      dry.rows.map((r) => `${r.linkHex.slice(0, 4)}:${r.action}`).join(" "),
+    );
+    check("an open link is listed at the expiry the ESCROW stores, not the one the call asked for", dry.rows.find((r) => r.linkHex === open.linkHex)?.expiry === T0 + 86_400);
+    check("an unreadable link says why, and is left for the next run", /timed out/.test(dry.rows.find((r) => r.linkHex === unreadable.linkHex)?.detail ?? ""));
+    check(
+      "a dry run writes nothing, and the escrow is only read",
+      records === 0 && JSON.stringify([...(kv.zsets.get(dueKey(SCOPE)) ?? [])]) === JSON.stringify([...dueBefore]) && esc.calls.send === 0 && esc.calls.simulate === 0,
+    );
+
+    const applied = await backfill(deps, CONTRACT, { apply: true });
+    check(
+      "applied: the two open links are listed at their own expiries",
+      actionOf(applied.rows, open) === "listed" &&
+        actionOf(applied.rows, openPool) === "listed" &&
+        kv.score(dueKey(SCOPE), memberOf(open)) === T0 + 86_400 &&
+        kv.score(dueKey(SCOPE), memberOf(openPool)) === T0 + 172_800,
+    );
+    check("a link the relay already listed keeps its row as it was", kv.score(dueKey(SCOPE), memberOf(relayListed)) === T0 + 5 && actionOf(applied.rows, relayListed) === "already-listed");
+    check(
+      "a parked link stays parked and a settled one is not brought back",
+      kv.score(dueKey(SCOPE), memberOf(parked)) === undefined && kv.score(parkedKey(SCOPE), memberOf(parked)) === T0 && kv.score(dueKey(SCOPE), memberOf(receipted)) === undefined,
+    );
+    check(
+      "nothing the escrow does not hold open is listed",
+      [claimed, neverLanded, unreadable].every((l) => kv.score(dueKey(SCOPE), memberOf(l)) === undefined) && records === 2,
+      `records=${records}`,
+    );
+    const again = await backfill(deps, CONTRACT, { apply: true });
+    check("running it again changes nothing", actionOf(again.rows, open) === "already-listed" && actionOf(again.rows, openPool) === "already-listed" && records === 2 && kv.score(dueKey(SCOPE), memberOf(open)) === T0 + 86_400);
+
+    const blind = await withoutStore(() => backfill(deps, CONTRACT, { apply: false }));
+    check("with no store a dry run still reads the escrow and says what it would list", blind.rows.filter((r) => r.action === "would-list").length === 5 && actionOf(blind.rows, claimed) === "settled");
+    let refused: unknown = null;
+    const recordsBefore = records;
+    try {
+      await withoutStore(() => backfill(deps, CONTRACT, { apply: true }));
+    } catch (e) {
+      refused = e;
+    }
+    check("with no store a run that would write refuses, before writing anything", refused instanceof ReturnIndexMissingError && records === recordsBefore);
   }
 
   globalThis.fetch = realFetch;
