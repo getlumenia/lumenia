@@ -4,20 +4,31 @@ Send USDC by link. The sender escrows a fixed amount behind a link's **ephemeral
 public key**; the recipient picks a payout address **at claim time**, the link key signs it, and
 the contract releases exactly that amount to exactly that address. Anyone (a gas-paying relayer)
 may submit the claim - the funds can only ever reach the payout the link key signed, enforced in
-the contract's own bytecode. After `expiry`, the original sender can reclaim an unclaimed drop.
+the contract's own bytecode. A link can be claimed only before its `expiry`; from then on
+**anyone may send the unclaimed money back to its sender, and nobody has to sign for it**
+(`return_drop` / `return_pool`, since 0.4.0).
 
 Group drops work the same way with `slots` equal shares to the first N **distinct** payouts.
+
+The contract itself refuses more than its limits: a maximum per link and a maximum for the whole
+escrow, checked against the contract's own token balance (since 0.4.0).
 
 New bytecode cannot be installed on a whim: an upgrade must be **proposed on chain and can only
 execute seven days later, with the same hash** (the timelock, since 0.3.0). Pause stays instant.
 
-- Contract source: [`src/lib.rs`](src/lib.rs), tests + invariants: [`src/test.rs`](src/test.rs)
+- Contract source: [`src/lib.rs`](src/lib.rs), tests + invariants: [`src/test.rs`](src/test.rs), the upgrade rehearsal on live state: [`src/rehearsal.rs`](src/rehearsal.rs) + [`rehearsal/`](rehearsal/README.md)
 - Security policy + disclosure: [`../../SECURITY.md`](../../SECURITY.md)
 - **Status: no professional audit yet** - the tooling below is self-assessment. The crate runs on
   testnet and, as a hand-approved capped pilot, on mainnet; the hashes those deployments actually
-  run are pinned in `apps/sponsor/wrangler.toml` and recorded in `EVIDENCE.md`. As of 2026-11-10
-  both run 0.2.0, whose `upgrade` is one-step: **0.3.0, this source with the timelock, is not
-  installed anywhere yet.** Check the pins before trusting any sentence here about what is live.
+  run are pinned in `apps/sponsor/wrangler.toml`; the hashes the public release workflow builds
+  for 0.3.0 and 0.4.0 are pinned in [`release-pins.txt`](release-pins.txt) (testnet runs macOS
+  builds of the same source, named there as comments) and the mainnet 0.2.0 hash is recorded in
+  `EVIDENCE.md`.
+  Read from the ledger on 2026-12-11: **testnet runs 0.3.0 (the timelock, wasm `eaa7113b...`)
+  with 0.4.0 (this source: self-returning links and the limits, wasm `29828751...`) proposed and
+  installable from 2026-12-18 18:09:11 UTC; mainnet still runs 0.2.0 (wasm `38941538...`), whose
+  `upgrade` is one-step, with nothing proposed. 0.4.0 is installed nowhere yet.** Check the pins
+  and the escrow's own `pending_upgrade` before trusting any sentence here about what is live.
 
 ## Interface
 
@@ -25,21 +36,28 @@ execute seven days later, with the same hash** (the timelock, since 0.3.0). Paus
 |---|---|---|
 | `__constructor(token, owner)` | deploy | pins the ONE USDC SAC address + sets the governance owner |
 | `deposit(from, link, amount, expiry)` | `from` (`require_auth`) | escrows `amount` behind `link` |
-| `claim(link, payout, sig)` | **in-contract Ed25519 signature** | releases the escrow to the link-signed `payout` |
-| `reclaim(link)` | recorded `sender` | after `expiry`, refunds the sender |
+| `claim(link, payout, sig)` | **in-contract Ed25519 signature** | before `expiry`, releases the escrow to the link-signed `payout` |
+| `return_drop(link)` | **none: anyone** | from `expiry` on, pays the stored amount back to the stored sender |
+| `reclaim(link)` | recorded `sender` | from `expiry` on, the same refund with the sender's signature (kept for existing clients) |
 | `create_drop(from, link, amount, slots, expiry)` | `from` | funds a pool of `slots` equal shares |
 | `claim_share(link, payout, sig)` | **in-contract Ed25519 signature** | claims one share to a distinct signed payout |
-| `reclaim_pool(link)` | recorded `sender` | after `expiry`, refunds the unclaimed remainder |
+| `return_pool(link)` | **none: anyone** | from `expiry` on, pays the unclaimed remainder back to the stored sender |
+| `reclaim_pool(link)` | recorded `sender` | from `expiry` on, the same refund with the sender's signature (kept for existing clients) |
 | `claim_message(kind, link, payout)` | view | the exact bytes the link key must sign |
 | `get_drop(link)` / `get_pool(link)` / `paused()` / `get_owner()` | view | state reads |
 | `propose_upgrade(new_wasm_hash, operator)` | `owner` | step one of an upgrade: records the hash, executable from `now + 7 days` |
 | `cancel_upgrade(operator)` | `owner` | withdraws the pending proposal |
 | `upgrade(new_wasm_hash, operator)` | `owner`, **and a 7-day-old proposal of the same hash** | step two: installs the proposed wasm |
 | `pending_upgrade()` | view | the pending proposal (`wasm_hash`, `not_before`, `proposed_at`), if any |
+| `limits()` / `pending_limits()` | view | the limits in force (none until first set) and the pending proposal, if any |
+| `lower_limits(per_link, total, operator)` | `owner` | tightens the limits at once; neither value may be above the one in force |
+| `propose_limits(per_link, total, operator)` | `owner` | step one of loosening: records the pair, applicable from `now + 7 days` |
+| `cancel_limits(operator)` | `owner` | withdraws the pending limits proposal |
+| `apply_limits(per_link, total, operator)` | `owner`, **and a 7-day-old proposal of the same pair** | step two: puts the proposed limits in force |
 | `pause(caller)` / `unpause(caller)` | `owner` | instant brake on NEW escrow only - see governance |
 | `transfer_ownership` / `accept_ownership` / `renounce_ownership` | `owner` / pending owner | two-step handover and renounce (OpenZeppelin `Ownable`) |
 
-`operator` on the three upgrade functions is kept for shape parity with OpenZeppelin's
+`operator` on the upgrade and limits functions is kept for shape parity with OpenZeppelin's
 `Upgradeable` trait; what gates every owner function is the stored owner's authorization.
 
 ### Errors
@@ -48,13 +66,13 @@ execute seven days later, with the same hash** (the timelock, since 0.3.0). Paus
 |---|---|---|
 | 1 | `AlreadyExists` | `deposit` / `create_drop` on a link that already has a record |
 | 2 | `NothingHere` | a claim or reclaim on an unknown link |
-| 3 | `AlreadyClaimed` | `claim` / `reclaim` on a closed drop |
-| 4 | `NotExpired` | `reclaim` / `reclaim_pool` before `expiry` |
+| 3 | `AlreadyClaimed` | `claim` / `reclaim` / `return_drop` on a closed drop |
+| 4 | `NotExpired` | a refund (`reclaim`, `return_drop`, `reclaim_pool`, `return_pool`) before `expiry` |
 | 5 | `NotSender` | reserved (unused; the sender check is `require_auth`) |
 | 6 | `BadInput` | `amount <= 0`, `slots == 0`, `amount < slots` |
-| 7 | `DropEmpty` | `claim_share` on a full pool, `reclaim_pool` with nothing left |
+| 7 | `DropEmpty` | `claim_share` on a full pool, `reclaim_pool` / `return_pool` with nothing left |
 | 8 | `AlreadyClaimedThis` | a second `claim_share` by the same payout |
-| 9 | `Expired` | `claim_share` at or after `expiry` |
+| 9 | `Expired` | `claim` or `claim_share` at or after `expiry` (single links since 0.4.0) |
 | 10 | `Overflow` | checked arithmetic that would wrap (unreachable in practice) |
 | 11 | `NotInitialized` | the token was never pinned |
 | 12 | `BadExpiry` | `expiry` outside `(now, now + 7 days + 1 hour]` |
@@ -62,8 +80,17 @@ execute seven days later, with the same hash** (the timelock, since 0.3.0). Paus
 | 14 | `NoPendingUpgrade` | `upgrade` / `cancel_upgrade` with nothing proposed |
 | 15 | `UpgradeTooEarly` | `upgrade` before the proposal's `not_before` |
 | 16 | `UpgradeHashMismatch` | `upgrade` with a hash other than the proposed one |
+| 17 | `OverLinkLimit` | `deposit` / `create_drop` for more than the per-link limit |
+| 18 | `OverEscrowLimit` | `deposit` / `create_drop` that would lift the escrow's balance above its limit |
+| 19 | `LimitRaiseNeedsDelay` | `lower_limits` with a value above the one in force |
+| 20 | `LimitsPending` | `propose_limits` while a limits proposal is pending |
+| 21 | `NoPendingLimits` | `apply_limits` / `cancel_limits` with nothing proposed |
+| 22 | `LimitsTooEarly` | `apply_limits` before the proposal's `not_before` |
+| 23 | `LimitsMismatch` | `apply_limits` with values other than the proposed ones |
+| 24 | `UpgradeLapsed` | `upgrade` more than 14 days after the proposal's `not_before` (cancel and propose again) |
+| 25 | `LimitsLapsed` | `apply_limits` more than 14 days after the proposal's `not_before` |
 
-`upgrade` keeps the OpenZeppelin trait's unit-returning shape, so it raises 14-16 with
+`upgrade` keeps the OpenZeppelin trait's unit-returning shape, so it raises 14-16 and 24 with
 `panic_with_error!`; on the wire that is the same `Error(Contract, #code)` a `Result` gives.
 
 ### The signed message
@@ -96,19 +123,26 @@ the delay, which this design refuses).
 - **The owner is intended to be a multisig account**, and the delay still applies to it: a stolen
   quorum must announce new code seven days ahead, where the sponsor's watchdog and anyone else
   can see it, and the honest signers can `cancel_upgrade` or `pause` in the meantime.
-- **Pause is instant and stops only `deposit` and `create_drop`.** Claims and reclaims are never
-  pausable and never wait on the timelock, so no reachable state can trap escrowed funds.
+- **Pause is instant and stops only `deposit` and `create_drop`.** Claims, returns and reclaims
+  are never pausable and never wait on the timelock, so no reachable state can trap escrowed
+  funds.
 - **The owner has no path that moves escrowed funds** - the only `transfer`s out of the contract
-  are in `claim`/`claim_share` (link-signature gated) and `reclaim`/`reclaim_pool` (sender-auth
-  gated).
+  are in `claim`/`claim_share` (link-signature gated, to the signed payout) and in the two refund
+  helpers behind `reclaim`/`return_drop` and `reclaim_pool`/`return_pool` (expiry gated, to the
+  stored sender).
+- **Limits tighten at once and loosen with the same seven days as an upgrade (0.4.0).**
+  `lower_limits` takes effect immediately and can only bring a value down (the first limits are
+  set this way, from "none"). Anything else is `propose_limits`, a seven-day wait, then
+  `apply_limits` with the same pair; `limits_proposed` is on chain the whole time, and
+  `cancel_limits` withdraws it. The limits gate new links only, never an exit.
 - **Drop expiry is bounded by the delay.** A drop may live at most 7 days + 1 hour, so every drop
-  alive when an upgrade is proposed has expired, and is reclaimable, by the time that upgrade can
-  execute, to within the one-hour clock grace (the apps compute `expiry` as "now + 7 days" on the
+  alive when an upgrade is proposed has expired, and can be sent home by anyone, by the time that
+  upgrade can execute, to within the one-hour clock grace (the apps compute `expiry` as "now + 7 days" on the
   sender's device). A drop created after the proposal has notice: the event, and
   `pending_upgrade()`, which an app can read to warn the sender. The horizon was 30 days before
   0.3.0; a client that asks for more now gets `BadExpiry`.
 - Storage records are wrapped in versioned enums (`DropEntry::V1`, `PoolEntry::V1`,
-  `UpgradeEntry::V1`) so a future upgrade can extend them without the host trapping on old
+  `UpgradeEntry::V1`, `LimitsEntry::V1`, `PendingLimitsEntry::V1`) so a future upgrade can extend them without the host trapping on old
   records. OpenZeppelin's schema marker (`get_schema_version`) starts at 1 and is incremented by
   each executed `upgrade`; a future wasm that changes a record layout still ships its own
   migration guard.
@@ -117,7 +151,11 @@ the delay, which this design refuses).
 
 ### Upgrade procedure (for a multisig owner)
 
-Nothing below has been run against a live deployment yet; it is the procedure the code enforces.
+Run on testnet on 2026-12-11 with two of three owner keys: steps 1 and 2, the refusals of step 3
+(an early install, a different hash, a second proposal) and step 5, then the 0.4.0 proposal that
+is pending now (`evidence/sow3/testnet-owner-rehearsal.md`, `evidence/sow3/governance-proof.md`).
+Step 4 has not completed on any network: the first seven-day wait ends 2026-12-18 18:09:11 UTC.
+Nothing below has been run on mainnet yet.
 
 1. **Build and upload the new wasm.** `stellar contract build --locked`, then
    `stellar contract upload --wasm target/wasm32v1-none/release/lumen_drop.wasm --network <net>
@@ -132,7 +170,8 @@ Nothing below has been run against a live deployment yet; it is the procedure th
 3. **Wait seven days.** Earlier attempts fail with `UpgradeTooEarly`; a different hash fails with
    `UpgradeHashMismatch`; nothing changes on a failed attempt.
 4. **Install.** The same invoke with `upgrade --new_wasm_hash <hash> --operator <owner>` at or
-   after `not_before`, signed the same way. The `upgraded` event names the hash; the swap takes
+   after `not_before` and no more than 14 days after it (later fails with `UpgradeLapsed`: cancel,
+   propose again, wait again), signed the same way. The `upgraded` event names the hash; the swap takes
    effect when the invocation completes. Then re-pin the hash the sponsor's watchdog expects
    (`LUMENDROP_WASM_HASH` on each Worker), or it will page about the owner's own upgrade.
 5. **To abort at any point:** `cancel_upgrade --operator <owner>`. A later proposal starts a fresh
@@ -141,7 +180,8 @@ Nothing below has been run against a live deployment yet; it is the procedure th
 **First install of the timelock itself.** The live 0.2.0 bytecode has only the one-step
 `upgrade`, so installing 0.3.0 is one last instant `upgrade(new_hash, operator)` under the old
 code: no proposal is possible there and no event is emitted beyond the hash change the watchdog
-polls. Nothing migrates (the slot is simply absent until the first proposal). Testnet first; the
+polls. Nothing migrates (the slot is simply absent until the first proposal). Testnet first
+(done 2026-12-11; mainnet is next); the
 first timelocked upgrade on any network necessarily takes a real seven-day wait to prove its
 positive path, while the refusals and the cancel path are provable the same day.
 
@@ -162,6 +202,12 @@ contract with the sponsor's watchdog, which decodes them by name.
 | `newpool` | `link` | `sender`, `amount`, `slots` |
 | `share` | `link` | `payout`, `amount`, `claimed` |
 | `repool` | `link` | `sender`, `amount` |
+| `returned` | `link` | `sender`, `amount` |
+| `pool_returned` | `link` | `sender`, `amount` |
+| `limits_lowered` | (none) | `per_link`, `total` |
+| `limits_proposed` | (none) | `per_link`, `total`, `not_before` |
+| `limits_cancelled` | (none) | `per_link`, `total` |
+| `limits_applied` | (none) | `per_link`, `total` |
 | `upgrade_proposed` | `wasm_hash` | `not_before` |
 | `upgrade_cancelled` | `wasm_hash` | (empty map) |
 | `upgraded` | `wasm_hash` | (empty map) |
@@ -175,13 +221,14 @@ These are the properties the test suite exists to defend. Numbers are referenced
 
 1. **Global solvency.** `USDC.balance(contract) == sum of unclaimed single-drop amounts + sum of
    pool remainings`, after every operation.
-2. **Single-drop exactly-once.** At most one of `{claim, reclaim}` ever transfers, for exactly
-   `amount`, once.
+2. **Single-drop exactly-once.** At most one of `{claim, reclaim, return_drop}` ever transfers,
+   for exactly `amount`, once.
 3. **Payout integrity.** A signature for `payout` can never pay any other address.
 4. **Cross-context replay resistance.** Changing the contract, network, tag or link invalidates
    the signature.
 5. **Reclaim gating.** `reclaim`/`reclaim_pool` succeed only when `now >= expiry` **and** the
-   recorded sender authorizes.
+   recorded sender authorizes. (Since 0.4.0 the signature buys nothing that `return_drop` /
+   `return_pool` do not give for free, see 18; the two entrypoints stay for existing clients.)
 6. **Group per-payout uniqueness.** `claim_share` succeeds at most once per `(link, payout)`.
 7. **Group slot bound.** At most `slots` successful `claim_share` calls per pool.
 8. **Pool conservation.** `remaining == amount - amount_per * claimed`, and `remaining >= 0`.
@@ -194,13 +241,15 @@ These are the properties the test suite exists to defend. Numbers are referenced
 12. **Verify-or-revert atomicity.** A failed claim changes nothing (effects precede the transfer,
     and a bad signature traps the transaction).
 13. **Admin cannot move funds, in this bytecode.** No owner entrypoint transfers escrow: the only
-    `token.transfer` sites are `claim`/`claim_share` (link-signature-gated) and
-    `reclaim`/`reclaim_pool` (sender-auth-gated); the owner surface is propose/cancel/upgrade,
-    pause/unpause and the ownership functions. `upgrade` is deliberately **outside** this
+    `token.transfer` sites that pay out are `claim`/`claim_share` (link-signature-gated, to the
+    signed payout) and the two refund helpers behind `reclaim`/`return_drop` and
+    `reclaim_pool`/`return_pool` (expiry-gated, to the stored sender); the owner surface is
+    propose/cancel/upgrade, the limits, pause/unpause and the ownership functions. `upgrade` is deliberately **outside** this
     invariant, because replacing the wasm can replace the rules. That is precisely why the posture
     is upgradeable-with-safety-net now and renounce-to-immutable after the professional audit, why
     the delay lives in the bytecode (15-17), and why ownership belongs to a multisig.
-14. **Pause never traps funds.** All exits succeed regardless of pause state.
+14. **Pause and limits never trap funds.** All exits succeed regardless of pause state and of
+    the limits, including limits far below what the escrow already holds.
 15. **Upgrade notice.** `upgrade` succeeds only for a hash that `propose_upgrade` recorded at least
     7 days (`UPGRADE_DELAY`) earlier: no proposal, a different hash, or `now < not_before` each
     fail with their own error, and a failed attempt changes nothing. On success the executable
@@ -213,18 +262,67 @@ These are the properties the test suite exists to defend. Numbers are referenced
     pending or not; the timelock gates nothing but `upgrade`; and with invariant 11 a drop alive
     at a proposal is reclaimable before that proposal can execute, to within the one-hour clock
     grace.
+18. **Self-return pays only the sender (0.4.0).** From `now >= expiry` on, `return_drop` and
+    `return_pool` succeed for any caller with no authorization at all, and the only transfer
+    they can make is the stored amount (a pool's whole remainder) to the stored sender, at most
+    once. They are never pausable.
+19. **The expiry splits the exits (0.4.0).** A single link can be claimed only while
+    `now < expiry` and can go back to its sender only from `now >= expiry` on, as group links
+    always worked. The two windows never overlap, so a return and a late claim cannot race, and
+    a claim refused as `Expired` changes nothing.
+20. **Limits bind every new link (0.4.0).** With limits set, `deposit`/`create_drop` succeed
+    exactly when `amount <= per_link` and `USDC.balance(contract) + amount <= total`; a refusal
+    moves nothing. The escrow-wide check reads the token's own balance entry for this contract,
+    so USDC that arrived outside the two entrypoints counts against the room. With no limits set
+    (the state right after an upgrade from 0.3.0) nothing is capped.
+21. **Limits tighten at once and loosen only with notice (0.4.0).** `lower_limits` succeeds only
+    when neither value is above the one in force; any other change needs `propose_limits`, seven
+    days (`UPGRADE_DELAY`), then `apply_limits` with exactly the proposed pair. One proposal at a
+    time; `cancel_limits` clears it; a tightening never moves a pending proposal's `not_before`.
+22. **Payee integrity (0.4.0, the master property).** Under any sequence of calls by anyone,
+    every token that leaves the escrow lands on a payout the link key signed or on the link's
+    original sender. Checked by a model that tracks every party's balance and requires those
+    balances plus the escrow to add up to everything ever minted.
+23. **Notice is recent (0.4.0).** `upgrade` and `apply_limits` succeed only up to
+    `not_before + 14 days` (`PROPOSAL_WINDOW`) and fail after it (`UpgradeLapsed`,
+    `LimitsLapsed`) without changing anything, so whatever runs was announced between 7 and 21
+    days earlier. A lapsed proposal reads back and blocks a new one until it is cancelled; the
+    new one waits its own seven days. (Compound's timelock has the same grace period; without
+    it, a proposal left pending for months could be applied at any moment, by a later owner too.)
+
+Known limits of these properties, stated plainly:
+
+- **20 is about new links, not about the balance itself.** Anyone can send USDC straight to the
+  contract address. That money belongs to no link, can never leave (no entrypoint pays it out)
+  and uses up room under `total`, so a sender willing to lose `total` dollars can stop new links
+  until the owner's raise has waited its seven days. It cannot touch any existing link.
+- **A return needs a sender that can still receive USDC.** If the stored sender removed its
+  trustline or was frozen by the issuer, the transfer fails and the money stays in the escrow
+  until that account can receive again (only the sender's own key can add the trustline back).
+  If the sender's account was merged, its own key has to re-create it first, and with that key
+  lost the money never leaves. From 0.4.0 a single link past its expiry has no other exit (a
+  group link never had one), so Lumenia's apps never close an account a link was sent from
+  (apps/web `lib/sent-links.ts` `sentFrom`, used by the home sweep). One testnet link is in this
+  state today: `2ec39dd2...`, 1.00 test USDC, whose sending account the web app's sweep closed on
+  2026-09-19, before that guard existed; the mainnet escrow holds none (see
+  `rehearsal/README.md`).
+- **`claimed` does not say how.** The stored flag is the same after a claim, a take-back and a
+  return; the event (`claim`, `reclaim`, `returned`) is what tells them apart.
 
 ## Testing and tooling
 
 ```bash
-cargo test                      # 41 tests: unit + the invariants above as property tests
+cargo test                      # 61 tests: unit + the invariants above as property tests
 cargo clippy --all-targets -- -D warnings \
   -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic
 cargo audit && cargo deny check  # advisories, licenses, bans, sources
-cargo llvm-cov --summary-only    # line coverage
+cargo llvm-cov --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'   # line coverage (CI gate: 90%; the opt-in rehearsal is not measured)
 # the real self-upgrade through the timelock, into the wasm built from this source (opt-in,
 # because CI runs the tests before the wasm build):
-stellar contract build --locked && cargo test -- --ignored
+stellar contract build --locked && cargo test -- --ignored upgrade_into_this_crates_own_wasm
+# the upgrade rehearsal on a network's LIVE escrow state: 0.2.0 -> 0.3.0 -> seven days -> this
+# version -> every open link returned (read-only on the network; see rehearsal/README.md):
+rehearsal/run.sh mainnet
 # Soroban-specific static analysis (CoinFabrik Scout). Scout drives its own pinned nightly and
 # defaults to wasm32-unknown-unknown, which soroban-sdk 26 rejects - pin the host target:
 CARGO_BUILD_TARGET=$(rustc -vV | awk '/^host:/{print $2}') cargo scout-audit
@@ -249,7 +347,9 @@ stellar contract deploy --wasm target/wasm32v1-none/release/lumen_drop.wasm \
   --source <key> --network testnet -- --token <USDC-SAC> --owner <owner-address>
 ```
 
-The crate version (`Cargo.toml`, 0.3.0) is stamped into the wasm as the `binver` meta entry.
+The crate version (`Cargo.toml`, 0.4.0) is stamped into the wasm as the `binver` meta entry,
+next to `source_repo=github:getlumenia/lumenia` (SEP-55), which lets an explorer find the GitHub
+build attestation for the wasm's sha256 and show the commit it was built from.
 
 Toolchain: stellar-cli 30.0.1 (`brew install stellar-cli`; CI downloads the same release binary,
 sha256-pinned in `.github/workflows/ci.yml`, and runs this build on every push) with rustc 1.96.0
@@ -264,3 +364,11 @@ reads `cliver: 25.2.0#` (a 25.2.0 build that stamped no commit), and the 0.2.0 e
 that source with stellar-cli 25.2.0 and rustc 1.96.0, with that stamp normalized by
 `ops/wasm-normalize-cliver.py`, is byte-identical to the mainnet pin `38941538...ec6a`
 (21,323 bytes).
+
+The platform the build runs on is part of it as well. On 2026-12-13 CI's `contract-pin` job
+built 0.3.0 to `a51afdd3...` and 0.4.0 to `f09e9f14...` on the Linux runner (ubuntu-24.04,
+x86_64), where macOS arm64 gives `eaa7113b...` and `29828751...` for the same commits, rustc and
+CLI: the same sizes (23,108 and 34,602 bytes), other bytes. [`release-pins.txt`](release-pins.txt)
+therefore pins what the public runner builds, which is what the release workflow attests and
+the only wasm proposed on mainnet; to reproduce a pin, build on Linux x86_64. Testnet runs the
+two macOS builds, installed and proposed before the public build existed.
