@@ -6,7 +6,8 @@ name: CI
 # secret-dependent in CI. They stay as the local + post-deploy gates. Everything here passes
 # offline: typecheck, the contract security gate (clippy strict + tests + audit/deny + coverage),
 # the anti-drain validator, the other offline sponsor suites (kms / caps / channels / events /
-# cctp / pilot / recovery-store / identity / identity-routes / soroban-relay / watchdog-offline),
+# cctp / pilot / recovery-store / identity / identity-routes / soroban-relay / v2-return /
+# build-attestation / expiry-keeper / halt-drill / protocol-tripwire / watchdog-offline),
 # the web self-tests (recovery / claimpw / receive / horizon / claimerr / suggest / txguard /
 # money / cctp-web / group / swap / extseam / walletkit / agentmcp / linkprivacy / claimmeta /
 # claimledger / claimhome / pilotaccess), a production web build, and the browser extension (typecheck, its
@@ -73,7 +74,7 @@ jobs:
       # Every offline sponsor suite runs here, not just anti-drain — the recovery selftest
       # crash of 2026-08 stayed invisible for days precisely because CI only ran one suite.
       # Network-dependent suites (test:integration, test:watchdog, test:concurrency*) stay out.
-      - name: Sponsor offline suites (kms + caps + channels + events + cctp + pilot + recovery-store + identity + identity-routes + soroban-relay + watchdog-offline)
+      - name: Sponsor offline suites (kms + caps + channels + events + cctp + pilot + recovery-store + identity + identity-routes + soroban-relay + v2-return + build-attestation + expiry-keeper + halt-drill + protocol-tripwire + sign-latency + signer-health + deploy-check + owner-watch + heartbeat-workflow + watchdog-offline)
         # The identity suites run against the in-memory store fallback: no KV_REST_API_* exists in
         # CI, so they cannot reach, let alone write to, the production registry.
         run: |
@@ -104,7 +105,7 @@ jobs:
           pnpm --filter @lumenia/sponsor test:owner-watch
           pnpm --filter @lumenia/sponsor test:heartbeat-workflow
           pnpm --filter @lumenia/sponsor test:watchdog-offline
-      - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + claimmeta + claimledger + claimhome + pilotaccess)
+      - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + claimmeta + claimledger + claimhome + pilotaccess + linkreturn)
         run: |
           pnpm --filter @lumenia/web test:recovery
           pnpm --filter @lumenia/web test:claimpw
