@@ -1,42 +1,66 @@
 # Tool outputs: LumenDrop 0.4.0
 
-Every check below was run on 2026-12-11 between 18:58 and 19:16 UTC, in `contracts/lumen-drop`,
-against the source this package is frozen at (see [README.md](README.md)). The raw output of each
-run is in [`tool-outputs/`](tool-outputs/), with local paths redacted and nothing else edited.
-These are our own runs of free tools. They are a self-assessment: there has been no third-party
-audit yet. Row 16 (is heapless code in the wasm?) was added on 2026-12-12, on the same source.
+Rows 1 to 13 were run on 2026-12-11 between 18:58 and 19:16 UTC, in `contracts/lumen-drop`,
+against the source this package is frozen at (see [README.md](README.md)); rows 14 and 15 name two
+checks that have not run on this version. Row 16 (is heapless code in the wasm?) was added on
+2026-12-12. Rows 17 to 21 were run on 2026-12-13 between 21:37 and 21:56 UTC, after one test was
+added to `src/test.rs`: they repeat the tests, the coverage, the mutation run and the clean build.
+`src/lib.rs` and `Cargo.lock` are the same bytes in every run.
+
+The raw output of each run is in [`tool-outputs/`](tool-outputs/), with local paths redacted and
+nothing else edited. These are our own runs of free tools. They are a self-assessment: there has
+been no third-party audit yet.
 
 ## Environment
 
 | | |
 |---|---|
-| Source | `src/lib.rs` sha256 `3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6`, `src/test.rs` sha256 `6c376341f6c94b5ffd84da44facd5c38c6e941170a43d4f52b17c7814f510c0d`, `Cargo.lock` sha256 `07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291` (Cargo version 0.4.0, on top of commit `02ca480`) |
+| Source | `src/lib.rs` sha256 `3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6` and `Cargo.lock` sha256 `07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291` in every run (Cargo version 0.4.0). `src/test.rs` has had three states; see the table below |
 | Machine | Darwin arm64 |
 | Toolchain | rustc 1.96.0, cargo 1.96.0, stellar-cli 30.0.1 (`f2a7b741`), called as `/opt/homebrew/bin/stellar` |
 | Tools | cargo-audit 0.22.2, cargo-deny 0.20.2, cargo-scout-audit 0.3.16, cargo-llvm-cov 0.8.7, cargo-mutants 27.1.0 |
 
-Raw: [`00-environment.txt`](tool-outputs/00-environment.txt).
+Raw: [`00-environment.txt`](tool-outputs/00-environment.txt) for 2026-12-11 and
+[`18-environment-2026-12-13.txt`](tool-outputs/18-environment-2026-12-13.txt) for 2026-12-13 (the
+same machine and the same rustc, cargo, stellar-cli, cargo-llvm-cov and cargo-mutants versions).
+
+`src/test.rs` is the only source file that changed between the runs:
+
+| `src/test.rs` sha256 | What it is | Runs made with it |
+|---|---|---|
+| `6c376341f6c94b5ffd84da44facd5c38c6e941170a43d4f52b17c7814f510c0d` | The working tree on 2026-12-11 at 18:58 UTC. | Rows 1 to 13 (raw 00 to 15). |
+| `91418e8975c1c792646968b953d56ee7f338cb43e8260655a1ec37c3483d167e` | The same file after the doc comment for invariant 16 was moved onto the test that proves it, on 2026-12-11 at 23:47 UTC ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), PK-4). This is the file commit `2a5e0ba` carries. Undoing that one move on the committed file gives `6c376341...` again, so the two differ by that comment alone. | No test run in this package. CI ran its tests on 2026-12-13 (run 49163629932: 61 passed, 2 ignored). |
+| `692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538` | The committed file plus one test, `pool_with_a_leftover_refuses_a_claim_past_its_slots`, added on 2026-12-13 (P1-55). | Rows 17 to 21 (raw 18 to 25). |
+
+Until 2026-12-13 this page and [README.md](README.md) gave only the first hash, which the
+committed file never had (PK-20). Test code is compiled under `#[cfg(test)]` and is not in the
+wasm: row 21 rebuilds the contract with the third file in the tree and gets the hash of row 1.
 
 ## Summary
 
-| # | Check | Result on 2026-12-11 | Raw output |
+| # | Check | Result (2026-12-11 unless the row gives another date) | Raw output |
 |---|---|---|---|
 | 1 | `stellar contract build --locked` | exit 0; wasm sha256 `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`, 34,602 bytes (38,994 before optimization), 29 exported functions; a macOS arm64 build, the hash proposed on testnet. The release pin is the public runner's build of the same source, `f09e9f14...` (see Build and reproducibility) | [00](tool-outputs/00-stellar-contract-build.txt) |
 | 2 | The same build in a fresh, empty target directory | exit 0; the same hash, byte for byte | [12](tool-outputs/12-clean-rebuild-wasm.txt) |
-| 3 | `cargo test` | exit 0; 63 tests: **61 passed, 0 failed, 2 ignored** (both opt-in, run separately in rows 4 and 5), 4.59 s | [01](tool-outputs/01-cargo-test.txt) |
+| 3 | `cargo test` | exit 0; 63 tests: **61 passed, 0 failed, 2 ignored** (both opt-in, run separately in rows 4 and 5), 4.59 s. Repeated with one more test in row 17 | [01](tool-outputs/01-cargo-test.txt) |
 | 4 | `cargo test -- --ignored upgrade_into_this_crates_own_wasm` | exit 0; 1 passed: the escrow upgrades itself through the timelock into the wasm from row 1 and its drops stay claimable | [08](tool-outputs/08-cargo-test-ignored-real-wasm-upgrade.txt) |
 | 5 | Upgrade rehearsal on recorded ledger state (`rehearsal/run.sh`, both snapshots) | pass on both; details below | [09](tool-outputs/09-rehearsal-mainnet-snapshot.txt), [10](tool-outputs/10-rehearsal-testnet-snapshot.txt) |
 | 6 | `cargo clippy --all-targets -- -D warnings -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic` | exit 0; no warnings | [02](tool-outputs/02-cargo-clippy.txt) |
 | 7 | `cargo audit` | exit 0; **0 vulnerabilities reported**; 11 allowed warnings (1 unmaintained, 10 unsound); 3 advisories ignored by configuration | [03](tool-outputs/03-cargo-audit.txt) |
 | 8 | `cargo deny check` | exit 0; `advisories ok, bans ok, licenses ok, sources ok` | [04](tool-outputs/04-cargo-deny.txt) |
 | 9 | `cargo scout-audit` | **could not run** (exit 1, detector build failure); no findings were produced, which is not the same as finding none | [05](tool-outputs/05-cargo-scout-audit.txt) |
-| 10 | `cargo llvm-cov --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'` | `lib.rs` **95.26 % lines** (232 lines, 11 missed), 94.99 % regions; total 95.68 % lines; CI gate (90 % lines) passes | [06](tool-outputs/06-cargo-llvm-cov.txt), [11](tool-outputs/11-cargo-llvm-cov-missing-lines.txt) |
-| 11 | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` | 127 mutants: **111 caught, 1 missed, 15 unviable, 0 timeouts**, 9 min (exit 2, which cargo-mutants returns when a mutant is missed) | [07](tool-outputs/07-cargo-mutants.txt), [15](tool-outputs/15-cargo-mutants-outcomes.txt) |
-| 12 | Is the missed mutant equivalent? (scratch copy, repository untouched) | **No.** A deterministic test kills it; the existing property test does not in practice | [14](tool-outputs/14-surviving-mutant-check.txt) |
+| 10 | `cargo llvm-cov --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'` | `lib.rs` **95.26 % lines** (232 lines, 11 missed), 94.99 % regions; total 95.68 % lines; CI gate (90 % lines) passes. Repeated in row 18 | [06](tool-outputs/06-cargo-llvm-cov.txt), [11](tool-outputs/11-cargo-llvm-cov-missing-lines.txt) |
+| 11 | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` | 127 mutants: **111 caught, 1 missed, 15 unviable, 0 timeouts**, 9 min (exit 2, which cargo-mutants returns when a mutant is missed). Repeated in row 20, where none is missed | [07](tool-outputs/07-cargo-mutants.txt), [15](tool-outputs/15-cargo-mutants-outcomes.txt) |
+| 12 | Is the missed mutant equivalent? (scratch copy, repository untouched) | **No.** A deterministic test kills it; the existing property test does not in practice. That test is in the repository since 2026-12-13 (rows 19 and 20) | [14](tool-outputs/14-surviving-mutant-check.txt) |
 | 13 | `cargo tree --target wasm32v1-none` for every flagged crate | only `heapless 0.8.0` reaches the wasm graph (through `stellar-strkey 0.0.16`) | [13](tool-outputs/13-cargo-tree-wasm-graph.txt) |
 | 16 | Is heapless or stellar-strkey code in the contract's wasm? (2026-12-12) | **No.** soroban-sdk 26.1.1 names stellar-strkey only under `cfg(not(target_family = "wasm"))`; nothing else in the wasm graph depends on it or on heapless; a build with full debug information names neither | [17](tool-outputs/17-heapless-not-in-wasm.txt) |
 | 14 | Fuzzing (`cargo fuzz run escrow_solvency`) | **not run for 0.4.0**: cargo-fuzz builds on Linux only and this machine is macOS. Last run: CI, 2026-12-07, on the 0.3.0 source | [16](tool-outputs/16-ci-weekly-contract-security-2026-12-07-v0.3.0.txt) |
 | 15 | OpenZeppelin `soroban-scanner` | **not run for 0.4.0** (not built on this machine). Last run: CI, 2026-12-07, on the 0.3.0 source | [16](tool-outputs/16-ci-weekly-contract-security-2026-12-07-v0.3.0.txt) |
+| 17 | `cargo test` with the new test (2026-12-13) | exit 0; 64 tests: **62 passed, 0 failed, 2 ignored** (the same two), 6.03 s | [19](tool-outputs/19-cargo-test-2026-12-13.txt) |
+| 18 | Coverage with the new test, the commands of row 10 (2026-12-13) | `lib.rs` **95.26 % lines**, unchanged (232 lines, the same 11 missed); total 95.74 % lines | [20](tool-outputs/20-cargo-llvm-cov-2026-12-13.txt), [24](tool-outputs/24-cargo-llvm-cov-missing-lines-2026-12-13.txt) |
+| 19 | Does the new test catch the mutant row 11 missed? (2026-12-13, scratch copy, repository untouched) | **Yes.** It passes on the real code and fails on the mutant, which pays a fourth claim where `DropEmpty` is expected | [21](tool-outputs/21-leftover-test-against-the-mutant-2026-12-13.txt) |
+| 20 | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` with the new test (2026-12-13) | 127 mutants: **112 caught, 0 missed, 15 unviable, 0 timeouts**, 9 min (exit 0) | [22](tool-outputs/22-cargo-mutants-2026-12-13.txt), [23](tool-outputs/23-cargo-mutants-outcomes-2026-12-13.txt) |
+| 21 | The build of row 2, in a fresh, empty target directory, with the new test in the tree (2026-12-13) | exit 0; wasm sha256 `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`, 34,602 bytes: the hash of rows 1 and 2, so the test file is not an input to the wasm | [25](tool-outputs/25-clean-rebuild-wasm-2026-12-13.txt) |
 
 The 0.4.0 source was committed on 2026-12-13 (`2a5e0ba`), after these runs. CI's `contract-pin`
 job has built it since (see below); the weekly `contract-security` workflow, which carries the
@@ -45,7 +69,7 @@ first run on the merged commit.
 
 ## Details
 
-### Build and reproducibility (rows 1 and 2)
+### Build and reproducibility (rows 1, 2 and 21)
 
 The built wasm carries this contract metadata (raw output 00): `binver: 0.4.0`,
 `source_repo: github:getlumenia/lumenia`, `rsver: 1.96.0`, `rssdkver: 26.1.1#8ac18efb...` and
@@ -62,6 +86,12 @@ same rustc and CLI) and got other bytes of the same size: 0.3.0 `a51afdd3...` ag
 first), and 0.4.0 `f09e9f14...` against `29828751...` (34,602 bytes; run 49162706681). The pins
 were corrected to the runner's hashes that day. The runner printed the same `binver`,
 `source_repo`, `rsver` and `cliver` entries as above.
+
+Row 21 repeats row 2 on 2026-12-13 with the added test in the tree: an empty target directory, the
+same macOS machine, and the hash of row 1 again. The runner has built `f09e9f14...` three times
+from the 0.4.0 source, each on a fresh machine: in run 49162706681 (the pin still held the macOS
+hash, so that run failed and the pin was corrected), and in runs 49163629932 and 49167091252, which
+reproduce the corrected pin. None of the three had the added test in the tree.
 
 ### Tests (rows 3 to 5)
 
@@ -154,7 +184,7 @@ has recorded "could not run" since 2026-07-27. A newer cargo-scout-audit (0.3.19
 installed for this package because that changes a global toolchain. Scout has produced no result for
 any version of this contract since July 2026.
 
-### Coverage (row 10)
+### Coverage (rows 10 and 18)
 
 | File | Lines | Missed lines | Line coverage | Region coverage | Function coverage |
 |---|---|---|---|---|---|
@@ -169,16 +199,22 @@ wrote. Every hand-written line of `lib.rs` executed. The low function figure has
 uncovered lines of `test.rs` are 1024 and 1354 to 1410, the body of the opt-in real-wasm test from
 row 4.
 
-### Mutation testing (rows 11 and 12)
+With the new test (row 18, raw 20 and 24) `lib.rs` reads the same: 232 lines, the same 11 missed,
+95.26 %. `test.rs` is 1,201 lines with 50 missed (95.84 %), and the total is 1,433 lines with 61
+missed (95.74 %). The uncovered `test.rs` lines are the same ones, 32 lines further down: 1056 and
+1386 to 1442.
+
+### Mutation testing (rows 11, 12, 19 and 20)
 
 | Date | Source | Mutants | Caught | Missed | Unviable | Timeouts |
 |---|---|---|---|---|---|---|
 | 2026-10 (local) | 0.2.0 | 58 | 51 | 1 | 6 | 0 |
 | 2026-12-07 (CI weekly) | 0.3.0 | 70 | 62 | 1 | 7 | 0 |
 | 2026-12-11 (local, an earlier 0.4.0 working copy) | 0.4.0 before the 14-day proposal window | 115 | 99 | 1 | 15 | 0 |
-| **2026-12-11 (local, this package)** | **0.4.0** | **127** | **111** | **1** | **15** | **0** |
+| 2026-12-11 (local, this package, row 11) | 0.4.0 | 127 | 111 | 1 | 15 | 0 |
+| **2026-12-13 (local, this package, with the new test, row 20)** | **0.4.0** | **127** | **112** | **0** | **15** | **0** |
 
-The missed mutant has been the same one every time: replacing `||` with `&&` in the `DropEmpty`
+Until 2026-12-13 the missed mutant was the same one every time: replacing `||` with `&&` in the `DropEmpty`
 guard of `claim_share` (`src/lib.rs:581`, `if p.claimed >= p.slots || p.remaining < p.amount_per`).
 The comment above it (`src/lib.rs:575-580`) calls the second arm deliberately redundant and the
 mutant equivalent. The arm is redundant, but the `&&` mutant is **not** equivalent:
@@ -191,13 +227,25 @@ mutant equivalent. The arm is redundant, but the `&&` mutant is **not** equivale
 Row 12 shows it on a scratch copy of the crate, with the repository untouched (raw 14): a
 deterministic test (5 over 3 slots, three claims, a fourth must fail with `DropEmpty`) passes on the
 real code and fails on the mutant. The existing property test `pool_conservation_holds`
-(`src/test.rs:772`) does assert `claimed <= slots`, but its random search rarely builds a pool with
+(`src/test.rs:804` today) does assert `claimed <= slots`, but its random search rarely builds a pool with
 such a leftover: it caught the mutant with 4,096 cases (shrunk to amount 6, slots 4, claims 5), and
 in 0 of 8 fresh runs with the default 256 cases and 0 of 8 with the 16 cases the mutation runs use.
 
-The shipped code is correct: the `||` form refuses the extra claim. What is missing is a
-deterministic test for invariant 7 on a pool with a leftover, and the code comment overstates the
-equivalence. Both are listed in [REMEDIATION_LOG.md](REMEDIATION_LOG.md) (open, contract tests).
+The shipped code is correct: the `||` form refuses the extra claim. What was missing was a
+deterministic test for invariant 7 on a pool with a leftover. It was added on 2026-12-13:
+`pool_with_a_leftover_refuses_a_claim_past_its_slots` (`src/test.rs:523`) puts 5 over 3 slots,
+takes the three shares, checks that a fourth distinct payout is refused with `DropEmpty` and paid
+nothing while the leftover of 2 stays in the pool, and that the sender takes back exactly that
+leftover after the expiry.
+
+- Row 19 (raw 21) runs it on a scratch copy: it passes on the real code and fails on the mutant.
+- Row 20 (raw 22 and 23) is the full run with it: all 112 viable mutants are caught. The 15
+  unviable mutants are the same as on 2026-12-11, and the caught list is that day's list plus
+  this one mutant.
+
+What stays open is the comment at `src/lib.rs:575-580`, which still calls the mutant equivalent.
+`lib.rs` is frozen at the pinned and proposed build, so the comment is corrected with the next
+contract version ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), P1-55, partly fixed).
 
 ### Fuzzing and soroban-scanner (rows 14 and 15)
 

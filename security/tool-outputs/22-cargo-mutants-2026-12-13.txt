@@ -1,0 +1,13 @@
+# Raw output, recorded 2026-12-13 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: PROPTEST_CASES=16 cargo mutants -f src/lib.rs
+# cwd: contracts/lumen-drop
+# started: 2026-12-13T21:39:40Z
+
+Found 127 mutants to test
+ok       Unmutated baseline in 66s build + 3s test
+ INFO Auto-set test timeout to 20s
+127 mutants tested in 9m: 112 caught, 15 unviable
+
+# finished: 2026-12-13T21:48:43Z
+# exit code: 0
+# wall time: 543 s

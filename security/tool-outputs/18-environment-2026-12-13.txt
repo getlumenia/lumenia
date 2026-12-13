@@ -1,0 +1,14 @@
+# Raw output, recorded 2026-12-13 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# The environment of files 19 to 24: the committed source plus one new test in src/test.rs (pool_with_a_leftover_refuses_a_claim_past_its_slots) and its snapshot, not committed yet when these were recorded.
+date -u: 2026-12-13T21:37:26Z
+git HEAD: fa31f24d50a86b3a2e5db40087dd05517f20e8b1
+lib.rs sha256: 3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6
+test.rs sha256: 692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538
+test.rs sha256 at git HEAD (without the new test): 91418e8975c1c792646968b953d56ee7f338cb43e8260655a1ec37c3483d167e
+Cargo.lock sha256: 07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291
+uname: Darwin arm64
+rustc 1.96.0 (ac68faa20 2026-05-25)
+cargo 1.96.0 (30a34c682 2026-05-25)
+stellar 30.0.1 (f2a7b74175c34585f3b30a1abf42a2d41cbcc390)
+cargo-llvm-cov 0.8.7
+cargo-mutants 27.1.0
