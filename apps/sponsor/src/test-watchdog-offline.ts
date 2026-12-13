@@ -563,13 +563,16 @@ async function main() {
     check("does NOT halt", !r.autoHalted && !halted());
   }
 
-  console.log("[4] the sponsor SOURCED a forbidden operation: a page AND an auto-halt through sponsor:halt:<net>");
+  console.log("[4] the sponsor SOURCED a forbidden operation: a CRITICAL page AND an auto-halt through sponsor:halt:<net>");
   quiet();
+  mailOn();
   process.env.LUMENDROP_WASM_HASH = WASM;
   world.ops = [op("create_account", SPONSOR, 1), op("set_options", SPONSOR, 2)];
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
     check("pages the forbidden-op tripwire", has(r.alerts, TRIPWIRE_FORBIDDEN_OP));
+    check("graded CRITICAL, and so is the halt notice", titles(r.alerts, "critical").includes(TRIPWIRE_FORBIDDEN_OP) && titles(r.alerts, "critical").includes(AUTO_HALT_TITLE), titles(r.alerts, "critical").join(" | "));
+    check("one mail, and its subject starts with CRITICAL and names the tripwire", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Sponsor SOURCED a forbidden operation/.test(resend[0]!.subject), resend.map((m) => m.subject).join(" / "));
     check("the page names the transaction", detail(r.alerts, TRIPWIRE_FORBIDDEN_OP).includes(op("set_options", SPONSOR, 2).transaction_hash));
     check("the run reports autoHalted", r.autoHalted);
     check("sponsor:halt:testnet is now '1' in the store", halted());
@@ -604,13 +607,16 @@ async function main() {
     check("the ledger cursor advanced to the latest ledger", kv.get(`watchdog:ledger:${CONTRACT}`) === String(world.latest));
   }
 
-  console.log("[7] the escrow wasm hash changed and a second read agrees: a page AND an auto-halt");
+  console.log("[7] the escrow wasm hash changed and a second read agrees: a CRITICAL page AND an auto-halt");
   quiet();
+  mailOn();
   process.env.LUMENDROP_WASM_HASH = WASM;
   world.runningWasm = OTHER_WASM;
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
     check("pages the wasm tripwire", has(r.alerts, TRIPWIRE_WASM_CHANGED));
+    check("graded CRITICAL, as the governance runbook's table says, and so is the halt notice", titles(r.alerts, "critical").includes(TRIPWIRE_WASM_CHANGED) && titles(r.alerts, "critical").includes(AUTO_HALT_TITLE), titles(r.alerts, "critical").join(" | "));
+    check("one mail, and its subject starts with CRITICAL and names the change", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Escrow WASM CHANGED/.test(resend[0]!.subject), resend.map((m) => m.subject).join(" / "));
     check("the page names both hashes", /(ab){32}.*expected 4b5780eb/.test(detail(r.alerts, TRIPWIRE_WASM_CHANGED).replace(/\n/g, " ")));
     check("the mismatch was read twice before anything halted", instanceReads.length === 2, `${instanceReads.length} reads`);
     check("auto-halted through the namespaced key", r.autoHalted && halted());
@@ -1362,6 +1368,7 @@ async function main() {
     check("the page names the store error and how to halt by hand", /READONLY/.test(detail(r1.alerts, AUTO_HALT_FAILED_TITLE)) && /SPONSOR_HALT=1/.test(detail(r1.alerts, AUTO_HALT_FAILED_TITLE)));
     check("the scan cursor did NOT move past the operation", kv.get(OPS_CURSOR) === "100");
     check("the failure was mailed", resend.length === 1 && /auto-halt FAILED/.test(resend[0]!.text));
+    check("a tripwire with the sponsor STILL running is CRITICAL, in the grade and in the subject", titles(r1.alerts, "critical").includes(AUTO_HALT_FAILED_TITLE) && /^CRITICAL: /.test(resend[0]!.subject), resend[0]!.subject);
     world.pipelineSetFails = false;
     const r2 = await runWatchdog(config, SPONSOR, WORKER);
     check("the next run finds the same operation again and halts", has(r2.alerts, TRIPWIRE_FORBIDDEN_OP) && r2.autoHalted && halted());

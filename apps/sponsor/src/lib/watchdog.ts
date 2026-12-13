@@ -750,7 +750,8 @@ async function checkSponsorAccount(
     }
     tripped = true;
     alerts.push({
-      severity: "page",
+      // CRITICAL: it halts the sponsor, and a mail filter keyed on the subject must not miss it.
+      severity: "critical",
       title: TRIPWIRE_FORBIDDEN_OP,
       ...once,
       detail:
@@ -1214,7 +1215,8 @@ async function checkWasmHash(
   if (confirmed && confirmed !== pinned) {
     run.wasmRepin = { observed: confirmed, source: envPin ? "env" : "store", storeKey };
     alerts.push({
-      severity: "page",
+      // CRITICAL, as ops/RUNBOOK_GOVERNANCE.md section 7 grades it: the code under the escrow changed unannounced.
+      severity: "critical",
       title: TRIPWIRE_WASM_CHANGED,
       detail:
         `${contract} now runs wasm ${confirmed}, expected ${pinned}; two reads ${seconds} s apart agree` +
@@ -1761,12 +1763,13 @@ export async function runWatchdog(
     alerts.push(
       autoHalted
         ? {
-            severity: "page",
+            severity: "critical",
             title: AUTO_HALT_TITLE,
             detail: haltedDetail(network, why, run, tripped.some((a) => a.title === TRIPWIRE_FORBIDDEN_OP), scanMoved),
           }
         : {
-            severity: "page",
+            // The worst case this file knows: a tripwire fired and the sponsor is STILL running.
+            severity: "critical",
             title: AUTO_HALT_FAILED_TITLE,
             detail:
               `The tripwire fired (${why}) but the halt could NOT be written (${haltFailure || "no store configured"}), so the ` +
