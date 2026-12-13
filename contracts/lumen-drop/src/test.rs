@@ -311,6 +311,8 @@ fn reclaimed_pool_cannot_drain_another_drops_escrow() {
  *   5 reclaim gating (time + sender auth); 6 group per-payout uniqueness; 7 group slot bound ,
  *   8 pool conservation; 9 claim/reclaim mutual exclusion; 10 local => global non-over-draw ,
  *   11 input positivity + expiry bounds; 12 verify-or-revert atomicity.
+ * The governance invariants (13-17) and the 0.4.0 ones (18-22: returns, the expiry split, the
+ * limits, their governance, payee integrity) have their own sections further down.
  * 6/7/9 are covered by the group tests + the bystander property below; the tests in this section
  * add the missing invariants and the model-based master property (1 + 10).
  * ------------------------------------------------------------------------------------------- */
@@ -584,6 +586,10 @@ fn owner_surface_cannot_move_escrow_and_is_auth_gated() {
     assert!(f.client.try_propose_upgrade(&some_hash, &f.owner).is_err());
     assert!(f.client.try_cancel_upgrade(&f.owner).is_err());
     assert!(f.client.try_upgrade(&some_hash, &f.owner).is_err());
+    assert!(f.client.try_lower_limits(&1, &1, &f.owner).is_err());
+    assert!(f.client.try_propose_limits(&1, &1, &f.owner).is_err());
+    assert!(f.client.try_cancel_limits(&f.owner).is_err());
+    assert!(f.client.try_apply_limits(&1, &1, &f.owner).is_err());
 
     // the full owner surface, exercised with auth, never touches the escrow balance
     f.env.mock_all_auths();
@@ -591,7 +597,14 @@ fn owner_surface_cannot_move_escrow_and_is_auth_gated() {
     f.client.unpause(&f.owner);
     f.client.propose_upgrade(&some_hash, &f.owner);
     f.client.cancel_upgrade(&f.owner);
+    f.client.lower_limits(&0, &0, &f.owner);
+    f.client.propose_limits(&500, &5_000, &f.owner);
+    f.client.cancel_limits(&f.owner);
+    f.client.propose_limits(&500, &5_000, &f.owner);
+    f.env.ledger().set_timestamp(DELAY);
+    f.client.apply_limits(&500, &5_000, &f.owner);
     assert_eq!(f.token.balance(&f.id), before);
+    f.env.ledger().set_timestamp(0);
 
     // escrow still exits normally afterwards
     let p = Address::generate(&f.env);
@@ -617,6 +630,10 @@ fn renounce_locks_owner_surface_forever() {
     assert!(f.client.try_propose_upgrade(&some_hash, &f.owner).is_err());
     assert!(f.client.try_cancel_upgrade(&f.owner).is_err());
     assert!(f.client.try_upgrade(&some_hash, &f.owner).is_err());
+    assert!(f.client.try_lower_limits(&1, &1, &f.owner).is_err());
+    assert!(f.client.try_propose_limits(&1, &1, &f.owner).is_err());
+    assert!(f.client.try_cancel_limits(&f.owner).is_err());
+    assert!(f.client.try_apply_limits(&1, &1, &f.owner).is_err());
 
     // escrow lifecycle is untouched by the renounce
     let p = Address::generate(&f.env);
@@ -1332,7 +1349,7 @@ fn upgrade_into_this_crates_own_wasm_keeps_drops_claimable() {
     assert_eq!(f.client.try_upgrade(&hash, &f.owner), Err(Ok(as_sdk(Error::NoPendingUpgrade))));
 
     // the 0.4.0 surface, through the installed wasm: a pre-upgrade link nobody opened goes home
-    // with no signature once it has expired
+    // with no signature once it has expired, and the limits bind new links
     let d2 = f.client.get_drop(&l2).unwrap();
     assert_eq!((d2.amount, d2.claimed), (30, false));
     f.env.ledger().set_timestamp(1_000 + DELAY + GRACE);
@@ -1344,6 +1361,21 @@ fn upgrade_into_this_crates_own_wasm_keeps_drops_claimable() {
     f.env.mock_all_auths();
     assert_eq!(f.token.balance(&sender), 30);
     assert_eq!(f.token.balance(&f.id), 0);
+    assert_eq!(f.client.limits(), None);
+    f.client.lower_limits(&50, &80, &f.owner);
+    let rich = funded_sender(&f, 1_000);
+    let later = 1_000 + DELAY + GRACE + 1_000;
+    assert_eq!(
+        f.client.try_deposit(&rich, &link_pub(&f.env, &link_key(118)), &51, &later),
+        Err(Ok(Error::OverLinkLimit))
+    );
+    f.client.deposit(&rich, &link_pub(&f.env, &link_key(118)), &50, &later);
+    assert_eq!(
+        f.client.try_create_drop(&rich, &link_pub(&f.env, &link_key(119)), &31, &2, &later),
+        Err(Ok(Error::OverEscrowLimit))
+    );
+    f.client.create_drop(&rich, &link_pub(&f.env, &link_key(119)), &30, &2, &later);
+    assert_eq!(f.token.balance(&f.id), 80);
 }
 
 proptest! {
@@ -1470,6 +1502,19 @@ fn assert_refund_event(f: &Fixture, name: &str, link: &BytesN<32>, sender: &Addr
             &f.env,
             (Symbol::new(&f.env, "amount"), amount.into_val(&f.env)),
             (Symbol::new(&f.env, "sender"), sender.to_val())
+        ],
+    );
+}
+
+/// One `[name] -> {per_link, total}` event, the shape of three of the four limits events.
+fn assert_limits_event(f: &Fixture, name: &str, per_link: i128, total: i128) {
+    assert_own_event(
+        f,
+        (Symbol::new(&f.env, name),).into_val(&f.env),
+        map![
+            &f.env,
+            (Symbol::new(&f.env, "per_link"), per_link.into_val(&f.env)),
+            (Symbol::new(&f.env, "total"), total.into_val(&f.env))
         ],
     );
 }
@@ -1630,9 +1675,438 @@ fn expiry_splits_claim_from_return_for_single_links() {
     assert_eq!(f.client.try_claim(&b, &pb, &sig_b), Err(Ok(Error::AlreadyClaimed)));
 }
 
+/* -------------------- invariants 20 + 21: limits in the bytecode (0.4.0) ------------------- */
+
+fn lim(per_link: i128, total: i128) -> crate::Limits {
+    crate::Limits { per_link, total }
+}
+
+/// A contract with no `Limits` entry behaves exactly as before 0.4.0: nothing is capped. This
+/// is the state every escrow is in right after it upgrades from 0.3.0.
+#[test]
+fn no_limits_set_means_no_cap() {
+    let f = setup();
+    assert_eq!(f.client.limits(), None);
+    assert_eq!(f.client.pending_limits(), None);
+    assert_eq!(instance_value(&f.env, &f.id, "Limits"), None);
+    let rich = funded_sender(&f, 2_000_000_000_000);
+    f.client.deposit(&rich, &link_pub(&f.env, &link_key(131)), &1_000_000_000_000, &2000);
+    f.client.create_drop(&rich, &link_pub(&f.env, &link_key(132)), &1_000_000_000_000, &4, &2000);
+    assert_eq!(f.token.balance(&f.id), 2_000_000_000_000);
+}
+
+/// Invariant 20, per link: one `deposit` or `create_drop` may not lock more than `per_link` (a
+/// group link counts as one link). The boundary is inclusive, and a refusal moves nothing.
+#[test]
+fn per_link_limit_is_enforced_on_both_kinds() {
+    let f = setup();
+    f.client.lower_limits(&50, &1_000, &f.owner);
+    let s = funded_sender(&f, 500);
+    let l1 = link_pub(&f.env, &link_key(133));
+    let l2 = link_pub(&f.env, &link_key(134));
+
+    assert_eq!(f.client.try_deposit(&s, &l1, &51, &2000), Err(Ok(Error::OverLinkLimit)));
+    assert_eq!(f.client.try_create_drop(&s, &l2, &51, &3, &2000), Err(Ok(Error::OverLinkLimit)));
+    assert_eq!(f.token.balance(&s), 500);
+    assert_eq!(f.token.balance(&f.id), 0);
+    assert!(f.client.get_drop(&l1).is_none() && f.client.get_pool(&l2).is_none());
+
+    f.client.deposit(&s, &l1, &50, &2000);
+    f.client.create_drop(&s, &l2, &50, &3, &2000);
+    assert_eq!(f.token.balance(&f.id), 100);
+}
+
+/// Invariant 20, whole escrow: a new link is refused when the escrow's own token balance would
+/// end above `total`. The boundary is inclusive, room comes back when money leaves, and USDC
+/// that reached the contract outside `deposit`/`create_drop` uses the room up too.
+#[test]
+fn escrow_limit_is_checked_against_the_token_balance() {
+    let f = setup();
+    f.client.lower_limits(&100, &150, &f.owner);
+    let s = funded_sender(&f, 1_000);
+    let sk1 = link_key(135);
+    let l1 = link_pub(&f.env, &sk1);
+    f.client.deposit(&s, &l1, &100, &2000); // holds 100
+
+    let l2 = link_pub(&f.env, &link_key(136));
+    assert_eq!(f.client.try_deposit(&s, &l2, &51, &2000), Err(Ok(Error::OverEscrowLimit)));
+    assert_eq!(f.client.try_create_drop(&s, &l2, &51, &2, &2000), Err(Ok(Error::OverEscrowLimit)));
+    assert_eq!(f.token.balance(&f.id), 100);
+    assert_eq!(f.token.balance(&s), 900);
+    f.client.create_drop(&s, &l2, &50, &2, &2000); // exactly at the limit: holds 150
+    let l3 = link_pub(&f.env, &link_key(137));
+    assert_eq!(f.client.try_deposit(&s, &l3, &1, &2000), Err(Ok(Error::OverEscrowLimit)));
+
+    // a claim frees room
+    let p = Address::generate(&f.env);
+    f.client.claim(&l1, &p, &sign(&f.env, &sk1, &f.client.claim_message(&1, &l1, &p)));
+    assert_eq!(f.token.balance(&f.id), 50);
+    f.client.deposit(&s, &l3, &100, &2000); // back to 150
+
+    // a return frees room too
+    f.env.ledger().set_timestamp(2000);
+    f.client.return_pool(&l2);
+    assert_eq!(f.token.balance(&f.id), 100);
+
+    // USDC sent straight to the contract is counted: 100 + 30 held, so 21 does not fit, 20 does
+    f.sac.mint(&f.id, &30);
+    let l4 = link_pub(&f.env, &link_key(138));
+    assert_eq!(f.client.try_deposit(&s, &l4, &21, &5000), Err(Ok(Error::OverEscrowLimit)));
+    f.client.deposit(&s, &l4, &20, &5000);
+    assert_eq!(f.token.balance(&f.id), 150);
+}
+
+/// Invariant 14 for the limits: they gate new links and nothing else. With both limits at zero
+/// (far below what the escrow already holds) every exit still works.
+#[test]
+fn limits_never_gate_an_exit() {
+    let f = setup();
+    let s = funded_sender(&f, 400);
+    let sk1 = link_key(139);
+    let l1 = link_pub(&f.env, &sk1);
+    f.client.deposit(&s, &l1, &100, &2000);
+    let sk2 = link_key(142);
+    let l2 = link_pub(&f.env, &sk2);
+    f.client.create_drop(&s, &l2, &90, &3, &2000);
+    let l3 = link_pub(&f.env, &link_key(143));
+    f.client.deposit(&s, &l3, &60, &2000);
+    let l4 = link_pub(&f.env, &link_key(144));
+    f.client.deposit(&s, &l4, &50, &2000);
+
+    f.client.lower_limits(&0, &0, &f.owner);
+    let l5 = link_pub(&f.env, &link_key(145));
+    assert_eq!(f.client.try_deposit(&s, &l5, &1, &2000), Err(Ok(Error::OverLinkLimit)));
+    assert_eq!(f.client.try_create_drop(&s, &l5, &2, &2, &2000), Err(Ok(Error::OverLinkLimit)));
+
+    let p = Address::generate(&f.env);
+    f.client.claim(&l1, &p, &sign(&f.env, &sk1, &f.client.claim_message(&1, &l1, &p)));
+    let p2 = Address::generate(&f.env);
+    f.client.claim_share(&l2, &p2, &sign(&f.env, &sk2, &f.client.claim_message(&2, &l2, &p2)));
+    f.env.ledger().set_timestamp(2000);
+    f.client.return_pool(&l2);
+    f.client.return_drop(&l3);
+    f.client.reclaim(&l4);
+    assert_eq!(f.token.balance(&f.id), 0);
+    assert_eq!(f.token.balance(&s), 400 - 100 - 30);
+}
+
+/// Invariant 21, the instant direction: the owner can tighten either limit at once and can
+/// never loosen one that way. The first limits are a tightening (from "none"), which is how
+/// they are installed after the upgrade. Negative values are refused; zero is allowed.
+#[test]
+fn lowering_is_instant_and_only_downward() {
+    let f = setup();
+    assert_eq!(f.client.try_lower_limits(&-1, &10, &f.owner), Err(Ok(Error::BadInput)));
+    assert_eq!(f.client.try_lower_limits(&10, &-1, &f.owner), Err(Ok(Error::BadInput)));
+    assert_eq!(f.client.limits(), None);
+
+    f.client.lower_limits(&100, &1_000, &f.owner);
+    assert_limits_event(&f, "limits_lowered", 100, 1_000);
+    assert_eq!(f.client.limits(), Some(lim(100, 1_000)));
+    f.client.lower_limits(&100, &1_000, &f.owner); // the same pair is not a raise
+    assert_eq!(f.client.try_lower_limits(&101, &1_000, &f.owner), Err(Ok(Error::LimitRaiseNeedsDelay)));
+    assert_eq!(f.client.try_lower_limits(&100, &1_001, &f.owner), Err(Ok(Error::LimitRaiseNeedsDelay)));
+    assert_eq!(f.client.try_lower_limits(&1, &1_001, &f.owner), Err(Ok(Error::LimitRaiseNeedsDelay)));
+    assert_eq!(f.client.limits(), Some(lim(100, 1_000)));
+
+    f.client.lower_limits(&50, &1_000, &f.owner); // one side only
+    f.client.lower_limits(&50, &500, &f.owner);
+    f.client.lower_limits(&0, &0, &f.owner);
+    assert_eq!(f.client.limits(), Some(lim(0, 0)));
+    assert_eq!(f.client.try_lower_limits(&1, &0, &f.owner), Err(Ok(Error::LimitRaiseNeedsDelay)));
+}
+
+/// Invariant 21, the slow direction: loosening needs a proposal that has waited the full seven
+/// days, and `apply_limits` must present exactly the announced pair. Until then the old limits
+/// bind; afterwards the new ones do, and the slot is empty.
+#[test]
+fn raising_needs_a_proposal_that_waited_the_delay() {
+    let f = setup();
+    let now = 1_700_000_000u64;
+    f.env.ledger().set_timestamp(now);
+    f.client.lower_limits(&50, &500, &f.owner);
+    assert_eq!(f.client.try_apply_limits(&200, &2_000, &f.owner), Err(Ok(Error::NoPendingLimits)));
+
+    f.client.propose_limits(&200, &2_000, &f.owner);
+    assert_own_event(
+        &f,
+        (Symbol::new(&f.env, "limits_proposed"),).into_val(&f.env),
+        map![
+            &f.env,
+            (Symbol::new(&f.env, "not_before"), (now + DELAY).into_val(&f.env)),
+            (Symbol::new(&f.env, "per_link"), 200i128.into_val(&f.env)),
+            (Symbol::new(&f.env, "total"), 2_000i128.into_val(&f.env))
+        ],
+    );
+    assert_eq!(
+        f.client.pending_limits(),
+        Some(PendingLimits { per_link: 200, total: 2_000, not_before: now + DELAY, proposed_at: now })
+    );
+    assert_eq!(f.client.limits(), Some(lim(50, 500)), "a proposal changes nothing yet");
+    let s = funded_sender(&f, 1_000);
+    let l = link_pub(&f.env, &link_key(146));
+    let expiry = now + DELAY + GRACE;
+    assert_eq!(f.client.try_deposit(&s, &l, &51, &expiry), Err(Ok(Error::OverLinkLimit)));
+
+    f.env.ledger().set_timestamp(now + DELAY - 1);
+    assert_eq!(f.client.try_apply_limits(&200, &2_000, &f.owner), Err(Ok(Error::LimitsTooEarly)));
+    f.env.ledger().set_timestamp(now + DELAY);
+    assert_eq!(f.client.try_apply_limits(&201, &2_000, &f.owner), Err(Ok(Error::LimitsMismatch)));
+    assert_eq!(f.client.try_apply_limits(&200, &2_001, &f.owner), Err(Ok(Error::LimitsMismatch)));
+    assert_eq!(f.client.limits(), Some(lim(50, 500)));
+    assert!(f.client.pending_limits().is_some());
+
+    f.client.apply_limits(&200, &2_000, &f.owner);
+    assert_limits_event(&f, "limits_applied", 200, 2_000);
+    assert_eq!(f.client.limits(), Some(lim(200, 2_000)));
+    assert_eq!(f.client.pending_limits(), None);
+    assert_eq!(instance_value(&f.env, &f.id, "PendingLimits"), None);
+    f.client.deposit(&s, &l, &200, &(now + DELAY + DELAY));
+    assert_eq!(f.client.try_apply_limits(&200, &2_000, &f.owner), Err(Ok(Error::NoPendingLimits)));
+}
+
+/// Invariant 21: one limits proposal at a time, so the announced pair cannot be swapped under a
+/// running delay; cancel clears it (with its own event) and a new proposal starts a new delay.
+#[test]
+fn one_limits_proposal_at_a_time_and_cancel_clears() {
+    let f = setup();
+    f.env.ledger().set_timestamp(1_000);
+    assert_eq!(f.client.try_cancel_limits(&f.owner), Err(Ok(Error::NoPendingLimits)));
+    assert_eq!(f.client.try_propose_limits(&-1, &5, &f.owner), Err(Ok(Error::BadInput)));
+    assert_eq!(f.client.try_propose_limits(&5, &-1, &f.owner), Err(Ok(Error::BadInput)));
+    f.client.propose_limits(&300, &3_000, &f.owner);
+    assert_eq!(f.client.try_propose_limits(&900, &9_000, &f.owner), Err(Ok(Error::LimitsPending)));
+    assert_eq!(f.client.pending_limits().unwrap().per_link, 300);
+
+    f.env.ledger().set_timestamp(1_000 + DELAY);
+    f.client.cancel_limits(&f.owner);
+    assert_limits_event(&f, "limits_cancelled", 300, 3_000);
+    assert_eq!(f.client.pending_limits(), None);
+    assert_eq!(f.client.try_apply_limits(&300, &3_000, &f.owner), Err(Ok(Error::NoPendingLimits)));
+    assert_eq!(f.client.limits(), None, "a cancelled proposal never took effect");
+
+    f.client.propose_limits(&900, &9_000, &f.owner); // a fresh delay, from now
+    assert_eq!(f.client.pending_limits().unwrap().not_before, 1_000 + DELAY + DELAY);
+    assert_eq!(f.client.try_apply_limits(&900, &9_000, &f.owner), Err(Ok(Error::LimitsTooEarly)));
+}
+
+/// A tightening while a proposal is pending takes effect at once and leaves the proposal alone:
+/// it was announced, it keeps its `not_before`, and it still applies on schedule.
+#[test]
+fn a_lowering_does_not_touch_a_pending_proposal() {
+    let f = setup();
+    f.env.ledger().set_timestamp(1_000);
+    f.client.lower_limits(&100, &1_000, &f.owner);
+    f.client.propose_limits(&400, &4_000, &f.owner);
+    let before = f.client.pending_limits().unwrap();
+    f.env.ledger().set_timestamp(5_000);
+    f.client.lower_limits(&10, &100, &f.owner);
+    assert_eq!(f.client.limits(), Some(lim(10, 100)));
+    assert_eq!(f.client.pending_limits().unwrap(), before);
+    f.env.ledger().set_timestamp(1_000 + DELAY);
+    f.client.apply_limits(&400, &4_000, &f.owner);
+    assert_eq!(f.client.limits(), Some(lim(400, 4_000)));
+}
+
+/// The limits are the owner's alone: with no authorization available none of the four calls
+/// works, before or while a proposal is pending, and nothing changes; the views need no auth.
+#[test]
+fn strangers_cannot_touch_the_limits() {
+    let f = setup();
+    f.env.ledger().set_timestamp(1_000);
+    f.client.lower_limits(&100, &1_000, &f.owner);
+    f.env.set_auths(&[]);
+    assert!(f.client.try_lower_limits(&1, &1, &f.owner).is_err());
+    assert!(f.client.try_propose_limits(&500, &5_000, &f.owner).is_err());
+    assert_eq!(f.client.pending_limits(), None);
+    f.env.mock_all_auths();
+    f.client.propose_limits(&500, &5_000, &f.owner);
+    f.env.ledger().set_timestamp(1_000 + DELAY);
+    f.env.set_auths(&[]);
+    assert!(f.client.try_cancel_limits(&f.owner).is_err());
+    assert!(f.client.try_apply_limits(&500, &5_000, &f.owner).is_err());
+    assert_eq!(f.client.limits(), Some(lim(100, 1_000)));
+    assert_eq!(f.client.pending_limits().unwrap().total, 5_000);
+}
+
+/// The limits and the upgrade timelock are independent slots: a pending upgrade does not block
+/// or shortcut a limits proposal, and the other way round.
+#[test]
+fn limits_and_upgrade_proposals_do_not_interfere() {
+    let f = setup();
+    f.env.ledger().set_timestamp(1_000);
+    let hash = upload(&f, 1);
+    f.client.propose_upgrade(&hash, &f.owner);
+    f.client.propose_limits(&7, &70, &f.owner);
+    f.client.cancel_upgrade(&f.owner);
+    assert_eq!(f.client.pending_limits().unwrap().per_link, 7);
+    f.client.propose_upgrade(&hash, &f.owner);
+    f.client.cancel_limits(&f.owner);
+    assert_eq!(f.client.pending_upgrade().unwrap().wasm_hash, hash);
+    f.client.lower_limits(&3, &30, &f.owner);
+    assert_eq!(f.client.pending_upgrade().unwrap().not_before, 1_000 + DELAY);
+}
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// LIMITS HOLD (invariant 20) as a property: under any mix of new links, claims, returns
+    /// and USDC sent straight to the contract, a new link is accepted exactly when it is within
+    /// the per-link limit and leaves the escrow's balance within the escrow limit; an accepted
+    /// one never leaves the balance above the limit, and a refused one moves nothing.
+    #[test]
+    fn a_new_link_is_accepted_exactly_when_it_fits_the_limits(
+        per_link in 1i128..=200,
+        total in 1i128..=600,
+        ops in proptest::collection::vec((0u8..=4, 1i128..=300, 1u32..=4), 1..=24),
+    ) {
+        let f = setup_quiet();
+        f.client.lower_limits(&per_link, &total, &f.owner);
+        let rich = funded_sender(&f, 1_000_000);
+        let mut next_seed = 1u8;
+        let mut open: std::vec::Vec<(SigningKey, bool)> = std::vec::Vec::new(); // (key, is_pool)
+        let mut now = 1_000u64;
+        f.env.ledger().set_timestamp(now);
+        for (kind, amount, slots) in ops {
+            let held = f.token.balance(&f.id);
+            let rich_before = f.token.balance(&rich);
+            match kind {
+                0 | 1 => {
+                    let is_pool = kind == 1;
+                    let amount = if is_pool { amount.max(slots as i128) } else { amount };
+                    let sk = link_key(next_seed);
+                    next_seed += 1;
+                    let link = link_pub(&f.env, &sk);
+                    let expiry = now + 500;
+                    let r = if is_pool {
+                        f.client.try_create_drop(&rich, &link, &amount, &slots, &expiry)
+                    } else {
+                        f.client.try_deposit(&rich, &link, &amount, &expiry)
+                    };
+                    let refused = r.is_err();
+                    if amount > per_link {
+                        prop_assert_eq!(r, Err(Ok(Error::OverLinkLimit)));
+                    } else if held + amount > total {
+                        prop_assert_eq!(r, Err(Ok(Error::OverEscrowLimit)));
+                    } else {
+                        prop_assert!(r.is_ok());
+                        prop_assert!(f.token.balance(&f.id) <= total, "accepted above the limit");
+                        open.push((sk, is_pool));
+                    }
+                    if refused {
+                        prop_assert_eq!(f.token.balance(&f.id), held, "a refusal moved escrow");
+                        prop_assert_eq!(f.token.balance(&rich), rich_before, "a refusal took money");
+                    }
+                }
+                2 => f.sac.mint(&f.id, &amount), // not a link: no limit applies to it
+                3 => {
+                    // someone claims the oldest open link (a pool gives one share)
+                    if let Some((sk, is_pool)) = open.first() {
+                        let link = link_pub(&f.env, sk);
+                        let p = Address::generate(&f.env);
+                        if *is_pool {
+                            let sig = sign(&f.env, sk, &f.client.claim_message(&2, &link, &p));
+                            let _ = f.client.try_claim_share(&link, &p, &sig);
+                        } else {
+                            let sig = sign(&f.env, sk, &f.client.claim_message(&1, &link, &p));
+                            let _ = f.client.try_claim(&link, &p, &sig);
+                            open.remove(0);
+                        }
+                    }
+                }
+                _ => {
+                    // time passes and every open link goes home
+                    now += 1_000;
+                    f.env.ledger().set_timestamp(now);
+                    for (sk, is_pool) in open.drain(..) {
+                        let link = link_pub(&f.env, &sk);
+                        if is_pool {
+                            let _ = f.client.try_return_pool(&link);
+                        } else {
+                            let _ = f.client.try_return_drop(&link);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// MODEL-BASED LIMITS GOVERNANCE (invariant 21): under any interleaving of lower, propose,
+    /// cancel, time passing and apply, the contract's two slots equal a two-line model after
+    /// every step, and each call succeeds or fails exactly as the model says. In the model a
+    /// limit only ever rises through `apply` of a pair announced at least seven days earlier.
+    #[test]
+    fn limits_governance_matches_the_model_under_any_op_sequence(
+        ops in proptest::collection::vec((0u8..=4, 0i128..=4, 0i128..=4, 0u64..=DELAY), 1..=20),
+    ) {
+        let f = setup_quiet();
+        let mut now = 1_000u64;
+        f.env.ledger().set_timestamp(now);
+        let mut current: Option<(i128, i128)> = None;
+        let mut pending: Option<(i128, i128, u64)> = None;
+        for (kind, a, b, dt) in ops {
+            let (a, b) = (a * 100, b * 1_000);
+            match kind {
+                0 => {
+                    let r = f.client.try_lower_limits(&a, &b, &f.owner);
+                    let raise = current.is_some_and(|(pl, t)| a > pl || b > t);
+                    if raise {
+                        prop_assert_eq!(r, Err(Ok(Error::LimitRaiseNeedsDelay)));
+                    } else {
+                        prop_assert!(r.is_ok());
+                        current = Some((a, b));
+                    }
+                }
+                1 => {
+                    let r = f.client.try_propose_limits(&a, &b, &f.owner);
+                    if pending.is_none() {
+                        prop_assert!(r.is_ok());
+                        pending = Some((a, b, now + DELAY));
+                    } else {
+                        prop_assert_eq!(r, Err(Ok(Error::LimitsPending)));
+                    }
+                }
+                2 => {
+                    let r = f.client.try_cancel_limits(&f.owner);
+                    if pending.is_some() {
+                        prop_assert!(r.is_ok());
+                        pending = None;
+                    } else {
+                        prop_assert_eq!(r, Err(Ok(Error::NoPendingLimits)));
+                    }
+                }
+                3 => {
+                    now += dt;
+                    f.env.ledger().set_timestamp(now);
+                }
+                _ => {
+                    let r = f.client.try_apply_limits(&a, &b, &f.owner);
+                    match pending {
+                        None => prop_assert_eq!(r, Err(Ok(Error::NoPendingLimits))),
+                        Some((pa, pb, _)) if (pa, pb) != (a, b) => {
+                            prop_assert_eq!(r, Err(Ok(Error::LimitsMismatch)));
+                        }
+                        Some((_, _, nb)) if now < nb => {
+                            prop_assert_eq!(r, Err(Ok(Error::LimitsTooEarly)));
+                        }
+                        Some(_) => {
+                            prop_assert!(r.is_ok());
+                            current = Some((a, b));
+                            pending = None;
+                        }
+                    }
+                }
+            }
+            prop_assert_eq!(f.client.limits(), current.map(|(pl, t)| lim(pl, t)));
+            match pending {
+                None => prop_assert_eq!(f.client.pending_limits(), None),
+                Some((pa, pb, nb)) => {
+                    let p = f.client.pending_limits().unwrap();
+                    prop_assert_eq!((p.per_link, p.total, p.not_before), (pa, pb, nb));
+                }
+            }
+        }
+    }
 
     /// PAYEE INTEGRITY, model-based (invariant 22, the 0.4.0 master property): over a mixed
     /// population of links, under any interleaving of claims (honest, and with a signature made
