@@ -1,20 +1,48 @@
 /**
- * WATCHDOG — the tripwire that makes the incident runbook start in minutes instead of days.
+ * WATCHDOG: the tripwire that makes the incident runbook start in minutes instead of days.
  *
- * OpenZeppelin Monitor is the "proper" tool for this, but it is a separate always-on process
- * (Docker/binary) and we do not run one. The Worker is already always-on, so the watchdog runs
- * as a Cron Trigger against the same infrastructure. It checks three things and alerts on any:
+ * The Worker is already always-on, so the watchdog runs inside it as a Cron Trigger every fifteen
+ * minutes. It is the FIRST watcher. A second one, on another host and another network path
+ * (ops/monitor/second-watcher/, with the OpenZeppelin Monitor rules in ops/monitor/), exists so
+ * that this one's own death or blindness is noticed; this file does not depend on it.
  *
- *   1. **Sponsor balance floor** — the float is meant to be small and topped up on a schedule.
- *      Falling under the floor means either the top-up stopped or something is spending faster
- *      than expected.
+ * WHAT A RUN CHECKS, in this order (`CHECKS` is the list a full run must complete; 1 and 2 are
+ * its one entry `sponsor-account`):
+ *
+ *   1. **Sponsor balance floor and onboarding runway**: the float is meant to be small and topped
+ *      up on a schedule. Under the floor means the top-up stopped or something spends faster than
+ *      expected.
  *   2. **Sponsor sourcing value**: the sponsor opens 0-XLM accounts, sponsors their reserves,
  *      relays escrow calls and pays fees and rent, and that short ALLOWLIST (`SPONSOR_ALLOWED_OPS`)
  *      is all it may source. A payment, a merge, a SetOptions, a funded create_account or a call
- *      into any other contract in its history is the signature of a stolen key, and it is the
- *      alert that should wake someone up.
- *   3. **Escrow governance calls** — pause/unpause/upgrade/ownership are rare and human-initiated.
- *      An unexpected one means the owner key is compromised.
+ *      into any other contract in its history is the signature of a stolen key. It is one of the
+ *      two findings that HALT the sponsor on their own.
+ *   3. **Escrow governance events**: pause / unpause / upgrade proposals and cancellations /
+ *      ownership transfers / limit changes are rare and human-initiated. An unexpected one means
+ *      the owner keys are in other hands.
+ *   4. **The escrow's code**: the wasm hash the instance runs against `LUMENDROP_WASM_HASH` (an
+ *      install emits no event of its own here). A confirmed change to anything but the announced
+ *      `LUMENDROP_WASM_NEXT` is the other finding that HALTS.
+ *   5. **State expiry**: when the instance, the code and the escrow's USDC balance entry archive;
+ *      and, from that same balance entry, the ISSUER'S FLAGS on it (a frozen balance stops every
+ *      claim, take-back and return; a clawback flag is paged).
+ *   6. **Who controls the escrow** (lib/owner-watch.ts): the owner the instance names and, for an
+ *      account owner, its signers, weights and thresholds, against `LUMENDROP_OWNER_PIN` or the
+ *      store's baseline. A signer added or a threshold lowered emits no contract event, so this
+ *      reading is the only signal. Its account entry rides in check 5's request.
+ *   7. **The day's fee spend** against the sponsor's fee budget.
+ *   8. **The return sweep's backlog** (lib/return-index.ts): links parked after twenty tries, and
+ *      links overdue for their automatic return.
+ *   9. **The NEAR relayer's balance**, where one is configured (testnet only).
+ *
+ * Beside those: a protocol tripwire (testnet ahead of mainnet, or a protocol newer than the one
+ * verified), and a line when the store or a source could not be read. A check that could not read
+ * what it needed is said to be unobserved, never reported as fine; a run that did not complete
+ * every check is not stamped as a full run, and the heartbeat reads that stamp.
+ *
+ * Nothing but checks 2 and 4 halts: every other finding is a page or a CRITICAL mail for a person.
+ * The owner cannot move escrowed money and neither can the issuer's freeze be undone by stopping
+ * the sponsor, so halting on those would only stop exits that still work.
  *
  * Alerts go to the console (visible in `wrangler tail`) and, when RESEND_API_KEY +
  * ALERT_NOTIFY_TO are set, by email. Without those nothing reaches a human, which from the
@@ -262,7 +290,13 @@ function notBeforeOf(data: unknown): { seconds: string; iso: string } | null {
 }
 
 export interface Alert {
-  /** `critical` is a page that is mailed first with a CRITICAL subject; `page` is mailed; `info` is logged only. */
+  /**
+   * `critical` is a page that is mailed first with a CRITICAL subject; `page` is mailed; `info` is
+   * logged only. Critical is for what needs a person NOW: the two findings that halt the sponsor and
+   * the halt itself (or its failure), a scheduled upgrade or looser limits, a change of who controls
+   * the escrow, and a frozen balance. Severity decides the subject and the order, never whether the
+   * sponsor halts (`isAutoHaltTripwire` does that, by title).
+   */
   severity: "critical" | "page" | "info";
   title: string;
   detail: string;
