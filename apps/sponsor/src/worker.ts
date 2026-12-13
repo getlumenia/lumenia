@@ -12,7 +12,7 @@
  * mailer code (which reads process.env) works unchanged. getService() is called lazily
  * (inside fetch), never at module top level — env isn't available at isolate startup.
  */
-import { getServiceAsync, serviceConfigFromEnv, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
+import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
 import { ChannelManager } from "./lib/channels.js";
 import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
@@ -42,6 +42,7 @@ import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.
 import { PRACTICE_SWEEP_CRON, sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
+import { flushSignLatency } from "./lib/sign-latency.js";
 import { withSubrequestMeter } from "./lib/subrequests.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
@@ -494,6 +495,18 @@ function deployedVersion(env: Env): { id: string | null; tag: string | null; tim
 
 /** The longest reason the mainnet error log keeps (one line; see the catch in `fetch`). */
 const LOG_REASON_MAX = 300;
+
+/**
+ * Write this isolate's signing-latency counts (lib/sign-latency.ts) to the store once the work is
+ * done, through waitUntil so nobody waits on it. One store request, outside the subrequest meter and
+ * inside the five it keeps free under the platform's limit. Without a ctx (the offline suites) the
+ * counts stay in memory, bounded.
+ */
+function flushLatencyAfter(ctx?: { waitUntil(p: Promise<unknown>): void }): void {
+  const rec = serviceLatency();
+  if (!ctx?.waitUntil || !rec || rec.pending === 0) return;
+  ctx.waitUntil(flushSignLatency(rec, kvConfigFromEnv()));
+}
 
 const handlers = {
   async fetch(
@@ -1700,8 +1713,10 @@ export default {
    * counted, and a relay stops polling while it still has room for what follows the poll, five
    * under the 50 a Worker invocation may make on the Free plan.
    */
-  fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    return withSubrequestMeter(() => handlers.fetch(request, env, ctx));
+  async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+    const res = await withSubrequestMeter(() => handlers.fetch(request, env, ctx));
+    flushLatencyAfter(ctx);
+    return res;
   },
   scheduled: handlers.scheduled,
 };

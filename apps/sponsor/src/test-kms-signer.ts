@@ -780,6 +780,28 @@ async function main() {
     );
     down.restore();
     resetServiceCache();
+    // KMS reachable when the isolate starts, then a Sign fails: /health stops saying available at once.
+    const upKp = Keypair.random();
+    const flaky = stubFetch(kmsRoute(upKp, () => jsonResponse(400, { __type: "DisabledException" })));
+    const live = await getServiceAsync();
+    const hBefore = (await (await worker.fetch(new Request("https://sponsor.test/health"), {})).json()) as Record<string, any>;
+    check("KMS up at boot: /health reports the KMS signer available, with no second GetPublicKey", hBefore.signer?.kind === "kms" && hBefore.signer?.available === true && flaky.seen.filter((x) => x.target === "TrentService.GetPublicKey").length === 1, JSON.stringify(hBefore.signer));
+    const probeTx = new TransactionBuilder(new Account(upKp.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.bumpSequence({ bumpTo: "5" }))
+      .setTimeout(30)
+      .build();
+    let signErr: unknown = null;
+    try {
+      await live.signer.sign(probeTx);
+    } catch (x) {
+      signErr = x;
+    }
+    check("a Sign refused by KMS (the key disabled) is signer-unavailable", isSignerUnavailable(signErr), String(signErr));
+    const hDown = (await (await worker.fetch(new Request("https://sponsor.test/health"), {})).json()) as Record<string, any>;
+    check("after that failed Sign, /health reports the signer unavailable", hDown.signer?.available === false, JSON.stringify(hDown.signer));
+    check("and the failure was counted for the latency record", (live.latency?.pending ?? 0) >= 1 && live.latency?.kind === "kms");
+    flaky.restore();
+    resetServiceCache();
     restoreKms();
   }
 

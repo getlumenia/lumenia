@@ -7,6 +7,7 @@ import type { Horizon } from "@stellar/stellar-sdk";
 import { loadConfig, type SponsorConfig } from "./config.js";
 import { signerFromSecret, type SponsorSigner } from "./signer.js";
 import { kmsSignerFromEnv } from "./kms-signer.js";
+import { SignLatencyRecorder, recordSignLatency } from "./sign-latency.js";
 import { SignerProbe } from "./signer-health.js";
 import { horizon } from "./stellar.js";
 import { ChannelManager } from "./channels.js";
@@ -39,6 +40,8 @@ export interface Service {
   server: Horizon.Server;
   /** Channel-account pool (C1 fix). Disabled (enabled=false) when CHANNEL_SECRETS is unset. */
   channels: ChannelManager;
+  /** Every sponsor signature, timed and counted per isolate; the Worker flushes it after the response (lib/sign-latency.ts). */
+  latency?: SignLatencyRecorder;
   /** KMS mode only: whether the key can sign right now, cached, for /health (lib/signer-health.ts). */
   probe?: SignerProbe;
 }
@@ -92,11 +95,13 @@ export function getService(): Service {
       // Signing through KMS is async; this sync path could only ever sign with the hot key.
       throw new Error("KMS_KEY_ID is set: the sponsor signs through KMS, which only getServiceAsync() builds");
     }
-    const signer = signerFromSecret(base.sponsorSecret);
+    const latency = new SignLatencyRecorder(base.network, "env");
+    const signer = recordSignLatency(signerFromSecret(base.sponsorSecret), latency);
     const config = withAccount(base, signer);
     cached = {
       config,
       signer,
+      latency,
       signerKind: "env",
       accountSource,
       faucet: config.faucetSecret ? signerFromSecret(config.faucetSecret) : null,
@@ -126,9 +131,11 @@ export async function getServiceAsync(): Promise<Service> {
     // /health asks the probe; every signature's outcome updates it at once (a failed claim flips it).
     const probe = new SignerProbe(() => kms.probe());
     probe.noteSuccess(); // the boot GetPublicKey has just answered: that is the first probe
+    const latency = new SignLatencyRecorder(config.network, "kms", (s) => (s.ok ? probe.noteSuccess() : probe.noteFailure()));
     cached = {
       config,
-      signer: kms, // the env hot-key is never constructed in KMS mode
+      signer: recordSignLatency(kms, latency), // the env hot-key is never constructed in KMS mode
+      latency,
       probe,
       signerKind: "kms",
       accountSource,
@@ -141,6 +148,11 @@ export async function getServiceAsync(): Promise<Service> {
     pending = null; // a failed bootstrap is retried by the next request, never cached
   });
   return pending;
+}
+
+/** The built service's signing-latency recorder, if a service has been built in this isolate. */
+export function serviceLatency(): SignLatencyRecorder | undefined {
+  return cached?.latency;
 }
 
 /** Test seam: forget the built service so the next call reads the environment again. */
