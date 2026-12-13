@@ -80,6 +80,7 @@
     "test:signer-health": "tsx src/test-signer-health.ts",
     "test:canary": "tsx src/test-canary.ts",
     "canary": "tsx src/cli/canary.ts",
+    "heartbeat": "tsx src/cli/heartbeat.ts",
     "canary-setup": "tsx src/cli/canary-setup.ts",
     "page": "tsx src/cli/page.ts",
     "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts",
