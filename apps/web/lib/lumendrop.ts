@@ -1651,18 +1651,17 @@ export async function v2DepositLanded(
   opts?: { group?: boolean; net?: NetworkConfig },
 ): Promise<boolean | "unknown"> {
   const net = opts?.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const view = (server: rpc.Server) => readView(server, net.contract, opts?.group ? "get_pool" : "get_drop", linkHex, net, sourceAccount);
   try {
-    return (
-      (await readView(
-        server,
-        net.contract,
-        opts?.group ? "get_pool" : "get_drop",
-        linkHex,
-        net,
-        sourceAccount,
-      )) != null
-    );
+    // Any provider may say the deposit is there.
+    if ((await view(failoverRpc(net.rpcUrl))) != null) return true;
+  } catch {
+    /* not answered: the primary below still can */
+  }
+  try {
+    // "Nothing moved" is what makes a second send safe, so only the primary may say it
+    // (lib/failover.ts rule 9): a second provider a few ledgers behind has not seen a deposit that landed.
+    return (await view(primaryRpc(net.rpcUrl))) != null;
   } catch {
     return "unknown";
   }
