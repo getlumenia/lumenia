@@ -1,0 +1,25 @@
+/**
+ * The shared store's credentials for an operator CLI, from an env file (`.dev.vars` for testnet).
+ * Only the four store names are read; their values go into this process's environment and are
+ * never printed.
+ */
+import { readFileSync } from "node:fs";
+import type { StoreAccess } from "../lib/sign-latency.js";
+
+const STORE_NAMES = /^(KV_REST_API_URL|KV_REST_API_TOKEN|UPSTASH_REDIS_REST_URL|UPSTASH_REDIS_REST_TOKEN)$/;
+
+/** Load the store variables from `file` (when given) into process.env. */
+export function loadStoreEnv(file: string | undefined): void {
+  if (!file) return;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+    if (m && STORE_NAMES.test(m[1])) process.env[m[1]] = m[2].replace(/^"(.*)"$/, "$1");
+  }
+}
+
+/** The store this process can reach, or null when none is configured. */
+export function storeFromEnv(): StoreAccess | null {
+  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+  return url && token ? { url: url.replace(/\/+$/, ""), token } : null;
+}

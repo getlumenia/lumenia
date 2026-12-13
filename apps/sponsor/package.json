@@ -58,6 +58,7 @@
     "test:cctp": "tsx src/test-cctp-relay.ts",
     "test:near-relay": "tsx src/test-near-relay.ts",
     "aid": "tsx src/aid.ts",
+    "sign-latency": "tsx src/cli/sign-latency.ts",
     "test:sign-latency": "tsx src/test-sign-latency.ts",
     "test:signer-health": "tsx src/test-signer-health.ts"
   },
