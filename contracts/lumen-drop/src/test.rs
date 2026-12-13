@@ -514,6 +514,38 @@ fn pool_amount_equals_slots_is_the_valid_boundary() {
     assert_eq!(f.token.balance(&p), 1);
 }
 
+/// Invariant 7 on a pool that keeps a leftover: 5 over 3 slots stores a share of 1 and still holds
+/// 2 after its three slots are taken. The slots close the pool, not its balance, so a fourth
+/// distinct payout is refused although two shares' worth is left, and that leftover goes back to
+/// the sender. This is the case the `||` to `&&` mutant of the `DropEmpty` guard in `claim_share`
+/// pays out on; `pool_conservation_holds` builds such a pool too rarely to catch it.
+#[test]
+fn pool_with_a_leftover_refuses_a_claim_past_its_slots() {
+    let f = setup();
+    let sender = funded_sender(&f, 100);
+    let sk = link_key(67);
+    let l = link_pub(&f.env, &sk);
+    f.client.create_drop(&sender, &l, &5, &3, &2000); // share 1, leftover 2
+
+    for _ in 0..3 {
+        let p = Address::generate(&f.env);
+        f.client.claim_share(&l, &p, &sign(&f.env, &sk, &f.client.claim_message(&2, &l, &p)));
+        assert_eq!(f.token.balance(&p), 1);
+    }
+    let pool = f.client.get_pool(&l).unwrap();
+    assert_eq!((pool.claimed, pool.slots, pool.amount_per, pool.remaining), (3, 3, 1, 2));
+
+    let fourth = Address::generate(&f.env);
+    let sig4 = sign(&f.env, &sk, &f.client.claim_message(&2, &l, &fourth));
+    assert_eq!(f.client.try_claim_share(&l, &fourth, &sig4), Err(Ok(Error::DropEmpty)));
+    assert_eq!(f.token.balance(&fourth), 0);
+    assert_eq!(f.client.get_pool(&l).unwrap().remaining, 2);
+
+    f.env.ledger().set_timestamp(2500);
+    f.client.reclaim_pool(&l);
+    assert_eq!(f.token.balance(&sender), 97); // 100 - 5, then the leftover 2
+}
+
 /* ----------------- invariants 13 + 14: the governance safety net ----------------------- */
 
 /// Invariant 14 - pause gates ONLY new escrow; every exit stays callable in the paused state,

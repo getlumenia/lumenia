@@ -312,7 +312,7 @@ Known limits of these properties, stated plainly:
 ## Testing and tooling
 
 ```bash
-cargo test                      # 61 tests: unit + the invariants above as property tests
+cargo test                      # 62 tests: unit + the invariants above as property tests
 cargo clippy --all-targets -- -D warnings \
   -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic
 cargo audit && cargo deny check  # advisories, licenses, bans, sources
