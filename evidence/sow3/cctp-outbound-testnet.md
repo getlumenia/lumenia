@@ -1,0 +1,231 @@
+# CCTP outbound on testnet: Stellar testnet to Base Sepolia
+
+SOW 3, "a second place to land". Recorded 2026-12-11; run 5, the first on the deployed testnet
+Worker, on 2026-12-12.
+
+## What was run
+
+`pnpm --filter @lumenia/sponsor spike8:cctp-outbound` (`apps/sponsor/src/spike8-cctp-outbound.ts`). It drives the sponsor's outbound fee-bump policy, `apps/sponsor/src/lib/cctp-outbound.ts`, exactly as the Worker's `POST /cctp-burn` calls it. That means `relayCctpBurnHandler` with every policy rule, our own simulation, the day budget and `payAndSubmit`. It reads progress through `readCctpBurnStatus`, which serves `GET /cctp-burn/status`, and reads Circle's fee through `cctpBurnQuote`, which serves `GET /cctp-burn/quote`.
+
+- **The Stellar account.** A new account holding **0 XLM**. Its reserves are sponsored, the same way a Lumenia claim account's are. It holds 1 testnet USDC from the testnet sponsor's `POST /faucet`. Every transaction it sent was signed by its own key only, and every fee was paid by a fee bump.
+- **The fee payer.** A throwaway account, funded by friendbot, stands in for the sponsor key. No Worker was deployed, and the sponsor's own key signed nothing.
+- **The Base Sepolia recipient.** `0x18762F1CB5871147ab83598956f695fa5Dc4d03D`, the address spike 7 uses. Its key submitted the plain-burn mints.
+- **Leg A.** `approve`, then `deposit_for_burn_with_hook` for 0.5 USDC with:
+  - destination domain 6, the recipient left-padded to 32 bytes, and destination caller zero;
+  - finality 2000 (Standard);
+  - Circle's Forwarding Service hook, with `max_fee` set to Circle's quoted `med`.
+- **Leg B.** `approve`, then a plain `deposit_for_burn` for 0.3 USDC with `max_fee` 0. The spike EVM key minted it by calling `receiveMessage` on MessageTransmitterV2. This is the path a mint takes when the Forwarding Service does not submit it.
+
+The run was done twice. Run 1 found that Iris reports the Forwarding Service's state as `CONFIRMED`. The status reader is now written for that value, and run 2 is the code as it stands. Both runs passed.
+
+## Results
+
+Explorer links:
+- Stellar: `https://stellar.expert/explorer/testnet/tx/<hash>`
+- Base Sepolia: `https://sepolia.basescan.org/tx/<hash>`
+
+### Run 2 (the final code)
+
+Stellar account `GACX7AUNCEUQXEMOF6SAUTAO6O4CU3JVEM5D7ZGIRX6NPQTBCCDDMATB`:
+- created in `c027c59fb7ad1a4dd5ec03ed752ee9ecbf0ffa573cf170139565f5eb62081a8e`
+- faucet transfer `a646834a40fa6f11978436a4f2b7d638dfd008d53f3c208bf86284c3c40b7a3e`
+
+| | Leg A: forwarded, 0.5 USDC | Leg B: plain, 0.3 USDC |
+|---|---|---|
+| approve (Stellar) | `e3eac9d33d9de6d355b6ccf9c53e2537f6ec800d4d851f34345597b408f3c04c` | `42d71ac6e2a0dc2acf169d2c06ff9b4ca84d10f7fc1c09b57a869c98c7706f08` |
+| burn (Stellar) | `44bd873060e4392c07e672e2aa4f69bddc677feea6d4b57ffb1afb0edb89bb05` | `42f154d1ef4230c1fc5a5f2dfbf345987632715949f8096811b5ccc9c46462c6` |
+| mint (Base Sepolia) | `0x4e50d0171365d2b141a96a2b3f47452d1647718bb6979d0069e79c64591adab3` | `0x69e0aae94de82c9f4142844742b1225e8f0859d538cb6f52f2dd2cbfaabad670` |
+| mint sent by | `0xde49f728ebda1d9ed3cb3720526ad726833e8caf` (not ours) | `0x18762f1c...d03d` (the spike key) |
+| Iris | forwardState `CONFIRMED`, forwardTxHash = destinationMintTxHash = the mint | destinationMintTxHash = the mint |
+| Circle's fee | max fee 52268 = fee executed 52268 (0.052268 USDC) | 0 |
+| landed on Base | 0.447732 USDC | 0.3 USDC |
+| burn to mint, on chain | **7 s** (Stellar ledger close 19:37:51Z to the Base block) | **10 s** |
+| burn to mint, wall clock | 10.7 s (relay confirmed to the mint seen in Iris) | 9.2 s |
+
+Base Sepolia USDC at the recipient went from 14.747733 to 15.495465 (+0.747732). The Stellar account kept 0.2 USDC and 0 XLM.
+
+Horizon, for leg A's burn:
+- fee account: the throwaway fee payer
+- source: the 0-XLM account
+- inner signatures: 1
+- fee charged: 14,750 stroops, against a bid of 4,019,909
+
+Leg A's approve was charged 6,134 stroops.
+
+### Run 1
+
+Stellar account `GALXOAV3HQVCPJDTARYZWPND6MDIFYDUYUYXWICJP6WOZIMVYQ74ZHZG`:
+- created in `98f313899bcfeaf8e19829b1df69cb8ef1052c2b8072f53412aef731c15f9871`
+- faucet transfer `8d86ef1e074f8ff898f338fd36a8fe1babb9737ef6a70b5357be3b790aeb7477`
+
+| | Leg A: forwarded, 0.5 USDC | Leg B: plain, 0.3 USDC |
+|---|---|---|
+| approve | `37e893c5cdcd4324dc70d498b3de8ae43d64d6c78c619f17e565f0b03bbb11f7` | `a2d8ff7f65a0212f84a8be14e4dede42123950a3790070a1f4170bb6df238819` |
+| burn | `cba3c955b9610e2e0e64c1fedfa65c85c2a2d1a185a0e0fe5c0f02aba8a24375` | `f9e807cab754660ea019cf157645ff3be763e0702aca895328d740a095fe78cc` |
+| mint | `0x9c0330b8378fa4e7d216cda15bc6072448670fd2f5ff6eeebf6009a31de9acfd` | `0xcac18dd00eef3e8ffbaa53e5de8e4f662a56b5deb9f91cfea469be42d4242bf0` |
+| mint sent by | `0xea144655e1ba19c4d428569266e21a25bfad7835` (not ours) | the spike key |
+| Circle's fee | 52267 executed (0.052267 USDC) | 0 |
+| landed on Base | 0.447733 USDC | 0.3 USDC |
+| burn to mint, on chain | 8 s | 10 s |
+| burn to mint, wall clock | 10.6 s | 9.7 s |
+
+The suite (`test:cctp-outbound`) uses run 1's two attested messages as its golden status fixtures.
+
+### Run 3: the Worker mints a plain burn itself
+
+Recorded 2026-12-11 at 20:59 UTC. `pnpm --filter @lumenia/sponsor spike8:cctp-base-mint` (`apps/sponsor/src/spike8-cctp-base-mint.ts`) ran against a local `wrangler dev` of the sponsor Worker: workerd, the same `src/worker.ts`, `nodejs_compat`. A scratch config set three things:
+- `SPONSOR_SECRET` = run 2's throwaway fee payer, and no `SPONSOR_ACCOUNT_ID`, so that account is the Worker's sponsor;
+- `CCTP_BASE_MINTER_KEY` = spike 7's Base Sepolia key (`0x18762F1C...d03D`, about 0.02 ETH), the Worker's own minter (`apps/sponsor/src/lib/cctp-base-mint.ts`);
+- `KV_REST_API_URL` = the repo's fake Upstash (`src/cli/fake-kv.ts`) on localhost. The locks and the day caps were real store writes, and no shared store was touched.
+
+The script talks to the Worker over HTTP only, as the claim screen will: the quote, two `POST /cctp-burn`, then `GET /cctp-burn/status` until it says minted. It submits nothing on Base itself. The Stellar account is run 2's `GACX7AUN...MATB` (0 XLM), burning 0.1 of its 0.2 USDC. The Base Sepolia recipient is a new address, `0xE1d3D55E144838BcFBb91fd97eDed781fE4bEe45`, that had never held ETH.
+
+| | Plain, 0.1 USDC, minted by the Worker |
+|---|---|
+| quote before | `workerMints: true` (also `forwardAllowed: true` with a `med` fee of 0.052264 USDC; the script took the plain path on purpose) |
+| approve (Stellar) | `016d8fb3d3752653d55c22eef0444461a95fb7645bf72bd1756f6ac034d7f7da` (ledger 6199818, fee 6,136 stroops, fee account: the fee payer) |
+| burn (Stellar) | `c6a8df43ccd42e130e19e1c2a7eff431639820853d1282e4ed3146e95bb8a793` (ledger 6199819, 20:59:06Z, `max_fee` 0, no hook, fee 14,364 stroops, fee account: the fee payer) |
+| mint (Base Sepolia) | `0xfe691e3a0f7b748d40363a5f9a9719f6bc0a45bf9ef9063dea2b7cfd472a28ea` (block 70,504,425, 20:59:13Z) |
+| mint sent by | `0x18762f1c...d03d`, the Worker's `CCTP_BASE_MINTER_KEY`, to MessageTransmitterV2 `0xe737...e275`; its input is `receiveMessage` of this burn's message |
+| Worker log | `sent ... (evm nonce 11, gas 209043 at most 11000000 wei)`, then `MINTED ..., cost 1030032000317 wei` |
+| gas the Worker paid | 171,672 gas x 0.006 gwei + a 317 wei L1 fee = 1,030,032,000,317 wei (about 0.000001 ETH) |
+| status answer | `state: "minted"`, `mintedBy: "worker"`, steps burned, attested and minted all true, `links.stellar` and `links.base` both set |
+| landed on Base | 0.1 USDC (0 to 0.1). The recipient still holds 0 ETH. |
+| burn to mint, on chain | **7 s** (ledger close 20:59:06Z to the Base block at 20:59:13Z) |
+| burn to mint, wall clock | 7.7 s (relay confirmed to the status saying minted). The poll that started about 5 s in found the burn attested, and that same request submitted the mint and read its receipt. The request took 2.5 s. |
+| quote after | `workerMints: true` |
+
+Afterwards the store held three things: the mint record (`{"s":"minted"}` with the transaction and its cost), one mint and 1,030,032,000,317 wei on the day's counters, and the burn on the sweep's pending list. A scheduled run of the return-sweep trigger was then invoked on the same `wrangler dev` (`POST /cdn-cgi/local/explorer/api/local/scheduled`, with the testnet sweep cron). It read that burn, found it minted and took it off the list: `[base-mint-sweep] looked at 1 ... 1 forgotten`. That run also counted the burn as a mint. This was a log miscount, and the code was fixed right after so that a burn already minted is not counted.
+
+The mint used 171,672 gas, more than run 2's 154,584 to spike 7's address. This was the first USDC the new address ever held, so its balance slot was written from zero. The module's ceiling on the gas estimate (300,000) leaves room for that.
+
+### Run 4: the claim screen in a real browser, both ways to mint
+
+Recorded 2026-12-11 between 21:48 and 21:52 UTC. `apps/web/e2e/base-landing.spec.ts` drove the
+claim screen in headless Chrome for Testing 153 at a phone's size (430 x 900). Nothing was stubbed:
+Stellar testnet, Circle's sandbox and Base Sepolia were all real.
+
+- **The web app.** A local production build of the working tree (`next build`, `next start`), with
+  the shipped Content-Security-Policy in force. Not the deployed site.
+- **The sponsor.** A local `wrangler dev` of `src/worker.ts`, signing with the testnet sponsor key
+  (so Horizon names `GDQFGINJ...XDLL` as the fee account), with the repo's fake store on localhost
+  and `CCTP_BASE_MINTER_KEY` set to spike 7's Base Sepolia key. The spec re-issues the browser's
+  sponsor calls against it (a URL rewrite, `e2e/sponsorRewrite.ts`). Not the deployed Worker: on
+  2026-12-11 the deployed testnet Worker (`e9990d9f`) still answered 404 on `/cctp-burn/quote`.
+- **The flow.** Claim a practice link into a new account. Send $0.30 of it onward as a link. Open
+  that link and claim it into a new account with 0 XLM. Choose "Send it to an address on Base
+  Sepolia instead". Type something that is not an address (refused, button off), then the address.
+  Read the figures, confirm, and wait for the three steps. Then the spec reads the mint from Base
+  Sepolia itself and compares the recipient's USDC before and after.
+
+One run per way to mint, each with a screen recording (`BASE_LANDING_RECORD=1`). For the second
+run the Worker was started with `CCTP_FORWARD_MAX_FEE_USDC=0.001`, which prices Circle's forwarding
+out, so the plan falls to the Worker's own mint.
+
+| | Forwarded by Circle | Minted by the Worker |
+|---|---|---|
+| what the screen showed before confirming | Leaves this account $0.30. Circle's fee, at most $0.06. Arrives on Base Sepolia, at least $0.24. | Leaves this account $0.30. Fee: None. Arrives on Base Sepolia $0.30. |
+| approve (Stellar) | `96a9f4baede83560efc8b4895c28c9645d0cd04a509e83a8188bd0b339e8b521` (ledger 6,200,420, fee 6,136 stroops) | `3c9c90d8279235b6d1c591148078cab7b8c582810fb39ad98e7d4b790ec6d8eb` (ledger 6,200,441, fee 6,136 stroops) |
+| burn (Stellar) | `a2a02c6b9f20a83bcf4c1c23c070881ed6f54a060b5f35ee78ba37d53e05a976` (ledger 6,200,421, 21:49:16Z, fee 14,750 stroops) | `af92872ddea9825007807b3efe0fd8d222b633b5a629d81a62f6fab49bf20b5a` (ledger 6,200,442, 21:51:01Z, fee 14,364 stroops) |
+| who paid the Stellar fees | the sponsor, through a fee bump; the claiming account holds 0 XLM | the same |
+| mint (Base Sepolia) | `0x5bdde753117b97937bc7f9df8bd4dfa71a7dc11da1032c99d309a788c84f3df1` (block 70,519,475, 21:49:23Z) | `0x42261794857c95fe5175e4fad0a5e295bc6d60d4b8aaf1fca940ed87e41ed88c` (block 70,520,026, 21:51:14Z) |
+| mint sent by | `0xd5161d041f1b86967523075cefe7355fe90dbb66` (not ours) | `0x18762f1c...d03d`, the Worker's minter key (154,572 gas, 927,432,000,310 wei) |
+| status answer | `mintedBy: "forwarding-service"`, forwardState `CONFIRMED` | `mintedBy: "worker"`, `workerMint.state: "minted"` |
+| minted on Base | 0.247725 USDC (Circle kept 0.052275) | 0.300000 USDC |
+| recipient's USDC on Base Sepolia | 17.086371 before, 17.334096 after | 17.334096 before, 17.634096 after |
+| the screen's last line | "Arrived on Base Sepolia: $0.24." with both links | "Arrived on Base Sepolia: $0.30." with both links |
+| burn to mint, on chain | **7 s** | **13 s** |
+| recording (gitignored) | `media/demo/sow3-base-landing-forwarded-2026-12-11.webm` (76 s, sha256 `f4f44366...86c7`) | `media/demo/sow3-base-landing-worker-mint-2026-12-11.webm` (79 s, sha256 `4d75a440...0e77`) |
+
+The recipient was `0x18762F1CB5871147ab83598956f695fa5Dc4d03D` in both runs. That is also the
+minter key's own address in the second run; run 3 above minted to an address that never held ETH.
+
+The screen rounds what arrived down to the cent, so it never shows more than was minted. The spec
+checks exactly that: the cents on screen equal the minted amount cut to two decimals.
+
+**The same spec ran five more times that evening** while the screen and the spec were being
+finished, on the same stack (the first three against the development server). Every one of them
+landed on Base:
+
+| burn closed (UTC) | burn (Stellar) | mint (Base Sepolia) | minted by | burn to mint |
+|---|---|---|---|---|
+| 21:30:06 | `94608ee0c4b763d3aa654341eb108f518fd7e8aa2926821b868f0f22b327195d` | `0x10f8c8e98e26b22d763c6c70a9992657d0228daacaaeefd99b0ae024631ccefd` | Circle | 6 s |
+| 21:38:11 | `bba54242d95818975212698ed60cc22d084d045db580b5b53741d2b1d5fd456c` | `0x6902ff370ca6c36e1d28434a837aa48383f6ac79e00a3b928f365d6cb33a95ab` | Circle | 8 s |
+| 21:39:36 | `b1cf5107a073e1f2acf2a01a1637561ad442c1a286d37b329db60e06410cbd4f` | `0x1ba345c408a0b1f469e6d02eb7d722a033ad99e9ea6c0fc517336ac5fcbeef12` | the Worker | 13 s |
+| 21:45:11 | `4dc2a51957413b151cdd5b4a24b87deda37cbc225230888a844729c1c01ce5ef` | `0x0efc9129e72cf11787b74d7312d782abdc58eba2e91126f47b78568d75784279` | the Worker | 14 s |
+| 21:46:46 | `3ff1770c17e613b6ef41742d96ec1794b93e0e9cfd2cc9d7b72d4489a4cf5c1c` | `0x7a72b5b74cff5c1a2245974954776565a4f87abd028dd7758914d4ee95a128df` | Circle | 5 s |
+
+**What the first of those found.** At 21:30 the money arrived but the test failed, and the screen
+was wrong. Circle's forwarder minted 6 s after the burn. One second later the status route already
+answered `minted`, because it also asks Base whether the burn's nonce was used, while Circle's API
+still reported the forward as `PENDING` and named no transaction. The screen showed "Arrived",
+stopped reading, and never showed the link to the Base transaction. It now keeps reading after
+"Arrived" until the link is known, for at most five minutes (`keepReading` in
+`apps/web/lib/base-landing.ts`). Six checks in `test:base-landing` are built on that recorded
+answer.
+
+**Why the Worker's mint takes longer here than in run 3.** The Worker mints inside a status read:
+the first read that finds the burn attested submits the mint. The claim screen reads every 5 s;
+run 3's script read every 2 s. The three browser samples were 13, 14 and 13 s.
+
+### Run 5: the claim screen against the deployed testnet Worker
+
+Recorded 2026-12-12 between 00:06 and 00:08 UTC, seven minutes after the testnet Worker was
+redeployed. The same spec as run 4 (`apps/web/e2e/base-landing.spec.ts`), in headless Chrome for
+Testing at a phone's size (430 x 900). Nothing was stubbed.
+
+- **The sponsor.** The deployed testnet Worker, `https://lumenia-sponsor.avakit.workers.dev`,
+  version `f30c0ad0` (deployed 2026-12-11 23:59:42 UTC, checked in `deploy-check.md`). It served
+  `/demo-link`, both claims, the onward link, `/cctp-burn/quote`, `/cctp-burn` and
+  `/cctp-burn/status`, and its own key paid every Stellar fee: Horizon names `GDQFGINJ...XDLL`, the
+  signer its `/health` reports, as the fee account of the approve and the burn.
+- **The web app.** A local production build of the working tree (`next start` on localhost),
+  because the web is not pushed yet. The Worker answers a page only on the deployed web origin, so
+  the spec made the page's sponsor calls from the test process (`SPONSOR_REISSUE=1`,
+  `e2e/sponsorRewrite.ts`): the same requests, with every answer from the deployed Worker. Not the
+  deployed site.
+- **The Worker's own mint is off there.** No minter key is set on the deployed Worker (its quote
+  says `workerMints: false`), so this run could only take the forwarded way.
+
+```bash
+WEB_URL=http://localhost:3005 SPONSOR_REISSUE=1 BASE_LANDING_RECORD=1 \
+  pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts
+```
+
+| | Forwarded by Circle, relayed by the deployed Worker |
+|---|---|
+| what the screen showed before confirming | Leaves this account $0.30. Circle's fee, at most $0.06. Arrives on Base Sepolia, at least $0.24. |
+| the claiming account opened (Stellar) | `46570caccbfc9e0713e0d7f93e94be3eee2c49cfda958c0028f11cb10bbcba08` (ledger 6,202,071, 00:06:46Z): sponsored, starting balance 0 XLM, USDC trustline |
+| the link claimed into it (Stellar) | `4d1e9d2d98bcde0664d445e1127fd74574023978f928b1f9d5f1be012fa39f0c` (ledger 6,202,072, 00:06:51Z) |
+| approve (Stellar) | `f06085e5bb568251f6d407bebb4f04f4bb29e1fdabc3c7ebf93160eb7f447ada` (ledger 6,202,075, 00:07:06Z, fee 6,136 stroops) |
+| burn (Stellar) | `0e9754484bea2e37fa642b141310b70c8c5c9f49ec1f3c5bb2cb6c8de2ad79c8` (ledger 6,202,076, 00:07:11Z, fee 14,750 stroops) |
+| who paid the Stellar fees | the deployed sponsor `GDQFGINJ...XDLL`, through a fee bump; the claiming account `GDCP6UGZ...TJHA` held 0 XLM when read after the run |
+| mint (Base Sepolia) | `0x55a369f26d1274a131ac04b3217db03ff05bbf9cd1f7a68c42828c52a9e2a09b` (block 70,560,858, 00:07:20Z, status 1, 169,789 gas) |
+| mint sent by | `0xde49f728ebda1d9ed3cb3720526ad726833e8caf` (not ours) |
+| status answer, from the deployed Worker | `state: "minted"`, `mintedBy: "forwarding-service"`, forwardState `CONFIRMED`, `feeExecuted: "0.052294"`, `received: "0.247706"` |
+| minted on Base | 0.247706 USDC to the recipient (Circle kept 0.052294, minted to `0xc17d06b6...63a2` in the same transaction) |
+| recipient's USDC on Base Sepolia | 17.634096 before, 17.881802 after |
+| the screen's last line | "Arrived on Base Sepolia: $0.24." with both links |
+| burn to mint, on chain | **9 s** |
+| recording (gitignored) | `media/demo/sow3-base-landing-deployed-worker-2026-12-12.webm` (80 s, sha256 `ac259bac...ad3c`) |
+
+Every figure in the table was read back from Horizon, from Base Sepolia's public RPC and from the
+Worker's status route after the run, not copied from the test's own output.
+
+## What this shows
+
+- **The Forwarding Service accepts a Stellar-source burn to Base on testnet.** The docs list Base as a forwarding destination but say nothing about Stellar as a forwarding source. In both runs Circle's own relayer submitted the mint, from an address that is not ours. Iris named that transaction both as `forwardTxHash` and as `destinationMintTxHash`.
+- **Circle took the whole quoted max fee.** The fee API's `med` (`GET /v2/burn/USDC/fees/27/6?forward=true` on the sandbox) became `max_fee`, and `feeExecuted` equalled it. The claim screen must show that number before the recipient confirms.
+- **The plain path also works.** With the minter's own `receiveMessage`, the full amount lands, minus Base gas paid by whoever submits the mint.
+- **Iris and the hash.** Iris indexes a Stellar burn by its transaction hash as 64 lowercase hex characters without `0x`. With `0x` it answers 404.
+- **Attestation timing.** In both runs and on both legs, Iris first showed the attestation 7.4 to 7.5 s after the relay confirmed the burn. The spike pauses 3 s between polls, so it may have been ready up to about 3 s sooner. On the forwarded leg, that same poll already reported the mint.
+- **The simulation tolerance is needed.** The browser assembles from a recording-mode simulation (no auth yet), and the policy re-simulates the signed transaction in enforcing mode. Enforcing came out about 1.3% higher on instructions (253,899 vs 257,234 for the approve) and 1 to 3 stroops higher on the resource fee. A strict "declared >= simulated" check would have refused every honest transaction here. The policy instead allows a declared figure up to 10% under its own simulation. Byte counts and the footprint get no tolerance.
+
+## Not proven here
+
+- **Mainnet.** The SOW's $1.00 transfer of the builder's own money, with its burn-to-mint time, is still to be done. On mainnet the route stays off (`CCTP_BURN_ENABLED` unset), and it can be opened to one account with `CCTP_BURN_ONLY_FOR`. Stellar-to-Base forwarding on mainnet is **UNVERIFIED**.
+- **The deployed Worker's own mint.** Runs 1 and 2 ran the policy in a local process with a throwaway fee payer. Run 3 ran the whole Worker under a local `wrangler dev`, with the same kind of fee payer. Run 4 ran a local `wrangler dev` that signed with the testnet sponsor key. Run 5 is the first on the deployed testnet Worker (`f30c0ad0`), and it covers the forwarded way only: that Worker has no minter key, so its own mint has never run there.
+- **The Worker-side `receiveMessage` submitter** for burns the Forwarding Service does not mint is built (`apps/sponsor/src/lib/cctp-base-mint.ts`) and was proven on testnet by run 3. It stays off on a Worker until the owner sets the secret `CCTP_BASE_MINTER_KEY` and funds that key with ETH on Base. It has not run on the deployed testnet Worker. It was reviewed on 2026-12-11 after run 4 (findings BM-1 to BM-21 in `security/REMEDIATION_LOG.md`, `test:cctp-base-mint` 271/271); the review's seven live re-checks wait for that key (BM-21). On mainnet it is **UNVERIFIED** and off, as the outbound route itself is.
+- **The claim screen on the deployed site.** Run 4 used a local production build and a local Worker; run 5 the same local build against the deployed Worker. getlumenia.com itself does not carry the screen until the web is pushed. After the push the same spec runs with no overrides: `pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts`.
+- **A real phone.** The recordings are headless Chrome at a phone's size. No handset and no in-app webview was used.
+- **Timing is thirteen samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, and 9 s through the deployed Worker. Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser. It is not a distribution.
