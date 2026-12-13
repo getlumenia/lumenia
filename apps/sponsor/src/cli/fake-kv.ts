@@ -14,8 +14,10 @@
  *
  * EVAL runs no Lua: it interprets the one family of scripts the service sends, a fenced update
  * `if redis.call('get', KEYS[1]) == ARGV[1] then <calls> else return 0 end` (the channel pool's
- * release in lib/channels.ts, and the onboarding slot's fenced release in lib/caps.ts, which also
- * gives back one slot on KEYS[2] and KEYS[3]). Any other script shape is UNSUPPORTED.
+ * release in lib/channels.ts, the onboarding slot's fenced release in lib/caps.ts, which also
+ * gives back one slot on KEYS[2] and KEYS[3], and the four fenced moves of the Worker's mint on Base
+ * in lib/cctp-base-mint.ts, two of which SET KEYS[1] to its next state). Any other script shape is
+ * UNSUPPORTED.
  *
  * Three operator endpoints, not part of Upstash: `GET /__dump` (the whole map, for a test to read
  * counters), `GET /__gross/<key>` (every positive increment the key ever took, never reduced: the
@@ -138,8 +140,12 @@ type Reply = { result: unknown } | { error: string };
  */
 const FENCED = /^if\s+redis\.call\(\s*['"](?:get|GET)['"]\s*,\s*KEYS\[1\]\s*\)\s*==\s*ARGV\[1\]\s+then\s+([\s\S]+?)\s+else\s+return\s+0\s+end$/;
 const CALL = /^redis\.call\(\s*['"]([A-Za-z]+)['"]\s*((?:,\s*(?:KEYS\[\d+\]|ARGV\[\d+\]|-?\d+)\s*)*)\)$/;
-/** The commands a fenced release may make; anything else in a script is UNSUPPORTED. */
-const SCRIPT_COMMANDS = new Set(["DEL", "INCRBY", "DECRBY", "INCR", "DECR", "EXPIRE", "PEXPIRE"]);
+/**
+ * The commands a fenced script may make; anything else in a script is UNSUPPORTED. SET is here for
+ * the Worker's mint on Base (lib/cctp-base-mint.ts), whose record moves from one state to the next
+ * inside the fence: a plain `SET key value`, its expiry set by the EXPIRE that follows it.
+ */
+const SCRIPT_COMMANDS = new Set(["DEL", "SET", "INCRBY", "DECRBY", "INCR", "DECR", "EXPIRE", "PEXPIRE"]);
 
 function evalFenced(script: string, keys: string[], argv: string[]): Reply {
   const unsupported: Reply = { error: `UNSUPPORTED EVAL ${script.slice(0, 60)}` };
@@ -506,6 +512,14 @@ const server = createServer(async (req, res) => {
 const ONBOARDING_RELEASE =
   "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); redis.call('incrby', KEYS[2], -1); redis.call('incrby', KEYS[3], -1); return 1 else return 0 end";
 
+/** The fenced moves of the Worker's mint on Base (lib/cctp-base-mint.ts), exactly as the service sends them. */
+const MINT_SET =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[1], ARGV[2]); redis.call('expire', KEYS[1], ARGV[3]); return 1 else return 0 end";
+const MINT_SETTLE =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[1], ARGV[2]); redis.call('expire', KEYS[1], ARGV[3]); redis.call('incrby', KEYS[2], ARGV[4]); redis.call('expire', KEYS[2], ARGV[5]); return 1 else return 0 end";
+const MINT_GIVE_BACK =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); redis.call('incrby', KEYS[2], -1); redis.call('incrby', KEYS[3], ARGV[2]); redis.call('expire', KEYS[2], ARGV[3]); redis.call('expire', KEYS[3], ARGV[3]); return 1 else return 0 end";
+
 /**
  * Offline: no port of anyone else's is touched (the one HTTP round trip binds an ephemeral port on
  * 127.0.0.1 and closes it). Every script literal the service holds in lib/*.ts is also put through
@@ -564,6 +578,38 @@ async function selftest(): Promise<number> {
   check("a second release answers 0 (the marker is gone) and gives back nothing", res(r(["EVAL", ONBOARDING_RELEASE, 3, "marker", "day", "src", "tok"])) === 0 && getString("day") === "4" && getString("src") === "1");
   check("too few keys for the script is an error, not a partial run", "error" in r(["EVAL", ONBOARDING_RELEASE, 1, "marker", "tok"]));
 
+  console.log("EVAL: the mint on Base's fenced moves (a record's next state, and the reservation that moves with it)");
+  fresh();
+  r(["SET", "rec", "minting", "EX", 60]);
+  check("a record that is not the one held answers 0 and is left alone", res(r(["EVAL", MINT_SET, 1, "rec", "other", "sent", 604800])) === 0 && getString("rec") === "minting");
+  check("the record as held becomes its next state, with the new expiry", res(r(["EVAL", MINT_SET, 1, "rec", "minting", "sent", 604800])) === 1 && getString("rec") === "sent" && Number(res(r(["TTL", "rec"]))) > 60);
+  check("...once: the old bytes no longer open the fence", res(r(["EVAL", MINT_SET, 1, "rec", "minting", "again", 60])) === 0 && getString("rec") === "sent");
+  r(["SET", "wei", "1000"]);
+  check(
+    "the settle moves the record and the day's wei together (a negative amount, an expiry on the counter)",
+    res(r(["EVAL", MINT_SETTLE, 2, "rec", "wei", "sent", "minted", 604800, -400, 172800])) === 1 && getString("rec") === "minted" && getString("wei") === "600" && Number(res(r(["TTL", "wei"]))) > 0,
+  );
+  check("...and a second settle on the old bytes changes neither", res(r(["EVAL", MINT_SETTLE, 2, "rec", "wei", "sent", "reverted", 60, -400, 60])) === 0 && getString("rec") === "minted" && getString("wei") === "600");
+  r(["SET", "rec2", "sent"]);
+  r(["SET", "mints", "3"]);
+  check(
+    "the give-back deletes the record and returns one mint and its wei",
+    res(r(["EVAL", MINT_GIVE_BACK, 3, "rec2", "mints", "wei", "sent", -600, 172800])) === 1 && getString("rec2") === null && getString("mints") === "2" && getString("wei") === "0",
+  );
+  check("...once: a second give-back answers 0 and returns nothing", res(r(["EVAL", MINT_GIVE_BACK, 3, "rec2", "mints", "wei", "sent", -600, 172800])) === 0 && getString("mints") === "2" && getString("wei") === "0");
+  fresh();
+  r(["SET", "rec3", "sent"]);
+  check(
+    "a give-back onto day counters that already expired leaves them with an expiry, not forever",
+    res(r(["EVAL", MINT_GIVE_BACK, 3, "rec3", "gone-mints", "gone-wei", "sent", -600, 172800])) === 1 &&
+      getString("gone-mints") === "-1" &&
+      getString("gone-wei") === "-600" &&
+      Number(res(r(["TTL", "gone-mints"]))) > 0 &&
+      Number(res(r(["TTL", "gone-wei"]))) > 0,
+  );
+  r(["SET", "rec4", "held"]);
+  check("a move sent without its new value is an error, and the record is left alone", "error" in r(["EVAL", MINT_SET, 1, "rec4", "held"]) && getString("rec4") === "held");
+
   console.log("EVAL: the same fence spelled the way Redis's own SET page spells its unlock script");
   // Double quotes, no spaces after commas, a statement per line (redis.io/docs/latest/commands/set).
   const DOCS_UNLOCK = 'if redis.call("get",KEYS[1]) == ARGV[1]\nthen\n    return redis.call("del",KEYS[1])\nelse\n    return 0\nend';
@@ -594,17 +640,24 @@ async function selftest(): Promise<number> {
     const src = readFileSync(new URL(file, libDir), "utf8");
     // A one-line double-quoted literal that starts like a script (the shape both releases use); a
     // comment that merely mentions redis.call is not one.
-    for (const m of src.matchAll(/"(\s*(?:if|return|local)\b(?:[^"\\\n]|\\.)*redis\.call\((?:[^"\\\n]|\\.)*)"/g)) {
+    const scripts = [...src.matchAll(/"(\s*(?:if|return|local)\b(?:[^"\\\n]|\\.)*redis\.call\((?:[^"\\\n]|\\.)*)"/g)];
+    for (const [n, m] of scripts.entries()) {
       const script = m[1]!.replace(/\\(["'\\])/g, "$1");
       found++;
+      const label = scripts.length > 1 ? `${file} (script ${n + 1} of ${scripts.length})` : file;
       const nKeys = Math.max(1, ...[...script.matchAll(/KEYS\[(\d+)\]/g)].map((k) => Number(k[1])));
       const keys = Array.from({ length: nKeys }, (_, i) => `k${i + 1}`);
+      // ARGV[1] is the fence; any further argument (a new value, an amount, a TTL) is "1", which is valid as each.
+      const nArgs = Math.max(1, ...[...script.matchAll(/ARGV\[(\d+)\]/g)].map((a) => Number(a[1])));
+      const more = Array.from({ length: nArgs - 1 }, () => "1");
+      // A script that moves KEYS[1] to a new value leaves that value there; a release leaves nothing.
+      const after = /redis\.call\(\s*['"]set['"]\s*,\s*KEYS\[1\]/i.test(script) ? "1" : null;
       fresh();
       keys.forEach((k, i) => r(["SET", k, i === 0 ? "tok" : "7"]));
-      const closed = r(["EVAL", script, nKeys, ...keys, "other"]);
-      check(`${file}: the fence holds for a wrong token`, res(closed) === 0 && getString("k1") === "tok", String(res(closed)));
-      const open = r(["EVAL", script, nKeys, ...keys, "tok"]);
-      check(`${file}: the holder's token runs it`, !("error" in open) && getString("k1") === null, String(res(open)));
+      const closed = r(["EVAL", script, nKeys, ...keys, "other", ...more]);
+      check(`${label}: the fence holds for a wrong token`, res(closed) === 0 && getString("k1") === "tok", String(res(closed)));
+      const open = r(["EVAL", script, nKeys, ...keys, "tok", ...more]);
+      check(`${label}: the holder's token runs it`, !("error" in open) && getString("k1") === after, String(res(open)));
     }
   }
   check("found the service's scripts (at least the channel pool's release)", found >= 1, `${found} found`);
