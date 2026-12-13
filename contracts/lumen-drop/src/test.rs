@@ -941,9 +941,11 @@ proptest! {
 
 /* ---------------- invariants 15-17: the two-step upgrade timelock (0.3.0) ---------------- */
 
-/// Mirrors `UPGRADE_DELAY` / `EXPIRY_CLOCK_GRACE` in lib.rs (private there on purpose).
+/// Mirrors `UPGRADE_DELAY` / `EXPIRY_CLOCK_GRACE` / `PROPOSAL_WINDOW` in lib.rs (private there
+/// on purpose).
 const DELAY: u64 = 7 * 24 * 60 * 60;
 const GRACE: u64 = 60 * 60;
+const WINDOW: u64 = 14 * 24 * 60 * 60;
 
 /// `upgrade` keeps the OpenZeppelin trait's unit-returning shape, so its generated client reports
 /// a contract error as the SDK's generic `Error(Contract, #code)` rather than our enum; map ours
@@ -1158,6 +1160,35 @@ fn upgrade_with_a_different_hash_is_refused() {
     assert_ne!(executable_hash(&f.env, &f.id), other.to_array());
     f.client.upgrade(&proposed, &f.owner);
     assert_eq!(executable_hash(&f.env, &f.id), proposed.to_array());
+}
+
+/// Invariant 23 (0.4.0): a proposal runs only while its notice is recent. `upgrade` is refused
+/// one second after `not_before + WINDOW` (`UpgradeLapsed`), changing nothing; the lapsed
+/// proposal still reads back and blocks a new one until the owner cancels it; a fresh proposal
+/// of the same hash then waits its own full delay and installs at the last second of its window.
+#[test]
+fn upgrade_lapses_fourteen_days_after_not_before() {
+    let f = setup();
+    f.env.ledger().set_timestamp(1_000);
+    let hash = upload(&f, 1);
+    let before = executable_hash(&f.env, &f.id);
+    f.client.propose_upgrade(&hash, &f.owner);
+    let nb = 1_000 + DELAY;
+    let late = nb + WINDOW + 1;
+    f.env.ledger().set_timestamp(late);
+    assert_eq!(f.client.try_upgrade(&hash, &f.owner), Err(Ok(as_sdk(Error::UpgradeLapsed))));
+    assert_eq!(executable_hash(&f.env, &f.id), before);
+    assert_eq!(f.client.pending_upgrade().unwrap().not_before, nb);
+    assert_eq!(f.client.try_propose_upgrade(&hash, &f.owner), Err(Ok(Error::UpgradePending)));
+
+    f.client.cancel_upgrade(&f.owner);
+    f.client.propose_upgrade(&hash, &f.owner);
+    assert_eq!(f.client.pending_upgrade().unwrap().not_before, late + DELAY);
+    assert_eq!(f.client.try_upgrade(&hash, &f.owner), Err(Ok(as_sdk(Error::UpgradeTooEarly))));
+    f.env.ledger().set_timestamp(late + DELAY + WINDOW);
+    f.client.upgrade(&hash, &f.owner);
+    assert_eq!(executable_hash(&f.env, &f.id), hash.to_array());
+    assert_eq!(instance_value(&f.env, &f.id, "PendingUpgrade"), None);
 }
 
 /// Invariant 16: `cancel_upgrade` clears the proposal (topic `upgrade_cancelled`, keyed by the
@@ -1381,14 +1412,15 @@ fn upgrade_into_this_crates_own_wasm_keeps_drops_claimable() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// TIMELOCK BOUNDARY (invariant 15): for any proposal time and any elapsed time up to two
-    /// delays, `upgrade` with the proposed hash succeeds exactly when `elapsed >= 7 days`; on
-    /// success the executable is the proposed hash and the slot is empty, on refusal nothing
-    /// changed and the proposal still reads back.
+    /// TIMELOCK BOUNDARY (invariants 15 + 23): for any proposal time and any elapsed time up to
+    /// two delays past the window, `upgrade` with the proposed hash succeeds exactly when
+    /// `7 days <= elapsed <= 7 + 14 days`; on success the executable is the proposed hash and the
+    /// slot is empty, on refusal (too early or lapsed) nothing changed and the proposal still
+    /// reads back.
     #[test]
     fn upgrade_succeeds_exactly_from_the_delay_on(
         proposed_at in 1u64..=4_000_000_000,
-        elapsed in 0u64..=2 * DELAY,
+        elapsed in 0u64..=2 * DELAY + WINDOW,
     ) {
         let f = setup_quiet();
         f.env.ledger().set_timestamp(proposed_at);
@@ -1397,12 +1429,13 @@ proptest! {
         f.client.propose_upgrade(&hash, &f.owner);
         f.env.ledger().set_timestamp(proposed_at + elapsed);
         let r = f.client.try_upgrade(&hash, &f.owner);
-        if elapsed >= DELAY {
+        if (DELAY..=DELAY + WINDOW).contains(&elapsed) {
             prop_assert!(r.is_ok());
             prop_assert_eq!(executable_hash(&f.env, &f.id), hash.to_array());
             prop_assert_eq!(instance_value(&f.env, &f.id, "PendingUpgrade"), None);
         } else {
-            prop_assert_eq!(r, Err(Ok(as_sdk(Error::UpgradeTooEarly))));
+            let why = if elapsed < DELAY { Error::UpgradeTooEarly } else { Error::UpgradeLapsed };
+            prop_assert_eq!(r, Err(Ok(as_sdk(why))));
             prop_assert_eq!(executable_hash(&f.env, &f.id), before);
             prop_assert_eq!(f.client.pending_upgrade().unwrap().not_before, proposed_at + DELAY);
         }
@@ -1458,6 +1491,9 @@ proptest! {
                         }
                         Some((_, nb)) if now < nb => {
                             prop_assert_eq!(r, Err(Ok(as_sdk(Error::UpgradeTooEarly))));
+                        }
+                        Some((_, nb)) if now > nb + WINDOW => {
+                            prop_assert_eq!(r, Err(Ok(as_sdk(Error::UpgradeLapsed))));
                         }
                         Some(_) => {
                             prop_assert!(r.is_ok());
@@ -1865,6 +1901,31 @@ fn raising_needs_a_proposal_that_waited_the_delay() {
     assert_eq!(f.client.try_apply_limits(&200, &2_000, &f.owner), Err(Ok(Error::NoPendingLimits)));
 }
 
+/// Invariant 23 for the limits: `apply_limits` is refused one second after `not_before + WINDOW`
+/// (`LimitsLapsed`), changing nothing; the lapsed pair reads back until cancelled, and a fresh
+/// proposal applies at the last second of its own window.
+#[test]
+fn apply_limits_lapses_fourteen_days_after_not_before() {
+    let f = setup();
+    let now = 1_000;
+    f.env.ledger().set_timestamp(now);
+    f.client.lower_limits(&50, &500, &f.owner);
+    f.client.propose_limits(&200, &2_000, &f.owner);
+    let late = now + DELAY + WINDOW + 1;
+    f.env.ledger().set_timestamp(late);
+    assert_eq!(f.client.try_apply_limits(&200, &2_000, &f.owner), Err(Ok(Error::LimitsLapsed)));
+    assert_eq!(f.client.limits(), Some(lim(50, 500)));
+    assert_eq!(f.client.pending_limits().unwrap().not_before, now + DELAY);
+    assert_eq!(f.client.try_propose_limits(&300, &3_000, &f.owner), Err(Ok(Error::LimitsPending)));
+
+    f.client.cancel_limits(&f.owner);
+    f.client.propose_limits(&200, &2_000, &f.owner);
+    f.env.ledger().set_timestamp(late + DELAY + WINDOW);
+    f.client.apply_limits(&200, &2_000, &f.owner);
+    assert_eq!(f.client.limits(), Some(lim(200, 2_000)));
+    assert_eq!(f.client.pending_limits(), None);
+}
+
 /// Invariant 21: one limits proposal at a time, so the announced pair cannot be swapped under a
 /// running delay; cancel clears it (with its own event) and a new proposal starts a new delay.
 #[test]
@@ -2088,6 +2149,9 @@ proptest! {
                         }
                         Some((_, _, nb)) if now < nb => {
                             prop_assert_eq!(r, Err(Ok(Error::LimitsTooEarly)));
+                        }
+                        Some((_, _, nb)) if now > nb + WINDOW => {
+                            prop_assert_eq!(r, Err(Ok(Error::LimitsLapsed)));
                         }
                         Some(_) => {
                             prop_assert!(r.is_ok());

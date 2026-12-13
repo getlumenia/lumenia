@@ -62,6 +62,15 @@ const TTL_EXTEND: u32 = 518_400;
 /// `env.ledger().timestamp()`, the same clock drop expiry uses.
 const UPGRADE_DELAY: u64 = 7 * 24 * 60 * 60;
 
+/// How long, in seconds, a proposal stays applicable once its delay has run: `upgrade` and
+/// `apply_limits` refuse it after `not_before + PROPOSAL_WINDOW` (`UpgradeLapsed`,
+/// `LimitsLapsed`). Seven days of notice only mean something while they are recent: without a
+/// window, a proposal left pending for months could be applied at any later moment, by the same
+/// owner or a new one, long after anyone stopped expecting it. A lapsed proposal stays readable
+/// until it is cancelled, and a new one waits its own full delay. Fourteen days, the grace period
+/// of Compound's timelock. Hard-coded for the same reason as the delay.
+const PROPOSAL_WINDOW: u64 = 14 * 24 * 60 * 60;
+
 /// Tolerance, in seconds, for a sender whose device clock runs ahead of ledger close time: the
 /// apps compute `expiry` as "now + 7 days" on the device, so the horizon must sit a little above
 /// the delay or a slightly fast clock would turn every default link into `BadExpiry`.
@@ -121,6 +130,11 @@ pub enum Error {
     LimitsTooEarly = 22,
     /// `apply_limits` with values other than the proposed ones.
     LimitsMismatch = 23,
+    /// `upgrade` more than `PROPOSAL_WINDOW` after the proposal's `not_before`: it lapsed.
+    /// Cancel it; a new proposal waits a fresh seven days.
+    UpgradeLapsed = 24,
+    /// `apply_limits` more than `PROPOSAL_WINDOW` after the proposal's `not_before`.
+    LimitsLapsed = 25,
 }
 
 #[contracttype]
@@ -621,8 +635,9 @@ impl LumenDrop {
     /* ---------------------- governance: the two-step upgrade timelock ---------------------- */
 
     /// Step one of an upgrade: the owner announces the exact wasm hash it intends to install.
-    /// The proposal becomes executable at `now + UPGRADE_DELAY` (seven days) and never earlier;
-    /// `upgrade` must then present the same hash. Refused while another proposal is pending
+    /// The proposal becomes executable at `now + UPGRADE_DELAY` (seven days) and never earlier,
+    /// and stays so for `PROPOSAL_WINDOW` (fourteen days) more; `upgrade` must then present the
+    /// same hash. Refused while another proposal is pending
     /// (`UpgradePending`): a hash cannot be swapped under a running delay, the owner must
     /// `cancel_upgrade` first, which is itself an on-chain event. `operator` is kept for shape
     /// parity with `upgrade`; what gates the call is the stored owner's authorization.
@@ -664,7 +679,9 @@ impl LumenDrop {
     }
 
     /// The pending proposal, if any: what hash is coming and from when. Read it before trusting
-    /// a drop that will still be live at `not_before`.
+    /// a drop that will still be live at `not_before`. It can be installed only up to
+    /// `not_before + PROPOSAL_WINDOW` (fourteen days); after that it reads back until cancelled
+    /// but can never run.
     pub fn pending_upgrade(env: Env) -> Option<PendingUpgrade> {
         env.storage()
             .instance()
@@ -679,7 +696,8 @@ impl LumenDrop {
         env.storage().instance().get(&DataKey::Limits).map(|LimitsEntry::V1(l)| l)
     }
 
-    /// The pending limits proposal, if any: which values are coming and from when.
+    /// The pending limits proposal, if any: which values are coming and from when. It can be
+    /// applied only up to `not_before + PROPOSAL_WINDOW` (fourteen days).
     pub fn pending_limits(env: Env) -> Option<PendingLimits> {
         env.storage()
             .instance()
@@ -712,8 +730,9 @@ impl LumenDrop {
     }
 
     /// Step one of any change that loosens a limit: announce the new pair. It can be applied at
-    /// `now + UPGRADE_DELAY` (seven days) and never earlier, and only one proposal can be
-    /// pending (`LimitsPending`), so the announced values cannot be swapped under a running delay.
+    /// `now + UPGRADE_DELAY` (seven days) and never earlier, nor more than `PROPOSAL_WINDOW` after
+    /// that (`LimitsLapsed`), and only one proposal can be pending
+    /// (`LimitsPending`), so the announced values cannot be swapped under a running delay.
     #[only_owner]
     pub fn propose_limits(
         env: Env,
@@ -748,8 +767,9 @@ impl LumenDrop {
         Ok(())
     }
 
-    /// Step two: put the PROPOSED limits in force, no sooner than their `not_before`. The
-    /// caller must present the same two values, as `upgrade` must present the proposed hash.
+    /// Step two: put the PROPOSED limits in force, no sooner than their `not_before` and no later
+    /// than `PROPOSAL_WINDOW` after it (`LimitsLapsed`). The caller must present the same two
+    /// values, as `upgrade` must present the proposed hash.
     #[only_owner]
     pub fn apply_limits(
         env: Env,
@@ -768,6 +788,9 @@ impl LumenDrop {
         let now = env.ledger().timestamp();
         if now < p.not_before {
             return Err(Error::LimitsTooEarly);
+        }
+        if now > p.not_before.checked_add(PROPOSAL_WINDOW).ok_or(Error::Overflow)? {
+            return Err(Error::LimitsLapsed);
         }
         env.storage().instance().remove(&DataKey::PendingLimits);
         env.storage()
@@ -940,12 +963,13 @@ impl LumenDrop {
 
 #[contractimpl]
 impl Upgradeable for LumenDrop {
-    /// Step two of an upgrade: install the PROPOSED wasm, no sooner than its `not_before`.
+    /// Step two of an upgrade: install the PROPOSED wasm, no sooner than its `not_before` and no
+    /// later than `PROPOSAL_WINDOW` after it.
     /// Keeps the OpenZeppelin `Upgradeable` trait and its `(new_wasm_hash, operator)` shape so
     /// the standard `UpgradeableClient`, the ops scripts and the runbook stay valid; the trait
     /// fixes a unit return, so the refusals are raised with `panic_with_error!`, which reaches
     /// callers as the same contract error codes a `Result` would (`NoPendingUpgrade`,
-    /// `UpgradeHashMismatch`, `UpgradeTooEarly`). Checks, then effects (slot cleared, schema
+    /// `UpgradeHashMismatch`, `UpgradeTooEarly`, `UpgradeLapsed`). Checks, then effects (slot cleared, schema
     /// version bumped, `upgraded` emitted), then the swap, which the host applies when the
     /// invocation completes. Storage is preserved; `DropEntry`/`PoolEntry` versioned enums
     /// guarantee old records stay readable. Owner-gated; this entrypoint is deleted entirely in
@@ -959,8 +983,15 @@ impl Upgradeable for LumenDrop {
         if p.wasm_hash != new_wasm_hash {
             panic_with_error!(e, Error::UpgradeHashMismatch);
         }
-        if e.ledger().timestamp() < p.not_before {
+        let now = e.ledger().timestamp();
+        if now < p.not_before {
             panic_with_error!(e, Error::UpgradeTooEarly);
+        }
+        let Some(last) = p.not_before.checked_add(PROPOSAL_WINDOW) else {
+            panic_with_error!(e, Error::Overflow)
+        };
+        if now > last {
+            panic_with_error!(e, Error::UpgradeLapsed);
         }
         e.storage().instance().remove(&DataKey::PendingUpgrade);
         // The schema marker counts installs made through THIS timelocked `upgrade` (1 at
