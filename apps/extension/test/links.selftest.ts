@@ -31,6 +31,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import type { NetworkConfig, PreparedDeposit, Signer } from "../src/core";
 import * as L from "../src/lib/links";
 import { MAX_READS_PER_PASS, anyOpen, settleOnce, type SettleDeps } from "../src/background/settle";
+import { MAX_RETURN_ASKS_PER_PASS, RETURN_PASS_INTERVAL_MS, returnOnce, type ReturnDeps } from "../src/background/returns";
 import type { ReturnAnswer } from "../src/core";
 import type { LinkRecord, NetId, Pill } from "../src/lib/types";
 import { hexId, installBuildEnv, ok, outcome, run, same, section, show } from "./_harness";
@@ -881,6 +882,74 @@ async function main() {
   await settleOnce(uRig.deps, { force: true });
   ok("an escrow that could not answer is asked again next time (nothing kept)", [...uRig.store.values()][0]!.homeBound === undefined);
 
+  // returnOnce.
+  function retRig(records: LinkRecord[], o: { now?: number; last?: number; answer?: (linkHex: string) => ReturnAnswer | Promise<ReturnAnswer> } = {}) {
+    const store = new Map(records.map((r) => [r.linkHex, structuredClone(r)]));
+    const log: { asks: { sponsorUrl: string; linkHex: string }[]; marks: number[]; puts: LinkRecord[] } = { asks: [], marks: [], puts: [] };
+    let last = o.last ?? 0;
+    const deps: ReturnDeps = {
+      now: () => o.now ?? E_MS + HOUR,
+      records: async () => [...store.values()].map((r) => structuredClone(r)),
+      get: async (linkHex) => (store.has(linkHex) ? structuredClone(store.get(linkHex)!) : null),
+      put: async (r) => {
+        log.puts.push(structuredClone(r));
+        store.set(r.linkHex, structuredClone(r));
+      },
+      netConfig: (id) => NETS[id],
+      ask: async (a) => {
+        log.asks.push(a);
+        return o.answer ? o.answer(a.linkHex) : { status: "returned", hash: RET, at: EXPIRY_S + 60 };
+      },
+      lastPass: async () => last,
+      markPass: async (at) => {
+        log.marks.push(at);
+        last = at;
+      },
+    };
+    return { deps, store, log };
+  }
+  const one = retRig([confirmed({ homeBound: true }), confirmed({ homeBound: true, net: "public" })]);
+  const changedOne = await returnOnce(one.deps);
+  ok("a pass asks each due link's own network's sponsor, and a 'returned' answer is stored as Came back",
+    same(one.log.asks.map((a) => a.sponsorUrl).sort(), ["https://sponsor.main", "https://sponsor.test"]) &&
+      changedOne.length === 2 && [...one.store.values()].every((r) => r.status === "returned" && r.returnHash === RET));
+  ok("  ...and the pass is marked before it asks", one.log.marks.length === 1 && one.log.marks[0] === E_MS + HOUR);
+  const paced = retRig([confirmed({ homeBound: true })], { last: E_MS + HOUR - RETURN_PASS_INTERVAL_MS + 1 });
+  ok("a pass within ten minutes of the last asks nothing, and marks nothing",
+    (await returnOnce(paced.deps)).length === 0 && paced.log.asks.length === 0 && paced.log.marks.length === 0 && RETURN_PASS_INTERVAL_MS === 10 * MIN);
+  const many = retRig(Array.from({ length: MAX_RETURN_ASKS_PER_PASS + 3 }, () => confirmed({ homeBound: true })));
+  await returnOnce(many.deps);
+  ok(`at most ${MAX_RETURN_ASKS_PER_PASS} asks per pass`, many.log.asks.length === MAX_RETURN_ASKS_PER_PASS);
+  const down = retRig([confirmed({ homeBound: true }), confirmed({ homeBound: true })], { answer: () => ({ status: "unavailable" }) });
+  const downChanged = await returnOnce(down.deps);
+  ok("a sponsor that cannot answer stops the pass at the first ask, and changes nothing", down.log.asks.length === 1 && downChanged.length === 0 && down.log.puts.length === 0);
+  const racedRet = retRig([confirmed({ homeBound: true })], { answer: () => ({ status: "returned", hash: RET }) });
+  const racedId = [...racedRet.store.keys()][0]!;
+  const realAsk = racedRet.deps.ask;
+  racedRet.deps.ask = async (a) => {
+    // a take-back of ours lands while the sponsor is being asked
+    racedRet.store.set(racedId, { ...racedRet.store.get(racedId)!, status: "reclaimed", reclaimHash: HASH });
+    return realAsk(a);
+  };
+  await returnOnce(racedRet.deps);
+  ok("the answer is applied to the record as stored when it arrives: a take-back that landed meanwhile stays Reclaimed",
+    racedRet.store.get(racedId)!.status === "reclaimed" && racedRet.log.puts.length === 0);
+  const gone = retRig([confirmed({ homeBound: true })]);
+  gone.deps.get = async () => null;
+  ok("a link forgotten while it was asked about is skipped", (await returnOnce(gone.deps)).length === 0 && gone.log.puts.length === 0);
+  const boom = retRig([confirmed({ homeBound: true })]);
+  boom.deps.ask = async () => {
+    throw new Error("boom");
+  };
+  ok("an ask that throws reads as no answer, never a throw", same(await outcome(returnOnce(boom.deps)), { value: [] }));
+
+  const returnsSrc = readFileSync(new URL("../src/background/returns.ts", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+  const retImports = [...returnsSrc.matchAll(/^import\s+(?!type\b)[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
+  ok("by construction: returns.ts imports nothing at runtime but the pure state machine", same(retImports, ["../lib/links"]), show(retImports));
+  ok("  ...and never names a function that creates, sends, signs, takes back or beacons",
+    !/createV2Link|reclaimV2|sendEvent|sendBeacon|signer|getSigner|fetch\s*\(|XMLHttpRequest|\/v2-deposit|\/feebump/.test(returnsSrc));
 }
 
 run("LINKS", "link records (state machine, settle pass, take-back)", main);
