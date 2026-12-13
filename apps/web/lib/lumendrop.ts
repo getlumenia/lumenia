@@ -931,7 +931,7 @@ export type V2ClaimOutcome =
   | { kind: "already-yours"; publicKey: string; link: V2LinkKind; held?: boolean }
   | { kind: "already-claimed"; link: V2LinkKind }
   | { kind: "no-such-drop"; link: V2LinkKind }
-  /** Group drops only: `claim_share` is refused from the expiry on, a one-to-one `claim` is not. */
+  /** `claim_share` is refused from the expiry on; so is a one-to-one `claim` on an escrow that sends links home (0.4.0). */
   | { kind: "expired"; link: V2LinkKind };
 
 /**
@@ -943,7 +943,61 @@ export function isTerminalClaimOutcome(o: V2ClaimOutcome): boolean {
 }
 
 /** A read-only simulation needs a source account, not an existing one — the SDK's impossible one. */
-const NULL_SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+export const NULL_SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/* ------------------------- does this escrow send links home? ------------------------- */
+
+export type ReturnSupport = "yes" | "no" | "unknown";
+
+/**
+ * What a simulated `return_drop` of a link nobody made says about an escrow. Pure. LumenDrop 0.4.0
+ * answers its own "nothing here" (contract error 2); an escrow without the entrypoint answers the
+ * VM's missing-function error (seen on the live 0.2.0 escrow, 2026-12-11). Anything else is
+ * "unknown", and "unknown" never licenses saying the money comes back by itself.
+ */
+export function supportFromSimulation(error: string | null): ReturnSupport {
+  if (error === null) return "unknown"; // a return of a link nobody made cannot succeed
+  if (/Error\(Contract, #2\)/.test(error)) return "yes";
+  if (/Error\(WasmVm, MissingValue\)/.test(error)) return "no";
+  return "unknown";
+}
+
+const returnSupport = new Map<string, Promise<ReturnSupport>>();
+
+/**
+ * Whether `contract` (by default the escrow taking NEW links on `net`) sends unclaimed links home by
+ * itself, and therefore also stops a one-to-one link from being claimed at its expiry (0.4.0). One
+ * read-only simulation per escrow per page load; an "unknown" is not kept, so the next call asks
+ * again. A superseded escrow keeps its old code, so a link is always asked about where it lives.
+ */
+export function escrowSendsLinksHome(net: NetworkConfig = defaultNet(), contract: string = net.contract): Promise<ReturnSupport> {
+  if (!contract) return Promise.resolve("no");
+  const key = `${net.id}:${contract}`;
+  const hit = returnSupport.get(key);
+  if (hit) return hit;
+  const probe = (async (): Promise<ReturnSupport> => {
+    try {
+      const tx = new TransactionBuilder(new Account(NULL_SOURCE, "0"), { fee: "1000000", networkPassphrase: net.passphrase })
+        .addOperation(new Contract(contract).call("return_drop", xdr.ScVal.scvBytes(Buffer.alloc(32))))
+        .setTimeout(60)
+        .build();
+      const sim = await failoverRpc(net.rpcUrl).simulateTransaction(tx);
+      return supportFromSimulation(rpc.Api.isSimulationError(sim) ? sim.error : null);
+    } catch {
+      return "unknown";
+    }
+  })().then((answer) => {
+    if (answer === "unknown") returnSupport.delete(key);
+    return answer;
+  });
+  returnSupport.set(key, probe);
+  return probe;
+}
+
+/** Forget the cached answers (a test, or a network switch that should ask again). */
+export function forgetReturnSupport(): void {
+  returnSupport.clear();
+}
 
 /** A link id is the 32-byte link public key. Anything else is not a drop in any escrow. */
 const isLinkHex = (s: string): boolean => /^[0-9a-f]{64}$/i.test(s);
