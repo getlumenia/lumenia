@@ -56,7 +56,11 @@ import {
   WASM_INSTALLED_AS_ANNOUNCED,
   UPGRADE_PROPOSED_EVENT,
   LIMITS_PROPOSED_EVENT,
+  USDC_BALANCE_INFO_TITLE,
   USDC_BALANCE_MISSING_TITLE,
+  USDC_CLAWBACK_TITLE,
+  USDC_FLAGS_UNREAD_TITLE,
+  USDC_FROZEN_TITLE,
   WASM_CONFIRM_DELAY_MS,
   WASM_UNCONFIRMED_TITLE,
   alertingStatus,
@@ -69,6 +73,7 @@ import {
   ownerBaselineKey,
   resetWatchdogMemory,
   runWatchdog,
+  sacBalanceOf,
   watchdogAge,
   watchdogLastRun,
   watchdogStamps,
@@ -171,6 +176,10 @@ interface World {
   ownerSigners: Array<[string, number]>;
   ownerAccountMissing: boolean;
   ownerAccountWrong: boolean;
+  /** What that entry holds: the issuer's two flags on the escrow's balance, and a value of another shape altogether. */
+  balanceAuthorized: boolean;
+  balanceClawback: boolean;
+  balanceOddShape: boolean;
   /**
    * Fail these upstreams: "horizon" a 502, "rpc" Cloudflare's throttle (429, "error code: 1015"), "kv" a
    * 500 for every store request, "kv-throw" a store that cannot be reached at all (fetch rejects).
@@ -227,6 +236,9 @@ const world: World = {
   ],
   ownerAccountMissing: false,
   ownerAccountWrong: false,
+  balanceAuthorized: true,
+  balanceClawback: false,
+  balanceOddShape: false,
   down: new Set(),
   retryAfter: null,
   feeSpent: 0n,
@@ -314,11 +326,13 @@ function balanceEntryXdr(sac: string): string {
       contract: Address.fromString(sac).toScAddress(),
       key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Balance"), Address.fromString(CONTRACT).toScVal()]),
       durability: xdr.ContractDataDurability.persistent(),
-      val: xdr.ScVal.scvMap([
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(15_000_000n, { type: "i128" }) }),
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("authorized"), val: xdr.ScVal.scvBool(true) }),
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("clawback"), val: xdr.ScVal.scvBool(false) }),
-      ]),
+      val: world.balanceOddShape
+        ? nativeToScVal(15_000_000n, { type: "i128" }) // a bare amount: not the map the host writes
+        : xdr.ScVal.scvMap([
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(15_000_000n, { type: "i128" }) }),
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("authorized"), val: xdr.ScVal.scvBool(world.balanceAuthorized) }),
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("clawback"), val: xdr.ScVal.scvBool(world.balanceClawback) }),
+          ]),
     }),
   ).toXDR("base64");
 }
@@ -547,6 +561,9 @@ function quiet(): void {
   ];
   world.ownerAccountMissing = false;
   world.ownerAccountWrong = false;
+  world.balanceAuthorized = true;
+  world.balanceClawback = false;
+  world.balanceOddShape = false;
   world.down.clear();
   world.retryAfter = null;
   world.feeSpent = 0n;
@@ -1187,6 +1204,9 @@ async function main() {
       "Watchdog cannot deliver alerts",
       STATE_EXPIRY_TITLE,
       USDC_BALANCE_MISSING_TITLE,
+      USDC_FROZEN_TITLE,
+      USDC_CLAWBACK_TITLE,
+      USDC_FLAGS_UNREAD_TITLE,
       OWNER_CHANGED_TITLE,
       OWNER_SIGNERS_CHANGED_TITLE,
       OWNER_ACCOUNT_MISSING_TITLE,
@@ -2178,6 +2198,105 @@ async function main() {
   }
   delete process.env.LUMENDROP_WASM_NEXT;
   world.runningWasm = WASM;
+
+  console.log("[35] the issuer's flags on the escrow's USDC: a frozen balance is CRITICAL and never a halt, a clawback flag pages, an unread shape pages");
+  {
+    const USDC_SAC = config.usdc.contractId(config.networkPassphrase);
+    /* The two live entries, as `getLedgerEntries` returned them on 2026-12-11 (testnet escrow CAMCI5VP...,
+     * mainnet escrow CAC5JYQ2...). The decoder is checked against what the ledger really holds, not
+     * only against the entry this suite builds. */
+    const LIVE_TESTNET =
+      "AAAABgAAAAAAAAABUEXNXsBymnaP1a0CUFhS308Cjc6DDlrFIgm6SEg7LwEAAAAQAAAAAQAAAAIAAAAPAAAAB0JhbGFuY2UAAAAAEgAAAAEYJHaviuFF+PyCl59f4JLqImA4tL7dwN9NXA104sam3QAAAAEAAAARAAAAAQAAAAMAAAAPAAAABmFtb3VudAAAAAAACgAAAAAAAAAAAAAAAAdU1MAAAAAPAAAACmF1dGhvcml6ZWQAAAAAAAAAAAABAAAADwAAAAhjbGF3YmFjawAAAAAAAAAA";
+    const LIVE_MAINNET =
+      "AAAABgAAAAAAAAABre/OWa7lKWj3YGHUlMJSW3Vln6QpamX0me8p5WR35JYAAAAQAAAAAQAAAAIAAAAPAAAAB0JhbGFuY2UAAAAAEgAAAAEF1OIauQlU94S4vqEbzJgi7opUhqzVSczxQLEKnaTIiwAAAAEAAAARAAAAAQAAAAMAAAAPAAAABmFtb3VudAAAAAAACgAAAAAAAAAAAAAAAADk4cAAAAAPAAAACmF1dGhvcml6ZWQAAAAAAAAAAAABAAAADwAAAAhjbGF3YmFjawAAAAAAAAAA";
+    const t = sacBalanceOf(LIVE_TESTNET);
+    const m = sacBalanceOf(LIVE_MAINNET);
+    check("the live testnet entry decodes: 12.3 USDC, authorized, no clawback", t?.amount === 123_000_000n && t.authorized === true && t.clawback === false, JSON.stringify(t, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)));
+    check("the live mainnet entry decodes: 1.5 USDC, authorized, no clawback", m?.amount === 15_000_000n && m.authorized === true && m.clawback === false, JSON.stringify(m, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)));
+    check("an instance entry is not a balance: null", sacBalanceOf(instanceEntryXdr(WASM)) === null);
+    check("text that is not XDR: null, never a throw", sacBalanceOf("not base64 xdr") === null && sacBalanceOf("") === null);
+    world.balanceOddShape = true;
+    check("a bare amount where the map should be: null", sacBalanceOf(balanceEntryXdr(USDC_SAC)) === null);
+    world.balanceOddShape = false;
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const line = detail(r.alerts, USDC_BALANCE_INFO_TITLE);
+      check("an authorized balance: one info line with the amount, nothing mailed", titles(r.alerts, "info").includes(USDC_BALANCE_INFO_TITLE) && line === "1.5 USDC held by the escrow, authorized by the issuer, not open to clawback.", line);
+      check("and no issuer page", !has(r.alerts, USDC_FROZEN_TITLE) && !has(r.alerts, USDC_CLAWBACK_TITLE) && !has(r.alerts, USDC_FLAGS_UNREAD_TITLE));
+      check("it cost no request of its own: the balance entry is still read once", trace.filter((x) => x === "rpc:getLedgerEntries:balance").length === 1);
+    }
+
+    quiet();
+    mailOn();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceAuthorized = false;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, USDC_FROZEN_TITLE);
+      check("authorized = false: a CRITICAL alert", titles(r.alerts, "critical").includes(USDC_FROZEN_TITLE), titles(r.alerts).join(" | "));
+      check("it names the escrow, the asset contract and the amount held", page.includes(CONTRACT) && page.includes(USDC_SAC) && page.includes("holding 1.5 USDC"), page);
+      check("it says what stops: claims, take-backs, returns and new deposits", /every claim, take-back and automatic return fails/.test(page) && /every new\s+deposit/.test(page), page);
+      check("it carries the read-only command that confirms it", page.includes(`stellar contract invoke --id ${USDC_SAC} --network testnet --source-account <any funded account> --send=no -- authorized --id ${CONTRACT}`), page);
+      check("NEVER a halt: the sponsor keeps running and the halt key is unset", !r.autoHalted && !halted() && !has(r.alerts, AUTO_HALT_TITLE));
+      check("the page says why it did not halt", /has NOT halted the sponsor/.test(page));
+      check("it is mailed, with a CRITICAL subject", resend.length === 1 && /^CRITICAL/.test(resend[0].subject) && resend[0].text.includes(USDC_FROZEN_TITLE), resend.map((x) => x.subject).join(" | "));
+      check("the run is still a full run: the check did its job", r.lastFullRun !== null);
+      check("the expiry line is still reported beside it", has(r.alerts, "Escrow contract state expiry"));
+      check("no 'all fine' info line while frozen", !has(r.alerts, USDC_BALANCE_INFO_TITLE));
+    }
+    {
+      // The next scheduled run, fifteen minutes on, the balance still frozen: raised again, mailed once.
+      const r = await runWatchdog(config, SPONSOR, { ...WORKER, now: Date.now() + 15 * 60_000 });
+      check("still frozen on the next run: raised again", has(r.alerts, USDC_FROZEN_TITLE));
+      check("and not mailed a second time inside the cooldown", resend.length === 1, String(resend.length));
+    }
+
+    quiet();
+    mailOn();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceClawback = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, USDC_CLAWBACK_TITLE);
+      check("clawback = true: a page, not critical", titles(r.alerts, "page").includes(USDC_CLAWBACK_TITLE) && !titles(r.alerts, "critical").includes(USDC_CLAWBACK_TITLE));
+      check("it names the issuer to check on Horizon", page.includes(`/accounts/${config.usdc.getIssuer()}`) && page.includes("auth_clawback_enabled"), page);
+      check("never a halt", !r.autoHalted && !halted());
+      check("an authorized balance is not called frozen", !has(r.alerts, USDC_FROZEN_TITLE));
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceAuthorized = false;
+    world.balanceClawback = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("frozen AND open to clawback: both are raised", has(r.alerts, USDC_FROZEN_TITLE) && has(r.alerts, USDC_CLAWBACK_TITLE));
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceOddShape = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, USDC_FLAGS_UNREAD_TITLE);
+      check("a live entry of another shape: a page that says the flags were not read", titles(r.alerts, "page").includes(USDC_FLAGS_UNREAD_TITLE), titles(r.alerts).join(" | "));
+      check("it gives the command to read the flag by hand", page.includes(`-- authorized --id ${CONTRACT}`), page);
+      check("it is not reported as fine, and not as frozen", !has(r.alerts, USDC_BALANCE_INFO_TITLE) && !has(r.alerts, USDC_FROZEN_TITLE));
+      check("never a halt", !r.autoHalted && !halted());
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceMissing = true;
+    world.balanceAuthorized = false;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("no live entry: the missing-entry page alone, no flag is guessed", has(r.alerts, USDC_BALANCE_MISSING_TITLE) && !has(r.alerts, USDC_FROZEN_TITLE) && !has(r.alerts, USDC_FLAGS_UNREAD_TITLE) && !has(r.alerts, USDC_BALANCE_INFO_TITLE));
+    }
+  }
 
   console.log("[37] who controls the escrow: the owner, its signers and its thresholds against a pin; any change is CRITICAL and never a halt");
   {

@@ -1189,6 +1189,125 @@ function usdcBalanceKey(config: SponsorConfig, contractId: string): { sac: strin
   return { sac, storageKey, ledgerKey };
 }
 
+/** What a Stellar Asset Contract keeps for a contract that holds the asset. */
+export interface SacBalance {
+  /** In the asset's smallest unit (USDC has seven decimals on Stellar). */
+  amount: bigint;
+  /** False once the issuer has revoked the holder's authorization: the balance stays and cannot move. */
+  authorized: boolean;
+  /** True when the issuer may take the balance back. */
+  clawback: boolean;
+}
+
+/**
+ * The value of a contract's balance entry on a Stellar Asset Contract: a map of `amount` (i128),
+ * `authorized` (bool) and `clawback` (bool). Both live escrows' entries read exactly so on
+ * 2026-12-11 (testnet and mainnet, `getLedgerEntries`). Null for anything else, so the caller says
+ * it could not read the flags instead of taking them for fine.
+ */
+export function sacBalanceOf(entryXdr: string): SacBalance | null {
+  try {
+    const val = xdr.LedgerEntryData.fromXDR(entryXdr, "base64").contractData().val();
+    if (val.switch().name !== "scvMap") return null;
+    const fields = new Map<string, xdr.ScVal>();
+    for (const e of val.map() ?? []) {
+      if (e.key().switch().name === "scvSymbol") fields.set(e.key().sym().toString(), e.val());
+    }
+    const amount = fields.get("amount");
+    const authorized = fields.get("authorized");
+    const clawback = fields.get("clawback");
+    if (amount?.switch().name !== "scvI128" || authorized?.switch().name !== "scvBool" || clawback?.switch().name !== "scvBool") return null;
+    const n: unknown = scValToNative(amount);
+    return typeof n === "bigint" ? { amount: n, authorized: authorized.b(), clawback: clawback.b() } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The titles of the issuer-control alerts, shared with the offline suite. None of them halts. */
+export const USDC_FROZEN_TITLE = "Escrow USDC is FROZEN by the issuer";
+export const USDC_CLAWBACK_TITLE = "Escrow USDC balance is open to an issuer clawback";
+export const USDC_FLAGS_UNREAD_TITLE = "Escrow USDC balance flags could not be read";
+export const USDC_BALANCE_INFO_TITLE = "Escrow USDC balance";
+
+/**
+ * WHAT THE ISSUER CAN DO TO THE ESCROW'S USDC (threat model Elevation.4, monitor Elevation.4.M.1).
+ *
+ * An issuer whose account has AUTH_REVOCABLE set may revoke a holder's authorization, and that holds
+ * for a contract's balance as it does for a trustline (developers.stellar.org/docs/tokens/
+ * stellar-asset-contract, "Revoking Authorization"). Circle's mainnet USDC issuer has the flag set
+ * (Horizon, 2026-12-11). The holder keeps the balance and can neither send nor receive: the host's
+ * `spend_balance` and `receive_balance` both stop at "balance is deauthorized" (soroban-env-host
+ * 30.0.1, builtin_contracts/stellar_asset_contract/balance.rs). So with the escrow's entry at
+ * `authorized: false` every claim, take-back and return fails, new deposits fail too, and nothing
+ * the owner or the sponsor holds can undo it.
+ *
+ * The flags sit in the entry the expiry check has already read, so this costs no request.
+ *
+ * CRITICAL and never a halt. Neither key is in somebody else's hands, the sponsor can move none of
+ * the frozen money whether it runs or not, and a halt would also stop the links that pay a known
+ * address, which never touch this balance. `isAutoHaltTripwire` knows none of these titles.
+ */
+function usdcBalanceAlerts(config: SponsorConfig, entryXdr: string, sac: string): Alert[] {
+  const escrow = config.lumendropContract ?? "";
+  const network = networkOf(config);
+  const balance = sacBalanceOf(entryXdr);
+  if (!balance) {
+    return [
+      {
+        severity: "page",
+        title: USDC_FLAGS_UNREAD_TITLE,
+        detail:
+          `The escrow's USDC balance entry on ${sac} is live but is not the map of amount, authorized and clawback ` +
+          `this check reads, so it cannot say whether the issuer has frozen the balance. Read it by hand: ` +
+          `stellar contract invoke --id ${sac} --network ${network} --source-account <any funded account> --send=no ` +
+          `-- authorized --id ${escrow} (false means frozen), then fix sacBalanceOf in lib/watchdog.ts for the new shape.`,
+      },
+    ];
+  }
+  const held = usdcOf(balance.amount) ?? `${balance.amount} units`;
+  const alerts: Alert[] = [];
+  if (!balance.authorized) {
+    alerts.push({
+      severity: "critical",
+      title: USDC_FROZEN_TITLE,
+      detail:
+        `The USDC issuer has revoked the escrow's authorization: the balance entry of ${escrow} on the USDC Stellar ` +
+        `Asset Contract ${sac} reads authorized = false, holding ${held}. While it stays so the escrow can neither ` +
+        `pay nor receive: every claim, take-back and automatic return fails on the ledger, and so does every new ` +
+        `deposit. Nobody at Lumenia can undo it; only the issuer can authorize the balance again. The money is not ` +
+        `gone and no key of ours is compromised, so the watchdog has NOT halted the sponsor: a halt would also stop ` +
+        `the links that pay a known address, which do not touch this balance. Do now: (1) confirm on a second ` +
+        `source: stellar contract invoke --id ${sac} --network ${network} --source-account <any funded account> ` +
+        `--send=no -- authorized --id ${escrow} (false confirms it); (2) tell users plainly that links are held ` +
+        `and why, and consider the owner's pause so the product stops offering a path that cannot pay (pause ` +
+        `stops new escrow and never an exit); (3) contact the issuer with the escrow address. ` +
+        `Background: security/THREAT_MODEL.md, Elevation.4.`,
+    });
+  }
+  if (balance.clawback) {
+    alerts.push({
+      severity: "page",
+      title: USDC_CLAWBACK_TITLE,
+      detail:
+        `The balance entry of ${escrow} on the USDC Stellar Asset Contract ${sac} reads clawback = true, holding ` +
+        `${held}: the issuer may take this balance back. The pilot was opened on an issuer with clawback disabled ` +
+        `(Horizon, 2026-12-11), and the entry said clawback = false on both networks that day, so this is a change ` +
+        `in what the issuer can do to escrowed money. Check the issuer's flags on Horizon ` +
+        `(/accounts/${config.usdc.getIssuer()}, flags.auth_clawback_enabled), then correct the risk page and ` +
+        `security/THREAT_MODEL.md (Elevation.4) so they say what is true.`,
+    });
+  }
+  if (alerts.length === 0) {
+    alerts.push({
+      severity: "info",
+      title: USDC_BALANCE_INFO_TITLE,
+      detail: `${held} held by the escrow, authorized by the issuer, not open to clawback.`,
+    });
+  }
+  return alerts;
+}
+
 /** The ledgers the runbook extends by: just under the network maximum of 3,110,400 (about 174 days at 5 s). */
 const EXTEND_LEDGERS = 3_000_000;
 
@@ -1251,6 +1370,9 @@ async function checkStateExpiry(
         `--source-account ${anyKey} --network ${network} (then extend it: ${extendCommand(balanceTarget)}). ` +
         `Runbook: ops/RUNBOOK_STATE_EXPIRY.md.`,
     });
+  } else {
+    // The same entry carries the issuer's flags on the escrow's balance: read them while it is in hand.
+    alerts.push(...usdcBalanceAlerts(config, balance.xdr, balanceKey.sac));
   }
 
   const soonest = lives.reduce((a, b) => (b.until < a.until ? b : a));
