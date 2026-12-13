@@ -242,17 +242,12 @@ export default function ConvertPage() {
     setStage("watching");
     setCanRetry(false);
     setDetail("We lost the connection while that was going through. Checking what landed...");
-    /* Whether the ledger ever actually answered. "Nothing landed" is a statement about somebody's
-       money, so it is only ever said on the strength of a read that came back -- a watch that
-       could not reach Horizon at all knows nothing and says so. */
-    let heard = false;
     for (;;) {
       await sleep(WATCH_POLL_MS);
       if (!alive.current) return;
       let now: string | null = null;
       try {
         now = (await loadBalance(account!.address))?.usd ?? null;
-        heard = heard || now !== null;
       } catch {
         /* a failed read is not an answer - ask again until the deadline */
       }
@@ -265,6 +260,25 @@ export default function ConvertPage() {
         return;
       }
       if (Date.now() > deadline) {
+        /* "Nothing landed" is a statement about somebody's money, and it unlocks a retry, so it is
+           only ever said on the strength of a read that came back, and that read is the primary's
+           (lib/failover.ts rule 9): a second provider a few ledgers behind still shows the balance
+           from before. A watch that could not reach the primary knows nothing and says so. */
+        let confirmed: string | null = null;
+        try {
+          confirmed = (await loadBalance(account!.address, "primary"))?.usd ?? null;
+        } catch {
+          /* the primary did not answer: this watch knows nothing, and says so */
+        }
+        if (!alive.current) return;
+        if (confirmed !== null && toStroops(confirmed) > toStroops(before)) {
+          setUsd(confirmed);
+          setHash(handedOver?.hash ?? "");
+          setStage("done");
+          void readBalances();
+          return;
+        }
+        const heard = confirmed !== null;
         setStage("idle");
         setDetail("");
         setFailure({
