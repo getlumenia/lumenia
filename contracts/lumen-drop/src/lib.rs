@@ -36,7 +36,11 @@ use stellar_contract_utils::upgradeable::{self as upgradeable, Upgradeable};
 use stellar_macros::{only_owner, when_not_paused};
 
 // SEP-46 contract metadata; `binver` per SEP-49 so explorers can show the deployed version.
-contractmeta!(key = "binver", val = "0.3.0");
+contractmeta!(key = "binver", val = "0.4.0");
+// SEP-55 build verification: where the source lives, so an explorer can fetch the GitHub build
+// attestation for this wasm's sha256 and show the commit it was built from. Baked into the
+// source (not passed as a build flag) so every build of this commit carries the same bytes.
+contractmeta!(key = "source_repo", val = "github:getlumenia/lumenia");
 
 /// Persistent-storage TTL bumps (~1 day threshold, ~30 days extend at 5s ledgers). A new entry
 /// starts at the network's minimum persistent TTL (testnet 120,960 ledgers, about 7 days; mainnet
@@ -643,8 +647,10 @@ impl Upgradeable for LumenDrop {
             panic_with_error!(e, Error::UpgradeTooEarly);
         }
         e.storage().instance().remove(&DataKey::PendingUpgrade);
-        // The schema marker counts executed upgrades (1 at construction, +1 per install); a
-        // future wasm that changes a record layout still ships its own migration guard.
+        // The schema marker counts installs made through THIS timelocked `upgrade` (1 at
+        // construction, +1 per install). 0.2.0's one-step `upgrade` did not count, so an escrow
+        // deployed as 0.2.0 reads one less than its number of installs (2 after 0.2.0 -> 0.3.0
+        // -> 0.4.0). A future wasm that changes a record layout still ships its own migration guard.
         let Some(next) = upgradeable::get_schema_version(e).checked_add(1) else {
             panic_with_error!(e, Error::Overflow)
         };
