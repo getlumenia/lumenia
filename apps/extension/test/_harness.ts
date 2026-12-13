@@ -98,6 +98,10 @@ export const BUILD_ENV: Record<string, string> = {
   NEXT_PUBLIC_SOROBAN_RPC: "https://soroban-testnet.stellar.org",
   NEXT_PUBLIC_HORIZON_MAINNET: "https://horizon.stellar.org",
   NEXT_PUBLIC_SOROBAN_RPC_MAINNET: "https://mainnet.sorobanrpc.com",
+  NEXT_PUBLIC_HORIZON_FALLBACK: "none",
+  NEXT_PUBLIC_SOROBAN_RPC_FALLBACK: "none",
+  NEXT_PUBLIC_HORIZON_FALLBACK_MAINNET: "none",
+  NEXT_PUBLIC_SOROBAN_RPC_FALLBACK_MAINNET: "none",
   NEXT_PUBLIC_FEDERATION_DOMAIN: "getlumenia.com",
 };
 
