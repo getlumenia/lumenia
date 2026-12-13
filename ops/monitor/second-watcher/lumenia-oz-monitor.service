@@ -1,0 +1,29 @@
+# OpenZeppelin Monitor v1.7.0 (the native Linux binary install.sh puts in ~/oz/bin) watching the
+# LumenDrop escrows' governance events and the sponsor accounts' outflows on the networks
+# install.sh linked into ~/oz/config (ops/monitor/networks, monitors, triggers). A match runs
+# ops/monitor/triggers/scripts/github_issue.js, which pages through run.sh page.
+# The monitor reads config/ and writes data/<network>_last_block.txt relative to its working
+# directory; lumenia-oz-liveness.timer pages when those checkpoints stop moving.
+# RPC URLs come from ~/etc/oz.env (LUMENIA_OZ_TESTNET_RPC_URL, LUMENIA_OZ_MAINNET_RPC_URL).
+# The monitor also loads a .env file from its working directory over that environment, so
+# install.sh refuses to run while ~/oz/.env exists.
+[Unit]
+Description=Lumenia second watcher: OpenZeppelin Monitor (escrow governance, sponsor outflows)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/oz
+Environment=LUMENIA_HOME=%h
+Environment=PATH=%h/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=RUST_LOG=info
+EnvironmentFile=%h/etc/oz.env
+ExecStart=%h/oz/bin/openzeppelin-monitor
+Restart=always
+RestartSec=30
+LimitNOFILE=4096
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
