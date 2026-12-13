@@ -74,6 +74,7 @@ import {
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
+import { useLinksComeHome } from "../../../lib/use-links-come-home";
 
 /** The sponsor for the network this device is ACTUALLY on, read at call time, never at import. */
 function sponsorUrl(): string {
@@ -146,6 +147,8 @@ export default function GroupPage() {
   const [perShare, setPerShare] = useState("");
   const [slots, setSlots] = useState(6);
   const [closing, setClosing] = useState<Closing>("day");
+  // Whether this network's escrow sends what nobody takes home by itself (LumenDrop 0.4.0).
+  const comesHome = useLinksComeHome();
   const [from, setFrom] = useState("");
   /** Off on practice money, ON on real money: set after mount, with `now`, see the effect below. */
   const [wantWord, setWantWord] = useState(false);
@@ -696,7 +699,8 @@ export default function GroupPage() {
             the person deciding is the one who needs to see which. */}
         {expiry > 0 && (
           <p className="mt-1 text-xs text-ink-soft">
-            The link closes at {closingLabel(expiry)}. {copy.link.groupTakeBack}
+            The link closes at {closingLabel(expiry)}.{" "}
+            {comesHome ? copy.link.groupComesBack : copy.link.groupTakeBack}
           </p>
         )}
       </fieldset>
