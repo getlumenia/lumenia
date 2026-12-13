@@ -68,6 +68,7 @@ const PILL_CLASS: Record<Pill, string> = {
   reclaimable: "pill pill--reclaimable",
   claimed: "pill pill--claimed",
   reclaimed: "pill pill--reclaimed",
+  returned: "pill pill--returned",
   closed: "pill pill--closed",
   uncertain: "pill pill--uncertain",
   checking: "pill pill--checking",
@@ -225,6 +226,10 @@ function noteFor(r: LinkRecord, pill: Pill): string {
       return "It was claimed.";
     case "reclaimed":
       return "You took it back.";
+    case "returned":
+      return r.returnedAt
+        ? `Nobody claimed it in time, so it came back to you by itself on ${dayWords(r.returnedAt)}.`
+        : "Nobody claimed it in time, so it came back to you by itself.";
     case "closed":
       return "It was claimed, or your take-back went through. We can't tell which from here; your balance shows it.";
     case "reclaimable":

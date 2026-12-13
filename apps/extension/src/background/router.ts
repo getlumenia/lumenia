@@ -6,7 +6,17 @@
  * extension at all. Every request is parsed by the zod contract in lib/messages.ts
  * before anything acts on it.
  */
-import { createV2Link, getTestMoney, loadV2DropStatus, prepareAccount, reclaimV2, sendEvent, v2DepositLanded, type NetworkConfig } from "../core";
+import {
+  createV2Link,
+  escrowSendsLinksHome,
+  getTestMoney,
+  loadV2DropStatus,
+  prepareAccount,
+  reclaimV2,
+  sendEvent,
+  v2DepositLanded,
+  type NetworkConfig,
+} from "../core";
 import { API_HOSTS, VERSION, netConfig } from "../config";
 import { readBalance } from "../lib/balance";
 import { ext, isFirefox } from "../lib/browser";
@@ -113,6 +123,8 @@ export async function runSettle(opts: { force?: boolean; only?: string } = {}): 
       landed: (linkHex, sender, net) => v2DepositLanded(linkHex, sender, { net }),
       dropStatus: (linkHex, sender, net) => loadV2DropStatus(linkHex, sender, { net }),
       inFlight: (r) => sending !== null && r.phase === "submitted" && Date.now() - r.createdAt < 5 * 60_000,
+      // `net` is already the record's own escrow (netForRecord): a superseded one keeps its old code.
+      homeBound: (net) => escrowSendsLinksHome(net, net.contract),
     },
     opts,
   );

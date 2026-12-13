@@ -17,7 +17,7 @@
  * Nothing here retries a deposit. An uncertain record is re-READ until it settles; a second POST
  * would mint a second link under a fresh key with the money escrowed twice.
  */
-import type { NetworkConfig, PreparedDeposit } from "../core";
+import type { NetworkConfig, PreparedDeposit, ReturnAnswer } from "../core";
 import type { LinkRecord, NetId, Pill } from "./types";
 
 const MIN = 60_000;
@@ -140,8 +140,66 @@ export function onDropRead(r: LinkRecord, read: "pending" | "settled" | "unknown
     return { ...rest, status: "pending", lastCheckedAt: now, nextCheckAt: now + backoff(r, now) };
   }
   const { lastError: _e, nextCheckAt: _n, ...rest } = r;
-  const status = r.reclaimHash ? "reclaimed" : r.reclaimAttemptAt !== undefined || r.reclaimOpenAt !== undefined ? "closed" : "claimed";
+  // On an escrow that sends links home (LumenDrop 0.4.0), a link settled past its expiry may have
+  // been claimed in time or sent home since, and the escrow's flag reads the same for both: Closed,
+  // until the sponsor's answer says which (onReturnAnswer). Before the expiry nothing can return it.
+  const status = r.reclaimHash
+    ? "reclaimed"
+    : r.reclaimAttemptAt !== undefined || r.reclaimOpenAt !== undefined || (r.homeBound === true && now >= r.expiry * 1000)
+      ? "closed"
+      : "claimed";
   return { ...rest, status, lastCheckedAt: now };
+}
+
+/* ------------------------- links that come home by themselves (0.4.0) ------------------------- */
+
+/** What the record's escrow said when asked whether it sends unclaimed links home. "unknown" changes nothing. */
+export function onHomeBound(r: LinkRecord, answer: "yes" | "no" | "unknown"): LinkRecord {
+  if (answer === "unknown") return r;
+  const yes = answer === "yes";
+  return r.homeBound === yes ? r : { ...r, homeBound: yes };
+}
+
+/**
+ * The sponsor's answer to "send this link home" (/v2-return, read by lib/link-return.ts). Only
+ * "returned" moves the status, and only with the transaction that did it. "nothing" (claimed, taken
+ * back, or already home without a receipt) and a refusal are definite, so the link is not asked
+ * about again; waiting, unconfirmed and no answer at all are asked again on a later pass.
+ */
+export function onReturnAnswer(r: LinkRecord, answer: ReturnAnswer, now: number): LinkRecord {
+  if (r.phase !== "confirmed" || r.status === "reclaimed" || r.status === "returned") return r;
+  if (answer.status === "returned") {
+    const { nextCheckAt: _n, lastError: _e, ...rest } = r;
+    return {
+      ...rest,
+      status: "returned",
+      returnHash: answer.hash,
+      returnedAt: answer.at ?? Math.floor(now / 1000),
+      returnAskedAt: now,
+      lastCheckedAt: now,
+    };
+  }
+  if (answer.status === "nothing" || answer.status === "refused") return { ...r, returnAskedAt: now };
+  return r;
+}
+
+/**
+ * The links a return pass asks about: this extension's own, on an escrow that sends links home,
+ * past their expiry, not asked definitely yet, and either still holding money (it should go home
+ * now) or Closed (only the sponsor can say whether a return closed it). Oldest expiry first.
+ */
+export function returnCandidates(records: LinkRecord[], now: number): LinkRecord[] {
+  return records
+    .filter(
+      (r) =>
+        r.phase === "confirmed" &&
+        r.homeBound === true &&
+        now >= r.expiry * 1000 &&
+        r.returnAskedAt === undefined &&
+        !r.returnHash &&
+        (r.status === "pending" || r.status === "closed"),
+    )
+    .sort((a, b) => a.expiry - b.expiry);
 }
 
 /** A take-back is being asked for. Cleared when its answer is known (onReclaimed, onReclaimFailed). */
@@ -171,7 +229,7 @@ export function onReclaimFailed(r: LinkRecord, definite: boolean, now: number): 
 /** Nothing more will ever change about this record. */
 export function isFinal(r: LinkRecord): boolean {
   if (r.phase === "failed") return r.recheckAt === undefined;
-  return r.phase === "confirmed" && (r.status === "claimed" || r.status === "reclaimed" || r.status === "closed");
+  return r.phase === "confirmed" && (r.status === "claimed" || r.status === "reclaimed" || r.status === "closed" || r.status === "returned");
 }
 
 /** How long to wait before reading this record again: often while it is young, rarely after a day. */
@@ -207,6 +265,7 @@ export function pillOf(r: LinkRecord, now: number): Pill {
     case "confirmed":
       if (r.status === "claimed") return "claimed";
       if (r.status === "reclaimed") return "reclaimed";
+      if (r.status === "returned") return "returned";
       if (r.status === "closed") return "closed";
       return now >= r.expiry * 1000 ? "reclaimable" : "waiting";
   }
@@ -217,6 +276,7 @@ export const PILL_LABEL: Record<Pill, string> = {
   reclaimable: "Reclaimable",
   claimed: "Claimed",
   reclaimed: "Reclaimed",
+  returned: "Came back",
   closed: "Closed",
   uncertain: "Uncertain",
   checking: "Checking",
