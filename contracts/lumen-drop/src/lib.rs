@@ -1049,3 +1049,5 @@ impl Ownable for LumenDrop {
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod rehearsal;
