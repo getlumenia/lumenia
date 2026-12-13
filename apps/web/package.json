@@ -33,7 +33,8 @@
     "test:agentmcp-live": "tsx lib/agent-mcp.livetest.ts",
     "lint": "eslint .",
     "agent-mcp": "tsx lib/agent-mcp.ts",
-    "test:base-landing": "tsx lib/base-landing.selftest.ts"
+    "test:base-landing": "tsx lib/base-landing.selftest.ts",
+    "test:safety": "tsx lib/safety/safety.selftest.ts"
   },
   "dependencies": {
     "@creit-tech/stellar-wallets-kit": "npm:@jsr/creit-tech__stellar-wallets-kit@2.5.0",

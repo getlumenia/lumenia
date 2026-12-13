@@ -127,6 +127,7 @@ jobs:
           pnpm --filter @lumenia/web test:linkreturn
           # SOW 3 D3: the claim screen's Base landing (checked against the sponsor's own parser) and the /safety page.
           pnpm --filter @lumenia/web test:base-landing
+          pnpm --filter @lumenia/web test:safety
       # SOW 2, D3 (open-mainnet readiness). One step, named as the SOW names it, listing the suites
       # that lock each hardening item (the same mapping as the table in the readiness report, D3.2):
       #   (a) relay simulation + fee bounds -> test:soroban-relay, test:cctp
