@@ -98,6 +98,7 @@ jobs:
           # SOW 3 D3: the Base landing relay (/cctp-burn), the second RPC/Horizon provider, the canary.
           pnpm --filter @lumenia/sponsor test:cctp-outbound
           pnpm --filter @lumenia/sponsor test:cctp-base-mint
+          pnpm --filter @lumenia/sponsor test:cctp-proof
           pnpm --filter @lumenia/sponsor test:failover
           pnpm --filter @lumenia/sponsor test:canary
           pnpm --filter @lumenia/sponsor test:owner-watch
