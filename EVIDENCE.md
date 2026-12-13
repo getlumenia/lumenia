@@ -468,7 +468,7 @@ claimable** (versioned storage survives). The owner has **no path that moves esc
 | Check | Result | Command |
 |---|---|---|
 | Unit + invariant property tests | **29** (11 before the pass), over a written **14-invariant** spec | `cargo test` |
-| Mutation testing | 58 mutants: **51 caught**, 1 missed (a deliberately redundant defense-in-depth guard, documented in the source), 6 unviable | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` |
+| Mutation testing | 58 mutants: **51 caught**, 1 missed (a deliberately redundant defense-in-depth guard, documented in the source), 6 unviable. Corrected 2026-12-13: that mutant is not equivalent, and a test now catches it (`security/REMEDIATION_LOG.md`, P1-55) | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` |
 | Coverage | **99.16%** lines overall (95.2% on the contract library) | `cargo llvm-cov --summary-only` |
 | CoinFabrik Scout | **0 findings** (was 2 Critical + 1 Medium) | `cargo scout-audit` |
 | Strict clippy, cargo-deny, cargo-geiger | 0 warnings, ok, **0 `unsafe`** in the contract crate | `cargo clippy --all-targets -- -D warnings ...`, `cargo deny check` |
