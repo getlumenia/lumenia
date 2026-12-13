@@ -43,9 +43,11 @@ import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
+import { indexHealth, type IndexHealth } from "./lib/return-index.js";
 import { sweepReturns } from "./lib/return-sweep.js";
 import { scheduledJob } from "./lib/schedule.js";
 import { withSubrequestMeter } from "./lib/subrequests.js";
+import { returnBudgetFromEnv, returnRouteHandler } from "./lib/v2-return.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
 import { takeDemoLink, refillDemoPool } from "./lib/demo-pool.js";
@@ -296,6 +298,7 @@ const VALUE_ROUTES = new Set([
   "/v2-claim",
   "/v2-deposit",
   "/v2-reclaim",
+  "/v2-return",
   "/faucet",
   "/demo-link",
   "/cctp-relay",
@@ -331,10 +334,12 @@ type HealthReadings = {
   stamps: Awaited<ReturnType<typeof watchdogStamps>>;
   fees: Awaited<ReturnType<typeof readSponsorFeeDay>>;
   counters: Awaited<ReturnType<typeof readDayCounters>>;
+  /** The return index's counts and the last sweep's stamp; null when there is no escrow or the store did not answer. */
+  returns: IndexHealth | null;
 };
 let healthCache: { at: number; network: string; value: Promise<HealthReadings> } | null = null;
 
-function healthReadings(network: string, now: number): Promise<HealthReadings> {
+function healthReadings(network: string, now: number, contract?: string): Promise<HealthReadings> {
   if (healthCache && healthCache.network === network && now - healthCache.at >= 0 && now - healthCache.at < HEALTH_CACHE_MS) {
     return healthCache.value;
   }
@@ -342,7 +347,11 @@ function healthReadings(network: string, now: number): Promise<HealthReadings> {
     watchdogStamps(network as "testnet" | "mainnet"),
     readSponsorFeeDay(undefined, now),
     readDayCounters(now),
-  ]).then(([stamps, fees, counters]) => ({ stamps, fees, counters }));
+    // One more pipeline per window. It never fails /health: an unread index reads as null.
+    contract
+      ? indexHealth({ network: network as "testnet" | "mainnet", contract }, Math.floor(now / 1000)).catch(() => null)
+      : Promise.resolve(null),
+  ]).then(([stamps, fees, counters, returns]) => ({ stamps, fees, counters, returns }));
   const entry = { at: now, network, value };
   healthCache = entry;
   // A refresh that fails is not kept: the next request tries again.
@@ -565,7 +574,7 @@ const handlers = {
        * per isolate (`healthReadings`): wait more than 5 s to see a store change here. */
       if (method === "GET" && url === "/health") {
         const now = Date.now();
-        const [halt, { stamps, fees, counters }] = await Promise.all([haltStatus(now), healthReadings(config.network, now)]);
+        const [halt, { stamps, fees, counters, returns }] = await Promise.all([haltStatus(now), healthReadings(config.network, now, config.lumendropContract)]);
         const version = deployedVersion(env);
         return json(200, {
           // False only while the signer cannot be built (a KMS outage): every value route then fails.
@@ -608,6 +617,10 @@ const handlers = {
             used: fees.used === null ? null : Math.round(fees.used * 1000) / 1000,
           },
           counters: { ...counters, maxDaySourceAccounts: onboardingBudgetFromEnv().maxDaySourceAccounts },
+          /* Expired links going back to their senders (lib/return-sweep.ts): how many links wait for
+             their expiry, how many are due now, how many could not be returned and were parked, and
+             what the last scheduled run did. Null where there is no escrow or the index was not read. */
+          returns: returns ? { ...returns, maxDayReturns: returnBudgetFromEnv(config.network).maxDayReturns } : null,
         });
       }
 
@@ -879,6 +892,20 @@ const handlers = {
         const out = await relayReclaimHandler(config, signer, { xdr: body.xdr, senderPublicKey: body.senderPublicKey });
         // Same 202 contract as /v2-deposit and /v2-claim: accepted, undecided, here is the hash.
         return json(out.confirmed === false ? 202 : 200, out);
+      }
+
+      /* An expired link goes back to its sender with nobody's signature (LumenDrop 0.4.0): the
+       * request names a link and a kind, and everything else is built here (lib/v2-return.ts). Its
+       * own limiter buckets (`ret:`), so a sender's app sending its links home on open never spends
+       * the windows a claim needs; the second bucket is the link, so one link cannot be asked for in
+       * a loop from many addresses. */
+      if (method === "POST" && url === "/v2-return") {
+        const body = (await readJson(request)) as { linkHex?: unknown; kind?: unknown };
+        const link = typeof body.linkHex === "string" && /^[0-9a-fA-F]{64}$/.test(body.linkHex) ? body.linkHex.toLowerCase() : undefined;
+        const rl = await enforceRateLimit(clientIp(request), link, { ipPrefix: "ret:", accountPrefix: "ret:" });
+        if (rl.limited) return json(429, { error: rl.reason });
+        const answer = await returnRouteHandler(config, signer, body, channels);
+        return json(answer.http, answer.body);
       }
 
       if (method === "POST" && url === "/faucet") {

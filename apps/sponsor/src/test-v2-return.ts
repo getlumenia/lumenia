@@ -10,6 +10,8 @@
  *   lib/v2-return.ts     one return: read the record, build ONE call, bound its fee, pay, watch
  *   lib/return-sweep.ts  the scheduled run over the due rows, and when it stops
  *
+ * plus the `/v2-return` route and the scheduled handler through the Worker itself.
+ *
  * THE MODEL. The fake RPC holds a small escrow: links with a kind, a sender, an amount, an expiry
  * and a settled flag, read back through the same `get_drop` / `get_pool` encoding the contract
  * returns. A return that lands settles the link, so the next read says so, as the ledger would.
@@ -85,6 +87,7 @@ import {
   type ReturnDeps,
   type ReturnOutcome,
 } from "./lib/v2-return.js";
+import worker from "./worker.js";
 
 let pass = 0;
 let fail = 0;
@@ -998,6 +1001,84 @@ async function main() {
     const stalled = await call({ linkHex: hexLink(), kind: "drop" });
     kv.state.down = false;
     check("a store that fails: 503, try again shortly", stalled.http === 503 && /shortly/.test(String(stalled.body.error)));
+  }
+
+  /* ------------------------------ [8] through the Worker ------------------------------ */
+  console.log("\n[8] through the Worker: the route, /health, the halt, and the scheduled run");
+  {
+    kv.reset();
+    __resetReturnBudgetForTests();
+    resetServiceCache();
+    resetHaltCache();
+    const esc = fakeEscrow();
+    const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+    const names = ["getAccount", "simulateTransaction", "sendTransaction", "getTransaction"] as const;
+    const saved = Object.fromEntries(names.map((k) => [k, proto[k]]));
+    for (const k of names) proto[k] = (esc.rpcClient as unknown as Record<string, unknown>)[k];
+    const ENV = { STELLAR_NETWORK: "testnet", SPONSOR_SECRET: sponsor.secret(), USDC_ISSUER: issuer.publicKey(), LUMENDROP_CONTRACT: CONTRACT, KV_REST_API_URL: "https://fake-kv.test", KV_REST_API_TOKEN: "t" };
+    const request = (method: string, route: string, body?: unknown) =>
+      worker.fetch(
+        new Request(`https://sponsor.test${route}`, {
+          method,
+          headers: { "content-type": "application/json", "cf-connecting-ip": `203.0.113.${10 + Math.floor(Math.random() * 200)}` },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+        ENV,
+      );
+    try {
+      const l = esc.add(drop(), { expiry: T0 - 600 });
+      await recordLink(SCOPE, l, T0 - 600);
+      const res = await request("POST", "/v2-return", { linkHex: l.linkHex, kind: "drop" });
+      const body = (await res.json()) as Record<string, unknown>;
+      check("POST /v2-return through the Worker: 200 returned", res.status === 200 && body.status === "returned", `${res.status} ${JSON.stringify(body)}`);
+
+      kv.strings.set(haltKey("testnet"), "1");
+      resetHaltCache();
+      const halted = await request("POST", "/v2-return", { linkHex: hexLink(), kind: "drop" });
+      check("while the sponsor is halted: 503 like every value route", halted.status === 503);
+      kv.strings.delete(haltKey("testnet"));
+      resetHaltCache();
+
+      await recordLink(SCOPE, drop(), T0 + 3_600);
+      kv.strings.set(sweepStampKey(SCOPE), JSON.stringify({ at: "2027-01-15T07:48:00.000Z", looked: 1, returned: 1 }));
+      const health = (await (await request("GET", "/health")).json()) as { returns?: Record<string, unknown> };
+      check(
+        "/health shows the waiting, due and parked counts, the day's ceiling and the last run",
+        health.returns?.waiting === 1 && health.returns?.due === 0 && health.returns?.parked === 0 && health.returns?.maxDayReturns === 500 && (health.returns?.lastSweep as { returned?: number })?.returned === 1,
+        JSON.stringify(health.returns),
+      );
+
+      kv.reset();
+      const s = esc.add(drop(), { expiry: T0 - 600 });
+      await recordLink(SCOPE, s, T0 - 600);
+      const ctx = { waitUntil: (_p: Promise<unknown>) => undefined };
+      const logs: string[] = [];
+      const realLog = console.log;
+      console.log = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+      try {
+        await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2027, 0, 15, 8, 7) }, ENV, ctx);
+        const practiceRan = !kv.strings.has(sweepStampKey(SCOPE)) && !esc.links.get(s.linkHex)!.settled;
+        await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2027, 0, 15, 8, 3) }, ENV, ctx);
+        console.log = realLog;
+        check("minute 7 of the shared trigger runs the practice sweep, not the return sweep", practiceRan, logs.join(" | ").slice(0, 200));
+        check("minute 3 runs the return sweep: the due link went home and the stamp was written", esc.links.get(s.linkHex)!.settled && kv.strings.has(sweepStampKey(SCOPE)) && logs.some((x) => /\[return-sweep\] looked at 1: 1 returned/.test(x)), logs.join(" | ").slice(0, 300));
+        const t = esc.add(drop(), { expiry: T0 - 600 });
+        await recordLink(SCOPE, t, T0 - 600);
+        kv.strings.set(haltKey("testnet"), "1");
+        resetHaltCache();
+        logs.length = 0;
+        console.log = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+        await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2027, 0, 15, 8, 18) }, ENV, ctx);
+        console.log = realLog;
+        check("while halted the sweep is skipped, and says so", !esc.links.get(t.linkHex)!.settled && logs.some((x) => /skipped: the sponsor is halted/.test(x)), logs.join(" | ").slice(0, 200));
+        kv.strings.delete(haltKey("testnet"));
+        resetHaltCache();
+      } finally {
+        console.log = realLog;
+      }
+    } finally {
+      Object.assign(proto, saved);
+    }
   }
 
   globalThis.fetch = realFetch;
