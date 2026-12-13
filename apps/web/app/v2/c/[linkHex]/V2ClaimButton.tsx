@@ -52,6 +52,7 @@ import { copy } from "../../../../lib/copy";
 import { formatUsd } from "../../../../lib/money";
 import { getHome, hasAccountKey, keystoreReady, savePhase1 } from "../../../../lib/keystore";
 import { isStorageBlocked, keepClaimKey } from "../../../../lib/claim-key";
+import BaseLanding from "../../../../components/claim/BaseLanding";
 import {
   androidIntentHref,
   detectInAppBrowser,
@@ -778,6 +779,7 @@ export default function V2ClaimButton({
        does not travel with the address. In a real browser the screen is exactly what it was. */
     const plan = doneScreenPlan(inApp);
     const notice = keyHolderNotice(plan);
+    const doneNet = net ?? resolveNetwork(undefined);
     const site = typeof window === "undefined" ? "" : window.location.origin;
     return withHeader(
       <div className="flex w-full flex-col items-center gap-4">
@@ -851,6 +853,9 @@ export default function V2ClaimButton({
             See my money
           </Link>
         )}
+        {/* SOW 3 D3: the second place to land. Renders nothing unless this build offers it on this
+            network and this device holds the key of the account the claim just created. */}
+        <BaseLanding account={claimedAccount.current} net={doneNet} sponsorUrl={doneNet.isMainnet ? doneNet.sponsorUrl : SPONSOR_URL} />
       </div>
     );
   }

@@ -32,7 +32,8 @@
     "test:near": "tsx lib/near/near.selftest.ts",
     "test:agentmcp-live": "tsx lib/agent-mcp.livetest.ts",
     "lint": "eslint .",
-    "agent-mcp": "tsx lib/agent-mcp.ts"
+    "agent-mcp": "tsx lib/agent-mcp.ts",
+    "test:base-landing": "tsx lib/base-landing.selftest.ts"
   },
   "dependencies": {
     "@creit-tech/stellar-wallets-kit": "npm:@jsr/creit-tech__stellar-wallets-kit@2.5.0",
