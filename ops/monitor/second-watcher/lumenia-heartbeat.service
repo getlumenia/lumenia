@@ -1,0 +1,17 @@
+# The second watcher's heartbeat: reads both sponsor Workers' /health and pages (GitHub issue,
+# label vps-heartbeat) when one is unreachable, halted, on the wrong network, or its own
+# watchdog stopped running. Read-only: signs nothing, moves nothing.
+# Installed by ops/monitor/second-watcher/install.sh as a systemd USER unit; see the README there.
+# Exit codes (apps/sponsor/src/cli/heartbeat.ts): 0 healthy, 1 a problem was found (and paged),
+# 2 usage, 3 the pager failed. Any non-zero exit leaves this unit "failed" until the next run.
+[Unit]
+Description=Lumenia second watcher: heartbeat of both sponsor Workers
+
+[Service]
+Type=oneshot
+Environment=LUMENIA_HOME=%h
+EnvironmentFile=-%h/etc/watcher.env
+ExecStart=%h/repo/ops/monitor/second-watcher/run.sh heartbeat --env-file %h/etc/pager.env --state-dir %h/state $LUMENIA_HEARTBEAT_ARGS
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+UMask=0077

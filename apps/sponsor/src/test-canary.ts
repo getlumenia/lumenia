@@ -653,6 +653,8 @@ console.log("\n[exit code] what the command-line tool tells its caller");
   check("a FAILED run whose page could not leave exits 3 too, never 1: nobody was told", canaryExitCode("failed", true) === 3);
   const tool = readFileSync(new URL("./cli/canary.ts", import.meta.url), "utf8");
   check("the tool takes every exit code from that rule (no outcome test of its own left)", (tool.match(/canaryExitCode\(result\.outcome, (?:true|false)\)/g) ?? []).length === 3 && !/outcome === "failed" \? 1/.test(tool));
+  const units = ["lumenia-canary-testnet.service", "lumenia-canary-mainnet.service"].map((n) => readFileSync(new URL(`../../../ops/monitor/second-watcher/${n}`, import.meta.url), "utf8"));
+  check("both systemd units describe 3 as the pager failing, whatever the run did", units.every((u) => u.includes("3 the pager failed (whatever the run did)")));
 }
 
 console.log(`\n${pass}/${pass + fail} passed`);
