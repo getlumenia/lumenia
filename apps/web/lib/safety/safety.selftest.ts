@@ -1,6 +1,6 @@
 /**
  * /safety self-test: every rule the public risk page and its Atom feed use to turn a raw answer
- * into what they say (lib/safety/parse.ts, ledger.ts, events.ts, feed.ts). The page shows no
+ * into what they say (lib/safety/parse.ts, ledger.ts, events.ts, feed.ts, json.ts). The page shows no
  * number it did not read, so these rules are what stands between a malformed or missing answer and
  * a page that states something false about other people's money.
  *
@@ -17,6 +17,8 @@
  *   [j] the Atom feed: escaping, folding a proposal with the event that made it, ids, order
  *   [k] the last canary, from the escrow's own deposit and claim events: passed, failed, under way,
  *       somebody else's link, and a scan that stopped short
+ *   [l] /safety/data.json: the page's own reads as JSON, untouched, with a failed read's reason kept,
+ *       an unread network listed, and no endpoint beyond its host
  *
  * The fixtures in [a], [d], [h] and [k] are copies of real answers (captured 2026-12-11), not invented
  * values. RUN: pnpm --filter @lumenia/web test:safety   (offline, no keys, no network)
@@ -70,6 +72,9 @@ import {
 } from "./events";
 import { atomFeed, escapeXml, networkEntries, sortEntries, type FeedNetwork } from "./feed";
 import { CANARY_GRACE_S, CANARY_LATE_S, CANARY_WINDOW_LEDGERS, decodeLinkEvent, lastCanaryRun, linkEventFilters, scanCanary } from "./canary";
+import { SAFETY_JSON_ABOUT, SAFETY_JSON_SCHEMA, SAFETY_JSON_UNREAD, hostOf, jsonSafe, safetyJson } from "./json";
+// Types only: read.ts itself needs Next's cache and the network, and this suite has neither.
+import type { NetworkSafety, SafetyNet } from "./read";
 
 let passed = 0;
 let failed = 0;
@@ -690,6 +695,105 @@ async function scanAndFeed(): Promise<void> {
   ok("...and so is a getHealth without a ledger window", threw === "getHealth gave no ledger window");
   const noCursor = await scanCanary(fakeRpc([{ events: pair }], HEALTH).call, TESTNET_ESCROW, [CANARY_A, CANARY_B], { now: () => NOW });
   ok("an answer without a cursor proves no further ledger was read", noCursor.state === "run" && !noCursor.complete && noCursor.toLedger === noCursor.fromLedger);
+
+  /* ------------------------------------ [l] ------------------------------------ */
+  console.log("\n[l] /safety/data.json: the page's own reads, as JSON");
+  ok(
+    "a bigint is its decimal string, bytes are hex, a date is ISO-8601, a number that is not finite is null",
+    same(jsonSafe({ a: 2n ** 80n, b: new Uint8Array([0, 15, 255]), c: new Date(Date.UTC(2026, 11, 13)), d: Number.NaN, e: Number.POSITIVE_INFINITY }), {
+      a: "1208925819614629174706176",
+      b: "000fff",
+      c: "2026-12-13T00:00:00.000Z",
+      d: null,
+      e: null,
+    }),
+  );
+  ok("an undefined key is left out, an undefined array slot is null, null stays null", same(jsonSafe({ a: undefined, b: [1, undefined, null], c: null, f: () => 1 }), { b: [1, null, null], c: null }));
+  ok("anything that is not plain data throws instead of reading as an empty object", throws(() => jsonSafe({ m: new Map([["k", 1]]) })) && throws(() => jsonSafe(xdr.ScVal.scvVoid())));
+  ok(
+    "only the host of an endpoint is published, never a path or a query that could hold a key",
+    hostOf("https://rpc.example.test:8443/v1/key-in-path?key=in-query") === "rpc.example.test:8443" && hostOf("not a url") === null && hostOf("") === null,
+  );
+
+  const PASSPHRASE = "Test SDF Network ; September 2015";
+  const netOf = (mainnet: boolean, contract: string): SafetyNet => {
+    const urls = {
+      rpcUrl: "https://rpc.example.test/v1/key-in-path?key=in-query",
+      horizonUrl: "https://horizon.example.test",
+      sponsorUrl: "https://sponsor.example.test/base-path",
+    };
+    return {
+      id: mainnet ? "public" : "testnet",
+      label: mainnet ? "Real money" : "Practice",
+      anchor: mainnet ? "real-money" : "practice",
+      mainnet,
+      contract,
+      passphrase: PASSPHRASE,
+      ...urls,
+      config: { id: mainnet ? "public" : "testnet", passphrase: PASSPHRASE, contract, legacyContracts: [], isMainnet: mainnet, ...urls },
+    };
+  };
+  const netRead: NetworkSafety = {
+    net: netOf(false, TESTNET_ESCROW),
+    readAt: "2026-12-11T19:40:00.000Z",
+    clock: { ok: true, value: clock! },
+    instance: { ok: true, value: { wasmHash: TESTNET_WASM, token: TESTNET_USDC_SAC, liveUntil: 7540000 } },
+    owner: { ok: true, value: MAINNET_OWNER_ACCOUNT.signers[0]!.key },
+    ownerRules: { ok: true, value: mainOwner! },
+    paused: { ok: true, value: false },
+    pendingUpgrade: { state: "value", value: { wasmHash: PROPOSED_WASM, notBefore: NOT_BEFORE, proposedAt: PROPOSED_AT } },
+    limits: { state: "absent" },
+    pendingLimits: { state: "error", reason: "the RPC answered HTTP 503 to simulateTransaction" },
+    code: { ok: true, value: { wasmHash: TESTNET_WASM, bytes: 23108, liveUntil: 7540000, meta: [{ key: "binver", val: "0.3.0" }], metaError: null } },
+    pendingCode: null,
+    balance: { ok: false, reason: "the RPC answered HTTP 503 to getLedgerEntries" },
+    issuer: { ok: true, value: { account: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", canFreeze: true, canClawBack: false } },
+    attestation: null,
+    pendingAttestation: { status: "none" },
+    health: { ok: true, value: th! },
+    canary: { ok: true, value: { state: "off" } },
+    governance: {
+      ok: true,
+      value: { events: decoded.filter((e): e is GovernanceEvent => e !== null), fromLedger: 6077915, toLedger: 6198873, oldestLedger: 6077914, latestLedger: 6198873, complete: true },
+    },
+  };
+  const PAGE = "https://getlumenia.com/safety";
+  const jsonDoc = safetyJson({ pageUrl: PAGE, generatedAt: "2026-12-11T19:40:05Z", nets: [netOf(true, MAINNET_ESCROW), netRead.net], reads: [null, netRead] });
+  const jsonText = JSON.stringify(jsonDoc);
+  const [unreadNet, readNet] = [jsonDoc.networks[0]!, jsonDoc.networks[1]!];
+  ok(
+    "the document names its schema, the page and one entry per configured network, in the page's order",
+    jsonDoc.schema === SAFETY_JSON_SCHEMA && jsonDoc.page === PAGE && jsonDoc.generatedAt === "2026-12-11T19:40:05Z" && jsonDoc.networks.length === 2 && unreadNet.id === "public" && readNet.id === "testnet",
+  );
+  ok(
+    "a network that could not be read stays in the list, with no values and the reason",
+    unreadNet.values === null && unreadNet.readAt === null && unreadNet.unread === SAFETY_JSON_UNREAD && unreadNet.contract === MAINNET_ESCROW && unreadNet.mainnet === true,
+  );
+  const jsonValues = readNet.values ?? {};
+  ok(
+    "every field of the page's record is there, and only those",
+    same(Object.keys(jsonValues).sort(), Object.keys(netRead).filter((k) => k !== "net" && k !== "readAt").sort()) && readNet.readAt === netRead.readAt && readNet.unread === undefined,
+    Object.keys(jsonValues).join(","),
+  );
+  ok(
+    "each read is handed out untouched: a value, a failed read with its reason, an absent view, a view that errored, a read that was not asked for",
+    same(jsonValues.instance, netRead.instance) &&
+      same(jsonValues.balance, { ok: false, reason: "the RPC answered HTTP 503 to getLedgerEntries" }) &&
+      same(jsonValues.limits, { state: "absent" }) &&
+      same(jsonValues.pendingLimits, netRead.pendingLimits) &&
+      jsonValues.pendingCode === null &&
+      jsonValues.attestation === null &&
+      same(jsonValues.pendingUpgrade, netRead.pendingUpgrade) &&
+      same(jsonValues.health, netRead.health) &&
+      same(jsonValues.governance, netRead.governance),
+  );
+  ok(
+    "the endpoints appear as hosts only: no path, no query, no passphrase, nothing else of the configuration",
+    same(readNet.readFrom, { rpc: "rpc.example.test", horizon: "horizon.example.test", health: "sponsor.example.test" }) &&
+      !/key-in-path|in-query|base-path|passphrase|legacyContracts|September 2015/.test(jsonText),
+  );
+  ok("each entry links the section of the page it is the data of", unreadNet.section === `${PAGE}#real-money` && readNet.section === `${PAGE}#practice` && unreadNet.label === "Real money" && readNet.label === "Practice money");
+  ok("it survives a JSON round trip unchanged, and its own words are plain ASCII", same(JSON.parse(jsonText), jsonDoc) && jsonDoc.about === SAFETY_JSON_ABOUT && plainAscii(SAFETY_JSON_ABOUT) && plainAscii(SAFETY_JSON_UNREAD));
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} SAFETY SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);
