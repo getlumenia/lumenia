@@ -105,7 +105,17 @@ ACCOUNT_RATE_CAP = "15"
 # reads `cliver: 25.2.0#`: a 25.2.0 build that stamped no commit, which neither the release binary
 # nor a cargo install of 25.2.0 does today; ops/wasm-normalize-cliver.py strips the stamp, and the
 # mainnet pin below then reproduced from this source on 2026-11-10), not simply the same commit.
-LUMENDROP_WASM_HASH = "4b5780ebf4848913c4f1557df1468391e3c26f4106ef0ff23ec1e3caf79cb68b"
+# 2026-12-11: LumenDrop 0.3.0 installed on testnet by the 2-of-3 owner (install 6a90311a...,
+# 17:49:41Z), built from da04a00 with stellar-cli 30.0.1 on macOS arm64 (the public Linux runner
+# builds the same source to a51afdd3..., the release pin: contracts/lumen-drop/release-pins.txt).
+# The 0.2.0 pin it replaces was 4b5780eb...
+LUMENDROP_WASM_HASH = "eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1"
+# The announced next code (ops/RUNBOOK_GOVERNANCE.md section 3, step 7): LumenDrop 0.4.0, proposed
+# 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC (a macOS build as well; the
+# release pin for 0.4.0 is f09e9f14...). When the escrow runs it, the
+# watchdog pages "re-pin the Worker" instead of halting. After the install: move this hash to
+# LUMENDROP_WASM_HASH, delete this line, deploy.
+LUMENDROP_WASM_NEXT = "29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06"
 # WHO CONTROLS THE ESCROW (lib/owner-watch.ts), as one line: the owner its instance names, that
 # account's master weight, its low/medium/high thresholds and its signers. The watchdog reads the
 # same from the ledger on every run and raises a CRITICAL alert on any difference. A signer added
