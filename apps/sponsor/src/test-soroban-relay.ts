@@ -35,6 +35,7 @@ import type { ChannelManager } from "./lib/channels.js";
 import { makeConfig, type SponsorConfig } from "./lib/config.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import {
+  LINK_EXPIRED_REFUSAL,
   feeBumpBase,
   groupClaimFailureToken,
   isRelayBusy,
@@ -1137,6 +1138,18 @@ async function main() {
       relayClaimHandler(TESTNET, realSigner, claimInput(), undefined, depsFor({ sim: { error: eventLogError(stranger.publicKey()) } }).deps),
     );
     check("/v2-claim: refused with the first line only (the payout address stays out)", /^v2-claim simulation failed: HostError: Error\(Contract, #13\)$/.test(claim.message) && oneLineNoMoney(claim.message, stranger.publicKey()), claim.message);
+    /* LumenDrop 0.4.0 refuses a ONE-TO-ONE claim at the link's expiry (Expired, 9). */
+    const expiredError = eventLogError(stranger.publicKey()).replace(/#13/g, "#9");
+    const late = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, claimInput(), undefined, depsFor({ sim: { error: expiredError } }).deps));
+    check(
+      "/v2-claim: a one-to-one claim refused at expiry is the public `link-expired` refusal, which survives the mainnet redaction",
+      late.publicRefusal && late.message === LINK_EXPIRED_REFUSAL && oneLineNoMoney(late.message, stranger.publicKey()),
+      late.message,
+    );
+    const lateShare = await outcomeOf(() =>
+      relayClaimHandler(TESTNET, realSigner, { ...claimInput(), method: "claim_share" }, undefined, depsFor({ sim: { error: expiredError } }).deps),
+    );
+    check("/v2-claim: the same code on a group share keeps the group path's own answer (never the one-to-one sentence)", !lateShare.publicRefusal && /^v2-claim simulation failed: HostError: Error\(Contract, #9\)$/.test(lateShare.message), lateShare.message);
     const rec = await outcomeOf(() =>
       relayReclaimHandler(TESTNET, realSigner, { xdr: buildReclaim({ fee: "1000000" }).toXDR(), senderPublicKey: sender.publicKey() }, depsFor({ sim: { error: eventLogError(sender.publicKey()) } }).deps),
     );

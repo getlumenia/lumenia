@@ -131,6 +131,14 @@ const GROUP_CLAIM_ERROR_TOKENS: Record<number, string> = {
   9: "expired",
 };
 
+/**
+ * A ONE-TO-ONE claim LumenDrop 0.4.0 refuses at the link's expiry (Expired, 9): the money is going
+ * back to its sender by itself. Said as a public refusal, so the claim screen can name it on every
+ * network (the mainnet redaction keeps only these), and terminal: asking again cannot change it.
+ * An escrow older than 0.4.0 never refuses a one-to-one claim for this reason.
+ */
+export const LINK_EXPIRED_REFUSAL = "link-expired: this link expired and can no longer be claimed; its money goes back to its sender";
+
 /** The two reclaim methods a sender may relay to recover their OWN unclaimed drop after expiry. */
 const ALLOWED_RECLAIM_METHODS = new Set<string>(["reclaim", "reclaim_pool"]);
 /** Max fee (stroops) the sponsor will fee-bump a v2 deposit to (~2 XLM; a deposit costs ~0.2). */
@@ -663,7 +671,10 @@ export async function relayClaimHandler(
 
     const sim = await server.simulateTransaction(tx);
     // The first line only: the rest is the event log, which carries the payout address in full.
-    if (rpc.Api.isSimulationError(sim)) throw new Error(`v2-claim simulation failed: ${simErrorHead(sim.error)}`);
+    if (rpc.Api.isSimulationError(sim)) {
+      if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(simErrorHead(sim.error))) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
+      throw new Error(`v2-claim simulation failed: ${simErrorHead(sim.error)}`);
+    }
     /* `claim` and `claim_share` take no `require_auth` (the link key's Ed25519 signature IS the
      * authorization, checked inside the contract), so a simulation that records any authorization
      * entry is asking the SPONSOR, the transaction's source, to authorize something on its own
