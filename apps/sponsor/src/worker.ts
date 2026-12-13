@@ -57,6 +57,7 @@ import { takeDemoLink, refillDemoPool } from "./lib/demo-pool.js";
 import { saveContact } from "./lib/waitlist.js";
 import { saveFeedback } from "./lib/feedback.js";
 import { handleEvent, recordEvent, eventsSummary } from "./lib/events.js";
+import { canaryAccounts } from "./lib/canary-accounts.js";
 import {
   putBox,
   getBoxState,
@@ -626,6 +627,11 @@ const handlers = {
              their expiry, how many are due now, how many could not be returned and were parked, and
              what the last scheduled run did. Null where there is no escrow or the index was not read. */
           returns: returns ? { ...returns, maxDayReturns: returnBudgetFromEnv(config.network).maxDayReturns } : null,
+          /* The canary's two accounts (lib/canary-accounts.ts: public keys from CANARY_ACCOUNTS, an
+             entry that is not a G address dropped; empty where no canary runs). The risk page reads
+             the last canary from the escrow's own deposit and claim events, and this list is how it
+             tells a canary's claim from anybody else's. */
+          canary: { accounts: canaryAccounts() },
         });
       }
 
