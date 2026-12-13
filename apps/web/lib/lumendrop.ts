@@ -20,6 +20,7 @@ import {
   Keypair,
   Networks,
   TransactionBuilder,
+  hash,
   nativeToScVal,
   scValToNative,
   xdr,
@@ -696,6 +697,36 @@ export async function createV2GroupLink(opts: {
   return { ...made, hash: depositHashOf(text) };
 }
 
+
+/**
+ * The exact bytes a link key signs to release its money to `payout`, as LumenDrop's `message()`
+ * builds them (contracts/lumen-drop/src/lib.rs, pinned there by the test
+ * `claim_message_layout_binds_full_context`):
+ *
+ *   tag (1 byte: 0x01 a single link, 0x02 a group share)
+ *   network id (32 bytes: SHA-256 of the network passphrase)
+ *   the escrow's address, as ScVal XDR
+ *   the link's public key (32 bytes)
+ *   the payout address, as ScVal XDR
+ *
+ * Built in the browser on purpose. Until 2026-12-12 the claim asked the RPC for these bytes
+ * (`claim_message`) and signed what came back, so a provider that answered with a message naming
+ * its own payout, and could then see the signature, held a valid claim on the link. The link key
+ * now signs only bytes made from this device's own configuration (the escrow address and the
+ * passphrase), the link it opened and the payout it chose. Checked byte for byte against every
+ * deployed escrow, both networks, on 2026-12-11; the vectors are in lumendrop.selftest.ts.
+ */
+export function claimMessageBytes(o: { group: boolean; passphrase: string; contract: string; linkPublicKey: Uint8Array; payout: string }): Buffer {
+  if (o.linkPublicKey.length !== 32) throw new Error("a link key is 32 bytes");
+  return Buffer.concat([
+    Buffer.from([o.group ? 0x02 : 0x01]),
+    hash(Buffer.from(o.passphrase, "utf8")),
+    Address.fromString(o.contract).toScVal().toXDR(),
+    Buffer.from(o.linkPublicKey),
+    Address.fromString(o.payout).toScVal().toXDR(),
+  ]);
+}
+
 /**
  * Claim a v2 drop to `payout`, chosen NOW (late binding). Reads the exact message to sign from the
  * contract (parity), signs it with the link key, and asks the sponsor RELAYER to submit + pay the
@@ -724,33 +755,19 @@ export async function claimV2(opts: {
   const server = failoverRpc(net.rpcUrl);
   const link = Keypair.fromSecret(opts.linkSecret);
   const linkHex = Buffer.from(link.rawPublicKey()).toString("hex");
-  const kind = opts.group ? 2 : 1;
   const method = opts.group ? "claim_share" : "claim";
 
   // Find the escrow that actually holds this drop — a link minted before a contract upgrade
   // still lives in the superseded one, and only that contract can release it.
   const contract = await resolveDropContract(server, opts.payout, linkHex, opts.group, net);
 
-  // Read the EXACT bytes to sign from THAT contract (source = payout, which exists). The
-  // message binds the contract address, so reading it from the wrong one yields a signature
-  // the escrow would reject — this is why the resolution has to happen first. No submit.
-  const src = await server.getAccount(opts.payout);
-  const view = new TransactionBuilder(src, { fee: "1000000", networkPassphrase: net.passphrase })
-    .addOperation(
-      new Contract(contract).call(
-        "claim_message",
-        nativeToScVal(kind, { type: "u32" }),
-        xdr.ScVal.scvBytes(Buffer.from(link.rawPublicKey())),
-        Address.fromString(opts.payout).toScVal(),
-      ),
-    )
-    .setTimeout(60)
-    .build();
-  const sim = await server.simulateTransaction(view);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`claim_message read failed: ${sim.error}`);
-  const message = scValToNative((sim as rpc.Api.SimulateTransactionSuccessResponse).result!.retval) as Uint8Array;
+  // The bytes to sign are built HERE, from what this device already holds, and never read back
+  // from a server (claimMessageBytes). The message binds the contract address, so the resolution
+  // above has to happen first: signed for the wrong escrow, the signature is one the right one
+  // rejects.
+  const message = claimMessageBytes({ group: opts.group === true, passphrase: net.passphrase, contract, linkPublicKey: link.rawPublicKey(), payout: opts.payout });
 
-  const sigHex = Buffer.from(link.sign(Buffer.from(message))).toString("hex");
+  const sigHex = Buffer.from(link.sign(message)).toString("hex");
 
   const base = (opts.sponsorUrl || net.sponsorUrl).replace(/\/$/, "");
   const res = await fetch(`${base}/v2-claim`, {
