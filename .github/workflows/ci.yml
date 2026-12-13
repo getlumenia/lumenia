@@ -101,6 +101,7 @@ jobs:
           pnpm --filter @lumenia/sponsor test:failover
           pnpm --filter @lumenia/sponsor test:canary
           pnpm --filter @lumenia/sponsor test:owner-watch
+          pnpm --filter @lumenia/sponsor test:heartbeat-workflow
           pnpm --filter @lumenia/sponsor test:watchdog-offline
       - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + claimmeta + claimledger + claimhome + pilotaccess)
         run: |

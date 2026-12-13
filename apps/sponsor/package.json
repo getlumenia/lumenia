@@ -57,6 +57,7 @@
     "test:watchdog": "tsx src/test-watchdog.ts",
     "test:watchdog-offline": "tsx src/test-watchdog-offline.ts",
     "test:owner-watch": "tsx src/test-owner-watch.ts",
+    "test:heartbeat-workflow": "tsx src/test-heartbeat-workflow.ts",
     "owner-pin": "tsx src/cli/owner-pin.ts",
     "check:live-v2": "tsx src/live-v2-check.ts",
     "check:live-payout": "tsx src/live-payout-check.ts",
