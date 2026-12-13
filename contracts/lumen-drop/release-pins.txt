@@ -1,0 +1,12 @@
+# LumenDrop wasm pins: the sha256 each released version MUST build to.
+#
+# .github/workflows/contract-release.yml builds a lumen-drop-v<version> tag with the release
+# binary of stellar-cli 30.0.1 (sha256-checked) and rustc 1.96.0, `stellar contract build
+# --locked`, and refuses to attest or publish a build whose hash differs from the line below for
+# its version. The hash moves with the CLI and rustc versions (both are stamped into the wasm
+# meta) and with any change to src/lib.rs, doc comments included, so a line here is a promise
+# that the public build reproduces exactly the bytes the owner proposed or installed.
+#
+# version  sha256                                                            where it runs
+0.3.0      eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1  testnet since 2026-12-11 (install 6a90311a...); the mainnet install is next
+0.4.0      29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  proposed on testnet 2026-12-11 18:09 UTC (d1cf1883...), installable from 2026-12-18 18:09 UTC
