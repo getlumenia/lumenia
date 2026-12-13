@@ -1,0 +1,74 @@
+{
+  "name": "Sponsor outflow (mainnet)",
+  "networks": [
+    "stellar_mainnet"
+  ],
+  "paused": false,
+  "addresses": [
+    {
+      "address": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+      "contract_spec": [
+        {
+          "function_v0": {
+            "doc": "",
+            "name": "decimals",
+            "inputs": [],
+            "outputs": [
+              "u32"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "address": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "contract_spec": [
+        {
+          "function_v0": {
+            "doc": "",
+            "name": "decimals",
+            "inputs": [],
+            "outputs": [
+              "u32"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "match_conditions": {
+    "functions": [],
+    "events": [
+      {
+        "signature": "transfer(Address,Address,String,I128)",
+        "expression": "0 == 'GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2' AND 3 > 0"
+      },
+      {
+        "signature": "transfer(Address,Address,String,Map<String,I128,U64>)",
+        "expression": "0 == 'GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2'"
+      },
+      {
+        "signature": "transfer(Address,Address,String,Map<String,I128,Bytes32>)",
+        "expression": "0 == 'GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2'"
+      },
+      {
+        "signature": "transfer(Address,Address,String,Map<String,I128,String>)",
+        "expression": "0 == 'GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2'"
+      },
+      {
+        "signature": "burn(Address,String,I128)",
+        "expression": "0 == 'GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2' AND 2 > 0"
+      }
+    ],
+    "transactions": [
+      {
+        "status": "Success",
+        "expression": null
+      }
+    ]
+  },
+  "trigger_conditions": [],
+  "triggers": [
+    "lumenia_page_mainnet"
+  ]
+}
