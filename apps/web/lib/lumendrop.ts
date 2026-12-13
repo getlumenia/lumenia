@@ -1092,9 +1092,16 @@ async function readClaimState(
           amount_per?: bigint;
         }>(server, contract, view, linkHex, net);
         if (d == null) continue; // this escrow doesn't hold it => try the next
-        if (kind === "single") return { state: d.claimed ? "already-claimed" : "claimable", kind };
-        // claim_share is the one entrypoint the contract refuses once expiry passes; a one-to-one
-        // drop stays claimable until the sender reclaims it, and that is what sets `claimed`.
+        if (kind === "single") {
+          if (d.claimed) return { state: "already-claimed", kind };
+          /* LumenDrop 0.4.0 refuses a one-to-one claim from its expiry on (the money goes back to
+             its sender by itself); an escrow without returns keeps it claimable until the sender
+             takes it back. Asked of THIS escrow: a superseded one keeps its old code. Only a "yes"
+             stops the tap here; an escrow we could not ask still gets the claim, and its own answer. */
+          if (nowSec >= Number(d.expiry ?? 0) && (await escrowSendsLinksHome(net, contract)) === "yes") return { state: "expired", kind };
+          return { state: "claimable", kind };
+        }
+        // claim_share is refused once expiry passes, on every version of the escrow.
         // Expiry is checked first because the contract checks it first: past it, an exhausted pool
         // and a pool still holding money are refused identically, and "expired" is true of both.
         if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind };

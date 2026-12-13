@@ -41,10 +41,16 @@ ok("every escrow answered and none holds it: 'none', and keep asking (an RPC can
 const live = decideDrop({ kind: "drop", amount: "0.2000000", claimed: false }, false);
 ok("a live record shows its figure and stops the asking", same(live.ledger, AMOUNT) && live.settle === null && live.answered);
 const spentFirst = decideDrop({ kind: "drop", amount: "0.2000000", claimed: true }, false);
-ok("a spent record before any tap settles the screen up front, naming the escrow's figure", same(spentFirst.ledger, SPENT) && same(spentFirst.settle, { amount: "0.2000000" }) && spentFirst.answered);
+ok("a spent record before any tap settles the screen up front, naming the escrow's figure", same(spentFirst.ledger, SPENT) && same(spentFirst.settle, { amount: "0.2000000", why: "claimed" }) && spentFirst.answered);
 const spentTapped = decideDrop({ kind: "drop", amount: "0.2000000", claimed: true }, true);
 ok("...but once a tap was accepted the claim answers, and a read never swaps the screen under it", spentTapped.settle === null && same(spentTapped.ledger, AMOUNT));
 const liveTapped = decideDrop({ kind: "drop", amount: "1.0000000", claimed: false }, true);
+const expiredFirst = decideDrop({ kind: "drop", amount: "0.2000000", claimed: false, expired: true }, false);
+ok("an expired one-to-one link on an escrow that sends links home settles the screen up front, as expired", same(expiredFirst.ledger, SPENT) && same(expiredFirst.settle, { amount: "0.2000000", why: "expired" }) && expiredFirst.answered);
+const expiredTapped = decideDrop({ kind: "drop", amount: "0.2000000", claimed: false, expired: true }, true);
+ok("...and after a tap the claim's own answer speaks instead", expiredTapped.settle === null && same(expiredTapped.ledger, AMOUNT));
+const claimedAndExpired = decideDrop({ kind: "drop", amount: "0.2000000", claimed: true, expired: true }, false);
+ok("a record both spent and past its expiry is the 'already used' screen: the flag is the ledger's fact", claimedAndExpired.settle?.why === "claimed");
 ok("a live record read after a tap still shows its figure", same(liveTapped.ledger, { phase: "amount", amount: "1.0000000" }) && liveTapped.settle === null);
 
 console.log("\n[b] which reading may replace which");
