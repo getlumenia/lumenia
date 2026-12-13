@@ -50,6 +50,7 @@
     "test:legacy": "tsx src/test-legacy-fallback.ts",
     "test:watchdog": "tsx src/test-watchdog.ts",
     "test:watchdog-offline": "tsx src/test-watchdog-offline.ts",
+    "test:owner-watch": "tsx src/test-owner-watch.ts",
     "check:live-v2": "tsx src/live-v2-check.ts",
     "check:live-payout": "tsx src/live-payout-check.ts",
     "check:live-recovery": "tsx src/live-recovery-check.ts",
