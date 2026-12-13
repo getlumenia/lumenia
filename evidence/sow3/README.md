@@ -3,12 +3,16 @@
 Every item the SOW's success criteria name, where its evidence is, and what still has to happen.
 Sprint 2026-12-01 to 2026-12-30. "Owner" marks a step that needs the owner's keys, money or
 accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository can close those.
-Last brought up to date on 2026-12-13 at 21:00 UTC. The testnet Worker runs this tree as version
-`f30c0ad0` (deployed 2026-12-11 23:59:42 UTC); the mainnet Worker and the mainnet escrow are untouched.
-The whole offline gate (69 commands) was run again on 2026-12-13 at 20:02 UTC, with no failure.
+Last brought up to date on 2026-12-13 at 21:40 UTC. The testnet Worker runs this tree's sponsor code as
+version `f30c0ad0` (deployed 2026-12-11 23:59:42 UTC from the working tree; on 2026-12-13 its 40 settings
+equalled the committed `wrangler.toml` and no sponsor source file other than one test had changed since);
+the mainnet Worker and the mainnet escrow are untouched.
+The whole offline gate (69 commands) was run again on 2026-12-13 at 20:02, at 21:03 (the tree of
+`e225f17`) and at 21:33 UTC (with the JSON copy of the risk page), with no failure.
 The tree was committed that evening on the branch `sow3/engineering` (pull request #72): the
 release workflow, the pins and CI's `contract-pin` job (`6735f11`), the corrected 0.3.0 pin
-(`c7438ef`), the 0.4.0 contract (`2a5e0ba`), then the rest. A row that says "working tree" or
+(`c7438ef`), the 0.4.0 contract (`2a5e0ba`), the rest (`e225f17`, on which CI passed: run
+49163629932), then the JSON copy of the risk page. A row that says "working tree" or
 "uncommitted" means those commits; committing deployed nothing.
 
 ## D1: mainnet keys and governance
@@ -59,7 +63,7 @@ release workflow, the pins and CI's `contract-pin` job (`6735f11`), the correcte
 | Second watcher on a separate host, its run history next to the heartbeat's, one OpenZeppelin Monitor alert | kit `ops/monitor/second-watcher/` (units, `install.sh`, pager), rules `ops/monitor/` (OpenZeppelin Monitor v1.7.0); `second-watcher.md` (heartbeat both networks OK, testnet canary 9 s both ways, rules checked against real testnet events) | kit done 2026-12-11; the host install, the pager token, `--check` and the first replayed alert are the owner's |
 | Second RPC and Horizon provider with failover, the test that takes the primary away | `failover-live.md` (primaries taken away, both networks read through the second providers, read-only: web 26/26, Worker 22/22, with two reads per network that are meant to fail: an account a second provider does not know is never "not found" on its word, and an account's history is never read from it); offline `apps/web/lib/failover.selftest.ts` 124/124 (14 modules wired, the Base landing and the risk page's reader among them), `apps/sponsor/src/test-failover.ts` 93/93 | done 2026-12-11, reviewed and tightened the same day (a second provider says what is there, never what is not; a list of history and a caller's "nothing happened" are the primary's alone); the Worker's copy is live on testnet since `f30c0ad0`; the web's goes live with the push, mainnet's with that Worker's deploy |
 | Protocol tripwire | `apps/sponsor/src/lib/protocol-tripwire.ts` (17/17) | done; live on the testnet Worker since `f30c0ad0` (the tripwire runs there only) |
-| The risk page at getlumenia.com/safety and the JSON behind each value | `apps/web/app/(site)/safety/` (page + Atom feed), `apps/web/lib/safety/`; `test:safety` 160/160; linked from the footer and the sitemap | built, rendered locally against both live networks on 2026-12-11; goes live with the web deploy |
+| The risk page at getlumenia.com/safety and the JSON behind each value | `apps/web/app/(site)/safety/`: the page, the Atom feed (`/safety/feed.xml`) and `/safety/data.json`, which hands out the page's own reads as JSON (a failed read keeps its reason, a network that could not be read is listed with no values, endpoints appear as hosts only); `apps/web/lib/safety/`; `test:safety` 171/171; linked from the footer and the sitemap | built, rendered locally against both live networks on 2026-12-11. On 2026-12-13 the page and the feed (7 entries) rendered on the hosting preview build of `e225f17` with live values from both networks, and the JSON read both networks from a local production build (17 reads each, none failed). Goes live with the web deploy; the evidence then is the two URLs |
 | Build attestation (SEP-55) and the page that shows it | `apps/sponsor/src/lib/build-attestation.ts` (42/42), the release workflow | ready; the tag push is the owner's. The page asks GitHub for a record only for code that names its source (0.4.0 on), so the first record it can show is for a released 0.4.0 file: the mainnet proposal, or a released build proposed on testnet |
 | Watchdog checks added by the security review: the escrow's owner account against a pinned line (PK-11), the issuer's freeze and clawback flags on the escrow's USDC (PK-12), links that do not return (PK-18), the halting mails graded CRITICAL (PK-6) | `apps/sponsor/src/lib/owner-watch.ts`, `watchdog.ts`, `LUMENDROP_OWNER_PIN` in `wrangler.toml`, `ops/RUNBOOK_GOVERNANCE.md` section 8; `test:owner-watch` 103/103, `test:watchdog-offline` 579/579 | live on the testnet Worker since `f30c0ad0` (its first full run paged nothing); mainnet with that Worker's deploy |
 | The heartbeat workflow fails, and opens an issue, for a halted Worker or one that cannot sign (PK-17) | `.github/workflows/watchdog-heartbeat.yml`; `test:heartbeat-workflow` 45/45 | done; takes effect with the push that carries the workflow file |
