@@ -16,7 +16,137 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 Everything since 0.2.1; nothing has been tagged since. The Instawards follow-on (SOW 2,
 2026-09-17 to 2026-10-16) is grouped by deliverable and dated, newest first. Its evidence,
-metric by metric, is in [EVIDENCE.md](EVIDENCE.md).
+metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 2026-12-30) is
+grouped the same way; what is proven and what is still owed, row by row, is in
+[evidence/sow3/README.md](evidence/sow3/README.md).
+
+### SOW 3: where it runs (2026-12-13)
+
+The engineering was committed on 2026-12-13. The testnet Worker has run its sponsor code since
+2026-12-11 (version `f30c0ad0`), and the testnet escrow runs LumenDrop 0.3.0 with 0.4.0 proposed
+(installable from 2026-12-18 18:09 UTC). **None of it is on mainnet yet:** the mainnet Worker still
+runs the 2026-10-10 deploy and the mainnet escrow still runs LumenDrop 0.2.0. Every mainnet step
+(the Worker deploy, the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00 transfer to Base) is the
+owner's and is listed in the evidence index. On real money the new screens stay quiet until then:
+the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link comes back by
+itself only when the escrow answers that it can.
+
+### SOW 3, D3: a claim that lands on Base, monitoring that runs itself, the risk page (testnet, 2026-12-11 to 2026-12-13)
+
+#### Added
+
+- **A claim can land on Base** through Circle's CCTP. The sponsor pays the fee for a burn towards
+  Base under a policy of its own (`/cctp-burn`, `/cctp-burn/status`, `/cctp-burn/quote`), and the
+  claim screen offers the choice with Circle's fee and the amount shown before confirming, then
+  follows burned, attested, minted. Thirteen timed testnet burns took 5 to 14 s from burn to mint
+  ([evidence/sow3/cctp-outbound-testnet.md](evidence/sow3/cctp-outbound-testnet.md)). The Worker's
+  own mint on Base stays off unless a minter key is set. The $1.00 mainnet transfer is the owner's
+  run; the tool that writes its proof is ready (`cctp-proof`).
+- **A state-expiry keeper** in the Worker. It watches the escrow's instance, its running code, a
+  pending upgrade's code and the escrow's USDC balance entry, and extends what falls under 28 days
+  to 120, inside a monthly budget and a per-run cap; above them it pages instead of paying. The
+  testnet Worker extended four entries by itself on 2026-12-11
+  ([evidence/sow3/expiry-keeper.md](evidence/sow3/expiry-keeper.md)).
+- **Second RPC and Horizon providers with failover**, in the Worker and in the web client. A second
+  provider may say what is there, never what is not: an account it does not know is never "not
+  found" on its word ([evidence/sow3/failover-live.md](evidence/sow3/failover-live.md)).
+- **New watchdog checks:** the escrow's owner account against a pinned line
+  (`LUMENDROP_OWNER_PIN`), the issuer's freeze and clawback flags on the escrow's USDC, links that
+  do not return, a tripwire for a protocol version the code was not verified on, and one page per
+  event. The GitHub heartbeat now fails, and opens an issue, for a halted Worker or one that
+  cannot sign.
+- **A second-watcher kit** for a separate host (`ops/monitor/second-watcher/`), OpenZeppelin
+  Monitor rules (`ops/monitor/`) and the logic of a mainnet canary. Installing them on a host,
+  and the canary's accounts, are the owner's steps.
+- **The risk page**, `/safety`: what can go wrong with the money, each sentence with the value
+  read from the ledger or the Worker under it. `/safety/feed.xml` is an Atom feed with one entry
+  per pending proposal and per recent governance event, and `/safety/data.json` hands out the
+  page's own reads as JSON (a failed read keeps its reason; endpoints appear as hosts only).
+- **A security review package** in [`security/`](security/): a STRIDE threat model, the invariant
+  specification with the code and the tests behind each of the 23 invariants, every tool run with
+  its raw output, and a remediation log of our own reviews (158 rows, 67 of them open). It is a
+  self-review, written with AI assistance. No third-party audit has been done.
+
+### SOW 3, D2: LumenDrop 0.4.0 (proposed on testnet on 2026-12-11, installable from 2026-12-18)
+
+#### Added
+
+- **An expired link goes back to its sender with nobody signing.** Anyone may call `return_drop`
+  and `return_pool`, and they pay only the stored sender. The sponsor's sweep calls them every 15
+  minutes: one allowed call, no authorization entries, a fee bounded by simulation, a daily budget.
+  `/v2-return` does the same for one named link on request.
+- **Limits kept in the contract:** one per link and one on the escrow's whole balance. Lowering is
+  instant; raising needs a proposal that waited seven days. A limit never blocks an exit.
+- **A 14-day window on every proposal.** An upgrade or a limits change can be applied only up to
+  14 days after its notice ends, so whatever runs was announced between 7 and 21 days earlier.
+- **The sender's screens say when the money comes back**, on the web and in the extension
+  (0.1.6, in development, in neither store yet).
+- **An upgrade rehearsal on a snapshot of the live escrow's state** (0.2.0 to 0.3.0, the seven-day
+  notice, 0.4.0, then every open link returned). On the mainnet snapshot all three open links
+  (1.50 USDC) went home (`contracts/lumen-drop/rehearsal/README.md`).
+
+#### Changed
+
+- **A single link can no longer be claimed after its expiry**, as group links always worked. From
+  the expiry on, the money can only go back to its sender, so a return and a late claim cannot
+  race.
+- **62 unit and property tests** over the 23 invariants. Mutation testing catches all 112 viable
+  mutants; until 2026-12-13 it missed one, which the source called equivalent and which is not
+  (`security/REMEDIATION_LOG.md`, P1-55). The comment in the source is corrected with the next
+  contract version.
+
+### SOW 3, D1: keys and governance (testnet on 2026-12-11; the mainnet steps are the owner's)
+
+#### Added
+
+- **LumenDrop 0.3.0 runs on testnet** since 2026-12-11, installed by its owner, which is a 2-of-3
+  account since the same day. The rehearsal there: a proposal, an early upgrade refused, a wrong
+  hash refused, a second proposal refused, a cancel, and a pause and unpause with two of three
+  keys ([evidence/sow3/governance-proof.md](evidence/sow3/governance-proof.md)).
+- **A tagged release workflow for the contract** (`.github/workflows/contract-release.yml`). A
+  `lumen-drop-v<version>` tag builds the wasm with a pinned compiler and CLI, refuses a build
+  whose sha256 differs from `contracts/lumen-drop/release-pins.txt`, attests it (SEP-55) and
+  publishes it. CI's `contract-pin` job rebuilds the pinned hash on every push. No tag has been
+  pushed yet, so the workflow has not run.
+- **Owner tooling.** `ops/mainnet-owner.sh` downloads a released wasm and refuses it unless its
+  hash is the pin and its attestation verifies; the governance proof was rewritten for propose,
+  wait, upgrade.
+- **Timed drills and checks.** On testnet the kill switch reached a 503 on every value route in
+  3.61 s and resumed in 4.94 s (`halt-drill`); `deploy-check` reads `/health` and one full
+  watchdog run after a deploy; every sponsor signature is timed (`sign-latency`).
+- **A signer outage fails closed:** value routes answer 503 and `/health` reports the signer
+  unavailable. AWS KMS itself is not provisioned; both Workers still sign with an environment key.
+- **Runbooks rewritten from the drills:** the sponsor key, governance, state expiry (`ops/`).
+
+#### Changed
+
+- **The release pins are the public runner's hashes.** The same source, compiler and CLI build
+  other bytes of the same size on the Linux runner than on macOS (0.3.0 `a51afdd3...` against
+  `eaa7113b...`, 0.4.0 `f09e9f14...` against `29828751...`), so a pin written from a Mac build
+  could never be reached by the release workflow. Testnet runs the macOS builds, which no public
+  build reproduces; mainnet is to get only released files (`security/REMEDIATION_LOG.md`, PK-19).
+
+### 2026-10-11 to 2026-11-20: between the two sprints (on `main`)
+
+- **2026-11-18:** `@stellar/stellar-sdk` 16.4.1 in the web, the sponsor, the extension and the
+  shared package, for protocol 30. Extension 0.1.5 (that SDK and a Forget that removes only the
+  held account's links): public on addons.mozilla.org since 2026-11-18 and on the Chrome Web
+  Store since 2026-11-20.
+- **2026-11-11 and 2026-11-12:** a NEAR rail next to the Stellar one: an escrow contract on NEAR,
+  a relayer inside the sponsor service and the product screens for it ([NEAR.md](NEAR.md)).
+- **2026-11-10:** fixes after our own readiness reviews of 2026-10-11 to 2026-11-08.
+  - Contract: LumenDrop 0.3.0 in source, with a seven-day two-step upgrade timelock (propose,
+    cancel, upgrade with the same hash) and a link expiry bounded to that delay plus a clock grace
+    (30 days before).
+  - Sponsor: the stolen-key tripwire is an allowlist, the relays refuse an inner transaction
+    without the sender's own authorization, every store call has a deadline, mail and sponsored
+    sends are budgeted.
+  - Web: a link's ciphertext and record are kept before its deposit is posted, a second send and
+    a keyless claim are refused, the home balance says loading or unreadable instead of $0.00,
+    and a link that was taken back no longer reads Received.
+  - CI and dependencies: stellar-cli 30.0.1 pinned and the wasm built in CI; Next 16.4.6 and
+    sharp 0.35.5.
+- **2026-11-02:** `/pitch`, an eight-slide partner deck.
 
 ### 2026-10-10: one account model, the watchdog on a busy source, extension 0.1.3 on both stores (live on the web and both Workers)
 
