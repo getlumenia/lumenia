@@ -149,8 +149,14 @@ export function forbiddenSponsorOp(op: Record<string, unknown>, config: SponsorC
   return null;
 }
 
-/** An owner has scheduled new bytecode: the one governance event that pages at the highest severity. */
+/** An owner has scheduled new bytecode: a governance event that pages at the highest severity. */
 export const UPGRADE_PROPOSED_EVENT = "upgrade_proposed";
+/**
+ * An owner has scheduled looser escrow limits (LumenDrop 0.4.0): the other governance event that pages
+ * at the highest severity. Lowering a limit is instant and needs no proposal; only a raise waits seven
+ * days, so a proposal is the one window in which a stolen owner key can still be stopped.
+ */
+export const LIMITS_PROPOSED_EVENT = "limits_proposed";
 
 /**
  * Escrow event names that are always worth a page: the DECODED first topics of the events the
@@ -173,7 +179,23 @@ const GOVERNANCE_EVENTS = new Set([
   UPGRADE_PROPOSED_EVENT, // the timelock: new bytecode scheduled, installable after the 7-day delay
   "upgrade_cancelled", // the timelock: the pending bytecode was withdrawn
   "upgraded", // the timelock: the pending bytecode was installed
+  // LumenDrop 0.4.0's limits, each with the data map {per_link: i128, total: i128} (+ not_before on a proposal):
+  "limits_lowered", // tightened (or first set) at once: a stolen key could still use it to stop new links
+  LIMITS_PROPOSED_EVENT, // a raise scheduled, appliable after the 7-day delay
+  "limits_cancelled", // the pending raise was withdrawn
+  "limits_applied", // the pending raise is in force
 ]);
+
+/** USDC's seven decimals, from a decoded i128 field; null when the field is not an integer. */
+function usdcOf(raw: unknown): string | null {
+  const n = typeof raw === "bigint" ? raw : typeof raw === "number" && Number.isInteger(raw) ? BigInt(raw) : null;
+  if (n === null) return null;
+  const neg = n < 0n;
+  const abs = neg ? -n : n;
+  const whole = abs / 10_000_000n;
+  const frac = (abs % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${whole}${frac ? `.${frac}` : ""} USDC`;
+}
 
 /** Decode a base64 XDR topic into its native value (topics are ScVals, never plain strings). */
 function decodeTopic(t: string): string {
@@ -884,6 +906,23 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
               : "the end of the 7-day timelock (the event carried no readable not_before)") +
             `, and the wasm-hash check confirms the install. If this was not you, cancel it now with cancel_upgrade ` +
             `from the owner multisig and treat the owner keys as compromised (ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
+        });
+      } else if (hit === LIMITS_PROPOSED_EVENT) {
+        const fields = data && typeof data === "object" ? (data as { per_link?: unknown; total?: unknown }) : {};
+        const perLink = usdcOf(fields.per_link) ?? "(no readable per_link)";
+        const total = usdcOf(fields.total) ?? "(no readable total)";
+        const notBefore = notBeforeOf(data);
+        alerts.push({
+          severity: "critical",
+          title: `Escrow governance event: ${hit}`,
+          ...once,
+          detail:
+            `${where}. Looser escrow limits are SCHEDULED: ${perLink} per link and ${total} for the whole escrow, appliable from ` +
+            (notBefore
+              ? `${notBefore.iso} (not_before ${notBefore.seconds}, the 7-day delay)`
+              : "the end of the 7-day delay (the event carried no readable not_before)") +
+            `. If this was not you, withdraw it now with cancel_limits from the owner multisig and treat the owner keys as ` +
+            `compromised (ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
         });
       } else {
         alerts.push({

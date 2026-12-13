@@ -48,6 +48,7 @@ import {
   TRIPWIRE_FORBIDDEN_OP,
   TRIPWIRE_WASM_CHANGED,
   UPGRADE_PROPOSED_EVENT,
+  LIMITS_PROPOSED_EVENT,
   USDC_BALANCE_MISSING_TITLE,
   WASM_CONFIRM_DELAY_MS,
   WASM_UNCONFIRMED_TITLE,
@@ -1699,9 +1700,24 @@ async function main() {
     });
     const govTitles = (alerts: Alert[]) => titles(alerts).filter((t) => t.startsWith("Escrow governance event"));
     // Spelled out here, never taken from the code's own list: a list that drifts back to wrong names fails.
-    const REAL = ["paused", "unpaused", "ownership_transfer", "ownership_transfer_completed", "ownership_renounced", "upgrade_proposed", "upgrade_cancelled", "upgraded"];
+    const REAL = [
+      "paused",
+      "unpaused",
+      "ownership_transfer",
+      "ownership_transfer_completed",
+      "ownership_renounced",
+      "upgrade_proposed",
+      "upgrade_cancelled",
+      "upgraded",
+      // LumenDrop 0.4.0's limits
+      "limits_lowered",
+      "limits_proposed",
+      "limits_cancelled",
+      "limits_applied",
+    ];
     const STALE = ["ownership_transfer_started", "owner_set", "role_granted", "role_revoked"];
-    const PRODUCT = ["deposit", "claim", "reclaim", "newpool", "share", "repool"];
+    // 0.4.0's returns are product events too: anyone may send an expired link home, nobody governs it.
+    const PRODUCT = ["deposit", "claim", "reclaim", "newpool", "share", "repool", "returned", "pool_returned"];
     for (const name of REAL) {
       quiet();
       process.env.LUMENDROP_WASM_HASH = WASM;
@@ -1775,6 +1791,61 @@ async function main() {
       const r = await runWatchdog(config, SPONSOR, WORKER);
       const d = detail(r.alerts, `Escrow governance event: ${UPGRADE_PROPOSED_EVENT}`);
       check("an upgrade_proposed without a readable not_before still pages critical and says the field was missing", r.alerts.some((a) => a.severity === "critical") && /no readable not_before/.test(d), d);
+    }
+
+    /* LumenDrop 0.4.0's limits: data maps with no topic beyond the name. A proposal carries
+     * {not_before: u64, per_link: i128, total: i128} (keys sorted, as the SDK writes a struct). */
+    check("limits_proposed is the critical name the suite spells", LIMITS_PROPOSED_EVENT === "limits_proposed");
+    const limitsMap = (fields: Record<string, xdr.ScVal>) =>
+      xdr.ScVal.scvMap(
+        Object.keys(fields)
+          .sort()
+          .map((k) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val: fields[k]! })),
+      ).toXDR("base64");
+    const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
+    quiet();
+    mailOn();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.events = [
+      event("limits_proposed", [], limitsMap({ per_link: i128(50_000_000n), total: i128(5_000_000_000n), not_before: nativeToScVal(1_800_000_000n, { type: "u64" }) })),
+    ];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const crit = r.alerts.find((a) => a.title === `Escrow governance event: ${LIMITS_PROPOSED_EVENT}`);
+      check("a limits proposal is a CRITICAL alert", crit?.severity === "critical", crit?.severity);
+      check(
+        "its page names the new limits in USDC and the date they can be applied",
+        /Looser escrow limits are SCHEDULED: 5 USDC per link and 500 USDC for the whole escrow, appliable from 2027-01-15T08:00:00\.000Z \(not_before 1800000000, the 7-day delay\)/.test(crit?.detail ?? ""),
+        crit?.detail,
+      );
+      check("it says what to do if it was not you", /cancel_limits from the owner multisig/.test(crit?.detail ?? ""));
+      check("one mail with CRITICAL in the subject", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Escrow governance event: limits_proposed/.test(resend[0]?.subject ?? ""), resend[0]?.subject);
+      check("never a halt", !r.autoHalted && !halted());
+    }
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.events = [event("limits_proposed", [], limitsMap({ per_link: xdr.ScVal.scvSymbol("x"), total: i128(1n) }))];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const d = detail(r.alerts, `Escrow governance event: ${LIMITS_PROPOSED_EVENT}`);
+      check(
+        "a proposal with an unreadable field still pages critical and says which field it could not read",
+        r.alerts.some((a) => a.severity === "critical") && /\(no readable per_link\) per link and 0\.0000001 USDC/.test(d) && /no readable not_before/.test(d),
+        d,
+      );
+    }
+    for (const name of ["limits_lowered", "limits_cancelled", "limits_applied"]) {
+      quiet();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+      world.events = [event(name, [], limitsMap({ per_link: i128(10_000_000n), total: i128(1_000_000_000n) }))];
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const d = detail(r.alerts, `Escrow governance event: ${name}`);
+      const a = r.alerts.find((x) => x.title === `Escrow governance event: ${name}`);
+      check(
+        `"${name}" pages (not critical), carrying its limits from the data map`,
+        a?.severity === "page" && /data: \{"per_link":"10000000","total":"1000000000"\}/.test(d) && !r.autoHalted,
+        d,
+      );
     }
   }
 
