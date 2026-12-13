@@ -68,6 +68,7 @@ const PILL_CLASS: Record<Pill, string> = {
   reclaimable: "pill pill--reclaimable",
   claimed: "pill pill--claimed",
   reclaimed: "pill pill--reclaimed",
+  returned: "pill pill--returned",
   closed: "pill pill--closed",
   uncertain: "pill pill--uncertain",
   checking: "pill pill--checking",
@@ -115,9 +116,12 @@ function LinkRow({ record: r, now }: { record: LinkRecord; now: number }) {
     if (alive.current) setCopyBusy(false);
   }
 
+  // A link that came home by itself shows the transaction that sent it home; any other, its deposit.
+  const shownTx = r.status === "returned" && r.returnHash ? r.returnHash : (r.hash ?? r.innerHash);
+
   function viewTransaction() {
     try {
-      openUrl(explorerTxOn(netConfig(r.net), r.hash ?? r.innerHash));
+      openUrl(explorerTxOn(netConfig(r.net), shownTx));
     } catch {
       setMessage({ tone: "error", text: "We couldn't open that page." });
     }
@@ -189,7 +193,7 @@ function LinkRow({ record: r, now }: { record: LinkRecord; now: number }) {
         </div>
       ) : (
         <div class="row-card__actions">
-          {isLive(r) ? (
+          {isLive(r) && !(r.homeBound === true && now >= r.expiry * 1000) ? (
             <Button small variant="secondary" onClick={copyLink} busy={copyBusy} busyLabel="Copy">
               {copied ? <IconCheck /> : <IconCopy />}
               {copied ? "Copied" : "Copy"}
@@ -198,7 +202,7 @@ function LinkRow({ record: r, now }: { record: LinkRecord; now: number }) {
           {canViewTx ? (
             <Button small variant="secondary" onClick={viewTransaction}>
               <IconExternal />
-              View transaction
+              {r.status === "returned" && r.returnHash ? "View the return" : "View transaction"}
             </Button>
           ) : null}
           {reclaimable ? (
@@ -225,11 +229,25 @@ function noteFor(r: LinkRecord, pill: Pill): string {
       return "It was claimed.";
     case "reclaimed":
       return "You took it back.";
+    case "returned":
+      return r.returnedAt
+        ? `Nobody claimed it in time, so it came back to you by itself on ${dayWords(r.returnedAt)}.`
+        : "Nobody claimed it in time, so it came back to you by itself.";
+    // From here on, "by itself" only where the link's escrow sends unclaimed links home (homeBound,
+    // LumenDrop 0.4.0); on an older escrow nothing comes back unless the sender takes it back.
     case "closed":
-      return "It was claimed, or your take-back went through. We can't tell which from here; your balance shows it.";
+      return r.homeBound
+        ? "It was claimed, or the money came back to you. We can't tell which from here; your balance shows it."
+        : "It was claimed, or your take-back went through. We can't tell which from here; your balance shows it.";
     case "reclaimable":
-      return "Nobody claimed it. Take it back now: until you do, whoever has the link can still claim it.";
+      if (!r.homeBound) return "Nobody claimed it. Take it back now: until you do, whoever has the link can still claim it.";
+      // Asked, and still here: the sponsor would not send this one home. The take-back still works.
+      return r.returnAskedAt !== undefined
+        ? "Nobody claimed it in time, and it hasn't come back by itself. Take it back now; nobody else can claim it any more."
+        : "Nobody claimed it in time, so it's on its way back to you by itself. You can also take it back now.";
     case "waiting":
-      return `Waiting to be claimed. You can take it back from ${dayWords(r.expiry)}.`;
+      return r.homeBound
+        ? `Waiting to be claimed. If nobody claims it by ${dayWords(r.expiry)}, it comes back to you by itself.`
+        : `Waiting to be claimed. You can take it back from ${dayWords(r.expiry)}.`;
   }
 }

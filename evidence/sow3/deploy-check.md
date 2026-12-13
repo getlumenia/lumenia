@@ -1,0 +1,17 @@
+# Sponsor deploy checks (SOW 3 D1)
+
+Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and one full watchdog run on the new version.
+
+## testnet, version f30c0ad0-b19f-4f8a-8fe3-c03ae399c4aa, checked 2026-12-12 00:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=f30c0ad0-b19f-4f8a-8fe3-c03ae399c4aa |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| the signer is env | pass | kind=env |
+| alerting is configured | pass | configured |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-12T00:00:21.366Z, deploy 2026-12-11T23:59:42Z |

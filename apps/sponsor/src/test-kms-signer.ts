@@ -47,6 +47,7 @@ import {
   type Transaction,
 } from "@stellar/stellar-sdk";
 import { KmsSponsorSigner, kmsErrorType, kmsSignerFromEnv, type KmsFetch } from "./lib/kms-signer.js";
+import { isSignerUnavailable } from "./lib/signer-health.js";
 import { loadConfig, makeConfig, resolveSponsorAccountId } from "./lib/config.js";
 import { getService, getServiceAsync, resetServiceCache, serviceConfigFromEnv, withAccount } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
@@ -771,8 +772,35 @@ async function main() {
       new Request("https://sponsor.test/v2-claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ method: "claim", linkHex: "ab".repeat(32), payout: named, sigHex: "cd".repeat(64) }) }),
       {},
     );
-    check("KMS down: a value route still fails (no fallback signer exists)", claim.status >= 400, String(claim.status));
+    const claimBody = (await claim.json()) as Record<string, any>;
+    check(
+      "KMS down: a value route fails closed with 503 and the code signer-unavailable (no fallback signer exists)",
+      claim.status === 503 && claimBody.code === "signer-unavailable" && !/KMS|arn:|AWS/.test(String(claimBody.error)),
+      `${claim.status} ${JSON.stringify(claimBody)}`,
+    );
     down.restore();
+    resetServiceCache();
+    // KMS reachable when the isolate starts, then a Sign fails: /health stops saying available at once.
+    const upKp = Keypair.random();
+    const flaky = stubFetch(kmsRoute(upKp, () => jsonResponse(400, { __type: "DisabledException" })));
+    const live = await getServiceAsync();
+    const hBefore = (await (await worker.fetch(new Request("https://sponsor.test/health"), {})).json()) as Record<string, any>;
+    check("KMS up at boot: /health reports the KMS signer available, with no second GetPublicKey", hBefore.signer?.kind === "kms" && hBefore.signer?.available === true && flaky.seen.filter((x) => x.target === "TrentService.GetPublicKey").length === 1, JSON.stringify(hBefore.signer));
+    const probeTx = new TransactionBuilder(new Account(upKp.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.bumpSequence({ bumpTo: "5" }))
+      .setTimeout(30)
+      .build();
+    let signErr: unknown = null;
+    try {
+      await live.signer.sign(probeTx);
+    } catch (x) {
+      signErr = x;
+    }
+    check("a Sign refused by KMS (the key disabled) is signer-unavailable", isSignerUnavailable(signErr), String(signErr));
+    const hDown = (await (await worker.fetch(new Request("https://sponsor.test/health"), {})).json()) as Record<string, any>;
+    check("after that failed Sign, /health reports the signer unavailable", hDown.signer?.available === false, JSON.stringify(hDown.signer));
+    check("and the failure was counted for the latency record", (live.latency?.pending ?? 0) >= 1 && live.latency?.kind === "kms");
+    flaky.restore();
     resetServiceCache();
     restoreKms();
   }
@@ -1214,7 +1242,7 @@ async function main() {
     const sender = Keypair.random();
     const kv = new Map<string, string>();
     /** Per route: the KMS answers still to come (500 = a failed attempt), and what was asked. */
-    const st = { gpk: [] as number[], sign: [] as number[], leaseTries: 0, leaseReleases: 0, polls: 0 };
+    const st = { gpk: [] as number[], sign: [] as number[], leaseTries: 0, leaseReleases: 0, polls: 0, listed: 0 };
     const rpcJson = (result: unknown) =>
       new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200, headers: { "content-type": "application/json" } });
     const plainJson = (status: number, body: unknown) =>
@@ -1283,6 +1311,10 @@ async function main() {
                 return { result: 1 };
               case "DEL":
                 return { result: kv.delete(key) ? 1 : 0 };
+              case "ZADD":
+                // A relayed deposit listed for its return (lib/return-index.ts): one row, one subrequest.
+                st.listed++;
+                return { result: 1 };
               case "EVAL": {
                 // `key` is the script here. The channel pool's one-round-trip lease takes on the 6th try.
                 if (key.includes("#KEYS")) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
@@ -1367,6 +1399,7 @@ async function main() {
       st.sign = [...plan.sign];
       st.leaseTries = 0;
       st.leaseReleases = 0;
+      st.listed = 0;
       st.polls = 0;
       net.seen.length = 0;
       const res = await worker.fetch(
@@ -1378,7 +1411,7 @@ async function main() {
         {},
       );
       const answer = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      return { status: res.status, answer, fetches: net.seen.length, polls: st.polls, leaseTries: st.leaseTries, leaseReleases: st.leaseReleases };
+      return { status: res.status, answer, fetches: net.seen.length, polls: st.polls, leaseTries: st.leaseTries, leaseReleases: st.leaseReleases, listed: st.listed };
     };
     /** Cold KMS: GetPublicKey fails once, then every Sign fails once before its retry succeeds. */
     const WORST = { gpk: [500, 200], sign: [500, 200, 500, 200] };
@@ -1421,9 +1454,9 @@ async function main() {
         `${dep.status} ${JSON.stringify(dep.answer)} after ${dep.polls} polls`,
       );
       check(
-        "/v2-deposit: and three subrequests stayed free for what an on-ledger FAILED would still need (settle, cap, pilot slot)",
-        dep.fetches + 3 <= SUBREQUEST_BUDGET,
-        `${dep.fetches} + 3`,
+        "/v2-deposit: the window closed with three subrequests free for what an on-ledger FAILED would still need (settle, cap, pilot slot); this undecided deposit spent one of them listing the link for its return",
+        dep.listed === 1 && dep.fetches - dep.listed + 3 <= SUBREQUEST_BUDGET,
+        `${dep.fetches} fetches, ${dep.listed} listing, + 3`,
       );
 
       const claim = await call("/v2-claim", { method: "claim", linkHex: "ab".repeat(32), payout: Keypair.random().publicKey(), sigHex: "cd".repeat(64) }, WORST);

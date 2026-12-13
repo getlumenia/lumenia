@@ -71,6 +71,7 @@
  */
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { storeFetch } from "./store-fetch.js";
+import { canaryAids } from "./canary-accounts.js";
 
 const ALLOWED_EVENTS = new Set<string>([
   "claim_opened",
@@ -190,15 +191,19 @@ function cleanDuration(v: unknown): number | null {
 /**
  * Hashed account ids whose events are dropped before any counter is touched: the team's own
  * accounts, so a demo run never reads as a stranger's. Read per call so a `wrangler` var change
- * needs no code change. Compute an id with `pnpm --filter @lumenia/sponsor aid <G...>`.
+ * needs no code change. Compute an id with `pnpm --filter @lumenia/sponsor aid <G...>`. The canary's
+ * accounts (`CANARY_ACCOUNTS`, public keys, hashed here) are merged in, so canary transfers never
+ * count as usage.
  */
 export function excludedAids(): Set<string> {
-  return new Set(
-    (process.env.EVENTS_EXCLUDE_AIDS ?? "")
+  return new Set([
+    ...(process.env.EVENTS_EXCLUDE_AIDS ?? "")
       .split(",")
       .map((s) => clean(s.trim()))
       .filter((s): s is string => s !== null),
-  );
+    // The canary's two accounts (CANARY_ACCOUNTS, public keys): a probe, never usage. lib/canary-accounts.ts
+    ...canaryAids(),
+  ]);
 }
 
 /**

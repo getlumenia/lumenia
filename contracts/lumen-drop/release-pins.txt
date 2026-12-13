@@ -7,13 +7,15 @@
 #
 # The hash moves with the CLI and rustc versions (both are stamped into the wasm meta), with any
 # change to src/lib.rs, doc comments included, and with the platform the build runs on: on
-# 2026-12-13 the same 0.3.0 source, rustc and CLI gave a51afdd3... on the Linux runner and
-# eaa7113b... on macOS arm64, both 23,108 bytes. So a line here is the hash of the PUBLIC build:
-# the one the workflow attests, the one CI rebuilds on every push, and the only wasm the owner
-# proposes or installs on mainnet. A build made on a developer's machine is not it.
+# 2026-12-13 the same source, rustc and CLI gave other bytes of the same size on the Linux runner
+# than on macOS arm64 (0.3.0: a51afdd3... against eaa7113b..., 23,108 bytes; 0.4.0: f09e9f14...
+# against 29828751..., 34,602 bytes). So a line here is the hash of the PUBLIC build: the one the
+# workflow attests, the one CI rebuilds on every push, and the only wasm the owner proposes or
+# installs on mainnet. A build made on a developer's machine is not it.
 #
 # version  sha256 of the public build                                        where it runs
 0.3.0      a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366  nowhere yet; the mainnet install is next
+0.4.0      f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc  nowhere yet; proposed on mainnet after the 0.3.0 install
 #
 # Not pins: the macOS arm64 builds of the same source that TESTNET runs. They were made, installed
 # and proposed before a public build existed; no public build reproduces them and they carry no

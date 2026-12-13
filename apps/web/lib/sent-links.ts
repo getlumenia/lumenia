@@ -170,7 +170,15 @@ export interface SentRecord {
   hasLink: boolean;
   /** Dollars as sent: the whole amount of a one-to-one link or a direct pay, the WHOLE POT of a group link. */
   amount: string;
+  /** The NAME the sender typed, "" when none. Never an account: that is `fromAddress`. */
   from: string;
+  /**
+   * The account that funded the send: the only account a return, a take-back or a classic reclaim
+   * pays. Written from the signed deposit since 2026-12-12. Absent on a record written before that,
+   * until lib/sent-senders.ts has asked the ledger who funded it; "" once the ledger has said that
+   * nothing of this send can come back to any account.
+   */
+  fromAddress?: string;
   /** ISO time the record was first written. */
   at: string;
   /** who was paid, when this send answered a request straight to their account. */
@@ -191,6 +199,54 @@ export interface SentRecord {
   expiry?: number;
   /** The recipient needs a password (or the group's word) before the money moves. */
   locked?: boolean;
+}
+
+/**
+ * The sends this device recorded as funded from `address`. The account a link was sent from is the
+ * ONLY place that money can come back to: a v2 link's return and its take-back pay the stored
+ * sender, and a classic balance's reclaim claimant is that account. So /home's sweep must never
+ * close it, because the sweep ends in accountMerge. On 2026-09-19 it closed a throwaway eight
+ * minutes after that throwaway had sent a v2 link (testnet GDCN2HFJ..., link 2ec39dd2...), and that
+ * dollar can never go back to its sender; LumenDrop 0.4.0 also stops a single link paying out at
+ * its expiry, so a link like it would have no exit left at all.
+ *
+ * Matched on `fromAddress`, the funding account. Until 2026-12-12 this compared `from`, which is
+ * the NAME the sender typed, so it never matched and the guard built on it protected nothing. A
+ * record without `fromAddress` is not listed here: it is one of `sendersUnknown`, and the sweep
+ * closes nothing while any of those is left (lib/sent-senders.ts).
+ *
+ * Whether each send has settled is deliberately not asked: keeping an account open costs nothing
+ * (its balance still counts in the total), closing one is irreversible.
+ */
+export function sentFrom(address: string, records: Record<string, SentRecord> = readSentRecords()): SentRecord[] {
+  if (!address) return [];
+  return Object.values(records).filter((r) => r !== null && typeof r === "object" && r.fromAddress === address);
+}
+
+/**
+ * The records that do not say which account funded them (written before 2026-12-12), by record id.
+ * Until the ledger has been asked about each (lib/sent-senders.ts), any account on this device
+ * could be the one a return has to pay.
+ */
+export function sendersUnknown(records: Record<string, SentRecord> = readSentRecords()): [string, SentRecord][] {
+  return Object.entries(records).filter(([, r]) => r !== null && typeof r === "object" && typeof r.fromAddress !== "string");
+}
+
+/**
+ * Write what the ledger said about who funded one record: the account, or "" when nothing of the
+ * send can come back to anyone. Read, changed and written in one step, so a record another screen
+ * updated meanwhile keeps that update; a record that already names its funding account is left alone.
+ */
+export function setSender(id: string, fromAddress: string): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as Record<string, SentRecord>;
+    const rec = all[id];
+    if (!rec || typeof rec !== "object" || typeof rec.fromAddress === "string") return;
+    all[id] = { ...rec, fromAddress };
+    localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(all));
+  } catch {
+    /* localStorage blocked: the record stays unknown, and the sweep keeps closing nothing */
+  }
 }
 
 /** The record id of a link: the last eight characters of its drop id (the same for a classic balance id). */
@@ -231,6 +287,7 @@ export function pendingSentRecord(p: PreparedDeposit, ctx: { from: string; locke
     hasLink: true,
     amount: p.group ? (p.total ?? p.amount) : p.amount,
     from: ctx.from,
+    fromAddress: p.sender,
     at: new Date(ctx.now).toISOString(),
     ...(p.group ? { slots: p.slots, perShare: p.amount } : {}),
     phase: "submitted",

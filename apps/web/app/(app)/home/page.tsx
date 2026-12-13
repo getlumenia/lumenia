@@ -24,6 +24,8 @@ import { accountsForTotal } from "../../../lib/accounts-total";
 import { collectIncoming } from "../../../lib/claim";
 import { forgetPendingSweep, pendingSweep, settlePendingSweep, sweepIntoHome } from "../../../lib/sweep";
 import { unlockPhase1, removeAccount, isPublished } from "../../../lib/keystore";
+import { sentFrom } from "../../../lib/sent-links";
+import { settleSenders } from "../../../lib/sent-senders";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
 import { isUnconfirmedSubmit } from "../../../lib/unconfirmed";
 import { backupBlocksRealMoney } from "../../../lib/pilot-access";
@@ -180,7 +182,13 @@ export default function HomePage() {
     void (async () => {
       setConsolidating(true);
       let sweptAny = false;
-      for (const other of others) {
+      /* A sweep CLOSES the account it empties, and a send's return pays only the account that
+         funded it. A record written before 2026-12-12 does not say which account that was, so the
+         ledger is asked once per such record (lib/sent-senders.ts). While any is still unsettled,
+         any account here could be one a return has to pay: nothing is closed on this visit, and
+         the balances keep counting in the total above. */
+      const sendersSettled = (await settleSenders()).unknown === 0;
+      for (const other of sendersSettled ? others : []) {
         if (cancelled) break;
         try {
           // NEVER sweep an address the user has handed to somebody else. The sweep ends in
@@ -188,6 +196,10 @@ export default function HomePage() {
           // its way to it would bounce off an account that no longer exists. Publishing is
           // recorded locally by /add-money (keystore.markPublished).
           if (await isPublished(other.address)) continue;
+          // NEVER sweep an account a link was sent FROM: a return, a take-back and a classic
+          // reclaim all pay that account and nobody else, so closing it strands the money for good
+          // (lib/sent-links.ts sentFrom). Its balance keeps counting in the total above.
+          if (sentFrom(other.address).length > 0) continue;
           /* A sweep of this account the sponsor accepted and never saw decided (its 202, remembered
              by lib/sweep.ts). The key stays until the ledger shows the merge or the sweep's hash
              succeeded, the only evidence the money left; a sweep that can no longer land leaves the

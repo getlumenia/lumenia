@@ -9,12 +9,16 @@
  * It never sends anything either. An uncertain deposit is re-read until the escrow settles it, and
  * a failed one is read once more an hour later (links.ts onRecheck).
  *
+ * A confirmed record's escrow is also asked, once, whether it sends unclaimed links home by itself
+ * (LumenDrop 0.4.0: a read-only simulation, `homeBound`). The answer decides what the popup may say
+ * and how a settled read past the expiry reads; sending a link home is returns.ts, not this loop.
+ *
  * A read takes a while, and a take-back or a paste may write the same record meanwhile. The answer
  * is therefore applied to the record as stored when the read finishes, not to the snapshot the pass
  * started from, so a flag written in between is never overwritten.
  */
 import type { NetworkConfig } from "../core";
-import { isDue, isFinal, netForRecord, onDropRead, onLanded, onRecheck } from "../lib/links";
+import { isDue, isFinal, netForRecord, onDropRead, onHomeBound, onLanded, onRecheck } from "../lib/links";
 import type { LinkRecord, NetId } from "../lib/types";
 
 export const SETTLE_ALARM = "settle";
@@ -32,6 +36,8 @@ export interface SettleDeps {
   dropStatus(linkHex: string, sender: string, net: NetworkConfig): Promise<"pending" | "settled" | "unknown">;
   /** a send in THIS worker still owns the record (its POST is in flight); leave it alone */
   inFlight(r: LinkRecord): boolean;
+  /** Whether the escrow `net.contract` sends unclaimed links home (LumenDrop 0.4.0). Omitted: never asked. */
+  homeBound?(net: NetworkConfig): Promise<"yes" | "no" | "unknown">;
 }
 
 /**
@@ -59,8 +65,10 @@ export async function settleOnce(deps: SettleDeps, opts: { force?: boolean; only
         const landed = await deps.landed(r.linkHex, r.sender, net);
         step = (x) => onRecheck(x, landed, deps.now());
       } else {
+        // Asked before the read, so a settled answer past the expiry already knows how to read.
+        const bound = r.homeBound === undefined && deps.homeBound ? await deps.homeBound(net) : "unknown";
         const read = await deps.dropStatus(r.linkHex, r.sender, net);
-        step = (x) => onDropRead(x, read, deps.now());
+        step = (x) => onDropRead(onHomeBound(x, bound), read, deps.now());
       }
     } catch {
       // The readers answer "unknown" rather than throw; anything else is a bug, read as "unknown".

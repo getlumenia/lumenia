@@ -376,6 +376,7 @@ Web env (`apps/web/.env.local`):
 
 - `NEXT_PUBLIC_SPONSOR_URL`: the testnet sponsor Worker (defaults to the deployed testnet Worker). `NEXT_PUBLIC_LUMENDROP_CONTRACT`, `NEXT_PUBLIC_HORIZON`, `NEXT_PUBLIC_SOROBAN_RPC`: the testnet contract and endpoints (default to the ids above).
 - Mainnet: `NEXT_PUBLIC_SPONSOR_URL_MAINNET` and `NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET` (no defaults; without them the app has no mainnet configuration), `NEXT_PUBLIC_HORIZON_MAINNET` and `NEXT_PUBLIC_SOROBAN_RPC_MAINNET` (default to the public endpoints). `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` makes mainnet the default network; unset means testnet.
+- `NEXT_PUBLIC_HORIZON_FALLBACK`, `NEXT_PUBLIC_SOROBAN_RPC_FALLBACK` and their `_MAINNET` twins: the second providers behind each primary (comma-separated, tried in order; `none` turns failover off). Unset, a default primary gets the provider researched in `apps/web/lib/failover.ts` and any other primary none; the Content-Security-Policy's connect-src follows the same variables. A `NEXT_PUBLIC_` value is public: never put a provider key in one.
 - `NEXT_PUBLIC_WALLETS_KIT=1`: shows "Fund from another Stellar wallet" on `/send` (off by default).
 - `NEXT_PUBLIC_EVENT_MODE=1`: the event flow and the `/event` judge board.
 - `NEXT_PUBLIC_RP_ID` and `NEXT_PUBLIC_SITE_URL`: the WebAuthn relying-party id and the canonical site URL; `NEXT_PUBLIC_PILOT_TX_CAP_USD`: the per-transfer cap shown on `/pilot` (5).

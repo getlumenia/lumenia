@@ -51,6 +51,20 @@ export function markTakenBack(linkHex: string, usd: string): void {
   }
 }
 
+/**
+ * The words for a link that came back by itself (LumenDrop 0.4.0). Licensed by this device's
+ * receipt of the return (lib/link-return.ts), which carries the transaction /sent links to: the
+ * ledger's one flag cannot tell a return from a claim, a receipt can.
+ */
+export function cameBackWords(when: string, group = false): SettledWords {
+  return {
+    pill: { status: "returned", label: "Came back" },
+    body: group
+      ? `What nobody took came back to you on ${when}. Nothing more to do.`
+      : `Nobody claimed it in time, so it came back to you on ${when}. Nothing more to do.`,
+  };
+}
+
 /** What /sent shows for a one-to-one send whose money is no longer held: a pill and a sentence. */
 export interface SettledWords {
   pill: { status: "received" | "returned"; label: string };

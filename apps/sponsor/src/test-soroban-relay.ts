@@ -35,6 +35,7 @@ import type { ChannelManager } from "./lib/channels.js";
 import { makeConfig, type SponsorConfig } from "./lib/config.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import {
+  LINK_EXPIRED_REFUSAL,
   feeBumpBase,
   groupClaimFailureToken,
   isRelayBusy,
@@ -302,14 +303,20 @@ function depsFor(plan: Parameters<typeof fakeRpc>[0] = {}): { deps: RelayDeps; c
 function installFakeKv() {
   const store = new Map<string, bigint>();
   const log: Array<{ key: string; delta: bigint }> = [];
+  /** Every ZADD: the rows the deposit relay wrote to the return index (lib/return-index.ts). */
+  const listed: string[][] = [];
   process.env.KV_REST_API_URL = "https://fake-kv.test";
   process.env.KV_REST_API_TOKEN = "t";
   globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
     const u = String(url);
     if (u.endsWith("/pipeline")) {
       const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
-      const results = cmds.map(([op, key, arg]) => {
+      const results = cmds.map(([op, key, arg], i) => {
         if (op === "EXPIRE") return { result: 1 };
+        if (op === "ZADD") {
+          listed.push(cmds[i]!);
+          return { result: 1 };
+        }
         if (op !== "INCRBY") throw new Error(`unexpected command ${op}`);
         const delta = BigInt(arg!);
         const next = (store.get(key!) ?? 0n) + delta;
@@ -337,7 +344,10 @@ function installFakeKv() {
     reset: () => {
       store.clear();
       log.length = 0;
+      listed.length = 0;
     },
+    /** The return-index rows written since the last reset, each as its ZADD command. */
+    listed: () => listed,
     dayReleases: () => count(":day:", -1),
     dayReserves: () => count(":day:", 1),
     feeCharges: () => count(":fees:", 1),
@@ -722,12 +732,14 @@ async function main() {
       kv.feeGross() === 2_000_000n,
       String(kv.feeGross()),
     );
+    check("send ERROR: the link is NOT listed for a return (it never came to exist)", kv.listed().length === 0, JSON.stringify(kv.listed()));
   }
   {
     const { o } = await dep({ send: "THROW_UNANSWERED" });
     check("send THROWS unanswered (a reset after the RPC may have queued it): an unconfirmed submit with the hash, never a failure", o.unconfirmed && /^[0-9a-f]{64}$/.test(o.hash ?? ""), o.message);
     check("send THROWS unanswered: the day's budget is NOT released (the deposit may still land)", kv.dayReleases() === 0 && kv.dayReserves() === 1);
     check("send THROWS unanswered: the fee bid stays whole (undecided)", kv.feeCharges() === 1 && kv.feeRefunds() === 0);
+    check("send THROWS unanswered: the link IS listed for its return (the deposit may still land)", kv.listed().length === 1, JSON.stringify(kv.listed()));
   }
   {
     const { o } = await dep({ send: "THROW_504" });
@@ -738,12 +750,14 @@ async function main() {
     const { o } = await dep({ send: "THROW_REFUSED" });
     check("send REFUSED by the RPC (JSON-RPC invalid params): a plain refusal, nothing was submitted", !o.unconfirmed && /send refused/.test(o.message), o.message);
     check("send REFUSED: the day's budget is released once and the fee bid comes back", kv.dayReleases() === 1 && kv.feeRefunds() === 1 && kv.feeTotal() === 0n);
+    check("send REFUSED: the link is not listed", kv.listed().length === 0);
   }
   {
     const { o } = await dep({ send: "PENDING", get: ["NOT_FOUND", "FAILED"], charged: 31_000 });
     check("on-ledger FAILED: the handler throws", /tx FAILED/.test(o.message), o.message);
     check("on-ledger FAILED: the day's budget is released exactly once (it used to be twice)", kv.dayReleases() === 1, `${kv.dayReleases()} released`);
     check("on-ledger FAILED: the fee is NOT given back whole, it is trued down to what the ledger charged", kv.feeTotal() === 31_000n, `${kv.feeTotal()} counted`);
+    check("on-ledger FAILED: the link is not listed (the deposit did not take effect)", kv.listed().length === 0);
   }
   {
     const { o, calls } = await dep({ send: "PENDING", get: ["NOT_FOUND", "NOT_FOUND", "NOT_FOUND"] });
@@ -751,16 +765,19 @@ async function main() {
     check("NOT_FOUND after the window: the budget is NOT released (the deposit may still land)", kv.dayReleases() === 0);
     check("NOT_FOUND after the window: the whole fee bid stays counted", kv.feeRefunds() === 0 && kv.feeTotal() === 2_000_000n, `${kv.feeTotal()}`);
     check("the confirm wait honoured the injected window (1 + maxPolls reads)", calls.get === 3, `${calls.get} reads`);
+    check("NOT_FOUND after the window: the link IS listed for its return (the deposit may still land)", kv.listed().length === 1);
   }
   {
     const { o } = await dep({ send: "PENDING", get: ["NOT_FOUND", "THROW"] });
     check("an RPC that dies mid-poll AFTER the send was accepted raises an unconfirmed submit, not a failure", o.unconfirmed && !!o.hash, o.message);
     check("mid-poll death: the budget is NOT released, and the fee bid stays whole", kv.dayReleases() === 0 && kv.feeRefunds() === 0);
+    check("mid-poll death: the link IS listed for its return", kv.listed().length === 1);
   }
   {
     const { o } = await dep({ send: "TRY_AGAIN_LATER" });
     check("TRY_AGAIN_LATER: the RPC declined to queue it, so the handler raises 'busy' (the worker answers 503)", o.busy && /busy; try again shortly/.test(o.message), o.message);
     check("TRY_AGAIN_LATER: the day's budget is released once and the fee bid comes back (nothing is on the network)", kv.dayReleases() === 1 && kv.feeTotal() === 0n);
+    check("TRY_AGAIN_LATER: the link is not listed", kv.listed().length === 0);
   }
   {
     const { o } = await dep({ send: "DUPLICATE", get: ["SUCCESS"] });
@@ -774,6 +791,28 @@ async function main() {
       "SUCCESS: the day's fee count drops from the 2,000,000-stroop bid to the 20,721 the ledger charged",
       kv.feeTotal() === 20_721n && kv.feeRefunds() === 1,
       `${kv.feeTotal()} counted`,
+    );
+    const row = kv.listed()[0] ?? [];
+    check(
+      "SUCCESS: the link is listed for its return, once: the escrow's due set, NX, its expiry as the score, 'd:' and the link id as the member",
+      kv.listed().length === 1 &&
+        row[0] === "ZADD" &&
+        row[1] === `v2ret:testnet:${CONTRACT}:due` &&
+        row[2] === "NX" &&
+        Number(row[3]) > Math.floor(Date.now() / 1000) + 86_000 &&
+        /^d:[0-9a-f]{64}$/.test(row[4] ?? ""),
+      JSON.stringify(row),
+    );
+  }
+  {
+    kv.reset();
+    const pool = buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(30), xdr.ScVal.scvU32(3)) });
+    const made = await outcomeOf(() => relayDepositHandler(TESTNET, realSigner, { xdr: pool.toXDR(), senderPublicKey: sender.publicKey() }, depsFor({ send: "PENDING", get: ["SUCCESS"] }).deps));
+    const row = kv.listed()[0] ?? [];
+    check(
+      "a group link that landed is listed as a pool ('p:'), with the expiry read from create_drop's fifth argument",
+      !!made.returned && kv.listed().length === 1 && /^p:[0-9a-f]{64}$/.test(row[4] ?? "") && Number(row[3]) > Math.floor(Date.now() / 1000) + 86_000,
+      made.message || JSON.stringify(row),
     );
   }
   {
@@ -1099,6 +1138,18 @@ async function main() {
       relayClaimHandler(TESTNET, realSigner, claimInput(), undefined, depsFor({ sim: { error: eventLogError(stranger.publicKey()) } }).deps),
     );
     check("/v2-claim: refused with the first line only (the payout address stays out)", /^v2-claim simulation failed: HostError: Error\(Contract, #13\)$/.test(claim.message) && oneLineNoMoney(claim.message, stranger.publicKey()), claim.message);
+    /* LumenDrop 0.4.0 refuses a ONE-TO-ONE claim at the link's expiry (Expired, 9). */
+    const expiredError = eventLogError(stranger.publicKey()).replace(/#13/g, "#9");
+    const late = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, claimInput(), undefined, depsFor({ sim: { error: expiredError } }).deps));
+    check(
+      "/v2-claim: a one-to-one claim refused at expiry is the public `link-expired` refusal, which survives the mainnet redaction",
+      late.publicRefusal && late.message === LINK_EXPIRED_REFUSAL && oneLineNoMoney(late.message, stranger.publicKey()),
+      late.message,
+    );
+    const lateShare = await outcomeOf(() =>
+      relayClaimHandler(TESTNET, realSigner, { ...claimInput(), method: "claim_share" }, undefined, depsFor({ sim: { error: expiredError } }).deps),
+    );
+    check("/v2-claim: the same code on a group share keeps the group path's own answer (never the one-to-one sentence)", !lateShare.publicRefusal && /^v2-claim simulation failed: HostError: Error\(Contract, #9\)$/.test(lateShare.message), lateShare.message);
     const rec = await outcomeOf(() =>
       relayReclaimHandler(TESTNET, realSigner, { xdr: buildReclaim({ fee: "1000000" }).toXDR(), senderPublicKey: sender.publicKey() }, depsFor({ sim: { error: eventLogError(sender.publicKey()) } }).deps),
     );
@@ -1166,8 +1217,8 @@ async function main() {
     const never = counted({ get: ["NOT_FOUND"] });
     const cut = await metered(() => relayDepositHandler(TESTNET, realSigner, { xdr: deposit("1000000").toXDR(), senderPublicKey: sender.publicKey() }, never.deps));
     check(
-      `a deposit the RPC never shows stops polling with three subrequests still free (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
-      cut.used === LIMIT - 3 && never.calls.get > 0 && never.calls.get < 41,
+      `a deposit the RPC never shows stops polling with three subrequests still free, and the one write after it (the link listed for its return) fits inside them (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
+      cut.used === LIMIT - 2 && never.calls.get > 0 && never.calls.get < 41,
       `${cut.used} used, ${never.calls.get} polls`,
     );
     check("and answers what a closed window answers: {confirmed:false} with the hash (the Worker's 202)", !!cut.out.returned && cut.out.returned.confirmed === false && /^[0-9a-f]{64}$/.test(cut.out.returned.hash), cut.out.message);

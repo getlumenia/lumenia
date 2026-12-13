@@ -21,6 +21,7 @@
  *     backlog, says when it is behind, and keeps its cursor short of a tripwire whose halt failed;
  *   - the governance scan does not skip the events past a full getEvents page;
  *   - the alert cooldown is per network and starts only once Resend has accepted the email;
+ *   - a one-shot event alert (a governance event, a forbidden operation) is held only as a repeat of the SAME event;
  *   - the kill switch honours the env flag, the namespaced key and the legacy key, clears cleanly,
  *     and fails OPEN on a store error (decided and disclosed, not an accident);
  *   - the Worker's scheduled handler scans the sponsor ACCOUNT, not the signer, and stamps the heartbeat.
@@ -29,7 +30,7 @@
  *
  * RUN: pnpm --filter @lumenia/sponsor test:watchdog-offline
  */
-import { Address, Asset, Keypair, Networks, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Address, Asset, Keypair, Networks, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { makeConfig, USDC_ISSUERS } from "./lib/config.js";
 import {
   AUTO_HALT_FAILED_TITLE,
@@ -41,23 +42,45 @@ import {
   OPS_MAX_PAGES,
   OPS_PAGE_SIZE,
   OPS_SCAN_BEHIND_TITLE,
+  OWNER_ACCOUNT_MISSING_TITLE,
+  OWNER_CHANGED_TITLE,
+  OWNER_INFO_TITLE,
+  OWNER_PIN_INVALID_TITLE,
+  OWNER_SIGNERS_CHANGED_TITLE,
+  OWNER_UNREAD_TITLE,
+  RETURNS_INFO_TITLE,
+  RETURNS_OVERDUE_AFTER_SECONDS,
+  RETURNS_OVERDUE_TITLE,
+  RETURNS_PARKED_HOLD_MS,
+  RETURNS_PARKED_TITLE,
+  RETURNS_WAIT_FOR_UPGRADE_TITLE,
+  RETURN_SWEEP_STALE_AFTER_SECONDS,
   SPONSOR_ALLOWED_OPS,
   STATE_EXPIRY_TITLE,
   STORE_UNAVAILABLE_TITLE,
   TRIPWIRE_FORBIDDEN_OP,
   TRIPWIRE_WASM_CHANGED,
+  WASM_INSTALLED_AS_ANNOUNCED,
   UPGRADE_PROPOSED_EVENT,
+  LIMITS_PROPOSED_EVENT,
+  USDC_BALANCE_INFO_TITLE,
   USDC_BALANCE_MISSING_TITLE,
+  USDC_CLAWBACK_TITLE,
+  USDC_FLAGS_UNREAD_TITLE,
+  USDC_FROZEN_TITLE,
   WASM_CONFIRM_DELAY_MS,
   WASM_UNCONFIRMED_TITLE,
   alertingStatus,
+  cooldownSlug,
   forbiddenSponsorOp,
   isAutoHaltTripwire,
   lastFullRunKey,
   lastRunKey,
   markAlerted,
+  ownerBaselineKey,
   resetWatchdogMemory,
   runWatchdog,
+  sacBalanceOf,
   watchdogAge,
   watchdogLastRun,
   watchdogStamps,
@@ -66,6 +89,7 @@ import {
   type WatchdogOptions,
 } from "./lib/watchdog.js";
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
+import { SWEEP_STOPPED_UNSUPPORTED, dueKey, parkedKey, sweepStampKey } from "./lib/return-index.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import {
   HALT_KEY,
@@ -149,6 +173,22 @@ interface World {
   balanceUntil: number;
   balanceMissing: boolean;
   /**
+   * Who controls the escrow: the owner its instance names (null = no Owner key, "odd" = an Owner key
+   * holding something that is no address), and that owner's account entry (master weight, the low,
+   * medium and high thresholds, the signers), which the RPC leaves out when `ownerAccountMissing`
+   * and answers with another account's entry when `ownerAccountWrong`.
+   */
+  owner: string | null | "odd";
+  ownerMaster: number;
+  ownerThresholds: [number, number, number];
+  ownerSigners: Array<[string, number]>;
+  ownerAccountMissing: boolean;
+  ownerAccountWrong: boolean;
+  /** What that entry holds: the issuer's two flags on the escrow's balance, and a value of another shape altogether. */
+  balanceAuthorized: boolean;
+  balanceClawback: boolean;
+  balanceOddShape: boolean;
+  /**
    * Fail these upstreams: "horizon" a 502, "rpc" Cloudflare's throttle (429, "error code: 1015"), "kv" a
    * 500 for every store request, "kv-throw" a store that cannot be reached at all (fetch rejects).
    * Answers about the request, never busy: "horizon-404" (no such account), "rpc-answer" (a JSON-RPC
@@ -172,7 +212,16 @@ interface World {
   writeHangs: boolean;
   /** The status Resend answers with. */
   resendStatus: number;
+  /** The store answers every sorted-set read of the return index with an error (the rest of the store works). */
+  returnIndexFails: boolean;
 }
+
+/** The escrow's owner in the fake world and its two co-signers: a two-of-three, as both live escrows have. */
+const ownerKey = (seed: number): string => Keypair.fromRawEd25519Seed(Buffer.alloc(32, seed)).publicKey();
+const OWNER = ownerKey(201);
+const OWNER_SIGNER_A = ownerKey(202);
+const OWNER_SIGNER_B = ownerKey(203);
+const OWNER_LINE = `v1 owner=${OWNER} master=1 thresholds=2/2/2 signers=${[OWNER_SIGNER_A, OWNER_SIGNER_B].sort().map((k) => `${k}:1`).join(",")}`;
 
 const world: World = {
   xlm: "100.0000000",
@@ -188,6 +237,18 @@ const world: World = {
   codeUntil: 1_000_000 + 1_000_000,
   balanceUntil: 1_000_000 + 1_000_000,
   balanceMissing: false,
+  owner: OWNER,
+  ownerMaster: 1,
+  ownerThresholds: [2, 2, 2],
+  ownerSigners: [
+    [OWNER_SIGNER_A, 1],
+    [OWNER_SIGNER_B, 1],
+  ],
+  ownerAccountMissing: false,
+  ownerAccountWrong: false,
+  balanceAuthorized: true,
+  balanceClawback: false,
+  balanceOddShape: false,
   down: new Set(),
   retryAfter: null,
   feeSpent: 0n,
@@ -197,9 +258,14 @@ const world: World = {
   readHangs: false,
   writeHangs: false,
   resendStatus: 200,
+  returnIndexFails: false,
 };
 
 const kv = new Map<string, string>();
+/** The store's sorted sets (the return index): key -> member -> score. Only the reads the watchdog makes are faked. */
+const zsets = new Map<string, Map<string, number>>();
+/** A score bound as the store reads it: a number, or -inf / +inf. */
+const zBound = (raw: string | undefined): number => (raw === "-inf" ? Number.NEGATIVE_INFINITY : raw === "+inf" ? Number.POSITIVE_INFINITY : Number(raw));
 /** How many pipelines reached the store (the halt read's one-read-per-burst rule counts them). */
 let storePipelines = 0;
 const resend: Array<{ subject: string; text: string }> = [];
@@ -208,6 +274,8 @@ const horizonRequests: string[] = [];
 const opsRequests: string[] = [];
 /** When each read of the escrow instance happened (ms). */
 const instanceReads: number[] = [];
+/** Every account entry the run asked the RPC for. */
+const accountReads: string[] = [];
 /** Every request the run made, in order, as a short label (the early-halt section reads the order). */
 const trace: string[] = [];
 /** Each reason a halt write carried, in order. */
@@ -227,9 +295,38 @@ function instanceEntryXdr(hashHex: string): string {
       val: xdr.ScVal.scvContractInstance(
         new xdr.ScContractInstance({
           executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.from(hashHex, "hex")),
-          storage: null,
+          // As OpenZeppelin's Ownable stores it: the one-symbol vector ["Owner"] holding the owner's address.
+          storage:
+            world.owner === null
+              ? null
+              : [
+                  new xdr.ScMapEntry({
+                    key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Owner")]),
+                    val: world.owner === "odd" ? nativeToScVal(7, { type: "u32" }) : Address.fromString(world.owner).toScVal(),
+                  }),
+                ],
         }),
       ),
+    }),
+  ).toXDR("base64");
+}
+
+/** An account entry as the RPC returns it, with the world's master weight, thresholds and signers. */
+function accountEntryXdr(accountId: string): string {
+  return xdr.LedgerEntryData.account(
+    new xdr.AccountEntry({
+      accountId: xdr.PublicKey.publicKeyTypeEd25519(StrKey.decodeEd25519PublicKey(accountId)),
+      balance: xdr.Int64.fromString("1000000000"),
+      seqNum: xdr.Int64.fromString("42"),
+      numSubEntries: world.ownerSigners.length,
+      inflationDest: null,
+      flags: 0,
+      homeDomain: "",
+      thresholds: Buffer.from([world.ownerMaster, ...world.ownerThresholds]),
+      signers: world.ownerSigners.map(
+        ([key, weight]) => new xdr.Signer({ key: xdr.SignerKey.signerKeyTypeEd25519(StrKey.decodeEd25519PublicKey(key)), weight }),
+      ),
+      ext: new xdr.AccountEntryExt(0),
     }),
   ).toXDR("base64");
 }
@@ -244,11 +341,13 @@ function balanceEntryXdr(sac: string): string {
       contract: Address.fromString(sac).toScAddress(),
       key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Balance"), Address.fromString(CONTRACT).toScVal()]),
       durability: xdr.ContractDataDurability.persistent(),
-      val: xdr.ScVal.scvMap([
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(15_000_000n, { type: "i128" }) }),
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("authorized"), val: xdr.ScVal.scvBool(true) }),
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("clawback"), val: xdr.ScVal.scvBool(false) }),
-      ]),
+      val: world.balanceOddShape
+        ? nativeToScVal(15_000_000n, { type: "i128" }) // a bare amount: not the map the host writes
+        : xdr.ScVal.scvMap([
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(15_000_000n, { type: "i128" }) }),
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("authorized"), val: xdr.ScVal.scvBool(world.balanceAuthorized) }),
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("clawback"), val: xdr.ScVal.scvBool(world.balanceClawback) }),
+          ]),
     }),
   ).toXDR("base64");
 }
@@ -344,8 +443,9 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
     };
     /* Which entry a getLedgerEntries asks for: the escrow instance, the wasm code, or the escrow's USDC
      * balance entry on the SAC (contract data too, but its key is the ["Balance", escrow] vector). */
-    const kindOf = (b64: string): "instance" | "code" | "balance" => {
+    const kindOf = (b64: string): "instance" | "code" | "balance" | "account" => {
       const key = xdr.LedgerKey.fromXDR(b64, "base64");
+      if (key.switch().name === "account") return "account";
       if (key.switch().name !== "contractData") return "code";
       return key.contractData().key().switch().name === "scvLedgerKeyContractInstance" ? "instance" : "balance";
     };
@@ -371,6 +471,12 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
         if (kind === "balance") {
           const sac = Address.fromScAddress(xdr.LedgerKey.fromXDR(k, "base64").contractData().contract()).toString();
           return world.balanceMissing ? [] : [{ key: k, xdr: balanceEntryXdr(sac), liveUntilLedgerSeq: world.balanceUntil }];
+        }
+        if (kind === "account") {
+          // An account entry has no expiry. The asked account, or (a misbehaving RPC) somebody else's.
+          const asked = StrKey.encodeEd25519PublicKey(xdr.LedgerKey.fromXDR(k, "base64").account().accountId().ed25519());
+          accountReads.push(asked);
+          return world.ownerAccountMissing ? [] : [{ key: k, xdr: accountEntryXdr(world.ownerAccountWrong ? OWNER_SIGNER_A : asked) }];
         }
         return [{ key: k, xdr: "AAAA", liveUntilLedgerSeq: world.codeUntil }];
       });
@@ -409,6 +515,24 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
             return { result: next.toString() };
           }
           if (op === "EXPIRE") return { result: 1 };
+          if (world.returnIndexFails && (op === "ZCARD" || op === "ZCOUNT" || op === "ZRANGEBYSCORE")) return { error: "ERR the sorted set could not be read" };
+          const set = zsets.get(key!) ?? new Map<string, number>();
+          if (op === "ZCARD") return { result: set.size };
+          if (op === "ZCOUNT") {
+            const [, , min, max] = cmds.find((c) => c[0] === op && c[1] === key)!;
+            return { result: [...set.values()].filter((score) => score >= zBound(min) && score <= zBound(max)).length };
+          }
+          if (op === "ZRANGEBYSCORE") {
+            // ZRANGEBYSCORE key min max WITHSCORES LIMIT offset count, as the Upstash REST API answers it: a flat list.
+            const [, , min, max, , , offset, count] = cmds.find((c) => c[0] === op && c[1] === key)!;
+            return {
+              result: [...set.entries()]
+                .filter(([, score]) => score >= zBound(min) && score <= zBound(max))
+                .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+                .slice(Number(offset), Number(offset) + Number(count))
+                .flatMap(([member, score]) => [member, String(score)]),
+            };
+          }
           throw new Error(`fake kv: unexpected command ${op}`);
         }),
       );
@@ -461,6 +585,18 @@ function quiet(): void {
   world.codeUntil = world.latest + 1_000_000;
   world.balanceUntil = world.latest + 1_000_000;
   world.balanceMissing = false;
+  world.owner = OWNER;
+  world.ownerMaster = 1;
+  world.ownerThresholds = [2, 2, 2];
+  world.ownerSigners = [
+    [OWNER_SIGNER_A, 1],
+    [OWNER_SIGNER_B, 1],
+  ];
+  world.ownerAccountMissing = false;
+  world.ownerAccountWrong = false;
+  world.balanceAuthorized = true;
+  world.balanceClawback = false;
+  world.balanceOddShape = false;
   world.down.clear();
   world.retryAfter = null;
   world.feeSpent = 0n;
@@ -470,11 +606,14 @@ function quiet(): void {
   world.readHangs = false;
   world.writeHangs = false;
   world.resendStatus = 200;
+  world.returnIndexFails = false;
   kv.clear();
+  zsets.clear();
   resend.length = 0;
   horizonRequests.length = 0;
   opsRequests.length = 0;
   instanceReads.length = 0;
+  accountReads.length = 0;
   trace.length = 0;
   haltReasons.length = 0;
   haltedAtFirstRpc = null;
@@ -486,6 +625,7 @@ function quiet(): void {
   delete process.env.ALERT_NOTIFY_TO;
   delete process.env.FEEDBACK_NOTIFY_TO;
   delete process.env.LUMENDROP_WASM_HASH;
+  delete process.env.LUMENDROP_OWNER_PIN;
   delete process.env.MAX_DAY_FEE_XLM;
   // The store's fallback names, in case the shell running this exports a real store under them.
   delete process.env.UPSTASH_REDIS_REST_URL;
@@ -561,13 +701,16 @@ async function main() {
     check("does NOT halt", !r.autoHalted && !halted());
   }
 
-  console.log("[4] the sponsor SOURCED a forbidden operation: a page AND an auto-halt through sponsor:halt:<net>");
+  console.log("[4] the sponsor SOURCED a forbidden operation: a CRITICAL page AND an auto-halt through sponsor:halt:<net>");
   quiet();
+  mailOn();
   process.env.LUMENDROP_WASM_HASH = WASM;
   world.ops = [op("create_account", SPONSOR, 1), op("set_options", SPONSOR, 2)];
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
     check("pages the forbidden-op tripwire", has(r.alerts, TRIPWIRE_FORBIDDEN_OP));
+    check("graded CRITICAL, and so is the halt notice", titles(r.alerts, "critical").includes(TRIPWIRE_FORBIDDEN_OP) && titles(r.alerts, "critical").includes(AUTO_HALT_TITLE), titles(r.alerts, "critical").join(" | "));
+    check("one mail, and its subject starts with CRITICAL and names the tripwire", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Sponsor SOURCED a forbidden operation/.test(resend[0]!.subject), resend.map((m) => m.subject).join(" / "));
     check("the page names the transaction", detail(r.alerts, TRIPWIRE_FORBIDDEN_OP).includes(op("set_options", SPONSOR, 2).transaction_hash));
     check("the run reports autoHalted", r.autoHalted);
     check("sponsor:halt:testnet is now '1' in the store", halted());
@@ -602,13 +745,16 @@ async function main() {
     check("the ledger cursor advanced to the latest ledger", kv.get(`watchdog:ledger:${CONTRACT}`) === String(world.latest));
   }
 
-  console.log("[7] the escrow wasm hash changed and a second read agrees: a page AND an auto-halt");
+  console.log("[7] the escrow wasm hash changed and a second read agrees: a CRITICAL page AND an auto-halt");
   quiet();
+  mailOn();
   process.env.LUMENDROP_WASM_HASH = WASM;
   world.runningWasm = OTHER_WASM;
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
     check("pages the wasm tripwire", has(r.alerts, TRIPWIRE_WASM_CHANGED));
+    check("graded CRITICAL, as the governance runbook's table says, and so is the halt notice", titles(r.alerts, "critical").includes(TRIPWIRE_WASM_CHANGED) && titles(r.alerts, "critical").includes(AUTO_HALT_TITLE), titles(r.alerts, "critical").join(" | "));
+    check("one mail, and its subject starts with CRITICAL and names the change", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Escrow WASM CHANGED/.test(resend[0]!.subject), resend.map((m) => m.subject).join(" / "));
     check("the page names both hashes", /(ab){32}.*expected 4b5780eb/.test(detail(r.alerts, TRIPWIRE_WASM_CHANGED).replace(/\n/g, " ")));
     check("the mismatch was read twice before anything halted", instanceReads.length === 2, `${instanceReads.length} reads`);
     check("auto-halted through the namespaced key", r.autoHalted && halted());
@@ -770,15 +916,16 @@ async function main() {
   world.down.add("rpc");
   {
     const BLIND = "watchdog:testnet:blind";
-    const RPC_CHECKS = ["Watchdog check failed: escrow governance", "Watchdog check failed: escrow wasm hash", "Watchdog check failed: escrow state expiry"];
+    // The owner check rests on the same RPC (its account entry rides with the expiry check's balance read), so it is blind with them.
+    const RPC_CHECKS = ["Watchdog check failed: escrow governance", "Watchdog check failed: escrow wasm hash", "Watchdog check failed: escrow state expiry", "Watchdog check failed: escrow owner"];
     const t0 = Date.now();
     const first = await runWatchdog(config, SPONSOR, { ...WORKER, now: t0 });
-    check("first throttled run: the three RPC checks are info lines", RPC_CHECKS.every((t) => titles(first.alerts, "info").includes(t)), titles(first.alerts).join(" | "));
+    check("first throttled run: the four RPC checks are info lines", RPC_CHECKS.every((t) => titles(first.alerts, "info").includes(t)), titles(first.alerts).join(" | "));
     check("first throttled run: none of them pages", RPC_CHECKS.every((t) => !titles(first.alerts, "page").includes(t)));
     check("first throttled run: no mail about them", !resend.some((m) => /Watchdog check failed/.test(`${m.subject}\n${m.text}`)));
     check("the info line says when it will page", /pages if this lasts 45 minutes/.test(detail(first.alerts, RPC_CHECKS[0]!)), detail(first.alerts, RPC_CHECKS[0]!).slice(-160));
     const ledger = JSON.parse(kv.get(BLIND) ?? "{}") as Record<string, number>;
-    check("the blind ledger records when each RPC check began failing", Object.keys(ledger).length === 3 && Object.values(ledger).every((v) => v === t0), kv.get(BLIND));
+    check("the blind ledger records when each RPC check began failing", Object.keys(ledger).length === RPC_CHECKS.length && Object.values(ledger).every((v) => v === t0), kv.get(BLIND));
     check("the full-run stamp stays stale while blind", first.lastFullRun === null);
 
     const mid = await runWatchdog(config, SPONSOR, { ...WORKER, now: t0 + 30 * 60_000 });
@@ -787,7 +934,7 @@ async function main() {
     check("30 minutes in: the start time is kept, not reset", (JSON.parse(kv.get(BLIND) ?? "{}") as Record<string, number>)[Object.keys(ledger)[0]!] === t0);
 
     const late = await runWatchdog(config, SPONSOR, { ...WORKER, now: t0 + 46 * 60_000 });
-    check("46 minutes in: all three page", RPC_CHECKS.every((t) => titles(late.alerts, "page").includes(t)), titles(late.alerts, "page").join(" | "));
+    check("46 minutes in: all four page", RPC_CHECKS.every((t) => titles(late.alerts, "page").includes(t)), titles(late.alerts, "page").join(" | "));
     check("46 minutes in: the page says how long and since when", /Every run for 46 minutes \(since \d{4}-/.test(detail(late.alerts, RPC_CHECKS[2]!)), detail(late.alerts, RPC_CHECKS[2]!).slice(-120));
     check("46 minutes in: the page was mailed", resend.some((m) => /Watchdog check failed: escrow governance/.test(`${m.subject}\n${m.text}`)));
 
@@ -895,7 +1042,7 @@ async function main() {
         titles(r.alerts, "page").includes(GOV) && titles(r.alerts, "page").includes(WASM_CHECK),
         titles(r.alerts).join(" | "),
       );
-      check("unretried: one request each for getLatestLedger and the instance read", rpcRequests === 2, `${rpcRequests} requests`);
+      check("unretried: one request each for getLatestLedger and the instance read, plus the protocol tripwire's own getLatestLedger (testnet Worker)", rpcRequests === 3, `${rpcRequests} requests`);
       check("and nothing is recorded as blind", !kv.has(BLIND), kv.get(BLIND));
       check("the page names the status and the body", /HTTP 403, and the body was not JSON: error code: 1020/.test(detail(r.alerts, GOV)), detail(r.alerts, GOV));
     }
@@ -1092,6 +1239,19 @@ async function main() {
       "Watchdog cannot deliver alerts",
       STATE_EXPIRY_TITLE,
       USDC_BALANCE_MISSING_TITLE,
+      USDC_FROZEN_TITLE,
+      USDC_CLAWBACK_TITLE,
+      USDC_FLAGS_UNREAD_TITLE,
+      OWNER_CHANGED_TITLE,
+      OWNER_SIGNERS_CHANGED_TITLE,
+      OWNER_ACCOUNT_MISSING_TITLE,
+      OWNER_PIN_INVALID_TITLE,
+      OWNER_UNREAD_TITLE,
+      "Watchdog check failed: escrow owner",
+      RETURNS_PARKED_TITLE,
+      RETURNS_OVERDUE_TITLE,
+      RETURNS_WAIT_FOR_UPGRADE_TITLE,
+      "Watchdog check failed: return sweep",
       STORE_UNAVAILABLE_TITLE,
       FORBIDDEN_OP_OLD_TITLE,
       OPS_SCAN_BEHIND_TITLE,
@@ -1360,6 +1520,7 @@ async function main() {
     check("the page names the store error and how to halt by hand", /READONLY/.test(detail(r1.alerts, AUTO_HALT_FAILED_TITLE)) && /SPONSOR_HALT=1/.test(detail(r1.alerts, AUTO_HALT_FAILED_TITLE)));
     check("the scan cursor did NOT move past the operation", kv.get(OPS_CURSOR) === "100");
     check("the failure was mailed", resend.length === 1 && /auto-halt FAILED/.test(resend[0]!.text));
+    check("a tripwire with the sponsor STILL running is CRITICAL, in the grade and in the subject", titles(r1.alerts, "critical").includes(AUTO_HALT_FAILED_TITLE) && /^CRITICAL: /.test(resend[0]!.subject), resend[0]!.subject);
     world.pipelineSetFails = false;
     const r2 = await runWatchdog(config, SPONSOR, WORKER);
     check("the next run finds the same operation again and halts", has(r2.alerts, TRIPWIRE_FORBIDDEN_OP) && r2.autoHalted && halted());
@@ -1573,6 +1734,13 @@ async function main() {
         config,
       ],
       ["invoke_host_function: claim_share on the escrow", "invoke_host_function", invoke(CONTRACT, "claim_share"), config],
+      [
+        "invoke_host_function: return_drop on the escrow, the escrow paying the stored sender (LumenDrop 0.4.0's sweep with no channel free)",
+        "invoke_host_function",
+        invoke(CONTRACT, "return_drop", [{ from: CONTRACT, to: other, amount: "0.0100000", asset_code: "USDC" }]),
+        config,
+      ],
+      ["invoke_host_function: return_pool on the escrow", "invoke_host_function", invoke(CONTRACT, "return_pool"), config],
       ["invoke_host_function: claim on a legacy escrow the config lists (exit only)", "invoke_host_function", invoke(LEGACY, "claim"), legacyConfig],
       ["invoke_host_function: mint_and_forward on the CCTP forwarder", "invoke_host_function", invoke(CCTP_TESTNET_FORWARDER, "mint_and_forward"), config],
       ["extend_footprint_ttl (rent: the runbook lets any funded key pay, the sponsor hot key included)", "extend_footprint_ttl", {}, config],
@@ -1690,9 +1858,24 @@ async function main() {
     });
     const govTitles = (alerts: Alert[]) => titles(alerts).filter((t) => t.startsWith("Escrow governance event"));
     // Spelled out here, never taken from the code's own list: a list that drifts back to wrong names fails.
-    const REAL = ["paused", "unpaused", "ownership_transfer", "ownership_transfer_completed", "ownership_renounced", "upgrade_proposed", "upgrade_cancelled", "upgraded"];
+    const REAL = [
+      "paused",
+      "unpaused",
+      "ownership_transfer",
+      "ownership_transfer_completed",
+      "ownership_renounced",
+      "upgrade_proposed",
+      "upgrade_cancelled",
+      "upgraded",
+      // LumenDrop 0.4.0's limits
+      "limits_lowered",
+      "limits_proposed",
+      "limits_cancelled",
+      "limits_applied",
+    ];
     const STALE = ["ownership_transfer_started", "owner_set", "role_granted", "role_revoked"];
-    const PRODUCT = ["deposit", "claim", "reclaim", "newpool", "share", "repool"];
+    // 0.4.0's returns are product events too: anyone may send an expired link home, nobody governs it.
+    const PRODUCT = ["deposit", "claim", "reclaim", "newpool", "share", "repool", "returned", "pool_returned"];
     for (const name of REAL) {
       quiet();
       process.env.LUMENDROP_WASM_HASH = WASM;
@@ -1766,6 +1949,61 @@ async function main() {
       const r = await runWatchdog(config, SPONSOR, WORKER);
       const d = detail(r.alerts, `Escrow governance event: ${UPGRADE_PROPOSED_EVENT}`);
       check("an upgrade_proposed without a readable not_before still pages critical and says the field was missing", r.alerts.some((a) => a.severity === "critical") && /no readable not_before/.test(d), d);
+    }
+
+    /* LumenDrop 0.4.0's limits: data maps with no topic beyond the name. A proposal carries
+     * {not_before: u64, per_link: i128, total: i128} (keys sorted, as the SDK writes a struct). */
+    check("limits_proposed is the critical name the suite spells", LIMITS_PROPOSED_EVENT === "limits_proposed");
+    const limitsMap = (fields: Record<string, xdr.ScVal>) =>
+      xdr.ScVal.scvMap(
+        Object.keys(fields)
+          .sort()
+          .map((k) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val: fields[k]! })),
+      ).toXDR("base64");
+    const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
+    quiet();
+    mailOn();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.events = [
+      event("limits_proposed", [], limitsMap({ per_link: i128(50_000_000n), total: i128(5_000_000_000n), not_before: nativeToScVal(1_800_000_000n, { type: "u64" }) })),
+    ];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const crit = r.alerts.find((a) => a.title === `Escrow governance event: ${LIMITS_PROPOSED_EVENT}`);
+      check("a limits proposal is a CRITICAL alert", crit?.severity === "critical", crit?.severity);
+      check(
+        "its page names the new limits in USDC and the date they can be applied",
+        /Looser escrow limits are SCHEDULED: 5 USDC per link and 500 USDC for the whole escrow, appliable from 2027-01-15T08:00:00\.000Z \(not_before 1800000000, the 7-day delay\)/.test(crit?.detail ?? ""),
+        crit?.detail,
+      );
+      check("it says what to do if it was not you", /cancel_limits from the owner multisig/.test(crit?.detail ?? ""));
+      check("one mail with CRITICAL in the subject", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Escrow governance event: limits_proposed/.test(resend[0]?.subject ?? ""), resend[0]?.subject);
+      check("never a halt", !r.autoHalted && !halted());
+    }
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.events = [event("limits_proposed", [], limitsMap({ per_link: xdr.ScVal.scvSymbol("x"), total: i128(1n) }))];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const d = detail(r.alerts, `Escrow governance event: ${LIMITS_PROPOSED_EVENT}`);
+      check(
+        "a proposal with an unreadable field still pages critical and says which field it could not read",
+        r.alerts.some((a) => a.severity === "critical") && /\(no readable per_link\) per link and 0\.0000001 USDC/.test(d) && /no readable not_before/.test(d),
+        d,
+      );
+    }
+    for (const name of ["limits_lowered", "limits_cancelled", "limits_applied"]) {
+      quiet();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+      world.events = [event(name, [], limitsMap({ per_link: i128(10_000_000n), total: i128(1_000_000_000n) }))];
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const d = detail(r.alerts, `Escrow governance event: ${name}`);
+      const a = r.alerts.find((x) => x.title === `Escrow governance event: ${name}`);
+      check(
+        `"${name}" pages (not critical), carrying its limits from the data map`,
+        a?.severity === "page" && /data: \{"per_link":"10000000","total":"1000000000"\}/.test(d) && !r.autoHalted,
+        d,
+      );
     }
   }
 
@@ -1911,6 +2149,727 @@ async function main() {
         titles(r.alerts, "page").includes("Watchdog check failed: sponsor account") && titles(r.alerts, "page").includes("Watchdog check failed: escrow governance") && !has(r.alerts, STORE_UNAVAILABLE_TITLE),
         titles(r.alerts).join(" | "),
       );
+    }
+  }
+
+  console.log("[33] one page per EVENT: a second, different proposal inside the cooldown is mailed, the same event read twice is mailed once");
+  {
+    /* 2026-12-11 on testnet: a proposal was mailed at 18:00 UTC; at 18:09 the owner cancelled it and
+     * proposed another wasm; the 18:15 run raised both, and the cooldown, which counted by title, held
+     * the second "upgrade_proposed" as a repeat. Raised only in the run that scans its ledger, it was
+     * never mailed. These are the same three events, with the ids and hashes the RPC returned. */
+    const ev = (name: string, id: string, ledger: number, txByte: string) => ({ id, topic: [topic(name)], ledger, txHash: txByte.repeat(32) });
+    const first = ev(UPGRADE_PROPOSED_EVENT, "0026618287450263552-0000000000", 999_990, "b3");
+    const cancel = ev("upgrade_cancelled", "0026619253817950208-0000000000", 1_000_100, "6e");
+    const second = ev(UPGRADE_PROPOSED_EVENT, "0026619262407905280-0000000000", 1_000_102, "d1");
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    mailOn();
+    world.events = [first];
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("the first proposal is mailed", resend.length === 1 && resend[0]!.text.includes("b3".repeat(32)), resend.map((m) => m.subject).join(" / "));
+    world.latest = 1_000_200;
+    world.events = [first, cancel, second];
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("the next run raises the cancel and the second proposal", has(r.alerts, "Escrow governance event: upgrade_cancelled") && has(r.alerts, `Escrow governance event: ${UPGRADE_PROPOSED_EVENT}`));
+    check(
+      "and MAILS the second proposal, although the first one's title is inside the cooldown",
+      resend.length === 2 && resend[1]!.text.includes("d1".repeat(32)) && /CRITICAL/.test(resend[1]!.subject),
+      resend.map((m) => m.subject).join(" / "),
+    );
+    check("with the cancel in the same mail", (resend[1]?.text ?? "").includes("6e".repeat(32)));
+    check("and without the first proposal, which this run did not read", !(resend[1]?.text ?? "").includes("b3".repeat(32)));
+    // The scan reads the same ledgers again (a cursor the store lost): the same three events, no mail.
+    kv.delete(`watchdog:ledger:${config.lumendropContract}`);
+    const again = await runWatchdog(config, SPONSOR, WORKER);
+    check("the same events read again are raised again", titles(again.alerts).filter((t) => t.startsWith("Escrow governance event")).length === 3);
+    check("but mailed once: no third mail", resend.length === 2, resend.map((m) => m.subject).join(" / "));
+  }
+  quiet();
+  {
+    const page = (key?: string): Alert => ({ severity: "page", title: "A one-shot page", detail: key ?? "none", ...(key ? { key } : {}) });
+    check("an alert without a key counts by its title alone, as before", cooldownSlug(page()) === "a-one-shot-page");
+    check("an alert with a key counts by its title and the event", cooldownSlug(page("0026619262407905280-0000000000")) === "a-one-shot-page-0026619262407905280-0000000000");
+    await markAlerted([page("op-1")], "testnet");
+    check("the same event, once mailed, is held", (await withoutRepeats([page("op-1")], "testnet")).length === 0);
+    const due = await withoutRepeats([page("op-1"), page("op-2")], "testnet");
+    check("a different event under the same title is due inside the cooldown", due.length === 1 && due[0]!.key === "op-2");
+    check("and a keyed stamp does not hold the title-only alert", (await withoutRepeats([page()], "testnet")).length === 1);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  mailOn();
+  world.ops = [op("set_options", SPONSOR, 2)];
+  {
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("a forbidden operation pages", resend.length === 1 && resend[0]!.text.includes(op("set_options", SPONSOR, 2).transaction_hash));
+    world.ops = [op("set_options", SPONSOR, 2), op("set_options", SPONSOR, 5)];
+    await runWatchdog(config, SPONSOR, WORKER);
+    check(
+      "and a SECOND forbidden operation inside the cooldown is mailed too, by its own transaction",
+      resend.length === 2 && resend[1]!.text.includes(op("set_options", SPONSOR, 5).transaction_hash),
+      resend.map((m) => m.subject).join(" / "),
+    );
+  }
+
+  console.log("[34] an announced install (LUMENDROP_WASM_NEXT): one page asking for the re-pin, never a halt; any other hash still halts");
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  process.env.LUMENDROP_WASM_NEXT = OTHER_WASM;
+  world.runningWasm = OTHER_WASM;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("the announced hash running: no tripwire", !has(r.alerts, TRIPWIRE_WASM_CHANGED), titles(r.alerts).join(" | "));
+    check("and no halt", !r.autoHalted && !halted());
+    check("one page asking for the re-pin", titles(r.alerts, "page").includes(WASM_INSTALLED_AS_ANNOUNCED));
+    check("the page names the exact pin to set", detail(r.alerts, WASM_INSTALLED_AS_ANNOUNCED).includes(`LUMENDROP_WASM_HASH = "${OTHER_WASM}"`));
+    check("it is keyed by the installed hash (mailed once, not every run)", r.alerts.find((a) => a.title === WASM_INSTALLED_AS_ANNOUNCED)?.key === `installed:${OTHER_WASM}`);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  process.env.LUMENDROP_WASM_NEXT = OTHER_WASM;
+  world.runningWasm = "c".repeat(64);
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a hash that is neither the pin nor the announced one: the tripwire, as before", has(r.alerts, TRIPWIRE_WASM_CHANGED));
+    check("and it halts", r.autoHalted && halted());
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  process.env.LUMENDROP_WASM_NEXT = "not-a-hash";
+  world.runningWasm = OTHER_WASM;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a malformed LUMENDROP_WASM_NEXT announces nothing: the tripwire fires", has(r.alerts, TRIPWIRE_WASM_CHANGED) && r.autoHalted);
+  }
+  delete process.env.LUMENDROP_WASM_NEXT;
+  world.runningWasm = WASM;
+
+  console.log("[35] the issuer's flags on the escrow's USDC: a frozen balance is CRITICAL and never a halt, a clawback flag pages, an unread shape pages");
+  {
+    const USDC_SAC = config.usdc.contractId(config.networkPassphrase);
+    /* The two live entries, as `getLedgerEntries` returned them on 2026-12-11 (testnet escrow CAMCI5VP...,
+     * mainnet escrow CAC5JYQ2...). The decoder is checked against what the ledger really holds, not
+     * only against the entry this suite builds. */
+    const LIVE_TESTNET =
+      "AAAABgAAAAAAAAABUEXNXsBymnaP1a0CUFhS308Cjc6DDlrFIgm6SEg7LwEAAAAQAAAAAQAAAAIAAAAPAAAAB0JhbGFuY2UAAAAAEgAAAAEYJHaviuFF+PyCl59f4JLqImA4tL7dwN9NXA104sam3QAAAAEAAAARAAAAAQAAAAMAAAAPAAAABmFtb3VudAAAAAAACgAAAAAAAAAAAAAAAAdU1MAAAAAPAAAACmF1dGhvcml6ZWQAAAAAAAAAAAABAAAADwAAAAhjbGF3YmFjawAAAAAAAAAA";
+    const LIVE_MAINNET =
+      "AAAABgAAAAAAAAABre/OWa7lKWj3YGHUlMJSW3Vln6QpamX0me8p5WR35JYAAAAQAAAAAQAAAAIAAAAPAAAAB0JhbGFuY2UAAAAAEgAAAAEF1OIauQlU94S4vqEbzJgi7opUhqzVSczxQLEKnaTIiwAAAAEAAAARAAAAAQAAAAMAAAAPAAAABmFtb3VudAAAAAAACgAAAAAAAAAAAAAAAADk4cAAAAAPAAAACmF1dGhvcml6ZWQAAAAAAAAAAAABAAAADwAAAAhjbGF3YmFjawAAAAAAAAAA";
+    const t = sacBalanceOf(LIVE_TESTNET);
+    const m = sacBalanceOf(LIVE_MAINNET);
+    check("the live testnet entry decodes: 12.3 USDC, authorized, no clawback", t?.amount === 123_000_000n && t.authorized === true && t.clawback === false, JSON.stringify(t, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)));
+    check("the live mainnet entry decodes: 1.5 USDC, authorized, no clawback", m?.amount === 15_000_000n && m.authorized === true && m.clawback === false, JSON.stringify(m, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)));
+    check("an instance entry is not a balance: null", sacBalanceOf(instanceEntryXdr(WASM)) === null);
+    check("text that is not XDR: null, never a throw", sacBalanceOf("not base64 xdr") === null && sacBalanceOf("") === null);
+    world.balanceOddShape = true;
+    check("a bare amount where the map should be: null", sacBalanceOf(balanceEntryXdr(USDC_SAC)) === null);
+    world.balanceOddShape = false;
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const line = detail(r.alerts, USDC_BALANCE_INFO_TITLE);
+      check("an authorized balance: one info line with the amount, nothing mailed", titles(r.alerts, "info").includes(USDC_BALANCE_INFO_TITLE) && line === "1.5 USDC held by the escrow, authorized by the issuer, not open to clawback.", line);
+      check("and no issuer page", !has(r.alerts, USDC_FROZEN_TITLE) && !has(r.alerts, USDC_CLAWBACK_TITLE) && !has(r.alerts, USDC_FLAGS_UNREAD_TITLE));
+      check("it cost no request of its own: the balance entry is still read once", trace.filter((x) => x === "rpc:getLedgerEntries:balance").length === 1);
+    }
+
+    quiet();
+    mailOn();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceAuthorized = false;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, USDC_FROZEN_TITLE);
+      check("authorized = false: a CRITICAL alert", titles(r.alerts, "critical").includes(USDC_FROZEN_TITLE), titles(r.alerts).join(" | "));
+      check("it names the escrow, the asset contract and the amount held", page.includes(CONTRACT) && page.includes(USDC_SAC) && page.includes("holding 1.5 USDC"), page);
+      check("it says what stops: claims, take-backs, returns and new deposits", /every claim, take-back and automatic return fails/.test(page) && /every new\s+deposit/.test(page), page);
+      check("it carries the read-only command that confirms it", page.includes(`stellar contract invoke --id ${USDC_SAC} --network testnet --source-account <any funded account> --send=no -- authorized --id ${CONTRACT}`), page);
+      check("NEVER a halt: the sponsor keeps running and the halt key is unset", !r.autoHalted && !halted() && !has(r.alerts, AUTO_HALT_TITLE));
+      check("the page says why it did not halt", /has NOT halted the sponsor/.test(page));
+      check("it is mailed, with a CRITICAL subject", resend.length === 1 && /^CRITICAL/.test(resend[0].subject) && resend[0].text.includes(USDC_FROZEN_TITLE), resend.map((x) => x.subject).join(" | "));
+      check("the run is still a full run: the check did its job", r.lastFullRun !== null);
+      check("the expiry line is still reported beside it", has(r.alerts, "Escrow contract state expiry"));
+      check("no 'all fine' info line while frozen", !has(r.alerts, USDC_BALANCE_INFO_TITLE));
+    }
+    {
+      // The next scheduled run, fifteen minutes on, the balance still frozen: raised again, mailed once.
+      const r = await runWatchdog(config, SPONSOR, { ...WORKER, now: Date.now() + 15 * 60_000 });
+      check("still frozen on the next run: raised again", has(r.alerts, USDC_FROZEN_TITLE));
+      check("and not mailed a second time inside the cooldown", resend.length === 1, String(resend.length));
+    }
+
+    quiet();
+    mailOn();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceClawback = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, USDC_CLAWBACK_TITLE);
+      check("clawback = true: a page, not critical", titles(r.alerts, "page").includes(USDC_CLAWBACK_TITLE) && !titles(r.alerts, "critical").includes(USDC_CLAWBACK_TITLE));
+      check("it names the issuer to check on Horizon", page.includes(`/accounts/${config.usdc.getIssuer()}`) && page.includes("auth_clawback_enabled"), page);
+      check("never a halt", !r.autoHalted && !halted());
+      check("an authorized balance is not called frozen", !has(r.alerts, USDC_FROZEN_TITLE));
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceAuthorized = false;
+    world.balanceClawback = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("frozen AND open to clawback: both are raised", has(r.alerts, USDC_FROZEN_TITLE) && has(r.alerts, USDC_CLAWBACK_TITLE));
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceOddShape = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, USDC_FLAGS_UNREAD_TITLE);
+      check("a live entry of another shape: a page that says the flags were not read", titles(r.alerts, "page").includes(USDC_FLAGS_UNREAD_TITLE), titles(r.alerts).join(" | "));
+      check("it gives the command to read the flag by hand", page.includes(`-- authorized --id ${CONTRACT}`), page);
+      check("it is not reported as fine, and not as frozen", !has(r.alerts, USDC_BALANCE_INFO_TITLE) && !has(r.alerts, USDC_FROZEN_TITLE));
+      check("never a halt", !r.autoHalted && !halted());
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    world.balanceMissing = true;
+    world.balanceAuthorized = false;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("no live entry: the missing-entry page alone, no flag is guessed", has(r.alerts, USDC_BALANCE_MISSING_TITLE) && !has(r.alerts, USDC_FROZEN_TITLE) && !has(r.alerts, USDC_FLAGS_UNREAD_TITLE) && !has(r.alerts, USDC_BALANCE_INFO_TITLE));
+    }
+  }
+
+  console.log("[36] the return sweep's backlog: a parked link pages when the count changes and once a week, an overdue link pages until it clears, an escrow older than 0.4.0 is a line");
+  {
+    const SCOPE = { network: "testnet" as const, contract: CONTRACT };
+    const T = Date.parse("2027-01-15T12:00:00.000Z");
+    const NOW = Math.floor(T / 1000);
+    const link = (n: number, kind: "d" | "p" = "d") => `${kind}:${n.toString(16).padStart(64, "0")}`;
+    const waitingAt = (...rows: Array<[string, number]>) => zsets.set(dueKey(SCOPE), new Map(rows));
+    const parkedAt = (...rows: Array<[string, number]>) => zsets.set(parkedKey(SCOPE), new Map(rows));
+    const stamp = (agoSeconds: number, extra: Record<string, unknown> = {}) =>
+      kv.set(sweepStampKey(SCOPE), JSON.stringify({ at: new Date((NOW - agoSeconds) * 1000).toISOString(), looked: 3, returned: 2, unconfirmed: 0, settled: 1, waiting: 0, parked: 0, ...extra }));
+    const at = (minutes = 0, options: WatchdogOptions = WORKER) => runWatchdog(config, SPONSOR, { ...options, now: T + minutes * 60_000 });
+    const indexReads = () => trace.filter((x) => x.startsWith(`kv:pipeline ZCARD ${dueKey(SCOPE)}`));
+    const start = (): void => {
+      quiet();
+      mailOn();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+    };
+    const OVERDUE = RETURNS_OVERDUE_AFTER_SECONDS;
+
+    check("the bounds: overdue past 6 hours, a sweep stale past an hour, a parked count mailed again after a week", OVERDUE === 21_600 && RETURN_SWEEP_STALE_AFTER_SECONDS === 3_600 && RETURNS_PARKED_HOLD_MS === 604_800_000);
+
+    start();
+    {
+      const r = await at();
+      const line = detail(r.alerts, RETURNS_INFO_TITLE);
+      check("an empty index: one info line, no page", titles(r.alerts, "info").includes(RETURNS_INFO_TITLE) && line === "0 waiting, 0 due now, 0 parked; no scheduled sweep has left a stamp.", line);
+      check("the check counts toward a full run", r.checked.includes("returns") && r.lastFullRun !== null, r.checked.join(","));
+      check("ONE store round trip, and it reads the counts, the stamp and the head", indexReads().length === 1 && /ZCARD .*:due, ZCOUNT .*:due, ZCARD .*:parked, GET .*:lastsweep, ZRANGEBYSCORE .*:due$/.test(indexReads()[0] ?? ""), indexReads().join(" || "));
+      check("nothing mailed", resend.length === 0);
+    }
+
+    start();
+    waitingAt([link(1), NOW + 3_600], [link(2, "p"), NOW - 600]);
+    stamp(300);
+    {
+      const r = await at();
+      const line = detail(r.alerts, RETURNS_INFO_TITLE);
+      check("a link ten minutes past its time with the sweep running: a line, not a page", !has(r.alerts, RETURNS_OVERDUE_TITLE) && /^2 waiting, 1 due now, 0 parked; the last sweep ran 5 minutes ago \(2027-01-15T11:55:00\.000Z\): looked at 3, returned 2, unconfirmed 0, parked 0\.$/.test(line), line);
+    }
+
+    start();
+    waitingAt([link(1), NOW - OVERDUE]);
+    stamp(300);
+    {
+      const r = await at();
+      check("exactly six hours past its time is not yet overdue", !has(r.alerts, RETURNS_OVERDUE_TITLE) && has(r.alerts, RETURNS_INFO_TITLE));
+    }
+
+    start();
+    waitingAt([link(1), NOW - OVERDUE - 60], [link(2), NOW - 120], [link(3), NOW + 9_000]);
+    stamp(300);
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_OVERDUE_TITLE);
+      check("six hours and a minute past its time: a page", titles(r.alerts, "page").includes(RETURNS_OVERDUE_TITLE), titles(r.alerts).join(" | "));
+      check("it counts the due links and says how long the oldest has waited, and since when", /^2 expired links are past their time/.test(page) && page.includes("the oldest has waited 6.0 hours, since 2027-01-15T05:59:00.000Z"), page);
+      check("a sweep that runs and ends on time is a queue longer than it drains", page.includes("The sweep runs and the queue is longer than it drains (two returns a run): the last sweep ran 5 minutes ago"), page);
+      check("it says nothing is lost and how a sender gets the money meanwhile", page.includes("Nothing is lost: each sender can take their link back themselves"), page);
+      check("the counts close it", page.endsWith("(3 waiting, 2 due now, 0 parked.)"), page.slice(-60));
+      check("never a halt", !r.autoHalted && !halted());
+      check("mailed once", resend.length === 1 && resend[0].text.includes(RETURNS_OVERDUE_TITLE), String(resend.length));
+      check("still a full run: the check did its job", r.lastFullRun !== null);
+      const again = await at(15);
+      check("fifteen minutes on, still overdue: raised again, not mailed again", has(again.alerts, RETURNS_OVERDUE_TITLE) && resend.length === 1, String(resend.length));
+      // The sweep catches up: the rows are gone.
+      waitingAt([link(3), NOW + 9_000]);
+      const cleared = await at(30);
+      check("the queue drains: the page is gone and the line is back", !has(cleared.alerts, RETURNS_OVERDUE_TITLE) && has(cleared.alerts, RETURNS_INFO_TITLE));
+      waitingAt([link(4), NOW - OVERDUE - 3_600]);
+      const back = await at(45);
+      check("it falls behind again inside the cooldown: mailed at once, because it had cleared", has(back.alerts, RETURNS_OVERDUE_TITLE) && resend.length === 2, String(resend.length));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    stamp(300, { returned: 0, stopped: "the day's budget is spent" });
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_OVERDUE_TITLE);
+      check("a sweep that ends early: the page carries the run's own reason", /^1 expired link is past its time/.test(page) && page.includes("The sweep runs and ends early: the last sweep ran 5 minutes ago") && page.includes("and stopped early because the day's budget is spent"), page);
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    stamp(RETURN_SWEEP_STALE_AFTER_SECONDS + 60);
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_OVERDUE_TITLE);
+      check("a stamp older than an hour: the sweep itself has stopped", page.includes("The sweep itself has stopped: the last sweep ran 61 minutes ago") && page.includes("It is skipped while the sponsor is halted"), page);
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    {
+      const r = await at();
+      check("no stamp at all: the same page, saying no sweep has left one", detail(r.alerts, RETURNS_OVERDUE_TITLE).includes("The sweep itself has stopped: no scheduled sweep has left a stamp"), detail(r.alerts, RETURNS_OVERDUE_TITLE));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    kv.set(sweepStampKey(SCOPE), "{not json");
+    {
+      const r = await at();
+      check("a stamp that does not parse counts as none", detail(r.alerts, RETURNS_OVERDUE_TITLE).includes("no scheduled sweep has left a stamp"));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 9 * 86_400], [link(2), NOW - 3 * 86_400]);
+    stamp(300, { looked: 1, returned: 0, stopped: SWEEP_STOPPED_UNSUPPORTED });
+    {
+      const r = await at();
+      const line = detail(r.alerts, RETURNS_WAIT_FOR_UPGRADE_TITLE);
+      check("an escrow older than 0.4.0, with the sweep running and saying so: an info line, never a page", titles(r.alerts, "info").includes(RETURNS_WAIT_FOR_UPGRADE_TITLE) && !has(r.alerts, RETURNS_OVERDUE_TITLE), titles(r.alerts).join(" | "));
+      check("the line says who takes a link back meanwhile, and how long the oldest has waited", line.includes("each sender takes an expired link back themselves") && line.includes("the oldest has waited 216.0 hours"), line);
+      check("nothing mailed for it", resend.length === 0, String(resend.length));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 9 * 86_400]);
+    stamp(3 * 3_600, { stopped: SWEEP_STOPPED_UNSUPPORTED });
+    {
+      const r = await at();
+      check("the same reason on a STALE stamp is no excuse: the sweep has stopped, a page", has(r.alerts, RETURNS_OVERDUE_TITLE) && !has(r.alerts, RETURNS_WAIT_FOR_UPGRADE_TITLE) && detail(r.alerts, RETURNS_OVERDUE_TITLE).includes("The sweep itself has stopped"));
+    }
+
+    start();
+    parkedAt([link(7), NOW - 86_400]);
+    stamp(300);
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_PARKED_TITLE);
+      check("one parked link: a page", titles(r.alerts, "page").includes(RETURNS_PARKED_TITLE), titles(r.alerts).join(" | "));
+      check("it speaks of one link, names the store's set and the route that tries again", /^1 expired link has used up twenty tries at going back to its sender/.test(page) && page.includes(parkedKey(SCOPE)) && page.includes("POST /v2-return {linkHex, kind}"), page);
+      check("it says where the money is and that nobody else can be paid", page.includes("The money is still in the escrow for the sender, and nothing can pay it to anybody else"), page);
+      check("no 'all quiet' line beside it", !has(r.alerts, RETURNS_INFO_TITLE));
+      check("never a halt, and still a full run", !r.autoHalted && !halted() && r.lastFullRun !== null);
+      check("mailed once", resend.length === 1 && resend[0].text.includes(RETURNS_PARKED_TITLE), String(resend.length));
+      await at(15);
+      check("the next run: not mailed again", resend.length === 1, String(resend.length));
+      await at(7 * 60);
+      check("seven hours on, past the six-hour cooldown every other page has: still held", resend.length === 1, String(resend.length));
+      await at(6 * 24 * 60);
+      check("six days on: still held", resend.length === 1, String(resend.length));
+      parkedAt([link(7), NOW - 86_400], [link(8, "p"), NOW]);
+      const two = await at(6 * 24 * 60 + 15);
+      check("a second link is parked: mailed at once, and it says two", resend.length === 2 && /^2 expired links have used up twenty tries at going back to their senders/.test(detail(two.alerts, RETURNS_PARKED_TITLE)), `${resend.length} ${detail(two.alerts, RETURNS_PARKED_TITLE).slice(0, 80)}`);
+      parkedAt([link(8, "p"), NOW]);
+      await at(6 * 24 * 60 + 30);
+      check("one comes off (its sender was paid): the count is one again, still inside ITS week, so nothing is mailed", resend.length === 2, String(resend.length));
+      await at(7 * 24 * 60 + 15);
+      check("a week after the first mail, the count unchanged: mailed again", resend.length === 3, String(resend.length));
+      parkedAt();
+      const none = await at(7 * 24 * 60 + 30);
+      check("nothing parked any more: the page is gone", !has(none.alerts, RETURNS_PARKED_TITLE) && has(none.alerts, RETURNS_INFO_TITLE));
+    }
+
+    start();
+    parkedAt([link(7), NOW - 86_400]);
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    stamp(300);
+    {
+      const r = await at();
+      check("parked AND overdue: both pages, each on its own", has(r.alerts, RETURNS_PARKED_TITLE) && has(r.alerts, RETURNS_OVERDUE_TITLE));
+    }
+
+    start();
+    world.returnIndexFails = true;
+    {
+      const r = await at();
+      check("the index cannot be read on a scheduled run: no page of its own, the store's one line names it", !has(r.alerts, "Watchdog check failed: return sweep") && /return sweep \(the return index could not be read/.test(detail(r.alerts, STORE_UNAVAILABLE_TITLE)), titles(r.alerts).join(" | "));
+      check("and the run is not a full run", !r.checked.includes("returns") && r.lastFullRun === null);
+      check("an unread index is never reported as an empty one", !has(r.alerts, RETURNS_INFO_TITLE));
+    }
+    start();
+    world.returnIndexFails = true;
+    {
+      const r = await at(0, {});
+      check("the same on an operator's read-only run: a page that says what is unobserved", titles(r.alerts, "page").includes("Watchdog check failed: return sweep") && /Parked and overdue returns are unobserved/.test(detail(r.alerts, "Watchdog check failed: return sweep")));
+    }
+
+    start();
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    {
+      const r = await at(0, {});
+      check("with no store there is no index: the check has nothing to read and says nothing", r.checked.includes("returns") && !has(r.alerts, RETURNS_INFO_TITLE) && !has(r.alerts, RETURNS_OVERDUE_TITLE) && !has(r.alerts, RETURNS_PARKED_TITLE));
+    }
+
+    // The hold an alert names for itself, on the cooldown's own functions.
+    start();
+    {
+      const own: Alert = { severity: "page", title: "A state that lasts", detail: "d", key: "count-1", holdMs: 3 * 24 * 60 * 60_000 };
+      const plain: Alert = { severity: "page", title: "An event", detail: "d", key: "tx-1" };
+      await markAlerted([own, plain], "testnet", T);
+      const sevenHours = await withoutRepeats([own, plain], "testnet", { now: T + 7 * 60 * 60_000 });
+      check("past the default cooldown: the alert with its own hold is still held, the plain event is due", sevenHours.length === 1 && sevenHours[0] === plain, sevenHours.map((a) => a.title).join(","));
+      const fourDays = await withoutRepeats([own], "testnet", { now: T + 4 * 24 * 60 * 60_000 });
+      check("past its own hold: due again", fourDays.length === 1);
+      resetWatchdogMemory();
+      const stored = await withoutRepeats([own], "testnet", { now: T + 7 * 60 * 60_000 });
+      check("a cold isolate reads the same hold from the store's stamp", stored.length === 0);
+    }
+  }
+
+  console.log("[37] who controls the escrow: the owner, its signers and its thresholds against a pin; any change is CRITICAL and never a halt");
+  {
+    const BASELINE = ownerBaselineKey(CONTRACT);
+    const STRANGER = ownerKey(210);
+    const OWNER_CONTRACT = StrKey.encodeContract(Buffer.alloc(32, 9));
+    /** The line the watchdog writes for the fake world as it stands. */
+    const lineNow = (owner = OWNER): string =>
+      `v1 owner=${owner} master=${world.ownerMaster} thresholds=${world.ownerThresholds.join("/")} signers=${
+        world.ownerSigners.length === 0
+          ? "-"
+          : [...world.ownerSigners]
+              .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+              .map(([k, w]) => `${k}:${w}`)
+              .join(",")
+      }`;
+    const start = (pin: string | null = OWNER_LINE): void => {
+      quiet();
+      mailOn();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+      if (pin !== null) process.env.LUMENDROP_OWNER_PIN = pin;
+    };
+    const baselineTouches = () => trace.filter((x) => x.includes(BASELINE));
+    const OWNER_PAGES = [OWNER_CHANGED_TITLE, OWNER_SIGNERS_CHANGED_TITLE, OWNER_ACCOUNT_MISSING_TITLE, OWNER_PIN_INVALID_TITLE, OWNER_UNREAD_TITLE];
+    const noOwnerPage = (alerts: Alert[]) => OWNER_PAGES.every((t) => !has(alerts, t));
+    const neverHalted = (r: { autoHalted: boolean; alerts: Alert[] }) => !r.autoHalted && !halted() && !has(r.alerts, AUTO_HALT_TITLE);
+
+    check("the baseline key names the contract", BASELINE === `watchdog:owner:${CONTRACT}`, BASELINE);
+    check("the fake world's owner is a two-of-three, as both live escrows are", OWNER_LINE === lineNow() && /master=1 thresholds=2\/2\/2 signers=G[A-Z2-7]{55}:1,G[A-Z2-7]{55}:1$/.test(OWNER_LINE), OWNER_LINE);
+
+    // ---- pinned, and the ledger agrees ----
+    start();
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const line = detail(r.alerts, OWNER_INFO_TITLE);
+      check("pinned and equal: one info line that says how many keys act", titles(r.alerts, "info").includes(OWNER_INFO_TITLE) && line === `${OWNER_LINE}; 2 keys together act as the owner. As expected (pinned).`, line);
+      check("and no owner page", noOwnerPage(r.alerts), titles(r.alerts).join(" | "));
+      check("the check counts toward a full run", r.checked.includes("escrow-owner") && r.lastFullRun !== null, r.checked.join(","));
+      check("it cost no request of its own: the account entry rode with the balance read", trace.filter((x) => x === "rpc:getLedgerEntries:balance").length === 1 && trace.filter((x) => x === "rpc:getLedgerEntries:account").length === 0, trace.filter((x) => x.startsWith("rpc:getLedgerEntries")).join(","));
+      check("the account it asked for is the owner the instance names, once", accountReads.length === 1 && accountReads[0] === OWNER, accountReads.join(","));
+      check("with a pin the store is never asked for a baseline, nor given one", baselineTouches().length === 0 && !kv.has(BASELINE), baselineTouches().join(" | "));
+      check("nothing mailed", resend.length === 0, resend.map((x) => x.subject).join(" | "));
+    }
+    start(`  ${OWNER_LINE}\n`);
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("space around the pin is not a difference", has(r.alerts, OWNER_INFO_TITLE) && noOwnerPage(r.alerts));
+    }
+    start(`v1 owner=${OWNER} master=1 thresholds=2/2/2 signers=${[OWNER_SIGNER_A, OWNER_SIGNER_B].sort().reverse().map((k) => `${k}:1`).join(",")}`);
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("nor is the order the signers are written in", has(r.alerts, OWNER_INFO_TITLE) && noOwnerPage(r.alerts), titles(r.alerts).join(" | "));
+    }
+    start();
+    kv.set(BASELINE, "v1 owner=none");
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("the pin wins over a baseline the store holds, which is not even read", /As expected \(pinned\)\.$/.test(detail(r.alerts, OWNER_INFO_TITLE)) && baselineTouches().length === 0 && kv.get(BASELINE) === "v1 owner=none");
+    }
+
+    // ---- a signer is ADDED ----
+    start();
+    world.ownerSigners.push([STRANGER, 1]);
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("a signer added: a CRITICAL alert", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE), titles(r.alerts).join(" | "));
+      check("it says which key, in words", page.includes(`signer ${STRANGER} was ADDED with weight 1`), page);
+      check("it names the escrow and where the expectation came from", page.includes(`Who controls the escrow ${CONTRACT} is not what LUMENDROP_OWNER_PIN expects`), page);
+      check("it shows both lines, expected and on the ledger", page.includes(`Expected: ${OWNER_LINE}.`) && page.includes(`On the ledger: ${lineNow()}.`), page);
+      check("it says no contract event would have marked it", page.includes("No contract event marks a change of signers, so this reading is the only signal."), page);
+      check("it carries the re-pin for a planned change, with the new line ready to paste", page.includes(`If it was you, set LUMENDROP_OWNER_PIN = "${lineNow()}" in wrangler.toml and deploy this Worker.`), page);
+      check("and what to do if it was not planned", page.includes("ops/RUNBOOK_SPONSOR_KEY.md section 4") && page.includes("only the owner can cancel it"), page);
+      check("an extra key that changes nothing about how many must sign is not dressed up as that", !page.includes("acting as the owner"), page);
+      check("NEVER a halt: the sponsor keeps running and the halt key is unset", neverHalted(r));
+      check("it is mailed, with a CRITICAL subject", resend.length === 1 && /^CRITICAL/.test(resend[0].subject) && resend[0].text.includes(OWNER_SIGNERS_CHANGED_TITLE), resend.map((x) => x.subject).join(" | "));
+      check("the run is still a full run: the check did its job", r.checked.includes("escrow-owner") && r.lastFullRun !== null);
+      check("no 'as expected' line beside it", !has(r.alerts, OWNER_INFO_TITLE));
+      check("the pin is the operator's to move: the watchdog wrote nothing", baselineTouches().length === 0);
+    }
+    {
+      const r = await runWatchdog(config, SPONSOR, { ...WORKER, now: Date.now() + 15 * 60_000 });
+      check("still changed on the next run: raised again", has(r.alerts, OWNER_SIGNERS_CHANGED_TITLE));
+      check("and not mailed a second time inside the cooldown", resend.length === 1, String(resend.length));
+    }
+
+    // ---- a signer is REMOVED ----
+    start();
+    world.ownerSigners = [[OWNER_SIGNER_A, 1]];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("a signer removed: CRITICAL, and it names the key and the weight it had", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE) && page.includes(`signer ${OWNER_SIGNER_B} (weight 1) was REMOVED`), page);
+      check("two of the two keys left still have to sign: no claim that fewer do", !page.includes("acting as the owner"), page);
+      check("never a halt", neverHalted(r));
+    }
+    start();
+    world.ownerSigners = [];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("both co-signers removed: the master key alone cannot reach the threshold, and the page says nobody can act", page.includes("took 2 keys together and now takes no set of its keys") && page.includes("signers=-"), page);
+    }
+
+    // ---- a weight is RAISED ----
+    start();
+    world.ownerSigners = [
+      [OWNER_SIGNER_A, 2],
+      [OWNER_SIGNER_B, 1],
+    ];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("a signer's weight raised to the threshold: CRITICAL", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE) && page.includes(`signer ${OWNER_SIGNER_A} went from weight 1 to 2`), page);
+      check("and the page says what that means: ONE key alone now acts as the owner", page.includes("took 2 keys together and now takes ONE key alone"), page);
+      check("never a halt", neverHalted(r));
+    }
+
+    // ---- a threshold is LOWERED ----
+    start();
+    world.ownerThresholds = [2, 1, 2];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("the medium threshold lowered: CRITICAL, named as the one a call on the escrow must meet", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE) && page.includes("the medium threshold, which a call on the escrow must meet, went from 2 to 1"), page);
+      check("and ONE key alone now acts", page.includes("took 2 keys together and now takes ONE key alone"), page);
+    }
+    start();
+    world.ownerThresholds = [2, 2, 1];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("the high threshold lowered: CRITICAL, named as the one changing the signers must meet", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE) && page.includes("the high threshold, which changing the signers must meet, went from 2 to 1") && !page.includes("acting as the owner"), page);
+    }
+    start();
+    world.ownerThresholds = [1, 2, 2];
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("the low threshold alone: still a change, still CRITICAL", detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE).includes("the low threshold went from 2 to 1"));
+    }
+    start();
+    world.ownerMaster = 0;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("the master key's weight set to 0: CRITICAL, in words", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE) && page.includes("the master key's weight went from 1 to 0") && page.includes("master=0"), page);
+    }
+
+    // ---- the OWNER itself moves ----
+    start();
+    world.owner = STRANGER;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_CHANGED_TITLE);
+      check("ownership transferred to another account: CRITICAL, under the owner's own title", titles(r.alerts, "critical").includes(OWNER_CHANGED_TITLE) && !has(r.alerts, OWNER_SIGNERS_CHANGED_TITLE), titles(r.alerts).join(" | "));
+      check("it names the new owner and the expected one", page.includes(`the escrow's owner is now ${STRANGER}, expected ${OWNER}`), page);
+      check("the new owner's account is the one read", accountReads.length === 1 && accountReads[0] === STRANGER, accountReads.join(","));
+      check("a transfer does emit contract events, so the 'only signal' sentence is not claimed", !page.includes("No contract event marks"), page);
+      check("never a halt", neverHalted(r));
+      check("mailed as CRITICAL", resend.length === 1 && /^CRITICAL/.test(resend[0].subject));
+    }
+    start();
+    world.owner = null;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_CHANGED_TITLE);
+      check("ownership renounced: CRITICAL, and it says nothing can pause or upgrade again", titles(r.alerts, "critical").includes(OWNER_CHANGED_TITLE) && page.includes(`the escrow has NO owner any more (it was ${OWNER}): ownership was renounced, and nothing can pause or upgrade it again`) && page.includes("On the ledger: v1 owner=none."), page);
+      check("with no owner there is no account to read", accountReads.length === 0, accountReads.join(","));
+      check("never a halt", neverHalted(r));
+    }
+    start("v1 owner=none");
+    world.owner = null;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("a renounced escrow that is pinned as renounced: a line, not a page", detail(r.alerts, OWNER_INFO_TITLE) === "v1 owner=none; nothing can pause or upgrade this escrow. As expected (pinned)." && noOwnerPage(r.alerts), detail(r.alerts, OWNER_INFO_TITLE));
+    }
+    start("v1 owner=none");
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("an owner where none was expected: CRITICAL", titles(r.alerts, "critical").includes(OWNER_CHANGED_TITLE) && detail(r.alerts, OWNER_CHANGED_TITLE).includes(`the escrow has an owner again, ${OWNER}, where none was expected`), detail(r.alerts, OWNER_CHANGED_TITLE));
+    }
+    start();
+    world.owner = OWNER_CONTRACT;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_CHANGED_TITLE);
+      check("ownership moved to a contract: CRITICAL", titles(r.alerts, "critical").includes(OWNER_CHANGED_TITLE) && page.includes(`the escrow's owner is now ${OWNER_CONTRACT}, expected ${OWNER}`) && page.includes(`On the ledger: v1 owner=${OWNER_CONTRACT} contract.`), page);
+      check("a contract has no account entry to ask for", accountReads.length === 0, accountReads.join(","));
+    }
+    start(`v1 owner=${OWNER_CONTRACT} contract`);
+    world.owner = OWNER_CONTRACT;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("a contract owner that is pinned: a line that says its rules are not read here", detail(r.alerts, OWNER_INFO_TITLE) === `v1 owner=${OWNER_CONTRACT} contract; the owner is a contract, whose own rules this check does not read. As expected (pinned).` && noOwnerPage(r.alerts), detail(r.alerts, OWNER_INFO_TITLE));
+    }
+
+    // ---- the owner's ACCOUNT is gone ----
+    start();
+    world.ownerAccountMissing = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_ACCOUNT_MISSING_TITLE);
+      check("the owner's account is not on the ledger: CRITICAL", titles(r.alerts, "critical").includes(OWNER_ACCOUNT_MISSING_TITLE), titles(r.alerts).join(" | "));
+      check("it says what was lost with it: the signers and thresholds, and that a re-created account starts on its master key alone", page.includes("the ledger no longer has that account") && page.includes("starts with its master key ALONE in control") && page.includes(`(${OWNER_LINE}) are gone`), page);
+      check("never a halt", neverHalted(r));
+      check("the run is still a full run", r.checked.includes("escrow-owner") && r.lastFullRun !== null);
+    }
+    start();
+    world.owner = STRANGER;
+    world.ownerAccountMissing = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_CHANGED_TITLE);
+      check("a new owner with no account behind it: CRITICAL as an owner change, and it says the address is empty", titles(r.alerts, "critical").includes(OWNER_CHANGED_TITLE) && page.includes(`now names ${STRANGER} as its owner, expected ${OWNER} (LUMENDROP_OWNER_PIN)`) && page.includes("the ledger has no account at the new address"), page);
+    }
+
+    // ---- what cannot be read is said, never taken for "no change" ----
+    start();
+    world.owner = "odd";
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_UNREAD_TITLE);
+      check("an Owner key that holds no address: a page, not critical", titles(r.alerts, "page").includes(OWNER_UNREAD_TITLE) && !titles(r.alerts, "critical").includes(OWNER_UNREAD_TITLE), titles(r.alerts).join(" | "));
+      check("it carries the read-only command that asks the contract itself", page.includes(`stellar contract invoke --id ${CONTRACT} --network testnet --source-account <any funded account> --send=no -- get_owner`), page);
+      check("and no 'as expected' line", !has(r.alerts, OWNER_INFO_TITLE));
+      check("never a halt", neverHalted(r));
+    }
+    start();
+    world.ownerAccountWrong = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_UNREAD_TITLE);
+      check("the RPC answers with another account's entry: a page that says the signers are unobserved, never a comparison against the wrong account", titles(r.alerts, "page").includes(OWNER_UNREAD_TITLE) && page.includes(`the account entry of the escrow's owner ${OWNER}`) && page.includes(`/accounts/${OWNER}`) && !has(r.alerts, OWNER_SIGNERS_CHANGED_TITLE) && !has(r.alerts, OWNER_INFO_TITLE), page);
+    }
+    start("two of three, on a cold wallet");
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_PIN_INVALID_TITLE);
+      check("a pin that is not a line this check wrote: a page, not critical", titles(r.alerts, "page").includes(OWNER_PIN_INVALID_TITLE) && !titles(r.alerts, "critical").includes(OWNER_PIN_INVALID_TITLE), titles(r.alerts).join(" | "));
+      check("it quotes the pin, shows the ledger's line and how to pin it", page.includes('LUMENDROP_OWNER_PIN holds "two of three, on a cold wallet"') && page.includes(`The ledger says: ${OWNER_LINE}.`) && page.includes(`set LUMENDROP_OWNER_PIN = "${OWNER_LINE}" in wrangler.toml and deploy this Worker`), page);
+      check("and it does not report the owner as fine", !has(r.alerts, OWNER_INFO_TITLE));
+    }
+    start();
+    world.instanceMissing = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("no instance to read an owner from: the wasm check pages for it and this check adds nothing", noOwnerPage(r.alerts) && !has(r.alerts, OWNER_INFO_TITLE) && accountReads.length === 0, titles(r.alerts).join(" | "));
+    }
+
+    // ---- no pin: the store keeps the first sighting as the baseline ----
+    start(null);
+    {
+      const first = await runWatchdog(config, SPONSOR, WORKER);
+      const line = detail(first.alerts, OWNER_INFO_TITLE);
+      check("no pin, no baseline: the first sighting on a scheduled run becomes the baseline", line === `${OWNER_LINE}. No pin and no baseline yet: this first sighting is now the baseline. Pin it so the store cannot move it: LUMENDROP_OWNER_PIN = "${OWNER_LINE}".`, line);
+      check("the store holds exactly the line", kv.get(BASELINE) === OWNER_LINE, String(kv.get(BASELINE)));
+      check("written in the request body, never in the URL path (the line holds slashes)", trace.includes(`kv:pipeline SET ${BASELINE}`) && !trace.includes(`kv:set ${BASELINE}`), baselineTouches().join(" | "));
+      check("nothing mailed for a first sighting", resend.length === 0);
+
+      trace.length = 0;
+      const second = await runWatchdog(config, SPONSOR, { ...WORKER, now: Date.now() + 15 * 60_000 });
+      check("the next run agrees with the baseline: the plain line", detail(second.alerts, OWNER_INFO_TITLE) === `${OWNER_LINE}; 2 keys together act as the owner. As expected (the store's baseline).`, detail(second.alerts, OWNER_INFO_TITLE));
+      check("at the cost of ONE store read, and no write", baselineTouches().length === 1 && baselineTouches()[0] === `kv:get ${BASELINE}`, baselineTouches().join(" | "));
+
+      world.ownerSigners.push([STRANGER, 1]);
+      const third = await runWatchdog(config, SPONSOR, { ...WORKER, now: Date.now() + 30 * 60_000 });
+      const page = detail(third.alerts, OWNER_SIGNERS_CHANGED_TITLE);
+      check("a signer added after the baseline: CRITICAL, and it names the baseline as what it compared with", titles(third.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE) && page.includes(`is not what the store's baseline (${BASELINE}) expects`) && page.includes(`signer ${STRANGER} was ADDED with weight 1`), page);
+      check("the way back names the store key and recommends the pin", page.includes(`If it was you, SET ${BASELINE} to "${lineNow()}" in the store, or better pin it: LUMENDROP_OWNER_PIN = "${lineNow()}" in wrangler.toml.`), page);
+      check("the alert does NOT move the baseline: an attacker's change is never adopted as the new normal", kv.get(BASELINE) === OWNER_LINE, String(kv.get(BASELINE)));
+      check("never a halt", neverHalted(third));
+      const fourth = await runWatchdog(config, SPONSOR, { ...WORKER, now: Date.now() + 45 * 60_000 });
+      check("so the next run raises it again", has(fourth.alerts, OWNER_SIGNERS_CHANGED_TITLE) && kv.get(BASELINE) === OWNER_LINE);
+    }
+    start(null);
+    {
+      const r = await runWatchdog(config, SPONSOR, {});
+      const line = detail(r.alerts, OWNER_INFO_TITLE);
+      check("an operator's read-only run with no baseline: it says what a scheduled run would do, and writes nothing", /this first sighting would be the baseline on a scheduled run\./.test(line) && !kv.has(BASELINE) && !trace.some((x) => x.includes(`SET ${BASELINE}`)), line);
+    }
+    start(null);
+    world.pipelineSetFails = true;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const line = detail(r.alerts, OWNER_INFO_TITLE);
+      check("the store refuses the baseline: the line says it could NOT be kept, never that it was", /this first sighting could NOT be kept as the baseline \(no store, or the store refused the write\), so a later change would not be noticed\./.test(line) && !kv.has(BASELINE), line);
+    }
+    world.pipelineSetFails = false;
+    start(null);
+    kv.set(BASELINE, "something else");
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      const page = detail(r.alerts, OWNER_PIN_INVALID_TITLE);
+      check("a baseline the store holds that is no line of ours: a page naming the store key, and it is not overwritten", titles(r.alerts, "page").includes(OWNER_PIN_INVALID_TITLE) && page.includes(`the store's baseline (${BASELINE}) holds "something else"`) && kv.get(BASELINE) === "something else", page);
+    }
+    start(null);
+    world.getFails = /^watchdog:owner:/;
+    {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      check("the baseline cannot be read on a scheduled run: no page of its own, the store's one line names it", !has(r.alerts, "Watchdog check failed: escrow owner") && /escrow owner \(the owner baseline could not be read/.test(detail(r.alerts, STORE_UNAVAILABLE_TITLE)), detail(r.alerts, STORE_UNAVAILABLE_TITLE));
+      check("and the run is not a full run", !r.checked.includes("escrow-owner") && r.lastFullRun === null, r.checked.join(","));
+      check("an unread baseline is NEVER taken for 'no baseline yet': nothing is written over it", !kv.has(BASELINE) && !trace.some((x) => x.includes(`SET ${BASELINE}`)) && !has(r.alerts, OWNER_INFO_TITLE), baselineTouches().join(" | "));
+    }
+    start(null);
+    world.getFails = /^watchdog:owner:/;
+    {
+      const r = await runWatchdog(config, SPONSOR, {});
+      check("the same on an operator's read-only run: a page that says what is unobserved", titles(r.alerts, "page").includes("Watchdog check failed: escrow owner") && /A change of the escrow's owner or of its signers would go unnoticed until this clears/.test(detail(r.alerts, "Watchdog check failed: escrow owner")), detail(r.alerts, "Watchdog check failed: escrow owner"));
+    }
+    start(null);
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    {
+      const r = await runWatchdog(config, SPONSOR, {});
+      check("with no store and no pin there is nothing to compare with: a line that shows the owner and asks for the pin", has(r.alerts, OWNER_INFO_TITLE) && detail(r.alerts, OWNER_INFO_TITLE).includes(`LUMENDROP_OWNER_PIN = "${OWNER_LINE}"`) && noOwnerPage(r.alerts), detail(r.alerts, OWNER_INFO_TITLE));
+    }
+    start();
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    world.ownerThresholds = [1, 1, 1];
+    {
+      const r = await runWatchdog(config, SPONSOR, {});
+      check("with a pin the check needs no store at all: a lowered threshold is CRITICAL without one", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE), titles(r.alerts).join(" | "));
     }
   }
 

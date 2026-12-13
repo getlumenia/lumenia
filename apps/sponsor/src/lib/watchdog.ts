@@ -1,20 +1,48 @@
 /**
- * WATCHDOG — the tripwire that makes the incident runbook start in minutes instead of days.
+ * WATCHDOG: the tripwire that makes the incident runbook start in minutes instead of days.
  *
- * OpenZeppelin Monitor is the "proper" tool for this, but it is a separate always-on process
- * (Docker/binary) and we do not run one. The Worker is already always-on, so the watchdog runs
- * as a Cron Trigger against the same infrastructure. It checks three things and alerts on any:
+ * The Worker is already always-on, so the watchdog runs inside it as a Cron Trigger every fifteen
+ * minutes. It is the FIRST watcher. A second one, on another host and another network path
+ * (ops/monitor/second-watcher/, with the OpenZeppelin Monitor rules in ops/monitor/), exists so
+ * that this one's own death or blindness is noticed; this file does not depend on it.
  *
- *   1. **Sponsor balance floor** — the float is meant to be small and topped up on a schedule.
- *      Falling under the floor means either the top-up stopped or something is spending faster
- *      than expected.
+ * WHAT A RUN CHECKS, in this order (`CHECKS` is the list a full run must complete; 1 and 2 are
+ * its one entry `sponsor-account`):
+ *
+ *   1. **Sponsor balance floor and onboarding runway**: the float is meant to be small and topped
+ *      up on a schedule. Under the floor means the top-up stopped or something spends faster than
+ *      expected.
  *   2. **Sponsor sourcing value**: the sponsor opens 0-XLM accounts, sponsors their reserves,
  *      relays escrow calls and pays fees and rent, and that short ALLOWLIST (`SPONSOR_ALLOWED_OPS`)
  *      is all it may source. A payment, a merge, a SetOptions, a funded create_account or a call
- *      into any other contract in its history is the signature of a stolen key, and it is the
- *      alert that should wake someone up.
- *   3. **Escrow governance calls** — pause/unpause/upgrade/ownership are rare and human-initiated.
- *      An unexpected one means the owner key is compromised.
+ *      into any other contract in its history is the signature of a stolen key. It is one of the
+ *      two findings that HALT the sponsor on their own.
+ *   3. **Escrow governance events**: pause / unpause / upgrade proposals and cancellations /
+ *      ownership transfers / limit changes are rare and human-initiated. An unexpected one means
+ *      the owner keys are in other hands.
+ *   4. **The escrow's code**: the wasm hash the instance runs against `LUMENDROP_WASM_HASH` (an
+ *      install emits no event of its own here). A confirmed change to anything but the announced
+ *      `LUMENDROP_WASM_NEXT` is the other finding that HALTS.
+ *   5. **State expiry**: when the instance, the code and the escrow's USDC balance entry archive;
+ *      and, from that same balance entry, the ISSUER'S FLAGS on it (a frozen balance stops every
+ *      claim, take-back and return; a clawback flag is paged).
+ *   6. **Who controls the escrow** (lib/owner-watch.ts): the owner the instance names and, for an
+ *      account owner, its signers, weights and thresholds, against `LUMENDROP_OWNER_PIN` or the
+ *      store's baseline. A signer added or a threshold lowered emits no contract event, so this
+ *      reading is the only signal. Its account entry rides in check 5's request.
+ *   7. **The day's fee spend** against the sponsor's fee budget.
+ *   8. **The return sweep's backlog** (lib/return-index.ts): links parked after twenty tries, and
+ *      links overdue for their automatic return.
+ *   9. **The NEAR relayer's balance**, where one is configured (testnet only).
+ *
+ * Beside those: a protocol tripwire (testnet ahead of mainnet, or a protocol newer than the one
+ * verified), and a line when the store or a source could not be read. A check that could not read
+ * what it needed is said to be unobserved, never reported as fine; a run that did not complete
+ * every check is not stamped as a full run, and the heartbeat reads that stamp.
+ *
+ * Nothing but checks 2 and 4 halts: every other finding is a page or a CRITICAL mail for a person.
+ * The owner cannot move escrowed money and neither can the issuer's freeze be undone by stopping
+ * the sponsor, so halting on those would only stop exits that still work.
  *
  * Alerts go to the console (visible in `wrangler tail`) and, when RESEND_API_KEY +
  * ALERT_NOTIFY_TO are set, by email. Without those nothing reaches a human, which from the
@@ -32,12 +60,27 @@
  */
 import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { SponsorConfig, StellarNetwork } from "./config.js";
+import { PROTOCOL_HEADS_UP_HOLD_MS, protocolAlerts, readProtocols } from "./protocol-tripwire.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { feeBudgetFromEnv, readSponsorFeeDay, stroopsToXlm } from "./caps.js";
 import { CCTP_FORWARDERS } from "./cctp-relay.js";
 import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.js";
 import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
+import { failoverFetch } from "./failover.js";
+import { SWEEP_STOPPED_UNSUPPORTED, parkedKey, returnBacklog } from "./return-index.js";
+import {
+  accountLedgerKey,
+  controlChanges,
+  describeActing,
+  describeControl,
+  isAccountEntry,
+  isAccountOwner,
+  observeOwner,
+  ownerOfInstance,
+  parseControl,
+  type OwnerControl,
+} from "./owner-watch.js";
 
 /**
  * What the sponsor legitimately SOURCES. Every other operation it sources is the signature of a
@@ -64,8 +107,9 @@ import { storeFetch } from "./store-fetch.js";
  *     balance is XLM leaving the sponsor;
  *   - invoke_host_function, ONLY an InvokeContract of the escrow, a superseded escrow or the CCTP
  *     forwarder, and ONLY when no balance change names the sponsor as the payer: the relayed v2
- *     claims and the CCTP mint when no channel was free. A call into any other contract, the XLM
- *     or USDC Stellar Asset Contract above all, is value leaving the sponsor;
+ *     claims, LumenDrop 0.4.0's returns of expired links (lib/v2-return.ts, the escrow paying the
+ *     stored sender) and the CCTP mint, each when no channel was free. A call into any other
+ *     contract, the XLM or USDC Stellar Asset Contract above all, is value leaving the sponsor;
  *   - extend_footprint_ttl and restore_footprint: rent. The state-expiry runbook lets any funded
  *     key pay it, the sponsor hot key included, and both move nothing.
  *
@@ -148,8 +192,14 @@ export function forbiddenSponsorOp(op: Record<string, unknown>, config: SponsorC
   return null;
 }
 
-/** An owner has scheduled new bytecode: the one governance event that pages at the highest severity. */
+/** An owner has scheduled new bytecode: a governance event that pages at the highest severity. */
 export const UPGRADE_PROPOSED_EVENT = "upgrade_proposed";
+/**
+ * An owner has scheduled looser escrow limits (LumenDrop 0.4.0): the other governance event that pages
+ * at the highest severity. Lowering a limit is instant and needs no proposal; only a raise waits seven
+ * days, so a proposal is the one window in which a stolen owner key can still be stopped.
+ */
+export const LIMITS_PROPOSED_EVENT = "limits_proposed";
 
 /**
  * Escrow event names that are always worth a page: the DECODED first topics of the events the
@@ -172,7 +222,23 @@ const GOVERNANCE_EVENTS = new Set([
   UPGRADE_PROPOSED_EVENT, // the timelock: new bytecode scheduled, installable after the 7-day delay
   "upgrade_cancelled", // the timelock: the pending bytecode was withdrawn
   "upgraded", // the timelock: the pending bytecode was installed
+  // LumenDrop 0.4.0's limits, each with the data map {per_link: i128, total: i128} (+ not_before on a proposal):
+  "limits_lowered", // tightened (or first set) at once: a stolen key could still use it to stop new links
+  LIMITS_PROPOSED_EVENT, // a raise scheduled, appliable after the 7-day delay
+  "limits_cancelled", // the pending raise was withdrawn
+  "limits_applied", // the pending raise is in force
 ]);
+
+/** USDC's seven decimals, from a decoded i128 field; null when the field is not an integer. */
+function usdcOf(raw: unknown): string | null {
+  const n = typeof raw === "bigint" ? raw : typeof raw === "number" && Number.isInteger(raw) ? BigInt(raw) : null;
+  if (n === null) return null;
+  const neg = n < 0n;
+  const abs = neg ? -n : n;
+  const whole = abs / 10_000_000n;
+  const frac = (abs % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${whole}${frac ? `.${frac}` : ""} USDC`;
+}
 
 /** Decode a base64 XDR topic into its native value (topics are ScVals, never plain strings). */
 function decodeTopic(t: string): string {
@@ -224,10 +290,32 @@ function notBeforeOf(data: unknown): { seconds: string; iso: string } | null {
 }
 
 export interface Alert {
-  /** `critical` is a page that is mailed first with a CRITICAL subject; `page` is mailed; `info` is logged only. */
+  /**
+   * `critical` is a page that is mailed first with a CRITICAL subject; `page` is mailed; `info` is
+   * logged only. Critical is for what needs a person NOW: the two findings that halt the sponsor and
+   * the halt itself (or its failure), a scheduled upgrade or looser limits, a change of who controls
+   * the escrow, and a frozen balance. Severity decides the subject and the order, never whether the
+   * sponsor halts (`isAutoHaltTripwire` does that, by title).
+   */
   severity: "critical" | "page" | "info";
   title: string;
   detail: string;
+  /**
+   * The event this alert is about, for an alert raised ONCE per event rather than on every run while
+   * a condition lasts: a governance event (the RPC's event id) or a forbidden sponsor operation (the
+   * Horizon operation id). The cooldown counts such an alert by its title AND this key, so a second,
+   * different event inside the cooldown is mailed too, while the same event read twice (a full
+   * getEvents page re-reads its last ledger) is mailed once. Left out, the title alone counts, which
+   * is right for a condition such as a low float that is raised again on every run until it clears.
+   */
+  key?: string;
+  /**
+   * For an alert with a `key`: how long the same key stays quiet once mailed, when that is not the
+   * default cooldown. A state that can last for good and that nobody can clear on the spot (a link
+   * whose sender cannot be paid) is mailed when it changes and then once in this long, not four
+   * times a day for ever.
+   */
+  holdMs?: number;
 }
 
 /** Whether a page can actually leave the Worker, and what is missing if it cannot. */
@@ -277,6 +365,8 @@ export interface WatchdogOptions {
  */
 export const TRIPWIRE_FORBIDDEN_OP = "Sponsor SOURCED a forbidden operation";
 export const TRIPWIRE_WASM_CHANGED = "Escrow WASM CHANGED - the contract was upgraded";
+/** The running wasm is the one LUMENDROP_WASM_NEXT announced: an install we planned, paged once, never halted. */
+export const WASM_INSTALLED_AS_ANNOUNCED = "Escrow runs the announced new code: re-pin the Worker";
 export const AUTO_HALT_TITLE = "Sponsor AUTO-HALTED by the watchdog";
 
 /* The pages around the two tripwires that must NOT halt. Each has its own title, so it can never be
@@ -318,7 +408,7 @@ export const EVENTS_PAGE_SIZE = 200;
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
  * `near-relayer` completes trivially on a Worker whose environment names no NEAR rail (mainnet).
  */
-const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "fee-budget", "near-relayer"] as const;
+const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "near-relayer"] as const;
 
 function networkOf(config: SponsorConfig): StellarNetwork {
   return config.networkPassphrase.includes("Public") ? "mainnet" : "testnet";
@@ -410,6 +500,50 @@ async function kvSet(key: string, value: string): Promise<boolean> {
 }
 
 /**
+ * A SET the store forgets on its own after `seconds`: the mailed stamp of a one-shot event page, which
+ * matters only for the cooldown and would otherwise leave one dead key behind per event. Never fatal.
+ */
+async function kvSetExpiring(key: string, value: string, seconds: number): Promise<boolean> {
+  const kv = kvConfigFromEnv();
+  if (!kv) return false;
+  try {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([["SET", key, value, "EX", String(Math.max(1, Math.ceil(seconds)))]]),
+    });
+    if (!res.ok) return false;
+    const [set] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    return set?.result === "OK";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A SET whose value travels in the request body, for a value that holds a "/" (the owner line's
+ * `thresholds=2/2/2`): `kvSet` puts the value in the URL path, and a "/" there, percent-encoded or
+ * not, is one more path segment to a server that decodes before it splits. True only when the store
+ * answered OK. Never throws.
+ */
+async function kvSetBody(key: string, value: string): Promise<boolean> {
+  const kv = kvConfigFromEnv();
+  if (!kv) return false;
+  try {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([["SET", key, value]]),
+    });
+    if (!res.ok) return false;
+    const [set] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    return set?.result === "OK";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A read the run needed (a scan cursor, the wasm pin) that the store could not answer. The check
  * that needed it is SKIPPED for the run, never restarted from scratch, and the scheduled run folds
  * every such skip into one `STORE_UNAVAILABLE_TITLE` line (see `runWatchdog`) instead of paging each
@@ -434,13 +568,16 @@ export const STORE_UNAVAILABLE_TITLE = "Watchdog store unavailable";
  */
 interface IsolateMemory {
   outage: { since: number; pagedAt: number | null } | null;
+  /** When each CONDITION page (no `key`) was last mailed; reset when the condition clears. */
   alerted: Map<string, number>;
+  /** Until when each one-shot EVENT page (with a `key`) is held; never reset, it simply runs out. */
+  events: Map<string, number>;
 }
 const memories = new Map<StellarNetwork, IsolateMemory>();
 function memoryOf(network: StellarNetwork): IsolateMemory {
   let m = memories.get(network);
   if (!m) {
-    m = { outage: null, alerted: new Map() };
+    m = { outage: null, alerted: new Map(), events: new Map() };
     memories.set(network, m);
   }
   return m;
@@ -574,7 +711,7 @@ async function fetchJson<T>(url: string): Promise<T> {
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (attempt > 1) await new Promise((r) => setTimeout(r, retryPauseMs(attempt, retryAfter)));
     try {
-      const res = await fetch(url);
+      const res = await failoverFetch(url);
       if (!res.ok) {
         lastError = `${new URL(url).host} answered ${res.status}`;
         // A 4xx other than a throttle is an answer about what was asked (a missing account), not a busy source.
@@ -685,6 +822,8 @@ async function checkSponsorAccount(
     const why = forbiddenSponsorOp(op, config, sponsorPublicKey);
     if (why === null) return;
     const tx = String(op.transaction_hash ?? "?");
+    // One page per operation (Alert.key), so a second one inside the cooldown is mailed too.
+    const once = eventKey(typeof op.id === "string" ? op.id : undefined, tx === "?" ? undefined : tx);
     const createdAt = typeof op.created_at === "string" ? op.created_at : "";
     const at = Date.parse(createdAt);
     /* Older than a day: an operation the watchdog never saw happen, typically a planned SetOptions
@@ -696,6 +835,7 @@ async function checkSponsorAccount(
       alerts.push({
         severity: "page",
         title: FORBIDDEN_OP_OLD_TITLE,
+        ...once,
         detail:
           `The sponsor sourced ${why} at ${createdAt} (transaction ${tx}), more than a day ago, and the watchdog ` +
           `is only now reading it (a first run, or a scan cursor the store lost). Not halted. If it was not a ` +
@@ -706,8 +846,10 @@ async function checkSponsorAccount(
     }
     tripped = true;
     alerts.push({
-      severity: "page",
+      // CRITICAL: it halts the sponsor, and a mail filter keyed on the subject must not miss it.
+      severity: "critical",
       title: TRIPWIRE_FORBIDDEN_OP,
+      ...once,
       detail:
         `The sponsor sourced ${why}. The sponsor only opens 0-XLM accounts, sponsors their reserves, relays ` +
         `escrow calls and pays fees and rent. Transaction ${tx}${createdAt ? ` at ${createdAt}` : ""}. Treat the key ` +
@@ -761,6 +903,12 @@ async function checkSponsorAccount(
   return true;
 }
 
+/** The `key` of a one-shot alert: the event's own id, else its transaction, else none (the title counts). */
+function eventKey(id: string | undefined, txHash: string | undefined): { key?: string } {
+  const key = id || txHash;
+  return key ? { key } : {};
+}
+
 async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
   if (!config.lumendropContract) return true; // no escrow configured: nothing to watch
   const rpcUrl = config.sorobanRpcUrl;
@@ -790,7 +938,7 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
   // An out-of-range startLedger (the RPC only retains a rolling window) comes back as a
   // JSON-RPC error, and `rpcCall` throws it rather than swallowing it: it means the watchdog
   // has a blind spot, which is a real condition.
-  const events = await rpcCall<{ events?: Array<{ topic?: string[]; value?: string; ledger?: number; txHash?: string }> }>(
+  const events = await rpcCall<{ events?: Array<{ id?: string; topic?: string[]; value?: string; ledger?: number; txHash?: string }> }>(
     rpcUrl,
     "getEvents",
     {
@@ -816,12 +964,15 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
       const data = typeof ev.value === "string" ? nativeOf(ev.value) : undefined;
       const payload = (rest.length > 0 ? `; topics: ${rest.join(", ")}` : "") + (ev.value !== undefined ? `; data: ${describeNative(data)}` : "");
       const where = `Contract ${config.lumendropContract} emitted "${hit}" at ledger ${ev.ledger ?? "?"}` + (ev.txHash ? ` (tx ${ev.txHash})` : "") + payload;
+      // One page per event (Alert.key): the RPC's event id, else the transaction that emitted it.
+      const once = eventKey(ev.id, ev.txHash);
       if (hit === UPGRADE_PROPOSED_EVENT) {
         const hash = rest[0] ?? "(no hash topic)";
         const notBefore = notBeforeOf(data);
         alerts.push({
           severity: "critical",
           title: `Escrow governance event: ${hit}`,
+          ...once,
           detail:
             `${where}. New bytecode ${hash} is SCHEDULED for the escrow: it can be installed from ` +
             (notBefore
@@ -830,10 +981,28 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
             `, and the wasm-hash check confirms the install. If this was not you, cancel it now with cancel_upgrade ` +
             `from the owner multisig and treat the owner keys as compromised (ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
         });
+      } else if (hit === LIMITS_PROPOSED_EVENT) {
+        const fields = data && typeof data === "object" ? (data as { per_link?: unknown; total?: unknown }) : {};
+        const perLink = usdcOf(fields.per_link) ?? "(no readable per_link)";
+        const total = usdcOf(fields.total) ?? "(no readable total)";
+        const notBefore = notBeforeOf(data);
+        alerts.push({
+          severity: "critical",
+          title: `Escrow governance event: ${hit}`,
+          ...once,
+          detail:
+            `${where}. Looser escrow limits are SCHEDULED: ${perLink} per link and ${total} for the whole escrow, appliable from ` +
+            (notBefore
+              ? `${notBefore.iso} (not_before ${notBefore.seconds}, the 7-day delay)`
+              : "the end of the 7-day delay (the event carried no readable not_before)") +
+            `. If this was not you, withdraw it now with cancel_limits from the owner multisig and treat the owner keys as ` +
+            `compromised (ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
+        });
       } else {
         alerts.push({
           severity: "page",
           title: `Escrow governance event: ${hit}`,
+          ...once,
           detail: `${where}. If this was not you, the owner key is compromised: halt and rotate (ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
         });
       }
@@ -920,7 +1089,7 @@ async function rpcCall<T>(url: string, method: string, params?: unknown): Promis
     let status = 0;
     let body: string;
     try {
-      const res = await fetch(url, {
+      const res = await failoverFetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params === undefined ? {} : { params }) }),
@@ -983,6 +1152,46 @@ function instanceReader(config: SponsorConfig, contractId: string): () => Promis
   };
 }
 
+/** What two checks need beyond the instance, fetched in ONE `getLedgerEntries`. */
+interface EscrowDependents {
+  /** The escrow's USDC balance entry on the Stellar Asset Contract, when the RPC holds a live one. */
+  balance?: { xdr: string; liveUntilLedgerSeq?: number };
+  /** The owner the instance names: an address, null when it names none, undefined when it could not be read for one. */
+  owner: string | null | undefined;
+  /** The owner's account entry, when the owner is a classic account and the ledger holds it. */
+  ownerAccount?: string;
+}
+
+/**
+ * The escrow's USDC balance entry (the expiry check) and its owner's account entry (the owner
+ * check), in one request the two share: the owner's address is in the instance both have already
+ * read, and the RPC answers several keys in one call. So watching who can sign for the owner costs
+ * this run no request of its own, which matters on a plan that allows fifty an invocation. Null
+ * when there is no instance to start from. Like the instance read, a failed read stays failed for
+ * the run.
+ */
+function dependentsReader(config: SponsorConfig, readInstance: () => Promise<LedgerEntryRead>): () => Promise<EscrowDependents | null> {
+  let pending: Promise<EscrowDependents | null> | undefined;
+  const read = async (): Promise<EscrowDependents | null> => {
+    const instance = (await readInstance()).entries[0];
+    if (!instance || !config.lumendropContract) return null;
+    const owner = ownerOfInstance(instance.xdr);
+    // The balance key goes first; the entries come back in the RPC's own order, so each is told by its type.
+    const keys = [usdcBalanceKey(config, config.lumendropContract).ledgerKey];
+    if (typeof owner === "string" && isAccountOwner(owner)) keys.push(accountLedgerKey(owner));
+    const entries = (await readLedgerEntries(config, keys)).entries;
+    return {
+      balance: entries.find((e) => !isAccountEntry(e.xdr)),
+      owner,
+      ownerAccount: entries.find((e) => isAccountEntry(e.xdr))?.xdr,
+    };
+  };
+  return () => {
+    if (!pending) pending = read();
+    return pending;
+  };
+}
+
 /** The wasm hash an instance entry runs, or null for a built-in (SAC) executable. */
 function wasmHashOf(entryXdr: string): Buffer | null {
   const data = xdr.LedgerEntryData.fromXDR(entryXdr, "base64").contractData();
@@ -1016,6 +1225,125 @@ function usdcBalanceKey(config: SponsorConfig, contractId: string): { sac: strin
   return { sac, storageKey, ledgerKey };
 }
 
+/** What a Stellar Asset Contract keeps for a contract that holds the asset. */
+export interface SacBalance {
+  /** In the asset's smallest unit (USDC has seven decimals on Stellar). */
+  amount: bigint;
+  /** False once the issuer has revoked the holder's authorization: the balance stays and cannot move. */
+  authorized: boolean;
+  /** True when the issuer may take the balance back. */
+  clawback: boolean;
+}
+
+/**
+ * The value of a contract's balance entry on a Stellar Asset Contract: a map of `amount` (i128),
+ * `authorized` (bool) and `clawback` (bool). Both live escrows' entries read exactly so on
+ * 2026-12-11 (testnet and mainnet, `getLedgerEntries`). Null for anything else, so the caller says
+ * it could not read the flags instead of taking them for fine.
+ */
+export function sacBalanceOf(entryXdr: string): SacBalance | null {
+  try {
+    const val = xdr.LedgerEntryData.fromXDR(entryXdr, "base64").contractData().val();
+    if (val.switch().name !== "scvMap") return null;
+    const fields = new Map<string, xdr.ScVal>();
+    for (const e of val.map() ?? []) {
+      if (e.key().switch().name === "scvSymbol") fields.set(e.key().sym().toString(), e.val());
+    }
+    const amount = fields.get("amount");
+    const authorized = fields.get("authorized");
+    const clawback = fields.get("clawback");
+    if (amount?.switch().name !== "scvI128" || authorized?.switch().name !== "scvBool" || clawback?.switch().name !== "scvBool") return null;
+    const n: unknown = scValToNative(amount);
+    return typeof n === "bigint" ? { amount: n, authorized: authorized.b(), clawback: clawback.b() } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The titles of the issuer-control alerts, shared with the offline suite. None of them halts. */
+export const USDC_FROZEN_TITLE = "Escrow USDC is FROZEN by the issuer";
+export const USDC_CLAWBACK_TITLE = "Escrow USDC balance is open to an issuer clawback";
+export const USDC_FLAGS_UNREAD_TITLE = "Escrow USDC balance flags could not be read";
+export const USDC_BALANCE_INFO_TITLE = "Escrow USDC balance";
+
+/**
+ * WHAT THE ISSUER CAN DO TO THE ESCROW'S USDC (threat model Elevation.4, monitor Elevation.4.M.1).
+ *
+ * An issuer whose account has AUTH_REVOCABLE set may revoke a holder's authorization, and that holds
+ * for a contract's balance as it does for a trustline (developers.stellar.org/docs/tokens/
+ * stellar-asset-contract, "Revoking Authorization"). Circle's mainnet USDC issuer has the flag set
+ * (Horizon, 2026-12-11). The holder keeps the balance and can neither send nor receive: the host's
+ * `spend_balance` and `receive_balance` both stop at "balance is deauthorized" (soroban-env-host
+ * 30.0.1, builtin_contracts/stellar_asset_contract/balance.rs). So with the escrow's entry at
+ * `authorized: false` every claim, take-back and return fails, new deposits fail too, and nothing
+ * the owner or the sponsor holds can undo it.
+ *
+ * The flags sit in the entry the expiry check has already read, so this costs no request.
+ *
+ * CRITICAL and never a halt. Neither key is in somebody else's hands, the sponsor can move none of
+ * the frozen money whether it runs or not, and a halt would also stop the links that pay a known
+ * address, which never touch this balance. `isAutoHaltTripwire` knows none of these titles.
+ */
+function usdcBalanceAlerts(config: SponsorConfig, entryXdr: string, sac: string): Alert[] {
+  const escrow = config.lumendropContract ?? "";
+  const network = networkOf(config);
+  const balance = sacBalanceOf(entryXdr);
+  if (!balance) {
+    return [
+      {
+        severity: "page",
+        title: USDC_FLAGS_UNREAD_TITLE,
+        detail:
+          `The escrow's USDC balance entry on ${sac} is live but is not the map of amount, authorized and clawback ` +
+          `this check reads, so it cannot say whether the issuer has frozen the balance. Read it by hand: ` +
+          `stellar contract invoke --id ${sac} --network ${network} --source-account <any funded account> --send=no ` +
+          `-- authorized --id ${escrow} (false means frozen), then fix sacBalanceOf in lib/watchdog.ts for the new shape.`,
+      },
+    ];
+  }
+  const held = usdcOf(balance.amount) ?? `${balance.amount} units`;
+  const alerts: Alert[] = [];
+  if (!balance.authorized) {
+    alerts.push({
+      severity: "critical",
+      title: USDC_FROZEN_TITLE,
+      detail:
+        `The USDC issuer has revoked the escrow's authorization: the balance entry of ${escrow} on the USDC Stellar ` +
+        `Asset Contract ${sac} reads authorized = false, holding ${held}. While it stays so the escrow can neither ` +
+        `pay nor receive: every claim, take-back and automatic return fails on the ledger, and so does every new ` +
+        `deposit. Nobody at Lumenia can undo it; only the issuer can authorize the balance again. The money is not ` +
+        `gone and no key of ours is compromised, so the watchdog has NOT halted the sponsor: a halt would also stop ` +
+        `the links that pay a known address, which do not touch this balance. Do now: (1) confirm on a second ` +
+        `source: stellar contract invoke --id ${sac} --network ${network} --source-account <any funded account> ` +
+        `--send=no -- authorized --id ${escrow} (false confirms it); (2) tell users plainly that links are held ` +
+        `and why, and consider the owner's pause so the product stops offering a path that cannot pay (pause ` +
+        `stops new escrow and never an exit); (3) contact the issuer with the escrow address. ` +
+        `Background: security/THREAT_MODEL.md, Elevation.4.`,
+    });
+  }
+  if (balance.clawback) {
+    alerts.push({
+      severity: "page",
+      title: USDC_CLAWBACK_TITLE,
+      detail:
+        `The balance entry of ${escrow} on the USDC Stellar Asset Contract ${sac} reads clawback = true, holding ` +
+        `${held}: the issuer may take this balance back. The pilot was opened on an issuer with clawback disabled ` +
+        `(Horizon, 2026-12-11), and the entry said clawback = false on both networks that day, so this is a change ` +
+        `in what the issuer can do to escrowed money. Check the issuer's flags on Horizon ` +
+        `(/accounts/${config.usdc.getIssuer()}, flags.auth_clawback_enabled), then correct the risk page and ` +
+        `security/THREAT_MODEL.md (Elevation.4) so they say what is true.`,
+    });
+  }
+  if (alerts.length === 0) {
+    alerts.push({
+      severity: "info",
+      title: USDC_BALANCE_INFO_TITLE,
+      detail: `${held} held by the escrow, authorized by the issuer, not open to clawback.`,
+    });
+  }
+  return alerts;
+}
+
 /** The ledgers the runbook extends by: just under the network maximum of 3,110,400 (about 174 days at 5 s). */
 const EXTEND_LEDGERS = 3_000_000;
 
@@ -1033,6 +1361,7 @@ async function checkStateExpiry(
   config: SponsorConfig,
   alerts: Alert[],
   readInstance: () => Promise<LedgerEntryRead>,
+  readDependents: () => Promise<EscrowDependents | null>,
 ): Promise<boolean> {
   if (!config.lumendropContract) return true;
   const inst = await readInstance();
@@ -1044,7 +1373,7 @@ async function checkStateExpiry(
     ? (await readLedgerEntries(config, [xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash }))])).entries[0]
     : undefined;
   const balanceKey = usdcBalanceKey(config, config.lumendropContract);
-  const balance = (await readLedgerEntries(config, [balanceKey.ledgerKey])).entries[0];
+  const balance = (await readDependents())?.balance;
 
   const latest = inst.latestLedger;
   const network = networkOf(config);
@@ -1077,6 +1406,9 @@ async function checkStateExpiry(
         `--source-account ${anyKey} --network ${network} (then extend it: ${extendCommand(balanceTarget)}). ` +
         `Runbook: ops/RUNBOOK_STATE_EXPIRY.md.`,
     });
+  } else {
+    // The same entry carries the issuer's flags on the escrow's balance: read them while it is in hand.
+    alerts.push(...usdcBalanceAlerts(config, balance.xdr, balanceKey.sac));
   }
 
   const soonest = lives.reduce((a, b) => (b.until < a.until ? b : a));
@@ -1141,6 +1473,25 @@ async function checkWasmHash(
   }
   if (observed === pinned) return true;
 
+  /* An install we announced. Since 0.3.0 every install is proposed on chain seven days ahead, and
+   * the operator who approved the proposal sets LUMENDROP_WASM_NEXT to its hash (and deploys) before
+   * the install. Then the install itself does not halt the sponsor: it pages once, asking for the
+   * re-pin. Any OTHER hash is still the tripwire below. NEXT must be a well-formed hash distinct from
+   * the pin, so a mistyped or copied value cannot widen what passes. */
+  const next = (process.env.LUMENDROP_WASM_NEXT ?? "").trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(next) && next !== pinned && observed === next) {
+    alerts.push({
+      severity: "page",
+      title: WASM_INSTALLED_AS_ANNOUNCED,
+      key: `installed:${observed}`,
+      detail:
+        `${contract} now runs wasm ${observed}, the hash LUMENDROP_WASM_NEXT announced; the pin still says ${pinned}. ` +
+        `Not halted: this is the planned install. Re-pin now: set LUMENDROP_WASM_HASH = "${observed}", remove ` +
+        `LUMENDROP_WASM_NEXT, and deploy this Worker.`,
+    });
+    return true;
+  }
+
   /* This tripwire halts the sponsor, exits included, so one answer from one RPC node is not enough
    * to act on: right after an intended upgrade and its re-pin, a lagging node behind the public RPC
    * can still serve the old instance. Read again after a short pause and halt only when the second
@@ -1159,7 +1510,8 @@ async function checkWasmHash(
   if (confirmed && confirmed !== pinned) {
     run.wasmRepin = { observed: confirmed, source: envPin ? "env" : "store", storeKey };
     alerts.push({
-      severity: "page",
+      // CRITICAL, as ops/RUNBOOK_GOVERNANCE.md section 7 grades it: the code under the escrow changed unannounced.
+      severity: "critical",
       title: TRIPWIRE_WASM_CHANGED,
       detail:
         `${contract} now runs wasm ${confirmed}, expected ${pinned}; two reads ${seconds} s apart agree` +
@@ -1177,6 +1529,164 @@ async function checkWasmHash(
       (confirmed === pinned ? `a second read ${seconds} s later returned the pinned hash` : unconfirmedBecause) +
       `. A lagging RPC node is the likely cause, so nothing was halted; the next run reads again. If this ` +
       `repeats, read the instance by hand before trusting it.`,
+  });
+  return true;
+}
+
+/* ------------------------------ who controls the escrow ------------------------------ */
+
+/** The titles of the owner alerts, shared with the offline suite. None of them halts. */
+export const OWNER_CHANGED_TITLE = "Escrow OWNER changed";
+export const OWNER_SIGNERS_CHANGED_TITLE = "Escrow owner's signers or thresholds CHANGED";
+export const OWNER_ACCOUNT_MISSING_TITLE = "Escrow owner account not found on the ledger";
+export const OWNER_PIN_INVALID_TITLE = "Escrow owner pin does not parse";
+export const OWNER_UNREAD_TITLE = "Escrow owner could not be read";
+export const OWNER_INFO_TITLE = "Escrow owner";
+
+/** The store key of the owner baseline, used when LUMENDROP_OWNER_PIN is unset. */
+export function ownerBaselineKey(contract: string): string {
+  return `watchdog:owner:${contract}`;
+}
+
+/**
+ * WHO CONTROLS THE ESCROW, as state (threat model Elevation.1, monitor Elevation.1.M.7; the pure
+ * half and the reasons are in lib/owner-watch.ts).
+ *
+ * The owner the instance names, and for a classic account its master weight, thresholds and
+ * signers, are put in one line and compared with the line we expect:
+ *
+ *   - LUMENDROP_OWNER_PIN, the line itself in wrangler.toml. Like the wasm pin it is the stronger
+ *     form: whoever can write the store cannot move it, and it costs no request. A deliberate
+ *     change of signers is followed by a re-pin and a deploy, and pages until then by design;
+ *   - with no pin, a baseline in the store: the first sighting is recorded and later runs compare.
+ *
+ * CRITICAL and never a halt, for the reason the governance events do not halt: a halt closes the
+ * exits too, and what a changed owner can do to escrowed money is what the escrow lets an owner do
+ * (pause new escrow, and since 0.3.0 an upgrade only seven days after it was proposed in the open).
+ * An upgrade that does land trips the wasm check, which halts.
+ *
+ * The read is `dependentsReader`'s: nothing is fetched here that the expiry check did not fetch.
+ */
+async function checkOwner(
+  config: SponsorConfig,
+  alerts: Alert[],
+  readDependents: () => Promise<EscrowDependents | null>,
+  run: Run,
+): Promise<boolean> {
+  if (!config.lumendropContract) return true;
+  const contract = config.lumendropContract;
+  const deps = await readDependents();
+  // A missing instance is already a page from checkWasmHash; this check has nothing to add.
+  if (!deps) return true;
+  // What the ledger says now, by the same rules the `owner-pin` CLI prints a pin with.
+  const seen = observeOwner(deps.owner, deps.ownerAccount);
+  if (seen.state === "owner-unread") {
+    alerts.push({
+      severity: "page",
+      title: OWNER_UNREAD_TITLE,
+      detail:
+        `The instance entry of ${contract} is not one this check can read an owner from (the storage key ["Owner"] ` +
+        `holds no address), so who controls the escrow is unobserved. Read it by hand: stellar contract invoke --id ` +
+        `${contract} --network ${run.network} --source-account <any funded account> --send=no -- get_owner, then fix ` +
+        `ownerOfInstance in lib/owner-watch.ts for the new shape.`,
+    });
+    return true;
+  }
+  if (seen.state === "account-unread") {
+    alerts.push({
+      severity: "page",
+      title: OWNER_UNREAD_TITLE,
+      detail:
+        `The RPC answered the account entry of the escrow's owner ${seen.owner} with something this check cannot read ` +
+        `as that account, so its signers and thresholds are unobserved on this run. Read them by hand on Horizon ` +
+        `(/accounts/${seen.owner}: signers, thresholds).`,
+    });
+    return true;
+  }
+  // `missing`: the owner is an account the ledger has no entry for.
+  const missing = seen.state === "account-missing";
+  const observed: OwnerControl | null = seen.state === "read" ? seen.control : null;
+  const observedLine = observed ? describeControl(observed) : `v1 owner=${deps.owner ?? "none"} (no account entry)`;
+
+  // What we expect: the pin, or the baseline the store keeps.
+  const storeKey = ownerBaselineKey(contract);
+  const envPin = (process.env.LUMENDROP_OWNER_PIN ?? "").trim();
+  let expectedLine = envPin;
+  if (!expectedLine) {
+    const read = await kvRead(storeKey);
+    // Unreadable is not "no baseline yet": taking it for one would re-baseline to whatever is there now.
+    if (!read.ok) throw new StoreUnavailableError(`the owner baseline could not be read (${read.error})`);
+    expectedLine = (read.value ?? "").trim();
+  }
+  const source = envPin ? "LUMENDROP_OWNER_PIN" : `the store's baseline (${storeKey})`;
+  const repin = envPin
+    ? `set LUMENDROP_OWNER_PIN = "${observedLine}" in wrangler.toml and deploy this Worker`
+    : `SET ${storeKey} to "${observedLine}" in the store, or better pin it: LUMENDROP_OWNER_PIN = "${observedLine}" in wrangler.toml`;
+  if (!expectedLine) {
+    // With no store there is nothing to keep a baseline in: say so instead of claiming one.
+    const kept = observed && run.persist ? await kvSetBody(storeKey, observedLine) : false;
+    const sighting = !run.persist
+      ? "would be the baseline on a scheduled run"
+      : kept
+        ? "is now the baseline"
+        : "could NOT be kept as the baseline (no store, or the store refused the write), so a later change would not be noticed";
+    alerts.push({
+      severity: missing ? "page" : "info",
+      title: missing ? OWNER_ACCOUNT_MISSING_TITLE : OWNER_INFO_TITLE,
+      detail: missing
+        ? `The escrow ${contract} names ${deps.owner} as its owner and the ledger has no such account, and there is no pin or baseline to compare with. Nobody can act as the owner until the account exists.`
+        : `${observedLine}. No pin and no baseline yet: this first sighting ${sighting}. Pin it so the store cannot move it: LUMENDROP_OWNER_PIN = "${observedLine}".`,
+    });
+    return true;
+  }
+  const expected = parseControl(expectedLine);
+  if (!expected) {
+    alerts.push({
+      severity: "page",
+      title: OWNER_PIN_INVALID_TITLE,
+      detail:
+        `${source} holds "${expectedLine.slice(0, 200)}", which is not a line this check wrote, so who controls the ` +
+        `escrow is compared with nothing. The ledger says: ${observedLine}. If that is right, ${repin}.`,
+    });
+    return true;
+  }
+
+  const ifNotYou =
+    `If this was not you, the owner keys are in somebody else's hands: follow ops/RUNBOOK_SPONSOR_KEY.md section 4, ` +
+    `and remember that an upgrade proposed on the escrow installs only after its seven-day notice and only the ` +
+    `owner can cancel it. If it was you, ${repin}.`;
+  if (missing) {
+    const sameOwner = expected.kind !== "none" && expected.owner === deps.owner;
+    alerts.push({
+      severity: "critical",
+      title: sameOwner ? OWNER_ACCOUNT_MISSING_TITLE : OWNER_CHANGED_TITLE,
+      detail: sameOwner
+        ? `The escrow ${contract} names ${deps.owner} as its owner and the ledger no longer has that account (it was ` +
+          `merged away, or this is the wrong network). Nobody can pause or propose an upgrade until it exists, and an ` +
+          `account created again at that address starts with its master key ALONE in control: the signers and ` +
+          `thresholds we expected (${expectedLine}) are gone. ${ifNotYou}`
+        : `The escrow ${contract} now names ${deps.owner} as its owner, expected ${expected.kind === "none" ? "none" : expected.owner} ` +
+          `(${source}), and the ledger has no account at the new address. ${ifNotYou}`,
+    });
+    return true;
+  }
+  const control = observed as OwnerControl;
+  const changes = controlChanges(expected, control);
+  if (changes.length === 0) {
+    alerts.push({ severity: "info", title: OWNER_INFO_TITLE, detail: `${observedLine}; ${describeActing(control)}. As expected (${envPin ? "pinned" : "the store's baseline"}).` });
+    return true;
+  }
+  const ownerMoved = (expected.kind === "none" ? "none" : expected.owner) !== (control.kind === "none" ? "none" : control.owner);
+  alerts.push({
+    severity: "critical",
+    title: ownerMoved ? OWNER_CHANGED_TITLE : OWNER_SIGNERS_CHANGED_TITLE,
+    detail:
+      `Who controls the escrow ${contract} is not what ${source} expects: ${changes.join("; ")}. ` +
+      `Expected: ${expectedLine}. On the ledger: ${observedLine}. ` +
+      (ownerMoved
+        ? ``
+        : `No contract event marks a change of signers, so this reading is the only signal. `) +
+      ifNotYou,
   });
   return true;
 }
@@ -1210,6 +1720,133 @@ async function checkFeeBudget(alerts: Alert[], run: Run): Promise<boolean> {
     return true;
   }
   alerts.push({ severity: "info", title: "Sponsor fee budget", detail: `${spent} of ${max} XLM used on ${reading.day}.` });
+  return true;
+}
+
+/* ------------------------------ the return sweep's backlog ------------------------------ */
+
+/** The titles of the return alerts, shared with the offline suite. None of them halts. */
+export const RETURNS_PARKED_TITLE = "Expired links could not be returned and are PARKED";
+export const RETURNS_OVERDUE_TITLE = "Expired links are overdue for their return";
+export const RETURNS_WAIT_FOR_UPGRADE_TITLE = "Returns wait for the escrow upgrade";
+export const RETURNS_INFO_TITLE = "Return sweep";
+
+/** A waiting link this far past its time means the sweep is not keeping up: 24 scheduled runs. */
+export const RETURNS_OVERDUE_AFTER_SECONDS = 6 * 60 * 60;
+/** The sweep runs every fifteen minutes; a stamp older than this means it has stopped running. */
+export const RETURN_SWEEP_STALE_AFTER_SECONDS = 60 * 60;
+/** A parked count that has not changed is mailed again after this long. */
+export const RETURNS_PARKED_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** One line about the last scheduled sweep, from its stamp. */
+function describeSweep(stamp: Record<string, unknown> | null, nowSeconds: number): { line: string; ageSeconds: number | null; stopped: string | null } {
+  if (!stamp) return { line: "no scheduled sweep has left a stamp", ageSeconds: null, stopped: null };
+  const at = typeof stamp.at === "string" ? Date.parse(stamp.at) : Number.NaN;
+  const ageSeconds = Number.isFinite(at) ? Math.max(0, nowSeconds - Math.floor(at / 1000)) : null;
+  const n = (k: string): string => (typeof stamp[k] === "number" ? String(stamp[k]) : "?");
+  const stopped = typeof stamp.stopped === "string" && stamp.stopped ? stamp.stopped : null;
+  const when = ageSeconds === null ? "at an unreadable time" : `${Math.round(ageSeconds / 60)} minutes ago (${String(stamp.at)})`;
+  return {
+    line:
+      `the last sweep ran ${when}: looked at ${n("looked")}, returned ${n("returned")}, unconfirmed ${n("unconfirmed")}, ` +
+      `parked ${n("parked")}${stopped ? `, and stopped early because ${stopped}` : ""}`,
+    ageSeconds,
+    stopped,
+  };
+}
+
+/**
+ * THE RETURN SWEEP'S BACKLOG (threat model DoS.8, monitor DoS.8.M.1).
+ *
+ * "The money comes back by itself" is a scheduled job (lib/return-sweep.ts), and until 2026-12-12 a
+ * job that fell behind told nobody: `/health` counted the parked and the due links and no alert read
+ * the count. Two states need a person:
+ *
+ *   - PARKED. A link is parked after twenty tries six hours apart (five days) at paying its sender
+ *     back: the sender's account cannot receive USDC, the entry archived, or the fee stayed over its
+ *     ceiling. No scheduled run reads a parked row again. The money is still in the escrow for that
+ *     sender and nothing here can move it anywhere else. It can stay so for good, so the page is
+ *     counted by the NUMBER parked: mailed when that changes and once a week while it does not.
+ *   - OVERDUE. A link past its time for more than six hours, with the sweep due every quarter hour:
+ *     the sweep is halted, out of its day's budget, failing, or behind a queue longer than two
+ *     returns a run can drain. A condition, raised until it clears, with the last run's own words.
+ *
+ * ONE planned state is not a page: an escrow older than LumenDrop 0.4.0 has no return entrypoint,
+ * every run says so in its stamp, and senders take expired links back themselves as they always
+ * could. That is an info line until the upgrade is installed.
+ *
+ * One store round trip, no ledger read: the index is not a record of money, and a wrong row in it
+ * can delay a return and never move one (lib/return-index.ts). A store that cannot answer is the
+ * store outage's one line, not a page of its own.
+ */
+async function checkReturns(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
+  // No escrow, or no store: there is no index, so the sweep returns nothing and there is nothing to read.
+  if (!config.lumendropContract || !kvConfigFromEnv()) return true;
+  const scope = { network: run.network, contract: config.lumendropContract };
+  const nowSeconds = Math.floor(run.now / 1000);
+  let backlog;
+  try {
+    backlog = await returnBacklog(scope, nowSeconds);
+  } catch (e) {
+    throw new StoreUnavailableError(`the return index could not be read (${(e as Error).message})`);
+  }
+  const sweep = describeSweep(backlog.lastSweep, nowSeconds);
+  const counts = `${backlog.waiting} waiting, ${backlog.due} due now, ${backlog.parked} parked`;
+
+  if (backlog.parked > 0) {
+    alerts.push({
+      severity: "page",
+      title: RETURNS_PARKED_TITLE,
+      key: `parked-${backlog.parked}`,
+      holdMs: RETURNS_PARKED_HOLD_MS,
+      detail:
+        `${backlog.parked} expired ${backlog.parked === 1 ? "link has" : "links have"} used up twenty tries at going back to ` +
+        `${backlog.parked === 1 ? "its sender" : "their senders"} and no scheduled run looks at ${backlog.parked === 1 ? "it" : "them"} again. ` +
+        `The money is still in the escrow for the sender, and nothing can pay it to anybody else. The usual cause is a ` +
+        `sender whose account can no longer receive USDC (closed, or its trustline removed); an archived entry or a fee ` +
+        `over its ceiling look the same from here. Which links: the store's sorted set ${parkedKey(scope)} (members ` +
+        `d:<link id> and p:<link id>, the score is when each was parked), and the sweep's log line for each says why. ` +
+        `What helps: once the sender can receive again, their own take-back works, and POST /v2-return {linkHex, kind} ` +
+        `tries the return at once and, if it is still refused, gives the link twenty more scheduled tries. Mailed when ` +
+        `the number changes and once a week while it does not. (${counts}; ${sweep.line}.)`,
+    });
+  }
+
+  const overdueSeconds = backlog.oldestDueAt !== null && backlog.oldestDueAt <= nowSeconds ? nowSeconds - backlog.oldestDueAt : 0;
+  const sweepRuns = sweep.ageSeconds !== null && sweep.ageSeconds <= RETURN_SWEEP_STALE_AFTER_SECONDS;
+  if (overdueSeconds > RETURNS_OVERDUE_AFTER_SECONDS) {
+    const hours = (overdueSeconds / 3600).toFixed(1);
+    const oldest = new Date((backlog.oldestDueAt ?? 0) * 1000).toISOString();
+    if (sweepRuns && sweep.stopped === SWEEP_STOPPED_UNSUPPORTED) {
+      alerts.push({
+        severity: "info",
+        title: RETURNS_WAIT_FOR_UPGRADE_TITLE,
+        detail:
+          `${backlog.due} expired ${backlog.due === 1 ? "link waits" : "links wait"} for a return the installed escrow cannot make ` +
+          `yet (it is older than LumenDrop 0.4.0); the oldest has waited ${hours} hours, since ${oldest}. Until the upgrade ` +
+          `is installed each sender takes an expired link back themselves, as before. (${counts}; ${sweep.line}.)`,
+      });
+    } else {
+      const cause = !sweepRuns
+        ? `The sweep itself has stopped: ${sweep.line}. It is skipped while the sponsor is halted, and it needs its own ` +
+          `Cron Trigger (lib/schedule.ts)`
+        : sweep.stopped
+          ? `The sweep runs and ends early: ${sweep.line}`
+          : `The sweep runs and the queue is longer than it drains (two returns a run): ${sweep.line}`;
+      alerts.push({
+        severity: "page",
+        title: RETURNS_OVERDUE_TITLE,
+        detail:
+          `${backlog.due} expired ${backlog.due === 1 ? "link is" : "links are"} past ${backlog.due === 1 ? "its" : "their"} time and still in the ` +
+          `escrow; the oldest has waited ${hours} hours, since ${oldest} (the sweep is due every 15 minutes and this pages ` +
+          `past ${RETURNS_OVERDUE_AFTER_SECONDS / 3600} hours). ${cause}. Nothing is lost: each sender can take their link ` +
+          `back themselves at any time, and anybody may call the escrow's return for an expired link. Check the halt ` +
+          `(/health), the day's fee budget, and the Worker's log for [return-sweep] lines. (${counts}.)`,
+      });
+    }
+  } else if (backlog.parked === 0) {
+    alerts.push({ severity: "info", title: RETURNS_INFO_TITLE, detail: `${counts}; ${sweep.line}.` });
+  }
   return true;
 }
 
@@ -1282,10 +1919,27 @@ function alertSlug(title: string): string {
 }
 
 /**
+ * What the cooldown counts an alert by: its title, or for an alert raised once per event (`key`) the
+ * title and that event. Counting a one-shot alert by its title alone lost pages: on 2026-12-11 a
+ * second upgrade proposal (a different wasm hash) was raised fifteen minutes after the first one was
+ * mailed, the cooldown held it as a repeat, and since an event is raised only in the run that scans
+ * its ledger, that page was never sent at all.
+ */
+export function cooldownSlug(alert: Alert): string {
+  const title = alertSlug(alert.title);
+  if (!alert.key) return title;
+  const key = alert.key.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64);
+  return key ? `${title.slice(0, 40)}-${key}` : title;
+}
+
+/**
  * Drop alerts that were already emailed inside the cooldown, and reset the clock for any that
  * have since cleared, so a problem that comes back pages immediately instead of serving out a
  * stale silence. Fails OPEN: if the store is unreachable we send, because a missed page is
  * worse than a duplicate one.
+ *
+ * An alert is counted by `cooldownSlug`: its title, or for a one-shot event alert the title and the
+ * event, so a different event under the same title is never mistaken for a repeat.
  *
  * It does NOT start the cooldown: `markAlerted` does, once Resend has accepted the email. Stamping
  * here, before the send, let one failed send silence that page for six hours. `force` lets an alert
@@ -1298,7 +1952,11 @@ export async function withoutRepeats(
   opts: { now?: number; force?: (a: Alert) => boolean } = {},
 ): Promise<Alert[]> {
   const now = opts.now ?? Date.now();
-  const active = new Set(alerts.map((a) => alertSlug(a.title)));
+  /* Only CONDITIONS take part in the clear-and-reset bookkeeping below. A one-shot event is raised in
+   * the one run that reads it and absent from the next, so resetting its stamp on absence would make
+   * its cooldown last a single run: a scan that reads the same ledgers again (a lost cursor) mailed
+   * the same proposal twice. Its stamp lives under its own expiring key instead (`markAlerted`). */
+  const active = new Set(alerts.filter((a) => !a.key).map(cooldownSlug));
   const memory = memoryOf(network);
 
   /* Namespaced by network (D3). These keys were `watchdog:alerting` and `watchdog:alerted:<slug>`
@@ -1325,7 +1983,11 @@ export async function withoutRepeats(
       due.push(a);
       continue;
     }
-    const slug = alertSlug(a.title);
+    const slug = cooldownSlug(a);
+    if (a.key) {
+      if (await eventDue(a, network, now, a.holdMs ?? alertCooldownMs())) due.push(a);
+      continue;
+    }
     /* The stamp the store keeps, or, while the store cannot be read, the one this isolate kept when
      * it mailed (markAlerted): the store's outage is exactly when a page would otherwise be mailed on
      * every run. The later of the two counts; a stamp the store has reset to 0 wins nothing. */
@@ -1343,12 +2005,57 @@ export async function withoutRepeats(
  * is retried next run. Kept in the store and in this isolate's memory, so a store that cannot be
  * written does not re-mail the same page on every run while it lasts.
  */
-export async function markAlerted(alerts: Alert[], network: StellarNetwork, now = Date.now()): Promise<void> {
+export async function markAlerted(alerts: Alert[], network: StellarNetwork, now = Date.now(), holdMs = alertCooldownMs()): Promise<void> {
   const memory = memoryOf(network);
-  for (const slug of new Set(alerts.map((a) => alertSlug(a.title)))) {
-    memory.alerted.set(slug, now);
-    await kvSet(`watchdog:${network}:alerted:${slug}`, String(now));
+  // An event is held until its hold runs out; the ones that have are dropped so the map stays small.
+  for (const [slug, until] of memory.events) if (until <= now) memory.events.delete(slug);
+  // An alert that names its own hold keeps it; the caller's `holdMs` is for the ones that do not.
+  const slugs = new Map(alerts.map((a) => [cooldownSlug(a), a.key ? (a.holdMs ?? holdMs) : null] as const));
+  for (const [slug, eventHoldMs] of slugs) {
+    if (eventHoldMs !== null) {
+      memory.events.set(slug, now + eventHoldMs);
+      await kvSetExpiring(`watchdog:${network}:event:${slug}`, String(now), eventHoldMs / 1000);
+    } else {
+      memory.alerted.set(slug, now);
+      await kvSet(`watchdog:${network}:alerted:${slug}`, String(now));
+    }
   }
+}
+
+/**
+ * Whether a one-shot event page is due: not mailed inside `holdMs`, by the store's stamp (which also
+ * expires on its own) or by this isolate's, which is what holds it while the store cannot be read.
+ */
+async function eventDue(a: Alert, network: StellarNetwork, now: number, holdMs: number): Promise<boolean> {
+  const slug = cooldownSlug(a);
+  if ((memoryOf(network).events.get(slug) ?? 0) > now) return false;
+  const stored = Number.parseInt((await kvGet(`watchdog:${network}:event:${slug}`)) ?? "0", 10);
+  return !(Number.isFinite(stored) && stored > 0 && now - stored < holdMs);
+}
+
+/**
+ * Mail one-shot event pages (each with a `key`) from a job that is not the watchdog run, such as the
+ * state-expiry keeper (lib/expiry-keeper.ts). Only the events' own stamps are read and written:
+ * `withoutRepeats` would count every watchdog condition this caller knows nothing about as cleared
+ * and reset its clock, so the next watchdog run would mail it again. A page without a key is a
+ * condition, which belongs to the watchdog, and is not mailed from here. `holdMs` is how long the same
+ * event stays quiet (a key that carries the day and a 24-hour hold mail once a day). Returns what was
+ * mailed; nothing when delivery is not configured.
+ */
+export async function mailEventAlerts(
+  alerts: Alert[],
+  network: StellarNetwork,
+  opts: { now?: number; holdMs?: number } = {},
+): Promise<Alert[]> {
+  const now = opts.now ?? Date.now();
+  const holdMs = opts.holdMs ?? alertCooldownMs();
+  const events = alerts.filter((a) => a.key && a.severity !== "info");
+  if (events.length === 0 || !alertingStatus().configured) return [];
+  const due: Alert[] = [];
+  for (const a of events) if (await eventDue(a, network, now, holdMs)) due.push(a);
+  if (due.length === 0 || !(await emailAlerts(due, network))) return [];
+  await markAlerted(due, network, now, holdMs);
+  return due;
 }
 
 /**
@@ -1452,6 +2159,7 @@ export async function runWatchdog(
     confirmDelayMs: opts.confirmDelayMs ?? WASM_CONFIRM_DELAY_MS,
   };
   const readInstance = instanceReader(config, config.lumendropContract ?? "");
+  const readDependents = dependentsReader(config, readInstance);
 
   /* AUTO-HALT, on the two key-compromise tripwires and nothing else (see the constants), and only
    * when the caller allows it (`autoHalt`, which only the Worker's scheduled run passes). The halt
@@ -1579,9 +2287,15 @@ export async function runWatchdog(
   await haltNow(); // a confirmed wasm change halts before the expiry and fee reads
 
   try {
-    if (await checkStateExpiry(config, alerts, readInstance)) checked.push("escrow-ttl");
+    if (await checkStateExpiry(config, alerts, readInstance, readDependents)) checked.push("escrow-ttl");
   } catch (e) {
     checkFailed("Watchdog check failed: escrow state expiry", "Archival would arrive unannounced until this clears", e);
+  }
+
+  try {
+    if (await checkOwner(config, alerts, readDependents, run)) checked.push("escrow-owner");
+  } catch (e) {
+    checkFailed("Watchdog check failed: escrow owner", "A change of the escrow's owner or of its signers would go unnoticed until this clears", e);
   }
 
   try {
@@ -1591,9 +2305,36 @@ export async function runWatchdog(
   }
 
   try {
+    if (await checkReturns(config, alerts, run)) checked.push("returns");
+  } catch (e) {
+    checkFailed("Watchdog check failed: return sweep", "Parked and overdue returns are unobserved until this clears", e);
+  }
+
+  try {
     if (await checkNearRelayer(alerts)) checked.push("near-relayer");
   } catch (e) {
     checkFailed("Watchdog check failed: NEAR relayer", "The NEAR relayer's float is unobserved until this clears", e);
+  }
+
+  /* THE PROTOCOL TRIPWIRE (lib/protocol-tripwire.ts), on the testnet Worker only: the signal is the
+   * same for every deployment and one mail is enough. The heads-up (testnet ahead of mainnet) is a
+   * one-shot event mailed through the event path with its own two-week hold, so a gap of weeks is
+   * one mail; it is logged here as info. The unverified-protocol page is a condition and goes
+   * through the run's normal alerts, repeating until VERIFIED_PROTOCOL is raised. */
+  if (network === "testnet") {
+    try {
+      for (const a of protocolAlerts(await readProtocols({ testnet: config.sorobanRpcUrl }))) {
+        if (a.key) {
+          alerts.push({ severity: "info", title: a.title, detail: a.detail });
+          if (run.persist) await mailEventAlerts([a], network, { now, holdMs: PROTOCOL_HEADS_UP_HOLD_MS });
+        } else {
+          alerts.push(a);
+        }
+      }
+      checked.push("protocol");
+    } catch (e) {
+      checkFailed("Watchdog check failed: protocol tripwire", "A protocol upgrade would arrive unannounced until this clears", e);
+    }
   }
 
   /* THE STORE OUTAGE, as one line. A store that cannot be read is the blind source every check
@@ -1661,12 +2402,13 @@ export async function runWatchdog(
     alerts.push(
       autoHalted
         ? {
-            severity: "page",
+            severity: "critical",
             title: AUTO_HALT_TITLE,
             detail: haltedDetail(network, why, run, tripped.some((a) => a.title === TRIPWIRE_FORBIDDEN_OP), scanMoved),
           }
         : {
-            severity: "page",
+            // The worst case this file knows: a tripwire fired and the sponsor is STILL running.
+            severity: "critical",
             title: AUTO_HALT_FAILED_TITLE,
             detail:
               `The tripwire fired (${why}) but the halt could NOT be written (${haltFailure || "no store configured"}), so the ` +

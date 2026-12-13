@@ -1,0 +1,80 @@
+# Excerpts from the weekly contract-security workflow (.github/workflows/contract-security.yml), run 47828474116, 2026-12-07, commit 02ca480.
+# IMPORTANT: that commit carries LumenDrop 0.3.0 source, not 0.4.0. These results are recorded for continuity and do not describe the 0.4.0 code.
+# Lines are copied verbatim from the job logs (timestamps kept, terminal colour codes removed).
+
+## Scout static analysis (job log 146660833081): could not run
+2026-12-07T13:15:08.5103460Z ##[group]Run cargo scout-audit -o sarif --output-path scout.sarif || true
+2026-12-07T13:15:08.5524125Z [INFO] Validating CLI arguments...
+2026-12-07T13:15:10.8563661Z [INFO] Getting detector names...
+2026-12-07T13:15:12.3740300Z [INFO] Compiling detectors...
+2026-12-07T13:15:40.0116247Z [ERROR] Failed to build detectors:
+2026-12-07T13:15:40.0117296Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-07T13:15:40.0117890Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-07T13:15:40.0347481Z [INFO] Validating CLI arguments...
+2026-12-07T13:15:40.4961061Z [INFO] Getting detector names...
+2026-12-07T13:15:40.8339202Z [INFO] Compiling detectors...
+2026-12-07T13:16:11.1590918Z [ERROR] Failed to build detectors:
+2026-12-07T13:16:11.1591815Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/rust)
+
+## Fuzzing, escrow_solvency target, 600 s (job log 146660833576)
+2026-12-07T13:15:12.3483890Z ##[group]Run cargo fuzz run escrow_solvency --target x86_64-unknown-linux-gnu -- -max_total_time=600
+2026-12-07T13:27:32.9363405Z #96952	DONE   cov: 9266 ft: 31953 corp: 836/33Kb lim: 104 exec/s: 161 rss: 543Mb
+2026-12-07T13:27:32.9397119Z Done 96952 runs in 601 second(s)
+(no crash, no sanitizer report; job conclusion: success)
+
+## Mutation testing, 0.3.0 (job log 146660833781)
+2026-12-07T13:15:07.0984643Z ##[group]Run PROPTEST_CASES=16 cargo mutants -f src/lib.rs --timeout 120 -j 2 || true
+2026-12-07T13:15:07.2090117Z Found 70 mutants to test
+2026-12-07T13:18:08.7899115Z MISSED   src/lib.rs:442:33: replace || with && in LumenDrop::claim_share in 2s build + 2s test
+2026-12-07T13:19:38.0056416Z 70 mutants tested in 5m: 1 missed, 62 caught, 7 unviable
+
+## OpenZeppelin soroban-scanner JSON report (job log 146660833677, artifact soroban-scanner-report)
+{
+  "errors": [],
+  "scanned": [
+    "contracts/lumen-drop/src/test.rs",
+    "contracts/lumen-drop/src/lib.rs"
+  ],
+  "detector_responses": {
+    "contract-without-functions": {
+      "findings": [
+        {
+          "instances": [
+            {
+              "path": "contracts/lumen-drop/src/lib.rs",
+              "offset_start": 9908,
+              "offset_end": 9941,
+              "fixes": [],
+              "extra": {
+                "metavars": {
+                  "CONTRACT_NAME": "LumenDrop"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "metadata": {}
+    },
+    "file-without-no-std": {
+      "findings": [
+        {
+          "instances": [
+            {
+              "path": "contracts/lumen-drop/src/test.rs",
+              "offset_start": 0,
+              "offset_end": 0,
+              "fixes": [],
+              "extra": {
+                "metavars": null
+              }
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "metadata": {}
+    }
+  }
+}

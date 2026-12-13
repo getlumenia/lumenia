@@ -1,0 +1,16 @@
+# Pages (label oz-monitor-stalled) when the OpenZeppelin Monitor's per-network checkpoint
+# (~/oz/data/<network>_last_block.txt) is older than LUMENIA_OZ_STALL_MINUTES (default 15), and
+# resolves the page once every watched network advances again.
+# Exit codes (ops/monitor/second-watcher/oz-liveness.sh): 0 healthy, 1 stalled (paged), 2 usage,
+# 3 stalled and the pager failed.
+[Unit]
+Description=Lumenia second watcher: page when the OpenZeppelin Monitor stops advancing
+
+[Service]
+Type=oneshot
+Environment=LUMENIA_HOME=%h
+EnvironmentFile=-%h/etc/watcher.env
+ExecStart=%h/repo/ops/monitor/second-watcher/oz-liveness.sh
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+UMask=0077

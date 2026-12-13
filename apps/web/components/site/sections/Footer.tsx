@@ -18,7 +18,7 @@ const WAITLIST: [string, string] = [realMoneyOpen() ? "Get started" : "Waitlist"
 const COLS = [
   { title: "Product", links: [["How it works", "/how-it-works"], ["See it work", "/try"], ["Browser extension", "/extension"], ["Tools", "/tools"], WAITLIST, ["Cash-out", "/cash-out"]] },
   { title: "Company", links: [["About", "/about"], ["Roadmap", "/roadmap"], ["Live numbers", "/stats"], ["Public ledger", "/ledger"], ["Developers", "/developers"], ["Brand", "/brand"]] },
-  { title: "Legal", links: [["Privacy", "/privacy"], ["Terms", "/terms"]] },
+  { title: "Legal", links: [["Privacy", "/privacy"], ["Terms", "/terms"], ["Safety", "/safety"]] },
 ];
 
 export function Footer() {

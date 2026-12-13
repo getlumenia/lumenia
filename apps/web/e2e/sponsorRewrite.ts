@@ -9,6 +9,11 @@ import type { BrowserContext } from "@playwright/test";
  * It is a URL REWRITE, not a stub: every byte still comes from the real sponsor code + real testnet.
  * No-op against the live URL (`SPONSOR_URL` unset or == the baked origin), so the same specs run
  * unchanged as the post-deploy live regression.
+ *
+ * SPONSOR_REISSUE=1 re-issues even when the target IS the baked origin. That is the one case the
+ * no-op cannot serve: a LOCAL web build (a working tree that is not pushed yet) against the
+ * DEPLOYED sponsor, which answers a page on localhost without the CORS header. The test process
+ * makes the call instead of the page, and every byte still comes from the deployed Worker.
  */
 /**
  * ONE baked origin. Every surface that talks to the sponsor — the v1 claim route (/c/[id])
@@ -22,10 +27,11 @@ const BAKED_SPONSORS = ["https://lumenia-sponsor.avakit.workers.dev"] as const;
 export async function rewriteSponsor(
   context: BrowserContext,
   target: string | undefined = process.env.SPONSOR_URL,
+  reissue: boolean = process.env.SPONSOR_REISSUE === "1",
 ): Promise<void> {
   if (!target) return;
   for (const baked of BAKED_SPONSORS) {
-    if (target === baked) continue; // already pointing there — nothing to rewrite
+    if (target === baked && !reissue) continue; // already pointing there: nothing to rewrite
     await context.route(`${baked}/**`, async (route) => {
       const req = route.request();
       const url = new URL(req.url());

@@ -12,6 +12,12 @@ import { defineConfig, devices } from "@playwright/test";
  * This is a post-deploy gate, not a per-save test — each run consumes friendbot
  * funding + one on-chain Claimable Balance (testnet, worthless).
  */
+/**
+ * PW_EXECUTABLE_PATH: a Chromium build already on this machine, for a local run when the build this
+ * Playwright version pins is not installed. CI installs the pinned build and leaves this unset.
+ */
+const executablePath = process.env.PW_EXECUTABLE_PATH || undefined;
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -23,6 +29,7 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     trace: "retain-on-failure",
     video: "retain-on-failure",
+    ...(executablePath ? { launchOptions: { executablePath } } : {}),
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

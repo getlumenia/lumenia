@@ -18,11 +18,11 @@ import { Buffer } from "buffer";
 import {
   Asset,
   BASE_FEE,
-  Horizon,
   Keypair,
   Operation,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
+import { failoverHorizon } from "./failover";
 import { activeNetwork, type NetworkConfig } from "./network";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
 import { isUnconfirmedSubmit, signedFacts, submitHashes, throwIfUnconfirmed, type UnconfirmedSubmitError } from "./unconfirmed";
@@ -77,7 +77,7 @@ export async function sweepIntoHome(opts: SweepOptions): Promise<{ hash: string 
   const throwaway = Keypair.fromRawEd25519Seed(Buffer.from(opts.throwawaySeed));
   const source = throwaway.publicKey();
 
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const acc = await server.loadAccount(source);
 
   // ONE inner tx, all ops throwaway-sourced, in the order the SWEEP policy pins.

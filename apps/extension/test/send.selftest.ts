@@ -150,6 +150,7 @@ async function main() {
       const p: PreparedDeposit = {
         link,
         linkHex,
+        sender: opts.signer.publicKey(),
         retrySafeAfter: clock.now + 120_000,
         innerHash: hexId(idSeq++),
         expiry: opts.expiry ?? Math.floor(clock.now / 1000) + 7 * 86400,

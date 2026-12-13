@@ -74,6 +74,14 @@ SPONSOR_MIN_XLM = "50"
 # contract's instance or code is fewer than this many days from Soroban state archival.
 SPONSOR_MIN_RECIPIENTS = "25"
 SPONSOR_MIN_TTL_DAYS = "21"
+# State-expiry keeper (lib/expiry-keeper.ts, SOW 3 D3): at 03/09/15/21:48 UTC it reads when the
+# escrow's instance, running code, a pending upgrade's code and its USDC balance archive, and
+# extends every entry under 28 days to 120 days, paying from the sponsor inside this monthly
+# budget and never more than the per-run cap in one transaction. Above either it pages instead of
+# paying. Testnet rent runs about 4.5 times mainnet per byte-day (157 XLM simulated 2026-12-11 for
+# two code entries plus the instance and the balance), so these are the code defaults made explicit.
+KEEPER_MONTHLY_BUDGET_XLM = "250"
+KEEPER_MAX_RUN_XLM = "250"
 # EVENT 19-20 Sept 2026: the venue is one NAT address and one claim costs three sponsor requests
 # (/create-account, /feebump, /v2-claim), so the 30/min default 429s a crowd. The per-account cap
 # is raised with it, because all three calls key on the SAME fresh recipient key and at 5 a single
@@ -97,7 +105,29 @@ ACCOUNT_RATE_CAP = "15"
 # reads `cliver: 25.2.0#`: a 25.2.0 build that stamped no commit, which neither the release binary
 # nor a cargo install of 25.2.0 does today; ops/wasm-normalize-cliver.py strips the stamp, and the
 # mainnet pin below then reproduced from this source on 2026-11-10), not simply the same commit.
-LUMENDROP_WASM_HASH = "4b5780ebf4848913c4f1557df1468391e3c26f4106ef0ff23ec1e3caf79cb68b"
+# 2026-12-11: LumenDrop 0.3.0 installed on testnet by the 2-of-3 owner (install 6a90311a...,
+# 17:49:41Z), built from da04a00 with stellar-cli 30.0.1 on macOS arm64 (the public Linux runner
+# builds the same source to a51afdd3..., the release pin: contracts/lumen-drop/release-pins.txt).
+# The 0.2.0 pin it replaces was 4b5780eb...
+LUMENDROP_WASM_HASH = "eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1"
+# The announced next code (ops/RUNBOOK_GOVERNANCE.md section 3, step 7): LumenDrop 0.4.0, proposed
+# 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC (a macOS build as well; the
+# release pin for 0.4.0 is f09e9f14...). When the escrow runs it, the
+# watchdog pages "re-pin the Worker" instead of halting. After the install: move this hash to
+# LUMENDROP_WASM_HASH, delete this line, deploy.
+LUMENDROP_WASM_NEXT = "29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06"
+# WHO CONTROLS THE ESCROW (lib/owner-watch.ts), as one line: the owner its instance names, that
+# account's master weight, its low/medium/high thresholds and its signers. The watchdog reads the
+# same from the ledger on every run and raises a CRITICAL alert on any difference. A signer added
+# or removed, a weight raised or a threshold lowered emits no contract event and changes no code,
+# so this comparison is the only signal there is. It never halts the sponsor (the owner can pause
+# new escrow and propose an upgrade, never move escrowed money). After a PLANNED change of signers
+# the order is: change them, read the new line, paste it here, deploy this Worker:
+#   pnpm --filter @lumenia/sponsor owner-pin -- --network testnet          (prints the line)
+#   pnpm --filter @lumenia/sponsor owner-pin -- --network testnet --check  (exit 0 when it matches)
+# Read 2026-12-11 23:33 UTC at ledger 6,201,675: a 2-of-3 (the master key and two co-signers, weight
+# 1 each, every threshold 2).
+LUMENDROP_OWNER_PIN = "v1 owner=GDASCEEDNNHMJPYPTWXG65NFDSJKSEUIWSEV7EKRIEL67F4XN3HMSSKI master=1 thresholds=2/2/2 signers=GAYEURFGV3LGIBW5XFCTFL2J53M46IE7ZXEPW24OIK6YRPGRJ3SJUIN2:1,GDCQJMSBSADQGEBI2ALPJKL4NTXSBKVJVKPC66QO52ASHLQ5J6D6QCR4:1"
 # Event beacon: hashed account ids (`aid`, 16 hex) whose events are dropped before any counter is
 # touched, so the team's own demo accounts never read as strangers. Comma-separated; compute one
 # with `pnpm --filter @lumenia/sponsor aid G...` (SHA-256 of the address, first 8 bytes). Empty =
@@ -146,9 +176,13 @@ binding = "CF_VERSION_METADATA"
 # calls. Alerts appear in `wrangler tail`; set RESEND_API_KEY + ALERT_NOTIFY_TO (secrets) to
 # also get email. Every 15 minutes is well inside the free plan's cron allowance.
 [triggers]
-# The second schedule is the NEAR practice sweep (lib/near-practice-sweep.ts PRACTICE_SWEEP_CRON):
-# expired practice links go back to the shared practice balance. Testnet only.
-crons = ["*/15 * * * *", "7,22,37,52 * * * *"]
+# Two triggers, and lib/schedule.ts decides which job each run is (the account's five Cron
+# Triggers are shared with the mainnet Worker below, so the two sweeps share one):
+#   */15              the watchdog
+#   3,18,33,48        the return sweep: expired v2 links go back to their senders (lib/return-sweep.ts)
+#   7,22,37,52        the NEAR practice sweep: expired practice links go back to the practice
+#                     balance (lib/near-practice-sweep.ts). Testnet only.
+crons = ["*/15 * * * *", "3,7,18,22,33,37,48,52 * * * *"]
 
 # Uncomment after the Worker exists + the zone DNS is set:
 # [[routes]]
@@ -189,6 +223,12 @@ KMS_REGION = "eu-central-1"
 LUMENDROP_LEGACY_CONTRACTS = ""
 # The wasm the escrow is expected to run; the watchdog pages if the deployed bytecode differs.
 LUMENDROP_WASM_HASH = "38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a"
+# Who controls the mainnet escrow, as one line (see the testnet block above for what it is and how
+# to re-pin; here: owner-pin -- --network mainnet, then `npx wrangler deploy --env mainnet`). Read
+# 2026-12-11 23:33 UTC at ledger 65,948,150: the 2-of-3 cold owner set up on 2026-09-18 (the master
+# key and two co-signers, weight 1 each, every threshold 2). Moving a key to another device REPLACES
+# a signer, so it changes this line: re-pin in the same sitting, or the watchdog pages CRITICAL.
+LUMENDROP_OWNER_PIN = "v1 owner=GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2 master=1 thresholds=2/2/2 signers=GCHWNXKQN5OH4WOOCO6POKKNC4YCHPDFZIKBBO3GL3V457ITWMHSFFUE:1,GDIZE6XJ36EDO4G2G674DCHMNRQLHOQN3JH7EZDBIQENOJABPSYL44EQ:1"
 # Same as the testnet block: the team's hashed account ids to keep out of the event counters.
 # Set the team wallet(s) here before the event so seeded sends never read as organic ones.
 EVENTS_EXCLUDE_AIDS = "b8336d21766a3493"
@@ -236,6 +276,12 @@ SPONSOR_MIN_XLM = "3"
 # spendable at 1.50004 XLM per onboarding = 22 recipients left, so this fires until the top-up.
 SPONSOR_MIN_RECIPIENTS = "25"
 SPONSOR_MIN_TTL_DAYS = "21"
+# State-expiry keeper on mainnet: a DRY RUN until the owner sets a budget. With 0 it simulates the
+# extension at each slot and pages "Escrow state extension needs approval" with the measured cost
+# instead of paying (the 2026-09-09 extension was 28.1 XLM for 3M ledgers of code). The per-run cap
+# is the ceiling once a budget is set; the day fee budget above is also weighed before any payment.
+KEEPER_MONTHLY_BUDGET_XLM = "0"
+KEEPER_MAX_RUN_XLM = "50"
 # Pilot mode ON for mainnet: only owner-approved wallets may move value here.
 PILOT_MODE = "1"
 
@@ -244,4 +290,6 @@ PILOT_MODE = "1"
 binding = "CF_VERSION_METADATA"
 
 [env.mainnet.triggers]
-crons = ["*/15 * * * *"]
+# The watchdog, and three minutes after it the return sweep (lib/schedule.ts, lib/return-sweep.ts):
+# an expired, unclaimed link goes back to the account that funded it, with nobody's signature.
+crons = ["*/15 * * * *", "3,18,33,48 * * * *"]

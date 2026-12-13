@@ -181,6 +181,13 @@ export function classifyClaimError(err: unknown): ClaimErrorInfo {
     return { kind: "refused", detail: "the server's answer did not match what this app asked for", retryable: false };
   }
 
+  /* A ONE-TO-ONE claim LumenDrop 0.4.0 refused at the link's expiry (the relayer's `link-expired`,
+   * apps/sponsor/src/lib/soroban-relay.ts): the money is going back to its sender by itself, and
+   * asking again cannot change that. Terminal, like every pool refusal below. */
+  if (/\blink-expired\b/i.test(blob)) {
+    return { kind: "expired", detail: "this link expired, so it can't be claimed any more", retryable: false };
+  }
+
   /* A GROUP claim the escrow refused (the relayer's tokens - apps/sponsor/src/lib/soroban-relay.ts).
    *
    * The blanket rule first, because it is the part that matters: a group claim that reached the

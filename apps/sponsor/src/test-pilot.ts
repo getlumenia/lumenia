@@ -701,6 +701,19 @@ async function main() {
     );
     const tagged = (await (await worker.fetch(new Request("https://sponsor.test/health"), { CF_VERSION_METADATA: { ...META, tag: "6b6b98c" } })).json()) as Record<string, any>;
     check("a deploy tagged with its commit shows the tag", tagged.version?.tag === "6b6b98c", JSON.stringify(tagged.version));
+    // The canary's accounts (CANARY_ACCOUNTS, public keys): what the risk page uses to tell a canary's claim apart.
+    check("without CANARY_ACCOUNTS the canary list is there and empty", Array.isArray(h.canary?.accounts) && h.canary.accounts.length === 0, JSON.stringify(h.canary));
+    const CANARY_A = Keypair.random().publicKey();
+    const CANARY_B = Keypair.random().publicKey();
+    process.env.CANARY_ACCOUNTS = `${CANARY_A}, ${CANARY_B},not-an-address,${CANARY_A}`;
+    const withCanary = (await (await worker.fetch(new Request("https://sponsor.test/health"), {})).json()) as Record<string, any>;
+    check(
+      "with it, /health lists exactly the two G addresses (a repeat once, an entry that is no address dropped)",
+      JSON.stringify(withCanary.canary?.accounts) === JSON.stringify([CANARY_A, CANARY_B]),
+      JSON.stringify(withCanary.canary),
+    );
+    check("and the page still carries nothing secret-shaped", !/S[A-Z2-7]{55}/.test(JSON.stringify(withCanary)));
+    delete process.env.CANARY_ACCOUNTS;
     delete process.env.PILOT_MODE;
     clearKv();
   }

@@ -26,6 +26,21 @@ import { MoneyCard } from "./MoneyCard";
 import { copy as uiCopy } from "../../lib/copy";
 import { sendEvent } from "../../lib/events";
 import { shareMoneyLink } from "../../lib/share";
+import { useLinksComeHome } from "../../lib/use-links-come-home";
+
+/**
+ * The link's expiry in this phone's own words. The card only ever renders after a send, on the
+ * client, so a locale- and timezone-dependent string cannot cause a hydration mismatch here.
+ */
+function expiryLabel(unixSec: number): string {
+  return new Date(unixSec * 1000).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export function LinkReadyCard({
   link,
@@ -39,6 +54,7 @@ export function LinkReadyCard({
   trackHref,
   footnote,
   beacon = true,
+  expiry,
 }: {
   link: string;
   balanceId: string;
@@ -60,6 +76,8 @@ export function LinkReadyCard({
   footnote?: ReactNode;
   /** Whether copy and share beacon `link_shared` to the Stellar sponsor. Off for a rail it does not count. */
   beacon?: boolean;
+  /** Unix seconds the link stops paying out. Named only where the escrow sends unclaimed links home. */
+  expiry?: number;
 }) {
   const [copied, setCopied] = useState(false);
   const [fellBack, setFellBack] = useState(false);
@@ -76,6 +94,17 @@ export function LinkReadyCard({
     if (beacon) void sendEvent("link_shared", balanceId, account);
   };
   const track = trackHref === undefined ? `/sent/${sentId}` : trackHref;
+  /* What happens to money nobody claims. "Comes back by itself" only once the escrow has said it sends
+     links home (LumenDrop 0.4.0); on any other escrow, and until it answers, the take-back sentence,
+     which is true on every escrow. A rail with its own footnote never asks. */
+  const comesHome = useLinksComeHome({ enabled: footnote === undefined });
+  const backLine = group
+    ? comesHome
+      ? uiCopy.link.groupComesBack
+      : uiCopy.link.groupTakeBack
+    : comesHome && expiry
+      ? uiCopy.link.comesBack(expiryLabel(expiry))
+      : uiCopy.link.takeBack;
 
   async function copy() {
     try {
@@ -159,19 +188,18 @@ export function LinkReadyCard({
         </button>
       </div>
 
-      {/* Nothing comes back by itself: the take-back is the sender's to do, from where they sent it,
-          and until then the link still pays out (lib/copy.ts `link`). */}
+      {/* What happens to unclaimed money, in the words its escrow licenses (`backLine` above). */}
       {footnote !== undefined ? (
         <p className="text-xs text-ink-soft">{footnote}</p>
       ) : locked ? (
         <p className="text-xs text-ink-soft">
           Now send them the password a different way: a call, or another app. In the same chat as
-          the link, it protects nothing. {group ? uiCopy.link.groupTakeBack : uiCopy.link.takeBack}
+          the link, it protects nothing. {backLine}
         </p>
       ) : (
         <p className="text-xs text-ink-soft">
           Share it privately with the person it&apos;s for. Whoever holds the link can claim it, like cash in an
-          envelope. {group ? uiCopy.link.groupTakeBack : uiCopy.link.takeBack}
+          envelope. {backLine}
         </p>
       )}
       {track ? (

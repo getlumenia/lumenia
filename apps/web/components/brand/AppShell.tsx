@@ -16,6 +16,7 @@ import { usePathname } from "next/navigation";
 import { Bell, LifeBuoy, Send, HandCoins } from "lucide-react";
 import { useWallet } from "../../lib/wallet";
 import { ensureCanReceive } from "../../lib/receivable";
+import { returnExpiredOnOpen } from "../../lib/link-return";
 import { backupBlocksRealMoney } from "../../lib/pilot-access";
 import { hasBackup } from "../../lib/recovery-api";
 import { loadUnreadCount } from "../../lib/notifications";
@@ -82,6 +83,25 @@ function KeepAccountReceivable() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [network, account, unlocked]);
+  return null;
+}
+
+/**
+ * The sender's side of "a link nobody claims comes back by itself" (LumenDrop 0.4.0, SOW 3 D2): when
+ * the app opens with an account on this device, its own expired, unclaimed links are asked to go
+ * home through the sponsor's /v2-return. No signature, nothing to approve, nothing on screen: the
+ * sponsor's 15-minute sweep does the same on its own, and this covers the time it is behind or down.
+ *
+ * `returnExpiredOnOpen` (lib/link-return.ts) decides everything else: only on an escrow that says it
+ * sends links home, at most every ten minutes per device, a few links per opening, and never a throw.
+ * Renders nothing, ever. /sent shows the outcome, with the transaction that did it.
+ */
+function SendLinksHome() {
+  const { account, network } = useWallet();
+  useEffect(() => {
+    if (!account) return;
+    void returnExpiredOnOpen(account.address);
+  }, [account, network]);
   return null;
 }
 
@@ -276,6 +296,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 have been for a product whose keys live on the phone. */}
             <AccountMenu />
             <KeepAccountReceivable />
+            <SendLinksHome />
             {/* The theme switch used to sit here and no longer does. Measured, not guessed: the row
                 needs 257px for its links and has 193px even on a 430px phone, so something had to
                 leave, and this was the only control that is (a) a preference rather than something

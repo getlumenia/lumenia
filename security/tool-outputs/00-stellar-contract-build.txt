@@ -1,0 +1,59 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: stellar contract build --locked && echo && shasum -a 256 target/wasm32v1-none/release/lumen_drop.wasm && wc -c < target/wasm32v1-none/release/lumen_drop.wasm && stellar contract info meta --wasm target/wasm32v1-none/release/lumen_drop.wasm
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T18:58:25Z
+
+ℹ️  CARGO_BUILD_RUSTFLAGS=--remap-path-prefix=~/.cargo/registry/src= SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 STELLAR_CLI_VERSION=30.0.1 cargo rustc --locked --manifest-path=Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+    Finished `release` profile [optimized] target(s) in 0.21s
+ℹ️  Build Summary:
+    Wasm File: target/wasm32v1-none/release/lumen_drop.wasm (34602 bytes optimized (original size was 38994 bytes))
+    Wasm Hash: 29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06
+    Wasm Size: 34602 bytes optimized (original size was 38994 bytes)
+    Exported Functions: 29 found
+      • __constructor
+      • accept_ownership
+      • apply_limits
+      • cancel_limits
+      • cancel_upgrade
+      • claim
+      • claim_message
+      • claim_share
+      • create_drop
+      • deposit
+      • get_drop
+      • get_owner
+      • get_pool
+      • limits
+      • lower_limits
+      • pause
+      • paused
+      • pending_limits
+      • pending_upgrade
+      • propose_limits
+      • propose_upgrade
+      • reclaim
+      • reclaim_pool
+      • renounce_ownership
+      • return_drop
+      • return_pool
+      • transfer_ownership
+      • unpause
+      • upgrade
+✅ Build Complete
+
+
+29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  target/wasm32v1-none/release/lumen_drop.wasm
+   34602
+ℹ️  Loading contract spec from file...
+Contract meta:
+ • binver: 0.4.0
+ • source_repo: github:getlumenia/lumenia
+ • rsver: 1.96.0 (Rust version)
+ • rssdkver: 26.1.1#8ac18efb681a1c0b4b85a38c5a380300344e3f39 (Soroban SDK version and its commit hash)
+ • rssdk_spec_shaking: 2
+ • cliver: 30.0.1#f2a7b74175c34585f3b30a1abf42a2d41cbcc390
+
+
+# finished: 2026-12-11T18:58:26Z
+# exit code: 0
+# wall time: 1 s

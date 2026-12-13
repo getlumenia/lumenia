@@ -10,6 +10,7 @@
  * which stays testnet-only.
  */
 import { Networks } from "@stellar/stellar-sdk";
+import { fallbacksFor, registerEndpoints } from "./failover";
 
 export type NetworkId = "testnet" | "public";
 
@@ -63,6 +64,23 @@ const MAINNET: NetworkConfig = {
   sponsorUrl: process.env.NEXT_PUBLIC_SPONSOR_URL_MAINNET ?? "",
   isMainnet: true,
 };
+
+/**
+ * The second Horizon and RPC providers (lib/failover.ts): record the endpoints behind each of the
+ * four primaries, so every failoverHorizon, failoverRpc and failoverFetch built for one of them
+ * afterwards fails over to them. Unset, a default primary gets the researched provider behind it and
+ * any other primary none; "none" turns it off (the browser extension's build). Each variable is
+ * written out in full because Next inlines a NEXT_PUBLIC_ value only where it appears literally.
+ * Runs once when this module loads, before any client can be built from a config here; exported for
+ * lib/failover.selftest.ts, which resets the failover state between its cases.
+ */
+export function registerFailoverLists(): void {
+  registerEndpoints(TESTNET.horizonUrl, fallbacksFor(TESTNET.horizonUrl, process.env.NEXT_PUBLIC_HORIZON_FALLBACK));
+  registerEndpoints(TESTNET.rpcUrl, fallbacksFor(TESTNET.rpcUrl, process.env.NEXT_PUBLIC_SOROBAN_RPC_FALLBACK));
+  registerEndpoints(MAINNET.horizonUrl, fallbacksFor(MAINNET.horizonUrl, process.env.NEXT_PUBLIC_HORIZON_FALLBACK_MAINNET));
+  registerEndpoints(MAINNET.rpcUrl, fallbacksFor(MAINNET.rpcUrl, process.env.NEXT_PUBLIC_SOROBAN_RPC_FALLBACK_MAINNET));
+}
+registerFailoverLists();
 
 /**
  * The USDC each network escrows: Circle's, on both.

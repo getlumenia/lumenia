@@ -100,6 +100,9 @@ importers:
       near-api-js:
         specifier: 7.4.0
         version: 7.4.0
+      viem:
+        specifier: 2.56.8
+        version: 2.56.8(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)(zod@4.4.3)
     devDependencies:
       '@types/node':
         specifier: ^26.1.1
@@ -113,9 +116,6 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      viem:
-        specifier: 2.56.8
-        version: 2.56.8(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)(zod@4.4.3)
 
   apps/web:
     dependencies:

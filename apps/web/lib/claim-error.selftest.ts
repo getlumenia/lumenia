@@ -396,6 +396,12 @@ async function main() {
 
   const closed = classifyClaimError(sponsorError("/v2-claim", 400, '{"error":"group-claim-failed: expired"}'));
   ok("a closed link reads as expired", closed.kind === "expired");
+  /* LumenDrop 0.4.0: a ONE-TO-ONE claim refused at the link's expiry, the relayer's own token,
+     forwarded through the mainnet redaction as a public refusal. */
+  const single = classifyClaimError(sponsorError("/v2-claim", 400, '{"error":"link-expired: this link expired and can no longer be claimed; its money goes back to its sender"}'));
+  ok("an expired one-to-one link (0.4.0) reads as expired, with no retry", single.kind === "expired" && !single.retryable && !/S[A-Z2-7]{55}/.test(single.detail));
+  const lookalike = classifyClaimError(sponsorError("/v2-claim", 400, '{"error":"unlinked-expiredness"}'));
+  ok("a word that merely contains the token is not it", lookalike.kind !== "expired");
   ok("  ...and is NOT offered a retry", closed.retryable === false);
 
   const mismatch = classifyClaimError(sponsorError("/v2-claim", 400, '{"error":"group-claim-failed: bad-link-key"}'));

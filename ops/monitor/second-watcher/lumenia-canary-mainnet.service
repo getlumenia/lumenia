@@ -1,0 +1,21 @@
+# THE MAINNET CANARY MOVES REAL MONEY: one cent of USDC, back and forth between two builder-owned
+# accounts, through the mainnet sponsor's public routes; a failure pages (label canary-mainnet).
+# Two locks keep it off until the owner turns it on: install.sh never enables its timer, and even
+# an enabled timer skips every run (ExecCondition) until LUMENIA_CANARY_MAINNET=enabled is set in
+# ~/etc/watcher.env. Before that: both accounts approved on the mainnet pilot allowlist, listed in
+# the mainnet Worker's CANARY_ACCOUNTS, and a pilot budget that a twice-daily deposit cannot run
+# out of (README, "Enabling the mainnet canary").
+# Exit codes (apps/sponsor/src/cli/canary.ts): 0 passed or skipped (sponsor halted), 1 failed,
+# 2 usage (a key file missing or readable by others), 3 the pager failed (whatever the run did).
+[Unit]
+Description=Lumenia second watcher: mainnet canary (one cent, funded to claimed)
+
+[Service]
+Type=oneshot
+Environment=LUMENIA_HOME=%h
+EnvironmentFile=-%h/etc/watcher.env
+ExecCondition=/bin/sh -c 'test "$${LUMENIA_CANARY_MAINNET:-}" = enabled'
+ExecStart=%h/repo/ops/monitor/second-watcher/run.sh canary --network mainnet --key-a %h/keys/canary-mainnet-a.secret --key-b %h/keys/canary-mainnet-b.secret --state %h/state/canary-mainnet-state.json --log %h/state/canary-mainnet.jsonl --env-file %h/etc/pager.env --state-dir %h/state $LUMENIA_CANARY_MAINNET_ARGS
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+UMask=0077

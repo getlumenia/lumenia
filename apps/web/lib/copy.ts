@@ -6,10 +6,13 @@
  * money, send, receive, claim, link, held in dollars, "we cover the network cost",
  * "public record" / "publicly verifiable", "take it back" (see `link.takeBack`).
  *
- * NOT approved any more: "comes back to you after 7 days". Unclaimed money never moves by
- * itself. After 7 days the sender MAY take it back, from the browser or extension they sent it
- * from, and until they do the link can still be claimed (the escrow has no expiry on a one-to-one
- * claim). Every screen says it with the sentences in `link` below.
+ * "Comes back to you by itself" is approved ONLY where the escrow holding the link says it sends
+ * links home (LumenDrop 0.4.0; lib/lumendrop.ts `escrowSendsLinksHome`, a read-only simulation,
+ * never a setting): there a link nobody claims goes back to its sender at its expiry with nobody
+ * signing anything, and `link.comesBack` / `link.groupComesBack` say so. Everywhere else, on every
+ * older escrow, unclaimed money never moves by itself: after 7 days the sender MAY take it back,
+ * from the browser or extension they sent it from, and until they do the link can still be claimed.
+ * Those screens say it with `link.takeBack` / `link.groupTakeBack`.
  */
 
 /**
@@ -25,6 +28,21 @@ const LINK_COPY = {
   /** A group link stops paying out when it closes; what is left waits for its sender. */
   groupTakeBack:
     "Whatever nobody takes is yours to take back after it closes, from the browser you made it in. It does not come back by itself.",
+  /**
+   * A one-to-one link on an escrow that sends links home (0.4.0 only, see the note above). `when` is
+   * the link's expiry in this device's own words.
+   */
+  comesBack: (when: string) =>
+    `If nobody claims it by ${when}, it comes back to you by itself, and nobody has to sign anything. Until then, whoever holds the link can claim it.`,
+  /** The same promise before the link exists, when its expiry is still the default week (lib/lumendrop.ts). */
+  comesBackInAWeek:
+    "If nobody claims it within 7 days, it comes back to you by itself, and nobody has to sign anything.",
+  /** A one-to-one link past its expiry, money still on it, on an escrow that sends links home. */
+  onItsWayBack: "Nobody claimed it in time, so it's on its way back to you by itself. Nobody has to sign anything.",
+  /** What is left on a closed group link, on an escrow that sends links home. */
+  groupOnItsWayBack: "That part is on its way back to you by itself, and nobody has to sign anything.",
+  /** A group link on an escrow that sends links home (0.4.0 only). */
+  groupComesBack: "Whatever nobody takes comes back to you by itself after it closes, and nobody has to sign anything.",
   /** A payment straight to someone's account: found again from the account, on any device. */
   directTakeBack:
     "If they don't collect it in 7 days, you can take it back. It does not happen by itself: until you take it back, they can still collect it.",

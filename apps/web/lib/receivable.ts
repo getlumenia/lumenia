@@ -18,6 +18,7 @@
  * caller wait for the first, and a completed address is remembered so a navigation does not re-ask
  * Horizon on every screen.
  */
+import { failoverFetch } from "./failover";
 import { activeNetwork, USDC_ISSUER } from "./network";
 import { prepareAccount } from "./sponsor";
 import type { Signer } from "./signer";
@@ -46,7 +47,7 @@ export async function ensureCanReceive(
     const issuer = USDC_ISSUER[net.id];
     let needsOpening: boolean;
     try {
-      const res = await fetch(`${net.horizonUrl}/accounts/${address}`);
+      const res = await failoverFetch(`${net.horizonUrl}/accounts/${address}`);
       if (res.status === 404) {
         needsOpening = true; // no account on this chain at all
       } else if (!res.ok) {

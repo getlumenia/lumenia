@@ -32,6 +32,7 @@ import Link from "next/link";
 import {
   PriorAttemptUnreadError,
   claimV2ToSponsoredAccount,
+  escrowSendsLinksHome,
   isTerminalClaimOutcome,
   loadDrop,
   loadPool,
@@ -51,6 +52,7 @@ import { copy } from "../../../../lib/copy";
 import { formatUsd } from "../../../../lib/money";
 import { getHome, hasAccountKey, keystoreReady, savePhase1 } from "../../../../lib/keystore";
 import { isStorageBlocked, keepClaimKey } from "../../../../lib/claim-key";
+import BaseLanding from "../../../../components/claim/BaseLanding";
 import {
   androidIntentHref,
   detectInAppBrowser,
@@ -156,11 +158,13 @@ function settledCopy(
           home: false,
         };
       }
-      /* The group-drop answer: a share stops being claimable at expiry. A one-to-one drop has no
-         such gate — it stays claimable until the sender takes it back — so it never lands here. */
+      /* A one-to-one link lands here only on an escrow that sends links home (LumenDrop 0.4.0): it
+         refuses the claim from the link's expiry on, and the money goes back to its sender by itself,
+         with nobody signing anything. An older escrow keeps a one-to-one link claimable until its
+         sender takes it back, and never says "expired" for one, so these words are never shown there. */
       return {
         title: "This link has expired",
-        body: `This one can't be claimed any more, and ${sender} can take the money back now that it's expired. Ask them to send it again.`,
+        body: `This one can't be claimed any more. The money is going back to ${sender} by itself. Ask them to send it again.`,
         home: false,
       };
     case "no-such-drop":
@@ -432,15 +436,20 @@ export default function V2ClaimButton({
         /* the drop answer stands */
       }
     }
+    /* Past its expiry on an escrow that sends links home (0.4.0), a one-to-one link can no longer be
+       claimed. Asked of the escrow that holds it; only its "yes" decides, an escrow we could not ask
+       keeps the button and lets the claim itself answer. */
+    const expired =
+      !!d && !d.claimed && Math.floor(Date.now() / 1000) >= d.expiry && (await escrowSendsLinksHome(on, d.contract)) === "yes";
     const decision = decideDrop(
-      d ? { kind: "drop", amount: d.amount, claimed: d.claimed } : { kind: "none" },
+      d ? { kind: "drop", amount: d.amount, claimed: d.claimed, expired } : { kind: "none" },
       touched.current,
     );
     if (decision.settle) {
-      /* Spent before anyone here tapped: the settled screen up front, with the escrow's figure, and
-         no button that could only buy a sponsored account to be told the same thing. */
+      /* Spent or expired before anyone here tapped: the settled screen up front, with the escrow's
+         figure, and no button that could only buy a sponsored account to be told the same thing. */
       setLedger(decision.ledger);
-      setSettled({ kind: "already-claimed", link: "single", amount: decision.settle.amount });
+      setSettled({ kind: decision.settle.why === "expired" ? "expired" : "already-claimed", link: "single", amount: decision.settle.amount });
       setState((s) => (s === "idle" ? "settled" : s));
       return true;
     }
@@ -585,6 +594,16 @@ export default function V2ClaimButton({
       // The classifier redacts bearer material; the raw error must never reach a console on this
       // route, because the link secret is one string substitution away from anything built here.
       console.warn("[v2-claim] failed:", info.kind, "—", info.detail);
+      if (info.kind === "expired" && !isGroup.current) {
+        /* LumenDrop 0.4.0 refused a one-to-one claim at its expiry (the relayer's `link-expired`), a
+           race the up-front read could not see. A settled answer, not a failure to retry: the money
+           is going back to its sender. */
+        dropKey();
+        setSettled({ kind: "expired", link: "single" });
+        setLedger(afterSettled());
+        setState("settled");
+        return;
+      }
       if (info.kind === "already-claimed") {
         /* The escrow answered "claimable" and the relayer then found it gone — another device won
            the race between the two. Same settled answer, so it gets the settled screen rather than
@@ -760,6 +779,7 @@ export default function V2ClaimButton({
        does not travel with the address. In a real browser the screen is exactly what it was. */
     const plan = doneScreenPlan(inApp);
     const notice = keyHolderNotice(plan);
+    const doneNet = net ?? resolveNetwork(undefined);
     const site = typeof window === "undefined" ? "" : window.location.origin;
     return withHeader(
       <div className="flex w-full flex-col items-center gap-4">
@@ -833,6 +853,9 @@ export default function V2ClaimButton({
             See my money
           </Link>
         )}
+        {/* SOW 3 D3: the second place to land. Renders nothing unless this build offers it on this
+            network and this device holds the key of the account the claim just created. */}
+        <BaseLanding account={claimedAccount.current} net={doneNet} sponsorUrl={doneNet.isMainnet ? doneNet.sponsorUrl : SPONSOR_URL} />
       </div>
     );
   }

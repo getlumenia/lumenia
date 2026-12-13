@@ -22,14 +22,13 @@
  * happened (only the funder's own `reclaim` may end a stuck claim). The first failure stops the run;
  * the next run tries again.
  *
- * WHEN. Its own cron (PRACTICE_SWEEP_CRON in wrangler.toml, testnet only), so its subrequests never
- * share an invocation's budget with the watchdog. Skipped when the sponsor is halted.
+ * WHEN. Its own minutes of the testnet Worker's second Cron Trigger (lib/schedule.ts, seven minutes
+ * after each watchdog run), so its subrequests never share an invocation's budget with the watchdog
+ * or with the return sweep. Skipped when the sponsor is halted.
  */
 import { actions, teraToGas } from "near-api-js";
 import { messageOf, signAndSendActions, type NearSendDeps } from "./near-relay.js";
 
-/** The sweep's cron: minutes 7, 22, 37 and 52, between the watchdog's quarter hours. Testnet Worker only. */
-export const PRACTICE_SWEEP_CRON = "7,22,37,52 * * * *";
 /** Links per `return_expired` call: the escrow's limit (MAX_RETURN_DROPS). */
 export const SWEEP_MAX_KEYS = 30;
 /** Transactions per run: three stay far inside a Free-plan invocation's 50 subrequests. */
