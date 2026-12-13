@@ -33,6 +33,7 @@
     "escrow-snapshot": "tsx src/cli/escrow-snapshot.ts",
     "build-attestation": "tsx src/cli/build-attestation.ts",
     "expiry-keeper": "tsx src/cli/expiry-keeper.ts",
+    "governance-proof": "tsx src/lumendrop-governance-proof.ts",
     "return-backfill": "tsx src/cli/return-backfill.ts",
     "pilot": "tsx src/cli/pilot.ts",
     "add-signer": "tsx src/cli/add-signer.ts",
