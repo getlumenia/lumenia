@@ -5,7 +5,7 @@
  *
  * Speaks exactly the subset this service uses (lib/rate-limit.ts, caps.ts, pilot.ts, kill-switch.ts,
  * watchdog.ts, channels.ts, events.ts, waitlist.ts, feedback.ts, recovery-*.ts, handles.ts,
- * identity-links.ts): `POST /pipeline` with a two-dimensional command array, and the single-command
+ * identity-links.ts, return-index.ts): `POST /pipeline` with a two-dimensional command array, and the single-command
  * paths `/get/<key>`, `/set/<key>/<value>`, `/del/<key>`, `/sadd/<set>/<member>`, `/incr/<key>`,
  * `/rpush/<list>/<value>`, `/ltrim/<list>/<start>/<stop>`. Replies are shaped like Upstash's
  * (`{result}` or `[{result}, ...]`, `null` for a missing key, `"OK"` for SET, integers for the
@@ -30,7 +30,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
 
-type Value = { kind: "string"; value: string } | { kind: "set"; value: Set<string> } | { kind: "list"; value: string[] };
+type Value =
+  | { kind: "string"; value: string }
+  | { kind: "set"; value: Set<string> }
+  | { kind: "list"; value: string[] }
+  /** A sorted set: member to score (lib/return-index.ts keeps the links waiting for their return in one). */
+  | { kind: "zset"; value: Map<string, number> };
 
 const store = new Map<string, Value>();
 const expiry = new Map<string, number>();
@@ -82,6 +87,40 @@ function getList(key: string): string[] {
   const l: string[] = [];
   store.set(key, { kind: "list", value: l });
   return l;
+}
+
+function getZset(key: string): Map<string, number> {
+  const v = live(key);
+  if (v && v.kind === "zset") return v.value;
+  const z = new Map<string, number>();
+  store.set(key, { kind: "zset", value: z });
+  return z;
+}
+
+/** A sorted set's members in Redis order: by score, then by member. */
+function zsetOrdered(z: Map<string, number>): Array<[string, number]> {
+  return [...z.entries()].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+/** A ZRANGEBYSCORE / ZCOUNT bound: a number, "-inf", "+inf", or "(n" for an exclusive one. */
+function zsetBound(raw: unknown): { value: number; exclusive: boolean } {
+  const text = String(raw);
+  const exclusive = text.startsWith("(");
+  const body = exclusive ? text.slice(1) : text;
+  const value = body === "-inf" ? Number.NEGATIVE_INFINITY : body === "+inf" || body === "inf" ? Number.POSITIVE_INFINITY : Number(body);
+  if (Number.isNaN(value)) throw new Error("min or max is not a float");
+  return { value, exclusive };
+}
+
+function zsetInRange(score: number, min: { value: number; exclusive: boolean }, max: { value: number; exclusive: boolean }): boolean {
+  const above = min.exclusive ? score > min.value : score >= min.value;
+  const below = max.exclusive ? score < max.value : score <= max.value;
+  return above && below;
+}
+
+/** A score as Redis prints it: an integer without a fraction, anything else as JavaScript does. */
+function zsetScore(n: number): string {
+  return Number.isInteger(n) ? n.toFixed(0) : String(n);
 }
 
 function globToRegExp(glob: string): RegExp {
@@ -306,6 +345,80 @@ function runOne(cmd: string[]): Reply {
       const end = stop < 0 ? l.length + stop + 1 : stop + 1;
       return { result: l.slice(start, end) };
     }
+    case "ZADD": {
+      // ZADD key [NX | XX] score member [score member ...]: the count of members that are NEW.
+      let i = 1;
+      let nx = false;
+      let xx = false;
+      for (; i < args.length; i++) {
+        const flag = String(args[i]).toUpperCase();
+        if (flag === "NX") nx = true;
+        else if (flag === "XX") xx = true;
+        else break;
+      }
+      if (nx && xx) return { error: "ERR XX and NX options at the same time are not compatible" };
+      const pairs = args.slice(i);
+      if (pairs.length === 0 || pairs.length % 2 !== 0) return { error: "ERR syntax error" };
+      const z = getZset(key);
+      let added = 0;
+      for (let j = 0; j < pairs.length; j += 2) {
+        const score = Number(pairs[j]);
+        if (Number.isNaN(score)) return { error: "ERR value is not a valid float" };
+        const member = String(pairs[j + 1]);
+        const has = z.has(member);
+        if ((has && nx) || (!has && xx)) continue;
+        if (!has) added++;
+        z.set(member, score);
+      }
+      return { result: added };
+    }
+    case "ZINCRBY": {
+      const z = getZset(key);
+      const by = Number(args[1]);
+      if (Number.isNaN(by)) return { error: "ERR value is not a valid float" };
+      const member = String(args[2]);
+      const next = (z.get(member) ?? 0) + by;
+      z.set(member, next);
+      return { result: zsetScore(next) };
+    }
+    case "ZREM": {
+      const z = getZset(key);
+      let removed = 0;
+      for (const m of args.slice(1)) if (z.delete(String(m))) removed++;
+      return { result: removed };
+    }
+    case "ZSCORE": {
+      const score = getZset(key).get(String(args[1]));
+      return { result: score === undefined ? null : zsetScore(score) };
+    }
+    case "ZCARD":
+      return { result: getZset(key).size };
+    case "ZCOUNT": {
+      const min = zsetBound(args[1]);
+      const max = zsetBound(args[2]);
+      return { result: zsetOrdered(getZset(key)).filter(([, score]) => zsetInRange(score, min, max)).length };
+    }
+    case "ZRANGEBYSCORE": {
+      // ZRANGEBYSCORE key min max [WITHSCORES] [LIMIT offset count]
+      const min = zsetBound(args[1]);
+      const max = zsetBound(args[2]);
+      let withScores = false;
+      let offset = 0;
+      let count = Number.POSITIVE_INFINITY;
+      for (let i = 3; i < args.length; i++) {
+        const flag = String(args[i]).toUpperCase();
+        if (flag === "WITHSCORES") withScores = true;
+        else if (flag === "LIMIT") {
+          offset = Number(args[i + 1]);
+          count = Number(args[i + 2]);
+          if (!Number.isInteger(offset) || !Number.isInteger(count)) return { error: "ERR value is not an integer or out of range" };
+          if (count < 0) count = Number.POSITIVE_INFINITY;
+          i += 2;
+        } else return { error: "ERR syntax error" };
+      }
+      const hits = zsetOrdered(getZset(key)).filter(([, score]) => zsetInRange(score, min, max)).slice(offset, offset + count);
+      return { result: withScores ? hits.flatMap(([member, score]) => [member, zsetScore(score)]) : hits.map(([member]) => member) };
+    }
     case "MGET":
       return { result: args.map((k) => getString(String(k))) };
     case "EVAL": {
@@ -359,7 +472,7 @@ const server = createServer(async (req, res) => {
     for (const r of reply as Reply[]) if ("error" in r) console.error(`[fake-kv] ${r.error}`);
   } else if (path === "/__dump") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of store) if (live(k) !== undefined) out[k] = v.kind === "string" ? v.value : v.kind === "set" ? [...v.value] : v.value;
+    for (const [k, v] of store) if (live(k) !== undefined) out[k] = v.kind === "string" ? v.value : v.kind === "set" ? [...v.value] : v.kind === "zset" ? Object.fromEntries(zsetOrdered(v.value)) : v.value;
     reply = out;
   } else if (path === "/__reset") {
     store.clear();
@@ -495,6 +608,25 @@ async function selftest(): Promise<number> {
     }
   }
   check("found the service's scripts (at least the channel pool's release)", found >= 1, `${found} found`);
+
+  console.log("sorted sets: the links waiting for their return (lib/return-index.ts)");
+  fresh();
+  check("ZADD answers the count of NEW members", res(r(["ZADD", "z", 300, "c", 100, "a", 200, "b"])) === 3 && res(r(["ZADD", "z", 150, "a"])) === 0);
+  check("...and without a flag it moved the score", res(r(["ZSCORE", "z", "a"])) === "150");
+  check("ZADD NX never moves a member that is there", res(r(["ZADD", "z", "NX", 999, "a", 400, "d"])) === 1 && res(r(["ZSCORE", "z", "a"])) === "150");
+  check("ZADD XX never adds a member that is not there", res(r(["ZADD", "z", "XX", 50, "zz", 175, "a"])) === 0 && res(r(["ZSCORE", "z", "zz"])) === null && res(r(["ZSCORE", "z", "a"])) === "175");
+  check("ZADD with NX and XX together is an error", "error" in r(["ZADD", "z", "NX", "XX", 1, "a"]));
+  check("ZADD with a score and no member is an error", "error" in r(["ZADD", "z", 1]));
+  check("ZRANGEBYSCORE answers members by score, lowest first", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "-inf", "+inf"]))) === JSON.stringify(["a", "b", "c", "d"]));
+  check("...bounded on both sides, inclusive", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", 175, 300]))) === JSON.stringify(["a", "b", "c"]));
+  check("...an open bound leaves its own score out", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "(175", "(400"]))) === JSON.stringify(["b", "c"]));
+  check("...LIMIT pages it", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "-inf", "+inf", "LIMIT", 1, 2]))) === JSON.stringify(["b", "c"]));
+  check("...WITHSCORES interleaves each score, as a string", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "-inf", 200, "WITHSCORES"]))) === JSON.stringify(["a", "175", "b", "200"]));
+  r(["ZADD", "tie", 5, "y", 5, "x"]);
+  check("...members with one score come out by name", JSON.stringify(res(r(["ZRANGEBYSCORE", "tie", "-inf", "+inf"]))) === JSON.stringify(["x", "y"]));
+  check("ZCOUNT counts a score range and ZCARD the whole set", res(r(["ZCOUNT", "z", "-inf", 200])) === 2 && res(r(["ZCARD", "z"])) === 4);
+  check("ZINCRBY adds to a score and answers it; a missing member starts at 0", res(r(["ZINCRBY", "z", 1, "a"])) === "176" && res(r(["ZINCRBY", "n", 1, "m"])) === "1" && res(r(["ZINCRBY", "n", 1, "m"])) === "2");
+  check("ZREM answers how many it removed", res(r(["ZREM", "z", "a", "nope"])) === 1 && res(r(["ZSCORE", "z", "a"])) === null && res(r(["ZCARD", "z"])) === 3);
 
   console.log("GETDEL: a recovery ticket is spent once");
   fresh();
