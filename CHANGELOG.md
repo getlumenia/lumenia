@@ -17,6 +17,27 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 Everything since 0.2.1; nothing has been tagged since. The Instawards follow-on (SOW 2,
 2026-09-17 to 2026-10-16) is grouped by deliverable and dated, newest first. Its evidence,
 metric by metric, is in [EVIDENCE.md](EVIDENCE.md).
+### 2026-10-11 to 2026-11-20: between the two sprints (on `main`)
+
+- **2026-11-18:** `@stellar/stellar-sdk` 16.4.1 in the web, the sponsor, the extension and the
+  shared package, for protocol 30. Extension 0.1.5 (that SDK and a Forget that removes only the
+  held account's links): public on addons.mozilla.org since 2026-11-18 and on the Chrome Web
+  Store since 2026-11-20.
+- **2026-11-11 and 2026-11-12:** a NEAR rail next to the Stellar one: an escrow contract on NEAR,
+  a relayer inside the sponsor service and the product screens for it ([NEAR.md](NEAR.md)).
+- **2026-11-10:** fixes after our own readiness reviews of 2026-10-11 to 2026-11-08.
+  - Contract: LumenDrop 0.3.0 in source, with a seven-day two-step upgrade timelock (propose,
+    cancel, upgrade with the same hash) and a link expiry bounded to that delay plus a clock grace
+    (30 days before).
+  - Sponsor: the stolen-key tripwire is an allowlist, the relays refuse an inner transaction
+    without the sender's own authorization, every store call has a deadline, mail and sponsored
+    sends are budgeted.
+  - Web: a link's ciphertext and record are kept before its deposit is posted, a second send and
+    a keyless claim are refused, the home balance says loading or unreadable instead of $0.00,
+    and a link that was taken back no longer reads Received.
+  - CI and dependencies: stellar-cli 30.0.1 pinned and the wasm built in CI; Next 16.4.6 and
+    sharp 0.35.5.
+- **2026-11-02:** `/pitch`, an eight-slide partner deck.
 
 ### 2026-10-10: one account model, the watchdog on a busy source, extension 0.1.3 on both stores (live on the web and both Workers)
 
