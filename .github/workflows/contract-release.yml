@@ -11,6 +11,9 @@ name: Contract release
 # binary (sha256-checked) and rustc are both stamped into the wasm meta, so a different version
 # of either gives a different hash. contracts/lumen-drop/release-pins.txt lists the hash each
 # version must reach; a mismatch fails the run before anything is attested or published.
+# The platform matters too: the same source, rustc and CLI gave different bytes on macOS arm64
+# than on this runner (2026-12-13), so the pins are this runner's hashes and a rebuild has to
+# run on Linux x86_64.
 #
 # Release a version: tag the commit whose contracts/lumen-drop/Cargo.toml carries it and push the
 # tag (git tag lumen-drop-v0.4.0 && git push origin lumen-drop-v0.4.0). A failed run can be
@@ -157,7 +160,8 @@ jobs:
             echo "Verify the attestation: \`gh attestation verify lumen_drop-${VERSION}.wasm --repo ${GITHUB_REPOSITORY}\`,"
             echo "or read it by hash: https://api.github.com/repos/${GITHUB_REPOSITORY}/attestations/sha256:${SHA256}"
             echo
-            echo "Rebuild it yourself: check out this tag, install the same stellar-cli and rustc, run"
+            echo "Rebuild it yourself on Linux x86_64 (this build ran on ubuntu-24.04; the same source built on"
+            echo "macOS gives different bytes): check out this tag, install the same stellar-cli and rustc, run"
             echo "\`stellar contract build --locked\` in contracts/lumen-drop and compare the sha256."
             echo
             echo '```'
