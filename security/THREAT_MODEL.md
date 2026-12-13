@@ -981,8 +981,9 @@ remains.
     (Tamper.6.R.2). The 0.4.0 hash proposed on testnet on 2026-12-11 is a macOS build without
     one (PK-19).
   - A public risk page shows the owner, its signers and thresholds, pending proposals, and an Atom
-    feed of governance events (`apps/web/app/(site)/safety/`, `apps/web/lib/safety/`). It is built
-    and not live yet.
+    feed of governance events (`apps/web/app/(site)/safety/`, `apps/web/lib/safety/`). The reads it
+    is drawn from are also served as JSON (`/safety/data.json`), so a script can watch the same
+    values. It is built and not live yet.
 - **Elevation.1.R.6** (planned):
   - Renounce to immutable code after a third-party audit (the posture in
     `contracts/lumen-drop/README.md`).

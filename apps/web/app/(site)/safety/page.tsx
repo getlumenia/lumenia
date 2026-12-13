@@ -11,7 +11,8 @@
  * Every network this deployment is configured for gets its own section, real money first, kept
  * apart the way /stats keeps them. Nothing is typed in: a value that could not be read says so,
  * and each part of each section fails on its own. Regenerated at most once a minute (ISR). The
- * proposals and owner actions are also an Atom feed at /safety/feed.xml.
+ * proposals and owner actions are also an Atom feed at /safety/feed.xml, and the reads this page
+ * is drawn from are also JSON at /safety/data.json (lib/safety/json.ts).
  */
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -57,6 +58,7 @@ const TITLE = `${PAGE_TITLE} | Lumenia`;
 const DESCRIPTION =
   "Who can change the escrow that holds Lumenia links and how much notice a change needs, its limits, the code it runs, the fee service's caps and halt switch, and what is not finished yet. Read live from the ledger.";
 const FEED_PATH = "/safety/feed.xml";
+const DATA_PATH = "/safety/data.json";
 
 export const revalidate = 60;
 // Each source has its own few-second budget and the reads run side by side; this is the ceiling
@@ -1486,7 +1488,10 @@ export default async function SafetyPage() {
             reads that contract, and the service that pays its fees, as they stand now. Each line says in plain words what a
             value means, with the exact value underneath so you can check it yourself.
           </p>
-          <p className="sf-hero-meta">Read {momentWords(isoAt(readAt))}. The page reads again at most once a minute.</p>
+          <p className="sf-hero-meta">
+            Read {momentWords(isoAt(readAt))}. The page reads again at most once a minute. The same values as JSON:{" "}
+            <a href={DATA_PATH}>{DATA_PATH}</a>.
+          </p>
           <nav className="sf-jump" aria-label="On this page">
             {nets.map((n) => (
               <a key={n.id} href={`#${n.anchor}`}>
@@ -1497,6 +1502,7 @@ export default async function SafetyPage() {
             <a href="#incidents">Past incidents</a>
             <a href="#report">Report a vulnerability</a>
             <a href={FEED_PATH}>Feed</a>
+            <a href={DATA_PATH}>JSON</a>
           </nav>
         </div>
       </header>

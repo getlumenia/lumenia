@@ -25,6 +25,8 @@
 /* ---- Hero: on the body's axis, not page.css's wider one ---------------------------------- */
 .sf-hero .pg-hero-inner { max-width: 880px }
 .sf-hero-meta { margin-top: 18px; font-size: 13.5px; line-height: 1.5; color: var(--pw-muted) }
+.sf-hero-meta a { font-family: var(--sf-mono); font-size: 12.5px; color: var(--pw-accent); text-decoration: none }
+.sf-hero-meta a:hover { text-decoration: underline; text-underline-offset: 2px }
 .sf-jump { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 10px }
 .sf-jump a {
   font-size: 14px; font-weight: 600; color: var(--pw-ink); text-decoration: none;
