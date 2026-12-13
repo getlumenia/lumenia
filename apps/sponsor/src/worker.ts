@@ -39,10 +39,12 @@ import {
   type NearRelayDeps,
 } from "./lib/near-relay.js";
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
-import { PRACTICE_SWEEP_CRON, sweepExpiredLinks } from "./lib/near-practice-sweep.js";
+import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
+import { sweepReturns } from "./lib/return-sweep.js";
+import { scheduledJob } from "./lib/schedule.js";
 import { withSubrequestMeter } from "./lib/subrequests.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
@@ -1660,12 +1662,25 @@ const handlers = {
    */
   async scheduled(event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
     hydrateEnv(env);
-    /* The sweep of expired links has its own cron (testnet only, lib/near-practice-sweep.ts), so its
-       subrequests never share an invocation's budget with the watchdog. */
-    if ((event as { cron?: unknown } | null)?.cron === PRACTICE_SWEEP_CRON) {
+    /* Each job has an invocation of its own, so its subrequests never share a budget with the
+       watchdog's (lib/schedule.ts decides which job a trigger runs). The two sweeps can only ever
+       send money home: v2 links to their senders, practice links to the practice balance. */
+    const fired = event as { cron?: unknown; scheduledTime?: unknown } | null;
+    const job = scheduledJob(fired?.cron, fired?.scheduledTime);
+    if (job === "near-practice-sweep") {
       const sweep = runPracticeSweep();
       ctx.waitUntil(sweep);
       await sweep;
+      return;
+    }
+    if (job === "return-sweep") {
+      /* Under the meter, so the run stops while it still has room for what must follow (lib/subrequests.ts). */
+      const sweep = withSubrequestMeter(async () => {
+        await runReturnSweep();
+      });
+      ctx.waitUntil(sweep);
+      await sweep;
+      flushLatencyAfter(ctx);
       return;
     }
     /* The watchdog needs the ACCOUNT, never the signer: built without a signer and without a single
@@ -1682,6 +1697,30 @@ const handlers = {
     await run;
   },
 };
+
+/**
+ * One run of the return sweep (lib/return-sweep.ts): expired, unclaimed v2 links go back to the
+ * accounts that funded them. Both networks. Skipped with no escrow configured, while the sponsor is
+ * halted (the halt means this key signs nothing), and when the signer cannot be built. Never throws.
+ */
+async function runReturnSweep(): Promise<void> {
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (!config.lumendropContract) return;
+    if (await isHalted()) {
+      console.log("[return-sweep] skipped: the sponsor is halted");
+      return;
+    }
+    const svc = await getServiceAsync();
+    const run = await sweepReturns(svc.config, svc.signer, svc.channels);
+    console.log(
+      `[return-sweep] looked at ${run.looked}: ${run.returned} returned, ${run.unconfirmed} undecided, ${run.settled} already settled, ` +
+        `${run.waiting} waiting, ${run.parked} parked${run.stopped ? `; stopped: ${run.stopped}` : ""}`,
+    );
+  } catch (e) {
+    console.error(`[return-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 
 /**
  * One run of the sweep of expired links (every funder's, sent home with `return_expired`): testnet

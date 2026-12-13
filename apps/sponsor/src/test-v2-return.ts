@@ -5,6 +5,7 @@
  * escrow can only pay the sender it stored. The sponsor makes that call on a schedule and when the
  * sender's app asks. This suite holds the four pieces that do it to what they promise:
  *
+ *   lib/schedule.ts      which job a Cron Trigger runs, and that wrangler.toml agrees
  *   lib/return-index.ts  the rows of links waiting for their return, in a sorted set
  *   lib/v2-return.ts     one return: read the record, build ONE call, bound its fee, pay, watch
  *   lib/return-sweep.ts  the scheduled run over the due rows, and when it stops
@@ -62,6 +63,7 @@ import {
   type IndexedLink,
 } from "./lib/return-index.js";
 import { RETURN_SWEEP_MAX_SUBMITS, sweepReturns } from "./lib/return-sweep.js";
+import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, WATCHDOG_CRON, scheduledJob } from "./lib/schedule.js";
 import { resetServiceCache } from "./lib/service.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import { setRelayPollMsForTests, type RelayRpc } from "./lib/soroban-relay.js";
@@ -495,6 +497,33 @@ async function main() {
   setRelayPollMsForTests(0);
   const realFetch = globalThis.fetch;
   const kv = installStore();
+
+  /* ------------------------------ [1] the schedule ------------------------------ */
+  console.log("[1] which job a trigger runs, and wrangler.toml agrees");
+  {
+    const at = (minute: number) => Date.UTC(2026, 11, 11, 10, minute);
+    check("the watchdog's trigger runs the watchdog", scheduledJob(WATCHDOG_CRON, at(15)) === "watchdog");
+    const testnetJobs = [3, 7, 18, 22, 33, 37, 48, 52].map((m) => `${m}:${scheduledJob(TESTNET_SWEEP_CRON, at(m))}`).join(" ");
+    check(
+      "testnet's second trigger: the return sweep at 3, 18, 33, 48 and the practice sweep at 7, 22, 37, 52",
+      testnetJobs === "3:return-sweep 7:near-practice-sweep 18:return-sweep 22:near-practice-sweep 33:return-sweep 37:near-practice-sweep 48:return-sweep 52:near-practice-sweep",
+      testnetJobs,
+    );
+    check("mainnet's second trigger only ever runs the return sweep", [3, 7, 18, 22].every((m) => scheduledJob(MAINNET_SWEEP_CRON, at(m)) === "return-sweep"));
+    check("an expression this module does not know runs the watchdog, never nothing", scheduledJob("0 * * * *", at(0)) === "watchdog" && scheduledJob(undefined, undefined) === "watchdog");
+    check("the shared trigger with no time on the event runs the return sweep, which can only pay a link's own sender", scheduledJob(TESTNET_SWEEP_CRON, undefined) === "return-sweep");
+    const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+    const [testnetPart = "", mainnetPart = ""] = toml.split("\n[env.mainnet]\n");
+    const crons = (part: string) => {
+      const m = /\[(?:env\.mainnet\.)?triggers\][^[]*?crons\s*=\s*\[([^\]]*)\]/.exec(part);
+      return m ? [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!) : [];
+    };
+    const t = crons(testnetPart);
+    const mn = crons(mainnetPart);
+    check("the testnet Worker's triggers are exactly the watchdog and the shared sweep", JSON.stringify(t) === JSON.stringify([WATCHDOG_CRON, TESTNET_SWEEP_CRON]), JSON.stringify(t));
+    check("the mainnet Worker's triggers are exactly the watchdog and the return sweep", JSON.stringify(mn) === JSON.stringify([WATCHDOG_CRON, MAINNET_SWEEP_CRON]), JSON.stringify(mn));
+    check("both Workers together stay inside the account's five Cron Triggers", t.length + mn.length <= 5, String(t.length + mn.length));
+  }
 
   /* ------------------------------ [2] the index ------------------------------ */
   console.log("\n[2] the return index: one sorted set of due rows, a try count, a parked set");
