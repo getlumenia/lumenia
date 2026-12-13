@@ -32,6 +32,7 @@
  */
 import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { SponsorConfig, StellarNetwork } from "./config.js";
+import { PROTOCOL_HEADS_UP_HOLD_MS, protocolAlerts, readProtocols } from "./protocol-tripwire.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { feeBudgetFromEnv, readSponsorFeeDay, stroopsToXlm } from "./caps.js";
 import { CCTP_FORWARDERS } from "./cctp-relay.js";
@@ -1514,6 +1515,31 @@ async function eventDue(a: Alert, network: StellarNetwork, now: number, holdMs: 
 }
 
 /**
+ * Mail one-shot event pages (each with a `key`) from a job that is not the watchdog run, such as the
+ * state-expiry keeper (lib/expiry-keeper.ts). Only the events' own stamps are read and written:
+ * `withoutRepeats` would count every watchdog condition this caller knows nothing about as cleared
+ * and reset its clock, so the next watchdog run would mail it again. A page without a key is a
+ * condition, which belongs to the watchdog, and is not mailed from here. `holdMs` is how long the same
+ * event stays quiet (a key that carries the day and a 24-hour hold mail once a day). Returns what was
+ * mailed; nothing when delivery is not configured.
+ */
+export async function mailEventAlerts(
+  alerts: Alert[],
+  network: StellarNetwork,
+  opts: { now?: number; holdMs?: number } = {},
+): Promise<Alert[]> {
+  const now = opts.now ?? Date.now();
+  const holdMs = opts.holdMs ?? alertCooldownMs();
+  const events = alerts.filter((a) => a.key && a.severity !== "info");
+  if (events.length === 0 || !alertingStatus().configured) return [];
+  const due: Alert[] = [];
+  for (const a of events) if (await eventDue(a, network, now, holdMs)) due.push(a);
+  if (due.length === 0 || !(await emailAlerts(due, network))) return [];
+  await markAlerted(due, network, now, holdMs);
+  return due;
+}
+
+/**
  * Whether the email path is wired at all. Exported so an operator can read it from /health
  * instead of inferring it from an inbox that has been quiet for a month: a watchdog with no
  * delivery keys is silent for exactly the same reason a healthy one is, and the two have to be
@@ -1756,6 +1782,27 @@ export async function runWatchdog(
     if (await checkNearRelayer(alerts)) checked.push("near-relayer");
   } catch (e) {
     checkFailed("Watchdog check failed: NEAR relayer", "The NEAR relayer's float is unobserved until this clears", e);
+  }
+
+  /* THE PROTOCOL TRIPWIRE (lib/protocol-tripwire.ts), on the testnet Worker only: the signal is the
+   * same for every deployment and one mail is enough. The heads-up (testnet ahead of mainnet) is a
+   * one-shot event mailed through the event path with its own two-week hold, so a gap of weeks is
+   * one mail; it is logged here as info. The unverified-protocol page is a condition and goes
+   * through the run's normal alerts, repeating until VERIFIED_PROTOCOL is raised. */
+  if (network === "testnet") {
+    try {
+      for (const a of protocolAlerts(await readProtocols({ testnet: config.sorobanRpcUrl }))) {
+        if (a.key) {
+          alerts.push({ severity: "info", title: a.title, detail: a.detail });
+          if (run.persist) await mailEventAlerts([a], network, { now, holdMs: PROTOCOL_HEADS_UP_HOLD_MS });
+        } else {
+          alerts.push(a);
+        }
+      }
+      checked.push("protocol");
+    } catch (e) {
+      checkFailed("Watchdog check failed: protocol tripwire", "A protocol upgrade would arrive unannounced until this clears", e);
+    }
   }
 
   /* THE STORE OUTAGE, as one line. A store that cannot be read is the blind source every check

@@ -905,7 +905,7 @@ async function main() {
         titles(r.alerts, "page").includes(GOV) && titles(r.alerts, "page").includes(WASM_CHECK),
         titles(r.alerts).join(" | "),
       );
-      check("unretried: one request each for getLatestLedger and the instance read", rpcRequests === 2, `${rpcRequests} requests`);
+      check("unretried: one request each for getLatestLedger and the instance read, plus the protocol tripwire's own getLatestLedger (testnet Worker)", rpcRequests === 3, `${rpcRequests} requests`);
       check("and nothing is recorded as blind", !kv.has(BLIND), kv.get(BLIND));
       check("the page names the status and the body", /HTTP 403, and the body was not JSON: error code: 1020/.test(detail(r.alerts, GOV)), detail(r.alerts, GOV));
     }
