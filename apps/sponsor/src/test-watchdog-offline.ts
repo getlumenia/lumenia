@@ -48,6 +48,13 @@ import {
   OWNER_PIN_INVALID_TITLE,
   OWNER_SIGNERS_CHANGED_TITLE,
   OWNER_UNREAD_TITLE,
+  RETURNS_INFO_TITLE,
+  RETURNS_OVERDUE_AFTER_SECONDS,
+  RETURNS_OVERDUE_TITLE,
+  RETURNS_PARKED_HOLD_MS,
+  RETURNS_PARKED_TITLE,
+  RETURNS_WAIT_FOR_UPGRADE_TITLE,
+  RETURN_SWEEP_STALE_AFTER_SECONDS,
   SPONSOR_ALLOWED_OPS,
   STATE_EXPIRY_TITLE,
   STORE_UNAVAILABLE_TITLE,
@@ -82,6 +89,7 @@ import {
   type WatchdogOptions,
 } from "./lib/watchdog.js";
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
+import { SWEEP_STOPPED_UNSUPPORTED, dueKey, parkedKey, sweepStampKey } from "./lib/return-index.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import {
   HALT_KEY,
@@ -204,6 +212,8 @@ interface World {
   writeHangs: boolean;
   /** The status Resend answers with. */
   resendStatus: number;
+  /** The store answers every sorted-set read of the return index with an error (the rest of the store works). */
+  returnIndexFails: boolean;
 }
 
 /** The escrow's owner in the fake world and its two co-signers: a two-of-three, as both live escrows have. */
@@ -248,9 +258,14 @@ const world: World = {
   readHangs: false,
   writeHangs: false,
   resendStatus: 200,
+  returnIndexFails: false,
 };
 
 const kv = new Map<string, string>();
+/** The store's sorted sets (the return index): key -> member -> score. Only the reads the watchdog makes are faked. */
+const zsets = new Map<string, Map<string, number>>();
+/** A score bound as the store reads it: a number, or -inf / +inf. */
+const zBound = (raw: string | undefined): number => (raw === "-inf" ? Number.NEGATIVE_INFINITY : raw === "+inf" ? Number.POSITIVE_INFINITY : Number(raw));
 /** How many pipelines reached the store (the halt read's one-read-per-burst rule counts them). */
 let storePipelines = 0;
 const resend: Array<{ subject: string; text: string }> = [];
@@ -500,6 +515,24 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
             return { result: next.toString() };
           }
           if (op === "EXPIRE") return { result: 1 };
+          if (world.returnIndexFails && (op === "ZCARD" || op === "ZCOUNT" || op === "ZRANGEBYSCORE")) return { error: "ERR the sorted set could not be read" };
+          const set = zsets.get(key!) ?? new Map<string, number>();
+          if (op === "ZCARD") return { result: set.size };
+          if (op === "ZCOUNT") {
+            const [, , min, max] = cmds.find((c) => c[0] === op && c[1] === key)!;
+            return { result: [...set.values()].filter((score) => score >= zBound(min) && score <= zBound(max)).length };
+          }
+          if (op === "ZRANGEBYSCORE") {
+            // ZRANGEBYSCORE key min max WITHSCORES LIMIT offset count, as the Upstash REST API answers it: a flat list.
+            const [, , min, max, , , offset, count] = cmds.find((c) => c[0] === op && c[1] === key)!;
+            return {
+              result: [...set.entries()]
+                .filter(([, score]) => score >= zBound(min) && score <= zBound(max))
+                .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+                .slice(Number(offset), Number(offset) + Number(count))
+                .flatMap(([member, score]) => [member, String(score)]),
+            };
+          }
           throw new Error(`fake kv: unexpected command ${op}`);
         }),
       );
@@ -573,7 +606,9 @@ function quiet(): void {
   world.readHangs = false;
   world.writeHangs = false;
   world.resendStatus = 200;
+  world.returnIndexFails = false;
   kv.clear();
+  zsets.clear();
   resend.length = 0;
   horizonRequests.length = 0;
   opsRequests.length = 0;
@@ -1213,6 +1248,10 @@ async function main() {
       OWNER_PIN_INVALID_TITLE,
       OWNER_UNREAD_TITLE,
       "Watchdog check failed: escrow owner",
+      RETURNS_PARKED_TITLE,
+      RETURNS_OVERDUE_TITLE,
+      RETURNS_WAIT_FOR_UPGRADE_TITLE,
+      "Watchdog check failed: return sweep",
       STORE_UNAVAILABLE_TITLE,
       FORBIDDEN_OP_OLD_TITLE,
       OPS_SCAN_BEHIND_TITLE,
@@ -1695,6 +1734,13 @@ async function main() {
         config,
       ],
       ["invoke_host_function: claim_share on the escrow", "invoke_host_function", invoke(CONTRACT, "claim_share"), config],
+      [
+        "invoke_host_function: return_drop on the escrow, the escrow paying the stored sender (LumenDrop 0.4.0's sweep with no channel free)",
+        "invoke_host_function",
+        invoke(CONTRACT, "return_drop", [{ from: CONTRACT, to: other, amount: "0.0100000", asset_code: "USDC" }]),
+        config,
+      ],
+      ["invoke_host_function: return_pool on the escrow", "invoke_host_function", invoke(CONTRACT, "return_pool"), config],
       ["invoke_host_function: claim on a legacy escrow the config lists (exit only)", "invoke_host_function", invoke(LEGACY, "claim"), legacyConfig],
       ["invoke_host_function: mint_and_forward on the CCTP forwarder", "invoke_host_function", invoke(CCTP_TESTNET_FORWARDER, "mint_and_forward"), config],
       ["extend_footprint_ttl (rent: the runbook lets any funded key pay, the sponsor hot key included)", "extend_footprint_ttl", {}, config],
@@ -2295,6 +2341,210 @@ async function main() {
     {
       const r = await runWatchdog(config, SPONSOR, WORKER);
       check("no live entry: the missing-entry page alone, no flag is guessed", has(r.alerts, USDC_BALANCE_MISSING_TITLE) && !has(r.alerts, USDC_FROZEN_TITLE) && !has(r.alerts, USDC_FLAGS_UNREAD_TITLE) && !has(r.alerts, USDC_BALANCE_INFO_TITLE));
+    }
+  }
+
+  console.log("[36] the return sweep's backlog: a parked link pages when the count changes and once a week, an overdue link pages until it clears, an escrow older than 0.4.0 is a line");
+  {
+    const SCOPE = { network: "testnet" as const, contract: CONTRACT };
+    const T = Date.parse("2027-01-15T12:00:00.000Z");
+    const NOW = Math.floor(T / 1000);
+    const link = (n: number, kind: "d" | "p" = "d") => `${kind}:${n.toString(16).padStart(64, "0")}`;
+    const waitingAt = (...rows: Array<[string, number]>) => zsets.set(dueKey(SCOPE), new Map(rows));
+    const parkedAt = (...rows: Array<[string, number]>) => zsets.set(parkedKey(SCOPE), new Map(rows));
+    const stamp = (agoSeconds: number, extra: Record<string, unknown> = {}) =>
+      kv.set(sweepStampKey(SCOPE), JSON.stringify({ at: new Date((NOW - agoSeconds) * 1000).toISOString(), looked: 3, returned: 2, unconfirmed: 0, settled: 1, waiting: 0, parked: 0, ...extra }));
+    const at = (minutes = 0, options: WatchdogOptions = WORKER) => runWatchdog(config, SPONSOR, { ...options, now: T + minutes * 60_000 });
+    const indexReads = () => trace.filter((x) => x.startsWith(`kv:pipeline ZCARD ${dueKey(SCOPE)}`));
+    const start = (): void => {
+      quiet();
+      mailOn();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+    };
+    const OVERDUE = RETURNS_OVERDUE_AFTER_SECONDS;
+
+    check("the bounds: overdue past 6 hours, a sweep stale past an hour, a parked count mailed again after a week", OVERDUE === 21_600 && RETURN_SWEEP_STALE_AFTER_SECONDS === 3_600 && RETURNS_PARKED_HOLD_MS === 604_800_000);
+
+    start();
+    {
+      const r = await at();
+      const line = detail(r.alerts, RETURNS_INFO_TITLE);
+      check("an empty index: one info line, no page", titles(r.alerts, "info").includes(RETURNS_INFO_TITLE) && line === "0 waiting, 0 due now, 0 parked; no scheduled sweep has left a stamp.", line);
+      check("the check counts toward a full run", r.checked.includes("returns") && r.lastFullRun !== null, r.checked.join(","));
+      check("ONE store round trip, and it reads the counts, the stamp and the head", indexReads().length === 1 && /ZCARD .*:due, ZCOUNT .*:due, ZCARD .*:parked, GET .*:lastsweep, ZRANGEBYSCORE .*:due$/.test(indexReads()[0] ?? ""), indexReads().join(" || "));
+      check("nothing mailed", resend.length === 0);
+    }
+
+    start();
+    waitingAt([link(1), NOW + 3_600], [link(2, "p"), NOW - 600]);
+    stamp(300);
+    {
+      const r = await at();
+      const line = detail(r.alerts, RETURNS_INFO_TITLE);
+      check("a link ten minutes past its time with the sweep running: a line, not a page", !has(r.alerts, RETURNS_OVERDUE_TITLE) && /^2 waiting, 1 due now, 0 parked; the last sweep ran 5 minutes ago \(2027-01-15T11:55:00\.000Z\): looked at 3, returned 2, unconfirmed 0, parked 0\.$/.test(line), line);
+    }
+
+    start();
+    waitingAt([link(1), NOW - OVERDUE]);
+    stamp(300);
+    {
+      const r = await at();
+      check("exactly six hours past its time is not yet overdue", !has(r.alerts, RETURNS_OVERDUE_TITLE) && has(r.alerts, RETURNS_INFO_TITLE));
+    }
+
+    start();
+    waitingAt([link(1), NOW - OVERDUE - 60], [link(2), NOW - 120], [link(3), NOW + 9_000]);
+    stamp(300);
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_OVERDUE_TITLE);
+      check("six hours and a minute past its time: a page", titles(r.alerts, "page").includes(RETURNS_OVERDUE_TITLE), titles(r.alerts).join(" | "));
+      check("it counts the due links and says how long the oldest has waited, and since when", /^2 expired links are past their time/.test(page) && page.includes("the oldest has waited 6.0 hours, since 2027-01-15T05:59:00.000Z"), page);
+      check("a sweep that runs and ends on time is a queue longer than it drains", page.includes("The sweep runs and the queue is longer than it drains (two returns a run): the last sweep ran 5 minutes ago"), page);
+      check("it says nothing is lost and how a sender gets the money meanwhile", page.includes("Nothing is lost: each sender can take their link back themselves"), page);
+      check("the counts close it", page.endsWith("(3 waiting, 2 due now, 0 parked.)"), page.slice(-60));
+      check("never a halt", !r.autoHalted && !halted());
+      check("mailed once", resend.length === 1 && resend[0].text.includes(RETURNS_OVERDUE_TITLE), String(resend.length));
+      check("still a full run: the check did its job", r.lastFullRun !== null);
+      const again = await at(15);
+      check("fifteen minutes on, still overdue: raised again, not mailed again", has(again.alerts, RETURNS_OVERDUE_TITLE) && resend.length === 1, String(resend.length));
+      // The sweep catches up: the rows are gone.
+      waitingAt([link(3), NOW + 9_000]);
+      const cleared = await at(30);
+      check("the queue drains: the page is gone and the line is back", !has(cleared.alerts, RETURNS_OVERDUE_TITLE) && has(cleared.alerts, RETURNS_INFO_TITLE));
+      waitingAt([link(4), NOW - OVERDUE - 3_600]);
+      const back = await at(45);
+      check("it falls behind again inside the cooldown: mailed at once, because it had cleared", has(back.alerts, RETURNS_OVERDUE_TITLE) && resend.length === 2, String(resend.length));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    stamp(300, { returned: 0, stopped: "the day's budget is spent" });
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_OVERDUE_TITLE);
+      check("a sweep that ends early: the page carries the run's own reason", /^1 expired link is past its time/.test(page) && page.includes("The sweep runs and ends early: the last sweep ran 5 minutes ago") && page.includes("and stopped early because the day's budget is spent"), page);
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    stamp(RETURN_SWEEP_STALE_AFTER_SECONDS + 60);
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_OVERDUE_TITLE);
+      check("a stamp older than an hour: the sweep itself has stopped", page.includes("The sweep itself has stopped: the last sweep ran 61 minutes ago") && page.includes("It is skipped while the sponsor is halted"), page);
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    {
+      const r = await at();
+      check("no stamp at all: the same page, saying no sweep has left one", detail(r.alerts, RETURNS_OVERDUE_TITLE).includes("The sweep itself has stopped: no scheduled sweep has left a stamp"), detail(r.alerts, RETURNS_OVERDUE_TITLE));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    kv.set(sweepStampKey(SCOPE), "{not json");
+    {
+      const r = await at();
+      check("a stamp that does not parse counts as none", detail(r.alerts, RETURNS_OVERDUE_TITLE).includes("no scheduled sweep has left a stamp"));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 9 * 86_400], [link(2), NOW - 3 * 86_400]);
+    stamp(300, { looked: 1, returned: 0, stopped: SWEEP_STOPPED_UNSUPPORTED });
+    {
+      const r = await at();
+      const line = detail(r.alerts, RETURNS_WAIT_FOR_UPGRADE_TITLE);
+      check("an escrow older than 0.4.0, with the sweep running and saying so: an info line, never a page", titles(r.alerts, "info").includes(RETURNS_WAIT_FOR_UPGRADE_TITLE) && !has(r.alerts, RETURNS_OVERDUE_TITLE), titles(r.alerts).join(" | "));
+      check("the line says who takes a link back meanwhile, and how long the oldest has waited", line.includes("each sender takes an expired link back themselves") && line.includes("the oldest has waited 216.0 hours"), line);
+      check("nothing mailed for it", resend.length === 0, String(resend.length));
+    }
+
+    start();
+    waitingAt([link(1), NOW - 9 * 86_400]);
+    stamp(3 * 3_600, { stopped: SWEEP_STOPPED_UNSUPPORTED });
+    {
+      const r = await at();
+      check("the same reason on a STALE stamp is no excuse: the sweep has stopped, a page", has(r.alerts, RETURNS_OVERDUE_TITLE) && !has(r.alerts, RETURNS_WAIT_FOR_UPGRADE_TITLE) && detail(r.alerts, RETURNS_OVERDUE_TITLE).includes("The sweep itself has stopped"));
+    }
+
+    start();
+    parkedAt([link(7), NOW - 86_400]);
+    stamp(300);
+    {
+      const r = await at();
+      const page = detail(r.alerts, RETURNS_PARKED_TITLE);
+      check("one parked link: a page", titles(r.alerts, "page").includes(RETURNS_PARKED_TITLE), titles(r.alerts).join(" | "));
+      check("it speaks of one link, names the store's set and the route that tries again", /^1 expired link has used up twenty tries at going back to its sender/.test(page) && page.includes(parkedKey(SCOPE)) && page.includes("POST /v2-return {linkHex, kind}"), page);
+      check("it says where the money is and that nobody else can be paid", page.includes("The money is still in the escrow for the sender, and nothing can pay it to anybody else"), page);
+      check("no 'all quiet' line beside it", !has(r.alerts, RETURNS_INFO_TITLE));
+      check("never a halt, and still a full run", !r.autoHalted && !halted() && r.lastFullRun !== null);
+      check("mailed once", resend.length === 1 && resend[0].text.includes(RETURNS_PARKED_TITLE), String(resend.length));
+      await at(15);
+      check("the next run: not mailed again", resend.length === 1, String(resend.length));
+      await at(7 * 60);
+      check("seven hours on, past the six-hour cooldown every other page has: still held", resend.length === 1, String(resend.length));
+      await at(6 * 24 * 60);
+      check("six days on: still held", resend.length === 1, String(resend.length));
+      parkedAt([link(7), NOW - 86_400], [link(8, "p"), NOW]);
+      const two = await at(6 * 24 * 60 + 15);
+      check("a second link is parked: mailed at once, and it says two", resend.length === 2 && /^2 expired links have used up twenty tries at going back to their senders/.test(detail(two.alerts, RETURNS_PARKED_TITLE)), `${resend.length} ${detail(two.alerts, RETURNS_PARKED_TITLE).slice(0, 80)}`);
+      parkedAt([link(8, "p"), NOW]);
+      await at(6 * 24 * 60 + 30);
+      check("one comes off (its sender was paid): the count is one again, still inside ITS week, so nothing is mailed", resend.length === 2, String(resend.length));
+      await at(7 * 24 * 60 + 15);
+      check("a week after the first mail, the count unchanged: mailed again", resend.length === 3, String(resend.length));
+      parkedAt();
+      const none = await at(7 * 24 * 60 + 30);
+      check("nothing parked any more: the page is gone", !has(none.alerts, RETURNS_PARKED_TITLE) && has(none.alerts, RETURNS_INFO_TITLE));
+    }
+
+    start();
+    parkedAt([link(7), NOW - 86_400]);
+    waitingAt([link(1), NOW - 8 * 3_600]);
+    stamp(300);
+    {
+      const r = await at();
+      check("parked AND overdue: both pages, each on its own", has(r.alerts, RETURNS_PARKED_TITLE) && has(r.alerts, RETURNS_OVERDUE_TITLE));
+    }
+
+    start();
+    world.returnIndexFails = true;
+    {
+      const r = await at();
+      check("the index cannot be read on a scheduled run: no page of its own, the store's one line names it", !has(r.alerts, "Watchdog check failed: return sweep") && /return sweep \(the return index could not be read/.test(detail(r.alerts, STORE_UNAVAILABLE_TITLE)), titles(r.alerts).join(" | "));
+      check("and the run is not a full run", !r.checked.includes("returns") && r.lastFullRun === null);
+      check("an unread index is never reported as an empty one", !has(r.alerts, RETURNS_INFO_TITLE));
+    }
+    start();
+    world.returnIndexFails = true;
+    {
+      const r = await at(0, {});
+      check("the same on an operator's read-only run: a page that says what is unobserved", titles(r.alerts, "page").includes("Watchdog check failed: return sweep") && /Parked and overdue returns are unobserved/.test(detail(r.alerts, "Watchdog check failed: return sweep")));
+    }
+
+    start();
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    {
+      const r = await at(0, {});
+      check("with no store there is no index: the check has nothing to read and says nothing", r.checked.includes("returns") && !has(r.alerts, RETURNS_INFO_TITLE) && !has(r.alerts, RETURNS_OVERDUE_TITLE) && !has(r.alerts, RETURNS_PARKED_TITLE));
+    }
+
+    // The hold an alert names for itself, on the cooldown's own functions.
+    start();
+    {
+      const own: Alert = { severity: "page", title: "A state that lasts", detail: "d", key: "count-1", holdMs: 3 * 24 * 60 * 60_000 };
+      const plain: Alert = { severity: "page", title: "An event", detail: "d", key: "tx-1" };
+      await markAlerted([own, plain], "testnet", T);
+      const sevenHours = await withoutRepeats([own, plain], "testnet", { now: T + 7 * 60 * 60_000 });
+      check("past the default cooldown: the alert with its own hold is still held, the plain event is due", sevenHours.length === 1 && sevenHours[0] === plain, sevenHours.map((a) => a.title).join(","));
+      const fourDays = await withoutRepeats([own], "testnet", { now: T + 4 * 24 * 60 * 60_000 });
+      check("past its own hold: due again", fourDays.length === 1);
+      resetWatchdogMemory();
+      const stored = await withoutRepeats([own], "testnet", { now: T + 7 * 60 * 60_000 });
+      check("a cold isolate reads the same hold from the store's stamp", stored.length === 0);
     }
   }
 

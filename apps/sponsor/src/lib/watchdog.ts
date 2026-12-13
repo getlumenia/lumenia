@@ -40,6 +40,7 @@ import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.j
 import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
 import { failoverFetch } from "./failover.js";
+import { SWEEP_STOPPED_UNSUPPORTED, parkedKey, returnBacklog } from "./return-index.js";
 import {
   accountLedgerKey,
   controlChanges,
@@ -78,8 +79,9 @@ import {
  *     balance is XLM leaving the sponsor;
  *   - invoke_host_function, ONLY an InvokeContract of the escrow, a superseded escrow or the CCTP
  *     forwarder, and ONLY when no balance change names the sponsor as the payer: the relayed v2
- *     claims and the CCTP mint when no channel was free. A call into any other contract, the XLM
- *     or USDC Stellar Asset Contract above all, is value leaving the sponsor;
+ *     claims, LumenDrop 0.4.0's returns of expired links (lib/v2-return.ts, the escrow paying the
+ *     stored sender) and the CCTP mint, each when no channel was free. A call into any other
+ *     contract, the XLM or USDC Stellar Asset Contract above all, is value leaving the sponsor;
  *   - extend_footprint_ttl and restore_footprint: rent. The state-expiry runbook lets any funded
  *     key pay it, the sponsor hot key included, and both move nothing.
  *
@@ -372,7 +374,7 @@ export const EVENTS_PAGE_SIZE = 200;
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
  * `near-relayer` completes trivially on a Worker whose environment names no NEAR rail (mainnet).
  */
-const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "near-relayer"] as const;
+const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "near-relayer"] as const;
 
 function networkOf(config: SponsorConfig): StellarNetwork {
   return config.networkPassphrase.includes("Public") ? "mainnet" : "testnet";
@@ -1687,6 +1689,133 @@ async function checkFeeBudget(alerts: Alert[], run: Run): Promise<boolean> {
   return true;
 }
 
+/* ------------------------------ the return sweep's backlog ------------------------------ */
+
+/** The titles of the return alerts, shared with the offline suite. None of them halts. */
+export const RETURNS_PARKED_TITLE = "Expired links could not be returned and are PARKED";
+export const RETURNS_OVERDUE_TITLE = "Expired links are overdue for their return";
+export const RETURNS_WAIT_FOR_UPGRADE_TITLE = "Returns wait for the escrow upgrade";
+export const RETURNS_INFO_TITLE = "Return sweep";
+
+/** A waiting link this far past its time means the sweep is not keeping up: 24 scheduled runs. */
+export const RETURNS_OVERDUE_AFTER_SECONDS = 6 * 60 * 60;
+/** The sweep runs every fifteen minutes; a stamp older than this means it has stopped running. */
+export const RETURN_SWEEP_STALE_AFTER_SECONDS = 60 * 60;
+/** A parked count that has not changed is mailed again after this long. */
+export const RETURNS_PARKED_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** One line about the last scheduled sweep, from its stamp. */
+function describeSweep(stamp: Record<string, unknown> | null, nowSeconds: number): { line: string; ageSeconds: number | null; stopped: string | null } {
+  if (!stamp) return { line: "no scheduled sweep has left a stamp", ageSeconds: null, stopped: null };
+  const at = typeof stamp.at === "string" ? Date.parse(stamp.at) : Number.NaN;
+  const ageSeconds = Number.isFinite(at) ? Math.max(0, nowSeconds - Math.floor(at / 1000)) : null;
+  const n = (k: string): string => (typeof stamp[k] === "number" ? String(stamp[k]) : "?");
+  const stopped = typeof stamp.stopped === "string" && stamp.stopped ? stamp.stopped : null;
+  const when = ageSeconds === null ? "at an unreadable time" : `${Math.round(ageSeconds / 60)} minutes ago (${String(stamp.at)})`;
+  return {
+    line:
+      `the last sweep ran ${when}: looked at ${n("looked")}, returned ${n("returned")}, unconfirmed ${n("unconfirmed")}, ` +
+      `parked ${n("parked")}${stopped ? `, and stopped early because ${stopped}` : ""}`,
+    ageSeconds,
+    stopped,
+  };
+}
+
+/**
+ * THE RETURN SWEEP'S BACKLOG (threat model DoS.8, monitor DoS.8.M.1).
+ *
+ * "The money comes back by itself" is a scheduled job (lib/return-sweep.ts), and until 2026-12-12 a
+ * job that fell behind told nobody: `/health` counted the parked and the due links and no alert read
+ * the count. Two states need a person:
+ *
+ *   - PARKED. A link is parked after twenty tries six hours apart (five days) at paying its sender
+ *     back: the sender's account cannot receive USDC, the entry archived, or the fee stayed over its
+ *     ceiling. No scheduled run reads a parked row again. The money is still in the escrow for that
+ *     sender and nothing here can move it anywhere else. It can stay so for good, so the page is
+ *     counted by the NUMBER parked: mailed when that changes and once a week while it does not.
+ *   - OVERDUE. A link past its time for more than six hours, with the sweep due every quarter hour:
+ *     the sweep is halted, out of its day's budget, failing, or behind a queue longer than two
+ *     returns a run can drain. A condition, raised until it clears, with the last run's own words.
+ *
+ * ONE planned state is not a page: an escrow older than LumenDrop 0.4.0 has no return entrypoint,
+ * every run says so in its stamp, and senders take expired links back themselves as they always
+ * could. That is an info line until the upgrade is installed.
+ *
+ * One store round trip, no ledger read: the index is not a record of money, and a wrong row in it
+ * can delay a return and never move one (lib/return-index.ts). A store that cannot answer is the
+ * store outage's one line, not a page of its own.
+ */
+async function checkReturns(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
+  // No escrow, or no store: there is no index, so the sweep returns nothing and there is nothing to read.
+  if (!config.lumendropContract || !kvConfigFromEnv()) return true;
+  const scope = { network: run.network, contract: config.lumendropContract };
+  const nowSeconds = Math.floor(run.now / 1000);
+  let backlog;
+  try {
+    backlog = await returnBacklog(scope, nowSeconds);
+  } catch (e) {
+    throw new StoreUnavailableError(`the return index could not be read (${(e as Error).message})`);
+  }
+  const sweep = describeSweep(backlog.lastSweep, nowSeconds);
+  const counts = `${backlog.waiting} waiting, ${backlog.due} due now, ${backlog.parked} parked`;
+
+  if (backlog.parked > 0) {
+    alerts.push({
+      severity: "page",
+      title: RETURNS_PARKED_TITLE,
+      key: `parked-${backlog.parked}`,
+      holdMs: RETURNS_PARKED_HOLD_MS,
+      detail:
+        `${backlog.parked} expired ${backlog.parked === 1 ? "link has" : "links have"} used up twenty tries at going back to ` +
+        `${backlog.parked === 1 ? "its sender" : "their senders"} and no scheduled run looks at ${backlog.parked === 1 ? "it" : "them"} again. ` +
+        `The money is still in the escrow for the sender, and nothing can pay it to anybody else. The usual cause is a ` +
+        `sender whose account can no longer receive USDC (closed, or its trustline removed); an archived entry or a fee ` +
+        `over its ceiling look the same from here. Which links: the store's sorted set ${parkedKey(scope)} (members ` +
+        `d:<link id> and p:<link id>, the score is when each was parked), and the sweep's log line for each says why. ` +
+        `What helps: once the sender can receive again, their own take-back works, and POST /v2-return {linkHex, kind} ` +
+        `tries the return at once and, if it is still refused, gives the link twenty more scheduled tries. Mailed when ` +
+        `the number changes and once a week while it does not. (${counts}; ${sweep.line}.)`,
+    });
+  }
+
+  const overdueSeconds = backlog.oldestDueAt !== null && backlog.oldestDueAt <= nowSeconds ? nowSeconds - backlog.oldestDueAt : 0;
+  const sweepRuns = sweep.ageSeconds !== null && sweep.ageSeconds <= RETURN_SWEEP_STALE_AFTER_SECONDS;
+  if (overdueSeconds > RETURNS_OVERDUE_AFTER_SECONDS) {
+    const hours = (overdueSeconds / 3600).toFixed(1);
+    const oldest = new Date((backlog.oldestDueAt ?? 0) * 1000).toISOString();
+    if (sweepRuns && sweep.stopped === SWEEP_STOPPED_UNSUPPORTED) {
+      alerts.push({
+        severity: "info",
+        title: RETURNS_WAIT_FOR_UPGRADE_TITLE,
+        detail:
+          `${backlog.due} expired ${backlog.due === 1 ? "link waits" : "links wait"} for a return the installed escrow cannot make ` +
+          `yet (it is older than LumenDrop 0.4.0); the oldest has waited ${hours} hours, since ${oldest}. Until the upgrade ` +
+          `is installed each sender takes an expired link back themselves, as before. (${counts}; ${sweep.line}.)`,
+      });
+    } else {
+      const cause = !sweepRuns
+        ? `The sweep itself has stopped: ${sweep.line}. It is skipped while the sponsor is halted, and it needs its own ` +
+          `Cron Trigger (lib/schedule.ts)`
+        : sweep.stopped
+          ? `The sweep runs and ends early: ${sweep.line}`
+          : `The sweep runs and the queue is longer than it drains (two returns a run): ${sweep.line}`;
+      alerts.push({
+        severity: "page",
+        title: RETURNS_OVERDUE_TITLE,
+        detail:
+          `${backlog.due} expired ${backlog.due === 1 ? "link is" : "links are"} past ${backlog.due === 1 ? "its" : "their"} time and still in the ` +
+          `escrow; the oldest has waited ${hours} hours, since ${oldest} (the sweep is due every 15 minutes and this pages ` +
+          `past ${RETURNS_OVERDUE_AFTER_SECONDS / 3600} hours). ${cause}. Nothing is lost: each sender can take their link ` +
+          `back themselves at any time, and anybody may call the escrow's return for an expired link. Check the halt ` +
+          `(/health), the day's fee budget, and the Worker's log for [return-sweep] lines. (${counts}.)`,
+      });
+    }
+  } else if (backlog.parked === 0) {
+    alerts.push({ severity: "info", title: RETURNS_INFO_TITLE, detail: `${counts}; ${sweep.line}.` });
+  }
+  return true;
+}
+
 /** The NEAR relayer's float is under NEAR_RELAYER_MIN_NEAR. The number stays out of the title (the cooldown keys off it). */
 export const NEAR_RELAYER_LOW_TITLE = "NEAR relayer balance below the floor";
 
@@ -2139,6 +2268,12 @@ export async function runWatchdog(
     if (await checkFeeBudget(alerts, run)) checked.push("fee-budget");
   } catch (e) {
     checkFailed("Watchdog check failed: fee budget", "The day's fee spend is unobserved until this clears", e);
+  }
+
+  try {
+    if (await checkReturns(config, alerts, run)) checked.push("returns");
+  } catch (e) {
+    checkFailed("Watchdog check failed: return sweep", "Parked and overdue returns are unobserved until this clears", e);
   }
 
   try {
