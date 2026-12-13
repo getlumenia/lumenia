@@ -40,6 +40,18 @@ import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.j
 import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
 import { failoverFetch } from "./failover.js";
+import {
+  accountLedgerKey,
+  controlChanges,
+  describeActing,
+  describeControl,
+  isAccountEntry,
+  isAccountOwner,
+  observeOwner,
+  ownerOfInstance,
+  parseControl,
+  type OwnerControl,
+} from "./owner-watch.js";
 
 /**
  * What the sponsor legitimately SOURCES. Every other operation it sources is the signature of a
@@ -360,7 +372,7 @@ export const EVENTS_PAGE_SIZE = 200;
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
  * `near-relayer` completes trivially on a Worker whose environment names no NEAR rail (mainnet).
  */
-const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "fee-budget", "near-relayer"] as const;
+const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "near-relayer"] as const;
 
 function networkOf(config: SponsorConfig): StellarNetwork {
   return config.networkPassphrase.includes("Public") ? "mainnet" : "testnet";
@@ -463,6 +475,29 @@ async function kvSetExpiring(key: string, value: string, seconds: number): Promi
       method: "POST",
       headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
       body: JSON.stringify([["SET", key, value, "EX", String(Math.max(1, Math.ceil(seconds)))]]),
+    });
+    if (!res.ok) return false;
+    const [set] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    return set?.result === "OK";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A SET whose value travels in the request body, for a value that holds a "/" (the owner line's
+ * `thresholds=2/2/2`): `kvSet` puts the value in the URL path, and a "/" there, percent-encoded or
+ * not, is one more path segment to a server that decodes before it splits. True only when the store
+ * answered OK. Never throws.
+ */
+async function kvSetBody(key: string, value: string): Promise<boolean> {
+  const kv = kvConfigFromEnv();
+  if (!kv) return false;
+  try {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([["SET", key, value]]),
     });
     if (!res.ok) return false;
     const [set] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
@@ -1081,6 +1116,46 @@ function instanceReader(config: SponsorConfig, contractId: string): () => Promis
   };
 }
 
+/** What two checks need beyond the instance, fetched in ONE `getLedgerEntries`. */
+interface EscrowDependents {
+  /** The escrow's USDC balance entry on the Stellar Asset Contract, when the RPC holds a live one. */
+  balance?: { xdr: string; liveUntilLedgerSeq?: number };
+  /** The owner the instance names: an address, null when it names none, undefined when it could not be read for one. */
+  owner: string | null | undefined;
+  /** The owner's account entry, when the owner is a classic account and the ledger holds it. */
+  ownerAccount?: string;
+}
+
+/**
+ * The escrow's USDC balance entry (the expiry check) and its owner's account entry (the owner
+ * check), in one request the two share: the owner's address is in the instance both have already
+ * read, and the RPC answers several keys in one call. So watching who can sign for the owner costs
+ * this run no request of its own, which matters on a plan that allows fifty an invocation. Null
+ * when there is no instance to start from. Like the instance read, a failed read stays failed for
+ * the run.
+ */
+function dependentsReader(config: SponsorConfig, readInstance: () => Promise<LedgerEntryRead>): () => Promise<EscrowDependents | null> {
+  let pending: Promise<EscrowDependents | null> | undefined;
+  const read = async (): Promise<EscrowDependents | null> => {
+    const instance = (await readInstance()).entries[0];
+    if (!instance || !config.lumendropContract) return null;
+    const owner = ownerOfInstance(instance.xdr);
+    // The balance key goes first; the entries come back in the RPC's own order, so each is told by its type.
+    const keys = [usdcBalanceKey(config, config.lumendropContract).ledgerKey];
+    if (typeof owner === "string" && isAccountOwner(owner)) keys.push(accountLedgerKey(owner));
+    const entries = (await readLedgerEntries(config, keys)).entries;
+    return {
+      balance: entries.find((e) => !isAccountEntry(e.xdr)),
+      owner,
+      ownerAccount: entries.find((e) => isAccountEntry(e.xdr))?.xdr,
+    };
+  };
+  return () => {
+    if (!pending) pending = read();
+    return pending;
+  };
+}
+
 /** The wasm hash an instance entry runs, or null for a built-in (SAC) executable. */
 function wasmHashOf(entryXdr: string): Buffer | null {
   const data = xdr.LedgerEntryData.fromXDR(entryXdr, "base64").contractData();
@@ -1131,6 +1206,7 @@ async function checkStateExpiry(
   config: SponsorConfig,
   alerts: Alert[],
   readInstance: () => Promise<LedgerEntryRead>,
+  readDependents: () => Promise<EscrowDependents | null>,
 ): Promise<boolean> {
   if (!config.lumendropContract) return true;
   const inst = await readInstance();
@@ -1142,7 +1218,7 @@ async function checkStateExpiry(
     ? (await readLedgerEntries(config, [xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash }))])).entries[0]
     : undefined;
   const balanceKey = usdcBalanceKey(config, config.lumendropContract);
-  const balance = (await readLedgerEntries(config, [balanceKey.ledgerKey])).entries[0];
+  const balance = (await readDependents())?.balance;
 
   const latest = inst.latestLedger;
   const network = networkOf(config);
@@ -1295,6 +1371,164 @@ async function checkWasmHash(
       (confirmed === pinned ? `a second read ${seconds} s later returned the pinned hash` : unconfirmedBecause) +
       `. A lagging RPC node is the likely cause, so nothing was halted; the next run reads again. If this ` +
       `repeats, read the instance by hand before trusting it.`,
+  });
+  return true;
+}
+
+/* ------------------------------ who controls the escrow ------------------------------ */
+
+/** The titles of the owner alerts, shared with the offline suite. None of them halts. */
+export const OWNER_CHANGED_TITLE = "Escrow OWNER changed";
+export const OWNER_SIGNERS_CHANGED_TITLE = "Escrow owner's signers or thresholds CHANGED";
+export const OWNER_ACCOUNT_MISSING_TITLE = "Escrow owner account not found on the ledger";
+export const OWNER_PIN_INVALID_TITLE = "Escrow owner pin does not parse";
+export const OWNER_UNREAD_TITLE = "Escrow owner could not be read";
+export const OWNER_INFO_TITLE = "Escrow owner";
+
+/** The store key of the owner baseline, used when LUMENDROP_OWNER_PIN is unset. */
+export function ownerBaselineKey(contract: string): string {
+  return `watchdog:owner:${contract}`;
+}
+
+/**
+ * WHO CONTROLS THE ESCROW, as state (threat model Elevation.1, monitor Elevation.1.M.7; the pure
+ * half and the reasons are in lib/owner-watch.ts).
+ *
+ * The owner the instance names, and for a classic account its master weight, thresholds and
+ * signers, are put in one line and compared with the line we expect:
+ *
+ *   - LUMENDROP_OWNER_PIN, the line itself in wrangler.toml. Like the wasm pin it is the stronger
+ *     form: whoever can write the store cannot move it, and it costs no request. A deliberate
+ *     change of signers is followed by a re-pin and a deploy, and pages until then by design;
+ *   - with no pin, a baseline in the store: the first sighting is recorded and later runs compare.
+ *
+ * CRITICAL and never a halt, for the reason the governance events do not halt: a halt closes the
+ * exits too, and what a changed owner can do to escrowed money is what the escrow lets an owner do
+ * (pause new escrow, and since 0.3.0 an upgrade only seven days after it was proposed in the open).
+ * An upgrade that does land trips the wasm check, which halts.
+ *
+ * The read is `dependentsReader`'s: nothing is fetched here that the expiry check did not fetch.
+ */
+async function checkOwner(
+  config: SponsorConfig,
+  alerts: Alert[],
+  readDependents: () => Promise<EscrowDependents | null>,
+  run: Run,
+): Promise<boolean> {
+  if (!config.lumendropContract) return true;
+  const contract = config.lumendropContract;
+  const deps = await readDependents();
+  // A missing instance is already a page from checkWasmHash; this check has nothing to add.
+  if (!deps) return true;
+  // What the ledger says now, by the same rules the `owner-pin` CLI prints a pin with.
+  const seen = observeOwner(deps.owner, deps.ownerAccount);
+  if (seen.state === "owner-unread") {
+    alerts.push({
+      severity: "page",
+      title: OWNER_UNREAD_TITLE,
+      detail:
+        `The instance entry of ${contract} is not one this check can read an owner from (the storage key ["Owner"] ` +
+        `holds no address), so who controls the escrow is unobserved. Read it by hand: stellar contract invoke --id ` +
+        `${contract} --network ${run.network} --source-account <any funded account> --send=no -- get_owner, then fix ` +
+        `ownerOfInstance in lib/owner-watch.ts for the new shape.`,
+    });
+    return true;
+  }
+  if (seen.state === "account-unread") {
+    alerts.push({
+      severity: "page",
+      title: OWNER_UNREAD_TITLE,
+      detail:
+        `The RPC answered the account entry of the escrow's owner ${seen.owner} with something this check cannot read ` +
+        `as that account, so its signers and thresholds are unobserved on this run. Read them by hand on Horizon ` +
+        `(/accounts/${seen.owner}: signers, thresholds).`,
+    });
+    return true;
+  }
+  // `missing`: the owner is an account the ledger has no entry for.
+  const missing = seen.state === "account-missing";
+  const observed: OwnerControl | null = seen.state === "read" ? seen.control : null;
+  const observedLine = observed ? describeControl(observed) : `v1 owner=${deps.owner ?? "none"} (no account entry)`;
+
+  // What we expect: the pin, or the baseline the store keeps.
+  const storeKey = ownerBaselineKey(contract);
+  const envPin = (process.env.LUMENDROP_OWNER_PIN ?? "").trim();
+  let expectedLine = envPin;
+  if (!expectedLine) {
+    const read = await kvRead(storeKey);
+    // Unreadable is not "no baseline yet": taking it for one would re-baseline to whatever is there now.
+    if (!read.ok) throw new StoreUnavailableError(`the owner baseline could not be read (${read.error})`);
+    expectedLine = (read.value ?? "").trim();
+  }
+  const source = envPin ? "LUMENDROP_OWNER_PIN" : `the store's baseline (${storeKey})`;
+  const repin = envPin
+    ? `set LUMENDROP_OWNER_PIN = "${observedLine}" in wrangler.toml and deploy this Worker`
+    : `SET ${storeKey} to "${observedLine}" in the store, or better pin it: LUMENDROP_OWNER_PIN = "${observedLine}" in wrangler.toml`;
+  if (!expectedLine) {
+    // With no store there is nothing to keep a baseline in: say so instead of claiming one.
+    const kept = observed && run.persist ? await kvSetBody(storeKey, observedLine) : false;
+    const sighting = !run.persist
+      ? "would be the baseline on a scheduled run"
+      : kept
+        ? "is now the baseline"
+        : "could NOT be kept as the baseline (no store, or the store refused the write), so a later change would not be noticed";
+    alerts.push({
+      severity: missing ? "page" : "info",
+      title: missing ? OWNER_ACCOUNT_MISSING_TITLE : OWNER_INFO_TITLE,
+      detail: missing
+        ? `The escrow ${contract} names ${deps.owner} as its owner and the ledger has no such account, and there is no pin or baseline to compare with. Nobody can act as the owner until the account exists.`
+        : `${observedLine}. No pin and no baseline yet: this first sighting ${sighting}. Pin it so the store cannot move it: LUMENDROP_OWNER_PIN = "${observedLine}".`,
+    });
+    return true;
+  }
+  const expected = parseControl(expectedLine);
+  if (!expected) {
+    alerts.push({
+      severity: "page",
+      title: OWNER_PIN_INVALID_TITLE,
+      detail:
+        `${source} holds "${expectedLine.slice(0, 200)}", which is not a line this check wrote, so who controls the ` +
+        `escrow is compared with nothing. The ledger says: ${observedLine}. If that is right, ${repin}.`,
+    });
+    return true;
+  }
+
+  const ifNotYou =
+    `If this was not you, the owner keys are in somebody else's hands: follow ops/RUNBOOK_SPONSOR_KEY.md section 4, ` +
+    `and remember that an upgrade proposed on the escrow installs only after its seven-day notice and only the ` +
+    `owner can cancel it. If it was you, ${repin}.`;
+  if (missing) {
+    const sameOwner = expected.kind !== "none" && expected.owner === deps.owner;
+    alerts.push({
+      severity: "critical",
+      title: sameOwner ? OWNER_ACCOUNT_MISSING_TITLE : OWNER_CHANGED_TITLE,
+      detail: sameOwner
+        ? `The escrow ${contract} names ${deps.owner} as its owner and the ledger no longer has that account (it was ` +
+          `merged away, or this is the wrong network). Nobody can pause or propose an upgrade until it exists, and an ` +
+          `account created again at that address starts with its master key ALONE in control: the signers and ` +
+          `thresholds we expected (${expectedLine}) are gone. ${ifNotYou}`
+        : `The escrow ${contract} now names ${deps.owner} as its owner, expected ${expected.kind === "none" ? "none" : expected.owner} ` +
+          `(${source}), and the ledger has no account at the new address. ${ifNotYou}`,
+    });
+    return true;
+  }
+  const control = observed as OwnerControl;
+  const changes = controlChanges(expected, control);
+  if (changes.length === 0) {
+    alerts.push({ severity: "info", title: OWNER_INFO_TITLE, detail: `${observedLine}; ${describeActing(control)}. As expected (${envPin ? "pinned" : "the store's baseline"}).` });
+    return true;
+  }
+  const ownerMoved = (expected.kind === "none" ? "none" : expected.owner) !== (control.kind === "none" ? "none" : control.owner);
+  alerts.push({
+    severity: "critical",
+    title: ownerMoved ? OWNER_CHANGED_TITLE : OWNER_SIGNERS_CHANGED_TITLE,
+    detail:
+      `Who controls the escrow ${contract} is not what ${source} expects: ${changes.join("; ")}. ` +
+      `Expected: ${expectedLine}. On the ledger: ${observedLine}. ` +
+      (ownerMoved
+        ? ``
+        : `No contract event marks a change of signers, so this reading is the only signal. `) +
+      ifNotYou,
   });
   return true;
 }
@@ -1640,6 +1874,7 @@ export async function runWatchdog(
     confirmDelayMs: opts.confirmDelayMs ?? WASM_CONFIRM_DELAY_MS,
   };
   const readInstance = instanceReader(config, config.lumendropContract ?? "");
+  const readDependents = dependentsReader(config, readInstance);
 
   /* AUTO-HALT, on the two key-compromise tripwires and nothing else (see the constants), and only
    * when the caller allows it (`autoHalt`, which only the Worker's scheduled run passes). The halt
@@ -1767,9 +2002,15 @@ export async function runWatchdog(
   await haltNow(); // a confirmed wasm change halts before the expiry and fee reads
 
   try {
-    if (await checkStateExpiry(config, alerts, readInstance)) checked.push("escrow-ttl");
+    if (await checkStateExpiry(config, alerts, readInstance, readDependents)) checked.push("escrow-ttl");
   } catch (e) {
     checkFailed("Watchdog check failed: escrow state expiry", "Archival would arrive unannounced until this clears", e);
+  }
+
+  try {
+    if (await checkOwner(config, alerts, readDependents, run)) checked.push("escrow-owner");
+  } catch (e) {
+    checkFailed("Watchdog check failed: escrow owner", "A change of the escrow's owner or of its signers would go unnoticed until this clears", e);
   }
 
   try {

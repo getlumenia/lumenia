@@ -3,9 +3,12 @@
  * account's signers and thresholds out of its entry, the one-line form and its strict parser, and
  * the differences between two readings in words. The vectors are the two live escrows' own ledger
  * entries, read with `getLedgerEntries` on 2026-12-11 (testnet ledger 6,201,534, mainnet ledger
- * 65,948,008), so the decoders are held to what the ledger really stores.
+ * 65,948,008), so the decoders are held to what the ledger really stores. The last section holds
+ * the two pins wrangler.toml declares to the same parser the watchdog reads them with: a pin with
+ * a typo would page CRITICAL on the first run after a deploy.
  */
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { wranglerVar } from "./cli/deployment.js";
 import {
   accountLedgerKey,
   controlChanges,
@@ -236,6 +239,42 @@ function main(): void {
     check("in words: nobody", describeActing(account({ med: 9 })) === "no set of its keys reaches the medium threshold, so nobody can act as the owner");
     check("in words: a contract's rules are not read here", describeActing({ kind: "contract", owner: CONTRACT }) === "the owner is a contract, whose own rules this check does not read");
     check("in words: a renounced escrow", describeActing({ kind: "none" }) === "nothing can pause or upgrade this escrow");
+  }
+
+  console.log("[7] the pins wrangler.toml declares");
+  {
+    const toml = [
+      "[vars]",
+      'LUMENDROP_CONTRACT = "CTESTNET"',
+      '# LUMENDROP_OWNER_PIN = "commented out"',
+      'LUMENDROP_OWNER_PIN = "v1 owner=none"',
+      "",
+      "[env.mainnet]",
+      'name = "x"',
+      "[env.mainnet.vars]",
+      'LUMENDROP_CONTRACT = "CMAINNET"',
+      'OTHER_LUMENDROP_OWNER_PIN = "not this one"',
+      "",
+    ].join("\n");
+    check("a testnet var is read from the top-level block", wranglerVar("testnet", "LUMENDROP_CONTRACT", toml) === "CTESTNET" && wranglerVar("testnet", "LUMENDROP_OWNER_PIN", toml) === "v1 owner=none");
+    check("a mainnet var is read from its own block, and never inherited from testnet", wranglerVar("mainnet", "LUMENDROP_CONTRACT", toml) === "CMAINNET" && wranglerVar("mainnet", "LUMENDROP_OWNER_PIN", toml) === undefined);
+    check("a commented line and a longer name that ends the same are not the var", wranglerVar("testnet", "LUMENDROP_OWNER_PIN", toml.replace('LUMENDROP_OWNER_PIN = "v1 owner=none"\n', "")) === undefined);
+    check("a name the file does not have: undefined", wranglerVar("testnet", "NOPE", toml) === undefined);
+
+    for (const [name, live] of [
+      ["testnet", TESTNET],
+      ["mainnet", MAINNET],
+    ] as const) {
+      const contract = wranglerVar(name, "LUMENDROP_CONTRACT");
+      const pin = wranglerVar(name, "LUMENDROP_OWNER_PIN");
+      check(`the ${name} Worker names the escrow these vectors were read from`, contract === live.escrow, String(contract));
+      check(`the ${name} Worker declares an owner pin`, typeof pin === "string" && pin.length > 0);
+      const parsed = pin ? parseControl(pin) : null;
+      check(`the ${name} pin parses with the parser the watchdog uses`, parsed !== null, String(pin).slice(0, 80));
+      check(`the ${name} pin is written exactly as the tool prints it (no reordering, no stray space)`, parsed !== null && describeControl(parsed) === pin);
+      check(`the ${name} pin names an account owner that needs more than one key`, parsed?.kind === "account" && (fewestKeysToAct(parsed) ?? 0) >= 2, parsed ? describeActing(parsed) : "");
+    }
+    check("the two networks do not share an owner or a pin", wranglerVar("testnet", "LUMENDROP_OWNER_PIN") !== wranglerVar("mainnet", "LUMENDROP_OWNER_PIN"));
   }
 
   console.log(fail === 0 ? `\n OWNER WATCH TESTS PASS (${pass}/${pass})` : `\n OWNER WATCH TESTS: ${fail} FAILED (${pass} passed)`);

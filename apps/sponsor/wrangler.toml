@@ -106,6 +106,18 @@ ACCOUNT_RATE_CAP = "15"
 # nor a cargo install of 25.2.0 does today; ops/wasm-normalize-cliver.py strips the stamp, and the
 # mainnet pin below then reproduced from this source on 2026-11-10), not simply the same commit.
 LUMENDROP_WASM_HASH = "4b5780ebf4848913c4f1557df1468391e3c26f4106ef0ff23ec1e3caf79cb68b"
+# WHO CONTROLS THE ESCROW (lib/owner-watch.ts), as one line: the owner its instance names, that
+# account's master weight, its low/medium/high thresholds and its signers. The watchdog reads the
+# same from the ledger on every run and raises a CRITICAL alert on any difference. A signer added
+# or removed, a weight raised or a threshold lowered emits no contract event and changes no code,
+# so this comparison is the only signal there is. It never halts the sponsor (the owner can pause
+# new escrow and propose an upgrade, never move escrowed money). After a PLANNED change of signers
+# the order is: change them, read the new line, paste it here, deploy this Worker:
+#   pnpm --filter @lumenia/sponsor owner-pin -- --network testnet          (prints the line)
+#   pnpm --filter @lumenia/sponsor owner-pin -- --network testnet --check  (exit 0 when it matches)
+# Read 2026-12-11 23:33 UTC at ledger 6,201,675: a 2-of-3 (the master key and two co-signers, weight
+# 1 each, every threshold 2).
+LUMENDROP_OWNER_PIN = "v1 owner=GDASCEEDNNHMJPYPTWXG65NFDSJKSEUIWSEV7EKRIEL67F4XN3HMSSKI master=1 thresholds=2/2/2 signers=GAYEURFGV3LGIBW5XFCTFL2J53M46IE7ZXEPW24OIK6YRPGRJ3SJUIN2:1,GDCQJMSBSADQGEBI2ALPJKL4NTXSBKVJVKPC66QO52ASHLQ5J6D6QCR4:1"
 # Event beacon: hashed account ids (`aid`, 16 hex) whose events are dropped before any counter is
 # touched, so the team's own demo accounts never read as strangers. Comma-separated; compute one
 # with `pnpm --filter @lumenia/sponsor aid G...` (SHA-256 of the address, first 8 bytes). Empty =
@@ -201,6 +213,12 @@ KMS_REGION = "eu-central-1"
 LUMENDROP_LEGACY_CONTRACTS = ""
 # The wasm the escrow is expected to run; the watchdog pages if the deployed bytecode differs.
 LUMENDROP_WASM_HASH = "38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a"
+# Who controls the mainnet escrow, as one line (see the testnet block above for what it is and how
+# to re-pin; here: owner-pin -- --network mainnet, then `npx wrangler deploy --env mainnet`). Read
+# 2026-12-11 23:33 UTC at ledger 65,948,150: the 2-of-3 cold owner set up on 2026-09-18 (the master
+# key and two co-signers, weight 1 each, every threshold 2). Moving a key to another device REPLACES
+# a signer, so it changes this line: re-pin in the same sitting, or the watchdog pages CRITICAL.
+LUMENDROP_OWNER_PIN = "v1 owner=GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2 master=1 thresholds=2/2/2 signers=GCHWNXKQN5OH4WOOCO6POKKNC4YCHPDFZIKBBO3GL3V457ITWMHSFFUE:1,GDIZE6XJ36EDO4G2G674DCHMNRQLHOQN3JH7EZDBIQENOJABPSYL44EQ:1"
 # Same as the testnet block: the team's hashed account ids to keep out of the event counters.
 # Set the team wallet(s) here before the event so seeded sends never read as organic ones.
 EVENTS_EXCLUDE_AIDS = "b8336d21766a3493"
