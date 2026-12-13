@@ -19,6 +19,7 @@
     "spike6": "tsx src/spike6-request-pay.ts",
     "spike7": "tsx src/spike7-cctp-inbound.ts",
     "spike8": "tsx src/spike8-channel-accounts.ts",
+    "spike8:cctp-outbound": "tsx src/spike8-cctp-outbound.ts",
     "spike9": "tsx src/spike9-gasless-reclaim.ts",
     "spike10": "tsx src/spike10-v2-reclaim.ts",
     "spike11:ttl": "tsx src/spike11-ttl.ts",
@@ -73,7 +74,8 @@
     "sign-latency": "tsx src/cli/sign-latency.ts",
     "test:sign-latency": "tsx src/test-sign-latency.ts",
     "test:signer-health": "tsx src/test-signer-health.ts",
-    "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts"
+    "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts",
+    "spike8:cctp-base-mint": "tsx src/spike8-cctp-base-mint.ts"
   },
   "dependencies": {
     "@lumenia/near": "workspace:*",
