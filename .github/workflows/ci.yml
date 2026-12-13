@@ -211,7 +211,8 @@ jobs:
       - name: cargo deny (advisories + licenses + bans + sources)
         run: cargo deny check
       - name: Coverage gate (lines ≥ 90%)
-        run: cargo llvm-cov --fail-under-lines 90 --summary-only
+        # src/rehearsal.rs is the opt-in upgrade rehearsal on live network state (rehearsal/run.sh): never run here, so not measured
+        run: cargo llvm-cov --fail-under-lines 90 --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'
 
   # The escrow's release build, reproduced on every push. contracts/lumen-drop/release-pins.txt
   # promises a sha256 per version, and the owner proposes that hash on chain; the release workflow
