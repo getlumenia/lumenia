@@ -72,7 +72,8 @@
     "aid": "tsx src/aid.ts",
     "sign-latency": "tsx src/cli/sign-latency.ts",
     "test:sign-latency": "tsx src/test-sign-latency.ts",
-    "test:signer-health": "tsx src/test-signer-health.ts"
+    "test:signer-health": "tsx src/test-signer-health.ts",
+    "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts"
   },
   "dependencies": {
     "@lumenia/near": "workspace:*",
@@ -80,14 +81,14 @@
     "@stellar/stellar-sdk": "16.4.1",
     "aws4fetch": "^1.0.20",
     "borsh": "2.0.0",
-    "near-api-js": "7.4.0"
+    "near-api-js": "7.4.0",
+    "viem": "2.56.8"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.12",
-    "typescript": "^6.0.3",
-    "viem": "2.56.8"
+    "typescript": "^6.0.3"
   },
   "type": "module"
 }
