@@ -21,6 +21,10 @@
 //!   * **Timelocked upgrades.** New bytecode must be proposed on chain and can only be installed
 //!     seven days later, with the same hash; anyone watching the ledger sees it coming. Pause
 //!     stays instant, and no exit is ever gated by governance (see the governance block below).
+//!   * **Self-returning links (0.4.0).** A link is claimable only BEFORE its expiry. From the
+//!     expiry on, ANYONE may call `return_drop` / `return_pool`, and the only thing those calls
+//!     can do is pay the stored amount back to the stored sender. A sender who forgot the link,
+//!     or lost the key that made it, loses nothing; nobody has to sign for the money to go home.
 //!
 //! Non-custodial: the contract is the escrow; it only ever moves the exact stored amount to the
 //! link-signed payout, or refunds the original sender after expiry. Checks-effects-interactions
@@ -220,6 +224,27 @@ pub struct RepoolEvent {
     pub amount: i128,
 }
 
+/// An unclaimed link went back to its sender through `return_drop`, which anyone may call and
+/// nobody has to sign. (`reclaim`, the sender-signed take-back, keeps its own `reclaim` event.)
+#[contractevent(topics = ["returned"])]
+#[derive(Clone)]
+pub struct ReturnEvent {
+    #[topic]
+    pub link: BytesN<32>,
+    pub sender: Address,
+    pub amount: i128,
+}
+
+/// The unclaimed remainder of a group link went back to its sender through `return_pool`.
+#[contractevent(topics = ["pool_returned"])]
+#[derive(Clone)]
+pub struct PoolReturnEvent {
+    #[topic]
+    pub link: BytesN<32>,
+    pub sender: Address,
+    pub amount: i128,
+}
+
 /// A new wasm was proposed; it can be installed from `not_before` on, and not before.
 #[contractevent(topics = ["upgrade_proposed"])]
 #[derive(Clone)]
@@ -320,12 +345,19 @@ impl LumenDrop {
     /// the fee): the funds go ONLY to `payout`, and only if the link key signed exactly this
     /// (contract, network, link, payout). No `require_auth` - the Ed25519 signature IS the
     /// authorization, which is what makes it walletless + gasless.
+    ///
+    /// Claimable only BEFORE `expiry` (since 0.4.0, as `claim_share` always was). From the
+    /// expiry on the only exits are the two that pay the sender, `return_drop` and `reclaim`, so
+    /// a return and a late claim can never race for the same money (invariant 19).
     pub fn claim(env: Env, link: BytesN<32>, payout: Address, sig: BytesN<64>) -> Result<(), Error> {
         let key = DataKey::Drop(link.clone());
         let DropEntry::V1(mut d) =
             env.storage().persistent().get(&key).ok_or(Error::NothingHere)?;
         if d.claimed {
             return Err(Error::AlreadyClaimed);
+        }
+        if env.ledger().timestamp() >= d.expiry {
+            return Err(Error::Expired);
         }
         // In-contract anti-drain: the link key must have signed THIS payout. ed25519_verify
         // panics (traps the tx) if the signature is wrong - the relayer cannot redirect funds.
@@ -344,26 +376,26 @@ impl LumenDrop {
         Ok(())
     }
 
-    /// After expiry, the original sender reclaims an unclaimed drop (the 7-day safety net).
+    /// After expiry, the original sender takes an unclaimed drop back with their own signature.
+    /// Kept for every client that already calls it; since 0.4.0 `return_drop` does the same
+    /// without the signature.
     pub fn reclaim(env: Env, link: BytesN<32>) -> Result<(), Error> {
-        let key = DataKey::Drop(link.clone());
-        let DropEntry::V1(mut d) =
-            env.storage().persistent().get(&key).ok_or(Error::NothingHere)?;
-        if d.claimed {
-            return Err(Error::AlreadyClaimed);
-        }
-        if env.ledger().timestamp() < d.expiry {
-            return Err(Error::NotExpired);
-        }
+        let d = Self::expired_drop(&env, &link)?;
         d.sender.require_auth();
-        d.claimed = true;
-        env.storage().persistent().set(&key, &DropEntry::V1(d.clone()));
-        token::Client::new(&env, &Self::token(&env)?).transfer(
-            &env.current_contract_address(),
-            &d.sender,
-            &d.amount,
-        );
+        let d = Self::refund_drop(&env, &link, d)?;
         ReclaimEvent { link, sender: d.sender, amount: d.amount }.publish(&env);
+        Ok(())
+    }
+
+    /// After expiry, ANYONE may send an unclaimed drop back to its sender. No `require_auth` and
+    /// no signature: the caller chooses nothing, the stored amount can only reach the stored
+    /// sender, and the same single-use flag as `claim`/`reclaim` makes it happen at most once
+    /// (invariant 18). Never pausable. This is what lets a relayer return forgotten money on a
+    /// schedule, and what makes a link safe to send from a device that is later lost.
+    pub fn return_drop(env: Env, link: BytesN<32>) -> Result<(), Error> {
+        let d = Self::expired_drop(&env, &link)?;
+        let d = Self::refund_drop(&env, &link, d)?;
+        ReturnEvent { link, sender: d.sender, amount: d.amount }.publish(&env);
         Ok(())
     }
 
@@ -470,28 +502,23 @@ impl LumenDrop {
         Ok(())
     }
 
-    /// After expiry, the sender reclaims any unclaimed shares (and dust) of a pool.
+    /// After expiry, the sender takes back any unclaimed shares (and dust) of a pool with their
+    /// own signature. Kept for existing clients; `return_pool` does the same without it.
     pub fn reclaim_pool(env: Env, link: BytesN<32>) -> Result<(), Error> {
-        let key = DataKey::Pool(link.clone());
-        let PoolEntry::V1(mut p) =
-            env.storage().persistent().get(&key).ok_or(Error::NothingHere)?;
-        if env.ledger().timestamp() < p.expiry {
-            return Err(Error::NotExpired);
-        }
+        let p = Self::expired_pool(&env, &link)?;
         p.sender.require_auth();
-        let amount = p.remaining;
-        if amount <= 0 {
-            return Err(Error::DropEmpty);
-        }
-        p.remaining = 0;
-        p.claimed = p.slots; // CLOSE the pool: after a reclaim no claim_share can ever pass its guard
-        env.storage().persistent().set(&key, &PoolEntry::V1(p.clone()));
-        token::Client::new(&env, &Self::token(&env)?).transfer(
-            &env.current_contract_address(),
-            &p.sender,
-            &amount,
-        );
-        RepoolEvent { link, sender: p.sender, amount }.publish(&env);
+        let (sender, amount) = Self::refund_pool(&env, &link, p)?;
+        RepoolEvent { link, sender, amount }.publish(&env);
+        Ok(())
+    }
+
+    /// After expiry, ANYONE may send a pool's unclaimed shares (and dust) back to its sender.
+    /// The group-link twin of `return_drop`: no authorization, one possible payee, at most once,
+    /// never pausable (invariant 18).
+    pub fn return_pool(env: Env, link: BytesN<32>) -> Result<(), Error> {
+        let p = Self::expired_pool(&env, &link)?;
+        let (sender, amount) = Self::refund_pool(&env, &link, p)?;
+        PoolReturnEvent { link, sender, amount }.publish(&env);
         Ok(())
     }
 
@@ -594,15 +621,78 @@ impl LumenDrop {
             .get(&DataKey::Token)
             .ok_or(Error::NotInitialized)
     }
+
+    /// The drop behind `link`, provided it is still unpaid and its expiry has passed: the one
+    /// state in which money may go back to the sender.
+    fn expired_drop(env: &Env, link: &BytesN<32>) -> Result<Drop, Error> {
+        let DropEntry::V1(d) = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Drop(link.clone()))
+            .ok_or(Error::NothingHere)?;
+        if d.claimed {
+            return Err(Error::AlreadyClaimed);
+        }
+        if env.ledger().timestamp() < d.expiry {
+            return Err(Error::NotExpired);
+        }
+        Ok(d)
+    }
+
+    /// Mark the drop paid, then pay its stored amount to its stored sender. The ONLY code that
+    /// moves a single drop back, shared by `reclaim` and `return_drop`; effects before the
+    /// interaction.
+    fn refund_drop(env: &Env, link: &BytesN<32>, mut d: Drop) -> Result<Drop, Error> {
+        d.claimed = true;
+        env.storage().persistent().set(&DataKey::Drop(link.clone()), &DropEntry::V1(d.clone()));
+        token::Client::new(env, &Self::token(env)?).transfer(
+            &env.current_contract_address(),
+            &d.sender,
+            &d.amount,
+        );
+        Ok(d)
+    }
+
+    /// The pool behind `link`, provided its expiry has passed.
+    fn expired_pool(env: &Env, link: &BytesN<32>) -> Result<Pool, Error> {
+        let PoolEntry::V1(p) = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Pool(link.clone()))
+            .ok_or(Error::NothingHere)?;
+        if env.ledger().timestamp() < p.expiry {
+            return Err(Error::NotExpired);
+        }
+        Ok(p)
+    }
+
+    /// Close the pool, then pay what is left of it to its stored sender. The ONLY code that
+    /// moves a pool's remainder back, shared by `reclaim_pool` and `return_pool`.
+    fn refund_pool(env: &Env, link: &BytesN<32>, mut p: Pool) -> Result<(Address, i128), Error> {
+        let amount = p.remaining;
+        if amount <= 0 {
+            return Err(Error::DropEmpty);
+        }
+        p.remaining = 0;
+        p.claimed = p.slots; // CLOSE the pool: after a refund no claim_share can ever pass its guard
+        env.storage().persistent().set(&DataKey::Pool(link.clone()), &PoolEntry::V1(p.clone()));
+        token::Client::new(env, &Self::token(env)?).transfer(
+            &env.current_contract_address(),
+            &p.sender,
+            &amount,
+        );
+        Ok((p.sender, amount))
+    }
 }
 
 /* ------------------------- governance: the upgrade/pause safety net -------------------------
  * Posture: upgradeable-with-safety-net NOW -> renounce-to-immutable AFTER the professional audit
  * (SEP-49 + the OZ-endorsed sequence). Hard properties:
  *   invariant 13 - the owner has NO entrypoint that can move escrowed funds: the ONLY
- *     `token.transfer` sites are `claim`/`claim_share` (link-signature-gated) and
- *     `reclaim`/`reclaim_pool` (sender-auth-gated). The owner surface is propose/cancel/upgrade,
- *     pause/unpause and the ownership functions.
+ *     `token.transfer` sites that pay out are `claim`/`claim_share` (link-signature-gated, to
+ *     the signed payout) and the two refund helpers behind `reclaim`/`return_drop` and
+ *     `reclaim_pool`/`return_pool` (expiry-gated, to the stored sender). The owner surface is
+ *     propose/cancel/upgrade, pause/unpause and the ownership functions.
  *     SCOPE, stated plainly: that holds for THIS bytecode. `upgrade` installs different bytecode,
  *     so it is the one owner power this invariant cannot bind - an owner-key compromise is, after
  *     the delay, an arbitrary upgrade. Hence the timelock in the bytecode plus a multisig owner
@@ -614,6 +704,9 @@ impl LumenDrop {
  *     pending; neither pause nor any exit ever waits on the timelock. Drop expiry is bounded by
  *     the delay (plus a clock grace), so a drop alive at a proposal has expired by the time the
  *     proposal can execute: an upgrade cannot change the rules under a drop without notice.
+ *   invariants 18-19 - from its expiry on, an unpaid link can only go back to its stored sender,
+ *     and anyone may send it there; before its expiry it can only be claimed. The two windows do
+ *     not overlap, so a return and a claim cannot race.
  * The delay is enforced HERE, in the bytecode, not by the owner's tooling: the owner is intended
  *   to be a multisig account, and a stolen quorum still has to announce new code seven days
  *   ahead, where the sponsor's watchdog (and anyone else) can see it and pause new escrow.

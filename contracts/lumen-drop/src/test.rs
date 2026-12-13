@@ -270,7 +270,7 @@ fn reclaimed_pool_cannot_drain_another_drops_escrow() {
     let victim = funded_sender(&f, 100);
     let vk = link_key(50);
     let vlink = link_pub(&f.env, &vk);
-    f.client.deposit(&victim, &vlink, &100, &2000);
+    f.client.deposit(&victim, &vlink, &100, &3000); // still claimable when the attack is tried
 
     // The attacker (who holds their own pool's link secret) escrows 100 as a 3-slot pool.
     let attacker = funded_sender(&f, 100);
@@ -529,6 +529,10 @@ fn pause_gates_only_new_escrow() {
     let sk3 = link_key(43);
     let l3 = link_pub(&f.env, &sk3);
     f.client.create_drop(&sender, &l3, &60, &2, &2000); // share-claim + repool while paused
+    let l5 = link_pub(&f.env, &link_key(140));
+    f.client.deposit(&sender, &l5, &30, &2000); // returned by a stranger while paused
+    let l6 = link_pub(&f.env, &link_key(141));
+    f.client.create_drop(&sender, &l6, &20, &2, &2000); // pool returned by a stranger while paused
 
     f.client.pause(&f.owner);
     assert!(f.client.paused());
@@ -547,6 +551,11 @@ fn pause_gates_only_new_escrow() {
     f.env.ledger().set_timestamp(2500);
     f.client.reclaim(&l2);
     f.client.reclaim_pool(&l3);
+    f.env.set_auths(&[]); // the returns need nobody's signature, paused or not
+    f.client.return_drop(&l5);
+    f.client.return_pool(&l6);
+    f.env.mock_all_auths();
+    assert_eq!(f.token.balance(&f.id), 0, "every escrowed unit left while paused");
 
     f.client.unpause(&f.owner);
     f.client.deposit(&sender, &l4, &10, &3500); // new escrow resumes after unpause
@@ -689,13 +698,13 @@ fn upgrade_reaches_the_host_wasm_swap() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// SINGLE-DROP EXACTLY-ONCE (invariant 2): across any interleaving of claim / reclaim
-    /// attempts on both sides of the expiry, exactly ONE transfer of exactly `amount` ever
-    /// leaves the escrow, and conservation holds after every step.
+    /// SINGLE-DROP EXACTLY-ONCE (invariant 2): across any interleaving of claim / reclaim /
+    /// return attempts on both sides of the expiry, exactly ONE transfer of exactly `amount`
+    /// ever leaves the escrow, and conservation holds after every step.
     #[test]
     fn single_drop_pays_exactly_once(
         amount in 1i128..=500,
-        ops in proptest::collection::vec(0u8..=2, 1..10),
+        ops in proptest::collection::vec(0u8..=3, 1..10),
     ) {
         let f = setup();
         let sender = funded_sender(&f, amount);
@@ -709,6 +718,7 @@ proptest! {
             match op {
                 0 => { let _ = f.client.try_claim(&link, &payout, &sig); }
                 1 => { let _ = f.client.try_reclaim(&link); }
+                2 => { let _ = f.client.try_return_drop(&link); }
                 _ => f.env.ledger().set_timestamp(2500), // cross the expiry
             }
             let p = f.token.balance(&payout);
@@ -775,7 +785,7 @@ proptest! {
         d_amounts in proptest::collection::vec(1i128..=300, 1..=3),
         p_amounts in proptest::collection::vec(4i128..=300, 1..=2),
         slots in 2u32..=4,
-        ops in proptest::collection::vec((0u8..=4, 0usize..8), 0..=20),
+        ops in proptest::collection::vec((0u8..=6, 0usize..8), 0..=20),
     ) {
         let f = setup();
         // population: single drops - model state = (key, sender, amount, claimed)
@@ -827,6 +837,20 @@ proptest! {
                     let i = idx % pools.len();
                     let link = link_pub(&f.env, &pools[i].0);
                     if f.client.try_reclaim_pool(&link).is_ok() {
+                        pools[i].2 = 0;
+                    }
+                }
+                4 => { // anyone returns a single drop
+                    let i = idx % singles.len();
+                    let link = link_pub(&f.env, &singles[i].0);
+                    if f.client.try_return_drop(&link).is_ok() {
+                        singles[i].3 = true;
+                    }
+                }
+                5 => { // anyone returns a pool
+                    let i = idx % pools.len();
+                    let link = link_pub(&f.env, &pools[i].0);
+                    if f.client.try_return_pool(&link).is_ok() {
                         pools[i].2 = 0;
                     }
                 }
@@ -1288,6 +1312,9 @@ fn upgrade_into_this_crates_own_wasm_keeps_drops_claimable() {
     let sk = link_key(116);
     let l = link_pub(&f.env, &sk);
     f.client.deposit(&sender, &l, &70, &(1_000 + DELAY + GRACE));
+    let sk2 = link_key(117);
+    let l2 = link_pub(&f.env, &sk2);
+    f.client.deposit(&sender, &l2, &30, &(1_000 + DELAY + GRACE)); // nobody will open this one
     let hash = f.env.deployer().upload_contract_wasm(Bytes::from_slice(&f.env, &wasm));
     f.client.propose_upgrade(&hash, &f.owner);
     f.env.ledger().set_timestamp(1_000 + DELAY);
@@ -1303,6 +1330,20 @@ fn upgrade_into_this_crates_own_wasm_keeps_drops_claimable() {
     f.client.claim(&l, &p, &sign(&f.env, &sk, &f.client.claim_message(&1, &l, &p)));
     assert_eq!(f.token.balance(&p), 70);
     assert_eq!(f.client.try_upgrade(&hash, &f.owner), Err(Ok(as_sdk(Error::NoPendingUpgrade))));
+
+    // the 0.4.0 surface, through the installed wasm: a pre-upgrade link nobody opened goes home
+    // with no signature once it has expired
+    let d2 = f.client.get_drop(&l2).unwrap();
+    assert_eq!((d2.amount, d2.claimed), (30, false));
+    f.env.ledger().set_timestamp(1_000 + DELAY + GRACE);
+    let p2 = Address::generate(&f.env);
+    let sig2 = sign(&f.env, &sk2, &f.client.claim_message(&1, &l2, &p2));
+    assert_eq!(f.client.try_claim(&l2, &p2, &sig2), Err(Ok(Error::Expired)));
+    f.env.set_auths(&[]);
+    f.client.return_drop(&l2);
+    f.env.mock_all_auths();
+    assert_eq!(f.token.balance(&sender), 30);
+    assert_eq!(f.token.balance(&f.id), 0);
 }
 
 proptest! {
@@ -1405,6 +1446,307 @@ proptest! {
                     prop_assert_eq!(p.not_before, nb);
                 }
             }
+        }
+    }
+}
+
+/* ---------- invariants 18 + 19: self-returning links, and the expiry splits the exits (0.4.0) ---------- */
+
+/// THIS contract published exactly one event in the last invocation, with these topics and this
+/// data map. (The token's own `transfer` event is in the same invocation and is filtered out.)
+fn assert_own_event(f: &Fixture, topics: soroban_sdk::Vec<Val>, data: Map<Symbol, Val>) {
+    assert_eq!(
+        f.env.events().all().filter_by_contract(&f.id),
+        vec![&f.env, (f.id.clone(), topics, data.into_val(&f.env))]
+    );
+}
+
+/// One `[name, link] -> {amount, sender}` event, the shape of `returned` and `pool_returned`.
+fn assert_refund_event(f: &Fixture, name: &str, link: &BytesN<32>, sender: &Address, amount: i128) {
+    assert_own_event(
+        f,
+        (Symbol::new(&f.env, name), link.clone()).into_val(&f.env),
+        map![
+            &f.env,
+            (Symbol::new(&f.env, "amount"), amount.into_val(&f.env)),
+            (Symbol::new(&f.env, "sender"), sender.to_val())
+        ],
+    );
+}
+
+/// Invariant 18, single link: from the expiry second on, anyone can send an unclaimed drop home
+/// with NO authorization from anybody. The stored amount reaches the stored sender and nobody
+/// else, exactly once, and the contract says so with its own `returned` event.
+#[test]
+fn return_drop_needs_no_auth_and_pays_only_the_sender() {
+    let f = setup();
+    let sender = funded_sender(&f, 100);
+    let link = link_pub(&f.env, &link_key(120));
+    f.client.deposit(&sender, &link, &60, &2000);
+    let bystander = Address::generate(&f.env);
+
+    f.env.set_auths(&[]); // nobody signs anything from here on
+    f.env.ledger().set_timestamp(1999);
+    assert_eq!(f.client.try_return_drop(&link), Err(Ok(Error::NotExpired)));
+    assert_eq!(f.token.balance(&f.id), 60);
+
+    f.env.ledger().set_timestamp(2000); // the expiry second itself is returnable
+    f.client.return_drop(&link);
+    assert_refund_event(&f, "returned", &link, &sender, 60);
+    assert_eq!(f.token.balance(&sender), 100);
+    assert_eq!(f.token.balance(&bystander), 0);
+    assert_eq!(f.token.balance(&f.id), 0);
+    assert!(f.client.get_drop(&link).unwrap().claimed);
+
+    // single use: a second return moves nothing, and neither does the sender's own take-back
+    assert_eq!(f.client.try_return_drop(&link), Err(Ok(Error::AlreadyClaimed)));
+    f.env.mock_all_auths();
+    assert_eq!(f.client.try_reclaim(&link), Err(Ok(Error::AlreadyClaimed)));
+    assert_eq!(f.token.balance(&sender), 100);
+    // and a link that never existed is not returnable
+    let unknown = link_pub(&f.env, &link_key(121));
+    assert_eq!(f.client.try_return_drop(&unknown), Err(Ok(Error::NothingHere)));
+}
+
+/// The return asks for no authorization at all: under a mock that would grant anything, the
+/// invocation records none. (`reclaim`, by contrast, records the sender's.)
+#[test]
+fn a_return_records_no_authorization() {
+    let f = setup();
+    let sender = funded_sender(&f, 100);
+    let l1 = link_pub(&f.env, &link_key(122));
+    let l2 = link_pub(&f.env, &link_key(123));
+    let l3 = link_pub(&f.env, &link_key(124));
+    f.client.deposit(&sender, &l1, &10, &2000);
+    f.client.deposit(&sender, &l2, &10, &2000);
+    f.client.create_drop(&sender, &l3, &10, &2, &2000);
+    f.env.ledger().set_timestamp(2000);
+    f.client.return_drop(&l1);
+    assert!(f.env.auths().is_empty(), "return_drop must not require anyone's auth");
+    f.client.return_pool(&l3);
+    assert!(f.env.auths().is_empty(), "return_pool must not require anyone's auth");
+    f.client.reclaim(&l2);
+    assert_eq!(f.env.auths().len(), 1);
+    assert_eq!(f.env.auths()[0].0, sender);
+}
+
+/// Invariant 18, group link: anyone can send a pool's unclaimed remainder (shares and dust)
+/// home after expiry, with no authorization; the pool is closed by it.
+#[test]
+fn return_pool_needs_no_auth_and_pays_only_the_sender() {
+    let f = setup();
+    let sender = funded_sender(&f, 100);
+    let sk = link_key(125);
+    let link = link_pub(&f.env, &sk);
+    f.client.create_drop(&sender, &link, &100, &3, &2000); // 33 each, 1 dust
+    let p1 = Address::generate(&f.env);
+    f.client.claim_share(&link, &p1, &sign(&f.env, &sk, &f.client.claim_message(&2, &link, &p1)));
+
+    f.env.set_auths(&[]);
+    f.env.ledger().set_timestamp(1999);
+    assert_eq!(f.client.try_return_pool(&link), Err(Ok(Error::NotExpired)));
+    f.env.ledger().set_timestamp(2000);
+    f.client.return_pool(&link);
+    assert_refund_event(&f, "pool_returned", &link, &sender, 67);
+    assert_eq!(f.token.balance(&sender), 67); // two shares and the dust
+    assert_eq!(f.token.balance(&p1), 33);
+    assert_eq!(f.token.balance(&f.id), 0);
+    let pool = f.client.get_pool(&link).unwrap();
+    assert_eq!((pool.remaining, pool.claimed), (0, 3)); // closed
+
+    // nothing more can leave: not a second return, not the sender, not a late share
+    assert_eq!(f.client.try_return_pool(&link), Err(Ok(Error::DropEmpty)));
+    f.env.mock_all_auths();
+    assert_eq!(f.client.try_reclaim_pool(&link), Err(Ok(Error::DropEmpty)));
+    let p2 = Address::generate(&f.env);
+    let sig2 = sign(&f.env, &sk, &f.client.claim_message(&2, &link, &p2));
+    assert_eq!(f.client.try_claim_share(&link, &p2, &sig2), Err(Ok(Error::Expired)));
+    assert_eq!(f.client.try_return_pool(&link_pub(&f.env, &link_key(126))), Err(Ok(Error::NothingHere)));
+}
+
+/// A fully claimed pool has nothing to return, and a fully claimed drop is not returnable.
+#[test]
+fn nothing_left_means_nothing_returned() {
+    let f = setup();
+    let sender = funded_sender(&f, 100);
+    let sk = link_key(127);
+    let link = link_pub(&f.env, &sk);
+    f.client.create_drop(&sender, &link, &40, &2, &2000); // 20 each, no dust
+    for _ in 0..2 {
+        let p = Address::generate(&f.env);
+        f.client.claim_share(&link, &p, &sign(&f.env, &sk, &f.client.claim_message(&2, &link, &p)));
+    }
+    let dk = link_key(128);
+    let dlink = link_pub(&f.env, &dk);
+    f.client.deposit(&sender, &dlink, &60, &2000);
+    let dp = Address::generate(&f.env);
+    f.client.claim(&dlink, &dp, &sign(&f.env, &dk, &f.client.claim_message(&1, &dlink, &dp)));
+
+    f.env.ledger().set_timestamp(2500);
+    assert_eq!(f.client.try_return_pool(&link), Err(Ok(Error::DropEmpty)));
+    assert_eq!(f.client.try_return_drop(&dlink), Err(Ok(Error::AlreadyClaimed)));
+    assert_eq!(f.token.balance(&sender), 0);
+    assert_eq!(f.token.balance(&f.id), 0);
+}
+
+/// Invariant 19: a single link's two windows do not overlap. Strictly before the expiry it can
+/// only be claimed; from the expiry second on it can only go back to its sender. A claim that
+/// arrives late is refused with `Expired` even with a perfectly valid signature, and changes
+/// nothing, so a return and a late claim can never race for the same money.
+#[test]
+fn expiry_splits_claim_from_return_for_single_links() {
+    let f = setup();
+    let sender = funded_sender(&f, 200);
+    let sk_a = link_key(129);
+    let a = link_pub(&f.env, &sk_a);
+    let sk_b = link_key(130);
+    let b = link_pub(&f.env, &sk_b);
+    f.client.deposit(&sender, &a, &70, &2000);
+    f.client.deposit(&sender, &b, &50, &2000);
+    let pa = Address::generate(&f.env);
+    let sig_a = sign(&f.env, &sk_a, &f.client.claim_message(&1, &a, &pa));
+    let pb = Address::generate(&f.env);
+    let sig_b = sign(&f.env, &sk_b, &f.client.claim_message(&1, &b, &pb));
+
+    // one second before the expiry: claimable, not returnable
+    f.env.ledger().set_timestamp(1999);
+    assert_eq!(f.client.try_return_drop(&a), Err(Ok(Error::NotExpired)));
+    assert_eq!(f.client.try_reclaim(&a), Err(Ok(Error::NotExpired)));
+    f.client.claim(&a, &pa, &sig_a);
+    assert_eq!(f.token.balance(&pa), 70);
+
+    // at the expiry second: returnable, not claimable
+    f.env.ledger().set_timestamp(2000);
+    assert_eq!(f.client.try_claim(&b, &pb, &sig_b), Err(Ok(Error::Expired)));
+    assert!(!f.client.get_drop(&b).unwrap().claimed, "a refused claim changes nothing");
+    assert_eq!(f.token.balance(&pb), 0);
+    assert_eq!(f.token.balance(&f.id), 50);
+    f.client.return_drop(&b);
+    assert_eq!(f.token.balance(&sender), 80 + 50);
+
+    // a used link reports that it is used, on either side of the expiry
+    assert_eq!(f.client.try_claim(&a, &pa, &sig_a), Err(Ok(Error::AlreadyClaimed)));
+    assert_eq!(f.client.try_return_drop(&a), Err(Ok(Error::AlreadyClaimed)));
+    assert_eq!(f.client.try_claim(&b, &pb, &sig_b), Err(Ok(Error::AlreadyClaimed)));
+}
+
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// PAYEE INTEGRITY, model-based (invariant 22, the 0.4.0 master property): over a mixed
+    /// population of links, under any interleaving of claims (honest, and with a signature made
+    /// for somebody else), sender take-backs, returns anyone may trigger and an expiry crossing,
+    /// every token that leaves the escrow lands on a payout the link key signed or on the
+    /// link's original sender. Each party's balance equals what the model says it was paid, and
+    /// those balances plus the escrow add up to everything ever minted, so no unit can have gone
+    /// to any other address, known to this test or not.
+    #[test]
+    fn nobody_is_paid_but_a_signed_payout_or_the_original_sender(
+        d_amounts in proptest::collection::vec(1i128..=300, 1..=3),
+        p_amounts in proptest::collection::vec(4i128..=300, 1..=2),
+        slots in 2u32..=4,
+        ops in proptest::collection::vec((0u8..=7, 0usize..8), 0..=24),
+    ) {
+        let f = setup_quiet();
+        let mut minted = 0i128;
+        // every address that may legitimately hold tokens, with the balance the model expects
+        let mut book: std::vec::Vec<(Address, i128)> = std::vec::Vec::new();
+        // single drops: (key, index of the sender in `book`, amount, settled)
+        let mut singles: std::vec::Vec<(SigningKey, usize, i128, bool)> = std::vec::Vec::new();
+        for (i, a) in d_amounts.iter().enumerate() {
+            let s = funded_sender(&f, *a);
+            minted += *a;
+            let sk = link_key(100 + i as u8);
+            f.client.deposit(&s, &link_pub(&f.env, &sk), a, &2000);
+            book.push((s, 0));
+            singles.push((sk, book.len() - 1, *a, false));
+        }
+        // pools: (key, index of the sender in `book`, amount_per, remaining)
+        let mut pools: std::vec::Vec<(SigningKey, usize, i128, i128)> = std::vec::Vec::new();
+        for (i, a) in p_amounts.iter().enumerate() {
+            let s = funded_sender(&f, *a);
+            minted += *a;
+            let sk = link_key(150 + i as u8);
+            f.client.create_drop(&s, &link_pub(&f.env, &sk), a, &slots, &2000);
+            book.push((s, 0));
+            pools.push((sk, book.len() - 1, *a / slots as i128, *a));
+        }
+        // parties that submit calls or hold power, and must never be paid
+        let outsiders = [Address::generate(&f.env), f.owner.clone()];
+
+        for (kind, idx) in ops {
+            match kind {
+                0 => { // an honest claim of a single drop, to a fresh payout
+                    let i = idx % singles.len();
+                    let link = link_pub(&f.env, &singles[i].0);
+                    let p = Address::generate(&f.env);
+                    let sig = sign(&f.env, &singles[i].0, &f.client.claim_message(&1, &link, &p));
+                    let paid = f.client.try_claim(&link, &p, &sig).is_ok();
+                    if paid {
+                        singles[i].3 = true;
+                    }
+                    book.push((p, if paid { singles[i].2 } else { 0 }));
+                }
+                1 => { // a relayer tries to redirect a single drop to another address
+                    let i = idx % singles.len();
+                    let link = link_pub(&f.env, &singles[i].0);
+                    let signed_for = Address::generate(&f.env);
+                    let sig = sign(&f.env, &singles[i].0, &f.client.claim_message(&1, &link, &signed_for));
+                    prop_assert!(f.client.try_claim(&link, &outsiders[0], &sig).is_err());
+                    book.push((signed_for, 0));
+                }
+                2 => { // the sender takes a single drop back
+                    let i = idx % singles.len();
+                    if f.client.try_reclaim(&link_pub(&f.env, &singles[i].0)).is_ok() {
+                        singles[i].3 = true;
+                        book[singles[i].1].1 += singles[i].2;
+                    }
+                }
+                3 => { // anyone returns a single drop
+                    let i = idx % singles.len();
+                    if f.client.try_return_drop(&link_pub(&f.env, &singles[i].0)).is_ok() {
+                        singles[i].3 = true;
+                        book[singles[i].1].1 += singles[i].2;
+                    }
+                }
+                4 => { // an honest share claim, to a fresh payout
+                    let i = idx % pools.len();
+                    let link = link_pub(&f.env, &pools[i].0);
+                    let p = Address::generate(&f.env);
+                    let sig = sign(&f.env, &pools[i].0, &f.client.claim_message(&2, &link, &p));
+                    let paid = f.client.try_claim_share(&link, &p, &sig).is_ok();
+                    if paid {
+                        pools[i].3 -= pools[i].2;
+                    }
+                    book.push((p, if paid { pools[i].2 } else { 0 }));
+                }
+                5 => { // the sender takes a pool back
+                    let i = idx % pools.len();
+                    if f.client.try_reclaim_pool(&link_pub(&f.env, &pools[i].0)).is_ok() {
+                        book[pools[i].1].1 += pools[i].3;
+                        pools[i].3 = 0;
+                    }
+                }
+                6 => { // anyone returns a pool
+                    let i = idx % pools.len();
+                    if f.client.try_return_pool(&link_pub(&f.env, &pools[i].0)).is_ok() {
+                        book[pools[i].1].1 += pools[i].3;
+                        pools[i].3 = 0;
+                    }
+                }
+                _ => f.env.ledger().set_timestamp(2500), // cross every expiry
+            }
+            let mut accounted = f.token.balance(&f.id);
+            for (who, expected) in book.iter() {
+                let got = f.token.balance(who);
+                prop_assert_eq!(got, *expected, "a party holds something the model did not pay it");
+                accounted += got;
+            }
+            for o in outsiders.iter() {
+                prop_assert_eq!(f.token.balance(o), 0, "an outsider was paid");
+            }
+            prop_assert_eq!(accounted, minted, "tokens went to an address outside the book");
         }
     }
 }
