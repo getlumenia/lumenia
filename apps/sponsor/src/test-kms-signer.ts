@@ -47,6 +47,7 @@ import {
   type Transaction,
 } from "@stellar/stellar-sdk";
 import { KmsSponsorSigner, kmsErrorType, kmsSignerFromEnv, type KmsFetch } from "./lib/kms-signer.js";
+import { isSignerUnavailable } from "./lib/signer-health.js";
 import { loadConfig, makeConfig, resolveSponsorAccountId } from "./lib/config.js";
 import { getService, getServiceAsync, resetServiceCache, serviceConfigFromEnv, withAccount } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
@@ -771,7 +772,12 @@ async function main() {
       new Request("https://sponsor.test/v2-claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ method: "claim", linkHex: "ab".repeat(32), payout: named, sigHex: "cd".repeat(64) }) }),
       {},
     );
-    check("KMS down: a value route still fails (no fallback signer exists)", claim.status >= 400, String(claim.status));
+    const claimBody = (await claim.json()) as Record<string, any>;
+    check(
+      "KMS down: a value route fails closed with 503 and the code signer-unavailable (no fallback signer exists)",
+      claim.status === 503 && claimBody.code === "signer-unavailable" && !/KMS|arn:|AWS/.test(String(claimBody.error)),
+      `${claim.status} ${JSON.stringify(claimBody)}`,
+    );
     down.restore();
     resetServiceCache();
     restoreKms();

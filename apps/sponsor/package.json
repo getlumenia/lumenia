@@ -57,7 +57,8 @@
     "test:events": "tsx src/test-events.ts",
     "test:cctp": "tsx src/test-cctp-relay.ts",
     "test:near-relay": "tsx src/test-near-relay.ts",
-    "aid": "tsx src/aid.ts"
+    "aid": "tsx src/aid.ts",
+    "test:signer-health": "tsx src/test-signer-health.ts"
   },
   "dependencies": {
     "@lumenia/near": "workspace:*",

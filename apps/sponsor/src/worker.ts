@@ -41,6 +41,7 @@ import {
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
 import { PRACTICE_SWEEP_CRON, sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
+import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { withSubrequestMeter } from "./lib/subrequests.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
@@ -362,7 +363,7 @@ function degradedService(): Service & { degraded: true } {
     signer: {
       publicKey: () => "",
       sign: () => {
-        throw new Error("the signer is unavailable");
+        throw new SignerUnavailableError("the signer is unavailable");
       },
     },
     signerKind: kms ? "kms" : "env",
@@ -563,9 +564,11 @@ const handlers = {
           // Where the account address came from: an explicit SPONSOR_ACCOUNT_ID (the KMS split), or
           // the signer's own key (the env hot key, account and signer one and the same).
           accountSource: svc.accountSource,
+          /* KMS mode reports what the key can do now: one cached GetPublicKey (lib/signer-health.ts),
+             flipped at once by a failed signature in this isolate. The env key is always there. */
           signer: svc.degraded
             ? { kind: signerKind, publicKey: null, available: false }
-            : { kind: signerKind, publicKey: signer.publicKey(), available: true },
+            : { kind: signerKind, publicKey: signer.publicKey(), available: svc.probe ? await svc.probe.available() : true },
           pilotMode: pilotEnabled(),
           usdcCode: config.usdc.getCode(),
           usdcIssuer: config.usdc.getIssuer(),
@@ -1591,6 +1594,13 @@ const handlers = {
        * refusal from Resend a 503; both on every network, both saying only that. */
       if (isMailBudgetExceeded(e)) return json(429, MAIL_BUDGET_BODY);
       if (isMailNotSent(e)) return json(503, MAIL_UNAVAILABLE_BODY);
+      /* The sponsor could not sign (a KMS outage, a disabled key): nothing was signed and nothing
+       * moved. 503 with a public sentence on every network (SOW 3 D1), never the KMS detail, which
+       * stays in the Worker's log. There is no fallback signer. */
+      if (isSignerUnavailable(e)) {
+        console.error(`[signer] ${new URL(request.url).pathname}: ${oneLogLine((e as Error).message, LOG_REASON_MAX)}`);
+        return json(503, SIGNER_UNAVAILABLE_BODY);
+      }
       // The reason text is genuinely useful while building against testnet — anti-drain says
       // exactly which rule rejected a transaction. On mainnet the same channel hands an attacker a
       // precise oracle (config state, Horizon internals, the sponsor's own address, which policy

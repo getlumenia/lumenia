@@ -7,6 +7,7 @@ import type { Horizon } from "@stellar/stellar-sdk";
 import { loadConfig, type SponsorConfig } from "./config.js";
 import { signerFromSecret, type SponsorSigner } from "./signer.js";
 import { kmsSignerFromEnv } from "./kms-signer.js";
+import { SignerProbe } from "./signer-health.js";
 import { horizon } from "./stellar.js";
 import { ChannelManager } from "./channels.js";
 import {
@@ -38,6 +39,8 @@ export interface Service {
   server: Horizon.Server;
   /** Channel-account pool (C1 fix). Disabled (enabled=false) when CHANNEL_SECRETS is unset. */
   channels: ChannelManager;
+  /** KMS mode only: whether the key can sign right now, cached, for /health (lib/signer-health.ts). */
+  probe?: SignerProbe;
 }
 
 let cached: Service | null = null;
@@ -120,9 +123,13 @@ export async function getServiceAsync(): Promise<Service> {
   pending ??= (async () => {
     const kms = await kmsSignerFromEnv();
     if (!kms) throw new Error("KMS_KEY_ID is set but no KMS signer was built");
+    // /health asks the probe; every signature's outcome updates it at once (a failed claim flips it).
+    const probe = new SignerProbe(() => kms.probe());
+    probe.noteSuccess(); // the boot GetPublicKey has just answered: that is the first probe
     cached = {
       config,
       signer: kms, // the env hot-key is never constructed in KMS mode
+      probe,
       signerKind: "kms",
       accountSource,
       faucet: config.faucetSecret ? signerFromSecret(config.faucetSecret) : null,
