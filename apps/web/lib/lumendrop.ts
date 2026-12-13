@@ -1874,22 +1874,35 @@ export async function loadV2DropStatus(
    */
   opts?: { group?: boolean; net?: NetworkConfig },
 ): Promise<"pending" | "settled" | "unknown"> {
+  return (await loadV2LinkState(linkHex, sourceAccount, opts)).status;
+}
+
+/**
+ * `loadV2DropStatus`'s answer plus the escrow that holds the link, when one still does. A link minted
+ * before an upgrade lives in a superseded escrow, which keeps its old code, so what can happen to it
+ * (LumenDrop 0.4.0 sends unclaimed links home; older escrows do not) is asked of THAT escrow.
+ */
+export async function loadV2LinkState(
+  linkHex: string,
+  sourceAccount: string,
+  opts?: { group?: boolean; net?: NetworkConfig },
+): Promise<{ status: "pending" | "settled" | "unknown"; contract?: string }> {
   try {
     const net = opts?.net ?? defaultNet();
     if (opts?.group) {
       const pool = await loadPool(linkHex, { net, sourceAccount });
-      if (!pool) return "settled";
+      if (!pool) return { status: "settled" };
       // Still the sender's business while shares are open OR while there is a leftover to take back.
-      return pool.status === "open" || pool.status === "expired" ? "pending" : "settled";
+      return { status: pool.status === "open" || pool.status === "expired" ? "pending" : "settled", contract: pool.contract };
     }
     const server = failoverRpc(net.rpcUrl);
     const drop = await readDrop(server, linkHex, net, sourceAccount);
     // No escrow holds it ⇒ it has been claimed or reclaimed and cleared — the same conclusion the
     // classic path draws from a 404.
-    if (!drop) return "settled";
-    return drop.claimed ? "settled" : "pending";
+    if (!drop) return { status: "settled" };
+    return { status: drop.claimed ? "settled" : "pending", contract: drop.contract };
   } catch {
-    return "unknown";
+    return { status: "unknown" };
   }
 }
 
