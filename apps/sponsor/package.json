@@ -31,6 +31,7 @@
     "concurrency-check": "tsx src/cli/concurrency-check.ts",
     "reserve-report": "tsx src/cli/reserve-report.ts",
     "escrow-snapshot": "tsx src/cli/escrow-snapshot.ts",
+    "build-attestation": "tsx src/cli/build-attestation.ts",
     "expiry-keeper": "tsx src/cli/expiry-keeper.ts",
     "return-backfill": "tsx src/cli/return-backfill.ts",
     "pilot": "tsx src/cli/pilot.ts",
