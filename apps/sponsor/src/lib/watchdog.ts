@@ -316,6 +316,8 @@ export interface WatchdogOptions {
  */
 export const TRIPWIRE_FORBIDDEN_OP = "Sponsor SOURCED a forbidden operation";
 export const TRIPWIRE_WASM_CHANGED = "Escrow WASM CHANGED - the contract was upgraded";
+/** The running wasm is the one LUMENDROP_WASM_NEXT announced: an install we planned, paged once, never halted. */
+export const WASM_INSTALLED_AS_ANNOUNCED = "Escrow runs the announced new code: re-pin the Worker";
 export const AUTO_HALT_TITLE = "Sponsor AUTO-HALTED by the watchdog";
 
 /* The pages around the two tripwires that must NOT halt. Each has its own title, so it can never be
@@ -1235,6 +1237,25 @@ async function checkWasmHash(
     return true; // first sighting becomes the baseline
   }
   if (observed === pinned) return true;
+
+  /* An install we announced. Since 0.3.0 every install is proposed on chain seven days ahead, and
+   * the operator who approved the proposal sets LUMENDROP_WASM_NEXT to its hash (and deploys) before
+   * the install. Then the install itself does not halt the sponsor: it pages once, asking for the
+   * re-pin. Any OTHER hash is still the tripwire below. NEXT must be a well-formed hash distinct from
+   * the pin, so a mistyped or copied value cannot widen what passes. */
+  const next = (process.env.LUMENDROP_WASM_NEXT ?? "").trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(next) && next !== pinned && observed === next) {
+    alerts.push({
+      severity: "page",
+      title: WASM_INSTALLED_AS_ANNOUNCED,
+      key: `installed:${observed}`,
+      detail:
+        `${contract} now runs wasm ${observed}, the hash LUMENDROP_WASM_NEXT announced; the pin still says ${pinned}. ` +
+        `Not halted: this is the planned install. Re-pin now: set LUMENDROP_WASM_HASH = "${observed}", remove ` +
+        `LUMENDROP_WASM_NEXT, and deploy this Worker.`,
+    });
+    return true;
+  }
 
   /* This tripwire halts the sponsor, exits included, so one answer from one RPC node is not enough
    * to act on: right after an intended upgrade and its re-pin, a lagging node behind the public RPC

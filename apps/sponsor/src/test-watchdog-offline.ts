@@ -47,6 +47,7 @@ import {
   STORE_UNAVAILABLE_TITLE,
   TRIPWIRE_FORBIDDEN_OP,
   TRIPWIRE_WASM_CHANGED,
+  WASM_INSTALLED_AS_ANNOUNCED,
   UPGRADE_PROPOSED_EVENT,
   LIMITS_PROPOSED_EVENT,
   USDC_BALANCE_MISSING_TITLE,
@@ -2053,6 +2054,39 @@ async function main() {
       resend.map((m) => m.subject).join(" / "),
     );
   }
+
+  console.log("[34] an announced install (LUMENDROP_WASM_NEXT): one page asking for the re-pin, never a halt; any other hash still halts");
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  process.env.LUMENDROP_WASM_NEXT = OTHER_WASM;
+  world.runningWasm = OTHER_WASM;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("the announced hash running: no tripwire", !has(r.alerts, TRIPWIRE_WASM_CHANGED), titles(r.alerts).join(" | "));
+    check("and no halt", !r.autoHalted && !halted());
+    check("one page asking for the re-pin", titles(r.alerts, "page").includes(WASM_INSTALLED_AS_ANNOUNCED));
+    check("the page names the exact pin to set", detail(r.alerts, WASM_INSTALLED_AS_ANNOUNCED).includes(`LUMENDROP_WASM_HASH = "${OTHER_WASM}"`));
+    check("it is keyed by the installed hash (mailed once, not every run)", r.alerts.find((a) => a.title === WASM_INSTALLED_AS_ANNOUNCED)?.key === `installed:${OTHER_WASM}`);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  process.env.LUMENDROP_WASM_NEXT = OTHER_WASM;
+  world.runningWasm = "c".repeat(64);
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a hash that is neither the pin nor the announced one: the tripwire, as before", has(r.alerts, TRIPWIRE_WASM_CHANGED));
+    check("and it halts", r.autoHalted && halted());
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  process.env.LUMENDROP_WASM_NEXT = "not-a-hash";
+  world.runningWasm = OTHER_WASM;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a malformed LUMENDROP_WASM_NEXT announces nothing: the tripwire fires", has(r.alerts, TRIPWIRE_WASM_CHANGED) && r.autoHalted);
+  }
+  delete process.env.LUMENDROP_WASM_NEXT;
+  world.runningWasm = WASM;
 
   console.log("\n============================================================");
   console.log(fail === 0 ? ` WATCHDOG OFFLINE TESTS PASS (${pass}/${pass})` : ` FAIL: ${fail} FAILURES (${pass} passed)`);
