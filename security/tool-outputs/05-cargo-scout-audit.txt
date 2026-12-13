@@ -1,0 +1,26 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: CARGO_BUILD_TARGET=aarch64-apple-darwin cargo scout-audit
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T18:58:35Z
+
+[INFO] Validating CLI arguments...
+
+                ╔════════════════════════════════════════════════════════════════╗
+                ║              A new version of Scout is available!              ║
+                ║                                                                ║
+                ║  Current version: 0.3.16                                       ║
+                ║  Latest version:  0.3.19                                       ║
+                ║                                                                ║
+                ║  Update available! Run the following command to update:        ║
+                ║                cargo install cargo-scout-audit                 ║
+                ╚════════════════════════════════════════════════════════════════╝
+                
+[INFO] Getting detector names...
+[INFO] Compiling detectors...
+[ERROR] Failed to build detectors:
+     → Failed to build detector library (Path: ~/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/e4bc392/nightly/2025-08-07/detectors/soroban)
+[ERROR] Failed to build detector library (Path: ~/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/e4bc392/nightly/2025-08-07/detectors/soroban)
+
+# finished: 2026-12-11T18:58:53Z
+# exit code: 1
+# wall time: 18 s

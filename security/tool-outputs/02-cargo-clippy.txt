@@ -1,0 +1,10 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: cargo clippy --all-targets -- -D warnings -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T18:58:31Z
+
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s
+
+# finished: 2026-12-11T18:58:32Z
+# exit code: 0
+# wall time: 1 s

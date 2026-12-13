@@ -1,0 +1,85 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: cargo test
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T18:58:26Z
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running unittests src/lib.rs (target/debug/deps/lumen_drop-bcb6173b154bd83a)
+
+running 63 tests
+test rehearsal::upgrade_rehearsal_on_the_live_escrow ... ignored, needs the snapshot and two wasms: `contracts/lumen-drop/rehearsal/run.sh testnet|mainnet`
+test test::claim_message_layout_binds_full_context ... ok
+test test::create_drop_bad_inputs_rejected ... ok
+test test::a_lowering_does_not_touch_a_pending_proposal ... ok
+test test::duplicate_deposit_and_bad_amount_rejected ... ok
+test test::apply_limits_lapses_fourteen_days_after_not_before ... ok
+test test::cancel_upgrade_clears_the_proposal ... ok
+test test::deposit_then_claim_to_late_bound_payout ... ok
+test test::a_drop_outlives_a_later_proposals_delay_by_at_most_the_clock_grace ... ok
+test test::a_return_records_no_authorization ... ok
+test test::expiry_bounds_enforced ... ok
+test test::group_claim_blocked_after_expiry ... ok
+test test::failed_claim_leaves_state_untouched ... ok
+test test::expiry_boundary_is_exact ... ok
+test test::expiry_splits_claim_from_return_for_single_links ... ok
+test test::group_reclaim_leftover_after_expiry ... ok
+test test::limits_and_upgrade_proposals_do_not_interfere ... ok
+test test::group_signature_is_domain_separated_from_single ... ok
+test test::lowering_is_instant_and_only_downward ... ok
+test test::escrow_limit_is_checked_against_the_token_balance ... ok
+test test::group_drop_first_n_equal_shares ... ok
+test test::no_limits_set_means_no_cap ... ok
+test test::one_limits_proposal_at_a_time_and_cancel_clears ... ok
+test test::ownership_transfer_is_two_step ... ok
+test test::limits_never_gate_an_exit ... ok
+test test::nothing_left_means_nothing_returned ... ok
+test test::owner_surface_cannot_move_escrow_and_is_auth_gated ... ok
+test test::pending_upgrade_reads_back_after_propose ... ok
+test test::paused_view_tracks_state ... ok
+test test::pause_is_instant_during_a_pending_upgrade ... ok
+test test::pool_amount_equals_slots_is_the_valid_boundary ... ok
+test test::per_link_limit_is_enforced_on_both_kinds ... ok
+test test::propose_while_pending_is_refused ... ok
+test test::pause_gates_only_new_escrow ... ok
+test test::raising_needs_a_proposal_that_waited_the_delay ... ok
+test test::reclaim_after_expiry_only_by_sender ... ok
+test test::reclaim_rejected_without_sender_auth ... ok
+test test::relayer_cannot_redirect_funds ... ok
+test test::reclaimed_pool_cannot_drain_another_drops_escrow ... ok
+test test::renounce_locks_owner_surface_forever ... ok
+test test::return_drop_needs_no_auth_and_pays_only_the_sender ... ok
+test test::return_pool_needs_no_auth_and_pays_only_the_sender ... ok
+test test::signature_for_one_contract_rejected_on_another ... ok
+test test::strangers_cannot_propose_cancel_or_upgrade ... ok
+test test::strangers_cannot_touch_the_limits ... ok
+test test::upgrade_at_not_before_swaps_the_wasm ... ok
+test test::upgrade_before_not_before_is_refused ... ok
+test test::upgrade_into_this_crates_own_wasm_keeps_drops_claimable ... ignored, needs target/wasm32v1-none/release/lumen_drop.wasm: `stellar contract build --locked`, then `cargo test -- --ignored`
+test test::upgrade_lapses_fourteen_days_after_not_before ... ok
+test test::upgrade_reaches_the_host_wasm_swap ... ok
+test test::limits_governance_matches_the_model_under_any_op_sequence ... ok
+test test::upgrade_with_a_different_hash_is_refused ... ok
+test test::upgrade_without_a_proposal_is_refused ... ok
+test test::wrong_link_key_is_rejected ... ok
+test test::timelock_matches_the_model_under_any_op_sequence ... ok
+test test::upgrade_succeeds_exactly_from_the_delay_on ... ok
+test test::a_new_link_is_accepted_exactly_when_it_fits_the_limits ... ok
+test test::signature_never_pays_a_different_payout ... ok
+test test::nobody_is_paid_but_a_signed_payout_or_the_original_sender ... ok
+test test::single_drop_pays_exactly_once ... ok
+test test::pool_conservation_holds ... ok
+test test::no_pool_op_can_drain_or_inflate_a_bystander_pool ... ok
+test test::global_solvency_exact_over_mixed_population ... ok
+
+test result: ok. 61 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.59s
+
+   Doc-tests lumen_drop
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+# finished: 2026-12-11T18:58:31Z
+# exit code: 0
+# wall time: 5 s

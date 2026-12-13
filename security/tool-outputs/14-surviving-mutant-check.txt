@@ -1,0 +1,54 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# Surviving-mutant check, run on a scratch copy of contracts/lumen-drop (lib.rs sha256 3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6)
+# The repository was not modified. One extra test was appended to the copy's src/test.rs:
+#   zz_scratch_pool_with_leftover_refuses_a_claim_past_its_slots (5 over 3 slots, a 4th claim must be DropEmpty)
+# started: 2026-12-11T19:12:30Z
+
+## A. unmutated copy
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.04s
+
+exit: 0
+
+## B. the surviving mutant applied (src/lib.rs:581: replace || with && in LumenDrop::claim_share)
+581:        if p.claimed >= p.slots && p.remaining < p.amount_per {
+  left: Ok(Ok(()))
+ right: Err(Ok(DropEmpty))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+Writing test snapshot file for test "test::zz_scratch_pool_with_leftover_refuses_a_claim_past_its_slots" to "test_snapshots/test/zz_scratch_pool_with_leftover_refuses_a_claim_past_its_slots.1.json".
+
+
+failures:
+    test::zz_scratch_pool_with_leftover_refuses_a_claim_past_its_slots
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `--lib`
+
+## C. the same mutant against the existing property test with many cases (PROPTEST_CASES=4096)
+	local rejects: 0
+	global rejects: 0
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    test::pool_conservation_holds
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 2.64s
+
+error: test failed, to rerun pass `--lib`
+
+# finished: 2026-12-11T19:13:55Z
+
+## D. how often the existing property test kills the same mutant without a saved regression case
+# proptest saves a failing case to proptest-regressions/ and replays it first, so every run below
+# started with that directory deleted (a fresh random search each time), on the mutated copy.
+default cases (256): failed 0 of 8 fresh runs
+PROPTEST_CASES=16: failed 0 of 8 fresh runs
+# With PROPTEST_CASES=4096 (section C) it failed; shrunk input: amount = 6, slots = 4, claims = 5
+# (share 1, leftover 2 after four claims, so a fifth claim passes the mutated guard).
+# Conclusion: the mutant is not equivalent. The deterministic test in section A/B kills it every time.
+# finished D: 2026-12-11T19:16Z

@@ -1,0 +1,136 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md: the per-mutant lists cargo-mutants 27.1.0 wrote for the run in 07-cargo-mutants.txt (PROPTEST_CASES=16 cargo mutants -f src/lib.rs, lib.rs sha256 3ac0fea7...).
+
+## missed (1)
+src/lib.rs:581:33: replace || with && in LumenDrop::claim_share
+
+## timeout (0)
+
+## unviable (15)
+src/lib.rs:508:9: replace LumenDrop::get_drop -> Option<Drop> with Some(Default::default())
+src/lib.rs:629:9: replace LumenDrop::get_pool -> Option<Pool> with Some(Default::default())
+src/lib.rs:686:9: replace LumenDrop::pending_upgrade -> Option<PendingUpgrade> with Some(Default::default())
+src/lib.rs:696:9: replace LumenDrop::limits -> Option<Limits> with Some(Default::default())
+src/lib.rs:702:9: replace LumenDrop::pending_limits -> Option<PendingLimits> with Some(Default::default())
+src/lib.rs:810:9: replace LumenDrop::claim_message -> Bytes with Default::default()
+src/lib.rs:815:9: replace LumenDrop::message -> Bytes with Default::default()
+src/lib.rs:836:9: replace LumenDrop::token -> Result<Address, Error> with Ok(Default::default())
+src/lib.rs:871:9: replace LumenDrop::expired_drop -> Result<Drop, Error> with Ok(Default::default())
+src/lib.rs:889:9: replace LumenDrop::refund_drop -> Result<Drop, Error> with Ok(Default::default())
+src/lib.rs:901:9: replace LumenDrop::expired_pool -> Result<Pool, Error> with Ok(Default::default())
+src/lib.rs:915:9: replace LumenDrop::refund_pool -> Result<(Address, i128), Error> with Ok((Default::default(), 0))
+src/lib.rs:915:9: replace LumenDrop::refund_pool -> Result<(Address, i128), Error> with Ok((Default::default(), 1))
+src/lib.rs:915:9: replace LumenDrop::refund_pool -> Result<(Address, i128), Error> with Ok((Default::default(), -1))
+src/lib.rs:1034:9: replace <impl Ownable for LumenDrop>::get_owner -> Option<Address> with Some(Default::default())
+
+## caught (111)
+src/lib.rs:63:40: replace * with +
+src/lib.rs:63:40: replace * with /
+src/lib.rs:63:35: replace * with +
+src/lib.rs:63:35: replace * with /
+src/lib.rs:63:30: replace * with +
+src/lib.rs:63:30: replace * with /
+src/lib.rs:72:43: replace * with +
+src/lib.rs:72:43: replace * with /
+src/lib.rs:72:38: replace * with +
+src/lib.rs:72:38: replace * with /
+src/lib.rs:72:33: replace * with +
+src/lib.rs:72:33: replace * with /
+src/lib.rs:77:36: replace * with +
+src/lib.rs:77:36: replace * with /
+src/lib.rs:87:47: replace + with -
+src/lib.rs:87:47: replace + with *
+src/lib.rs:402:9: replace LumenDrop::__constructor with ()
+src/lib.rs:427:9: replace LumenDrop::deposit -> Result<(), Error> with Ok(())
+src/lib.rs:428:19: replace <= with > in LumenDrop::deposit
+src/lib.rs:458:9: replace LumenDrop::claim -> Result<(), Error> with Ok(())
+src/lib.rs:464:37: replace >= with < in LumenDrop::claim
+src/lib.rs:488:9: replace LumenDrop::reclaim -> Result<(), Error> with Ok(())
+src/lib.rs:501:9: replace LumenDrop::return_drop -> Result<(), Error> with Ok(())
+src/lib.rs:508:9: replace LumenDrop::get_drop -> Option<Drop> with None
+src/lib.rs:528:9: replace LumenDrop::create_drop -> Result<(), Error> with Ok(())
+src/lib.rs:529:38: replace || with && in LumenDrop::create_drop
+src/lib.rs:529:24: replace || with && in LumenDrop::create_drop
+src/lib.rs:529:19: replace <= with > in LumenDrop::create_drop
+src/lib.rs:529:33: replace == with != in LumenDrop::create_drop
+src/lib.rs:529:48: replace < with == in LumenDrop::create_drop
+src/lib.rs:529:48: replace < with > in LumenDrop::create_drop
+src/lib.rs:529:48: replace < with <= in LumenDrop::create_drop
+src/lib.rs:566:9: replace LumenDrop::claim_share -> Result<(), Error> with Ok(())
+src/lib.rs:572:37: replace >= with < in LumenDrop::claim_share
+src/lib.rs:581:22: replace >= with < in LumenDrop::claim_share
+src/lib.rs:581:48: replace < with == in LumenDrop::claim_share
+src/lib.rs:581:48: replace < with > in LumenDrop::claim_share
+src/lib.rs:581:48: replace < with <= in LumenDrop::claim_share
+src/lib.rs:611:9: replace LumenDrop::reclaim_pool -> Result<(), Error> with Ok(())
+src/lib.rs:622:9: replace LumenDrop::return_pool -> Result<(), Error> with Ok(())
+src/lib.rs:629:9: replace LumenDrop::get_pool -> Option<Pool> with None
+src/lib.rs:650:9: replace LumenDrop::propose_upgrade -> Result<(), Error> with Ok(())
+src/lib.rs:671:9: replace LumenDrop::cancel_upgrade -> Result<(), Error> with Ok(())
+src/lib.rs:686:9: replace LumenDrop::pending_upgrade -> Option<PendingUpgrade> with None
+src/lib.rs:696:9: replace LumenDrop::limits -> Option<Limits> with None
+src/lib.rs:702:9: replace LumenDrop::pending_limits -> Option<PendingLimits> with None
+src/lib.rs:719:9: replace LumenDrop::lower_limits -> Result<(), Error> with Ok(())
+src/lib.rs:721:40: replace || with && in LumenDrop::lower_limits
+src/lib.rs:721:25: replace > with == in LumenDrop::lower_limits
+src/lib.rs:721:25: replace > with < in LumenDrop::lower_limits
+src/lib.rs:721:25: replace > with >= in LumenDrop::lower_limits
+src/lib.rs:721:49: replace > with == in LumenDrop::lower_limits
+src/lib.rs:721:49: replace > with < in LumenDrop::lower_limits
+src/lib.rs:721:49: replace > with >= in LumenDrop::lower_limits
+src/lib.rs:743:9: replace LumenDrop::propose_limits -> Result<(), Error> with Ok(())
+src/lib.rs:760:9: replace LumenDrop::cancel_limits -> Result<(), Error> with Ok(())
+src/lib.rs:780:9: replace LumenDrop::apply_limits -> Result<(), Error> with Ok(())
+src/lib.rs:785:35: replace || with && in LumenDrop::apply_limits
+src/lib.rs:785:23: replace != with == in LumenDrop::apply_limits
+src/lib.rs:785:46: replace != with == in LumenDrop::apply_limits
+src/lib.rs:789:16: replace < with == in LumenDrop::apply_limits
+src/lib.rs:789:16: replace < with > in LumenDrop::apply_limits
+src/lib.rs:789:16: replace < with <= in LumenDrop::apply_limits
+src/lib.rs:792:16: replace > with == in LumenDrop::apply_limits
+src/lib.rs:792:16: replace > with < in LumenDrop::apply_limits
+src/lib.rs:792:16: replace > with >= in LumenDrop::apply_limits
+src/lib.rs:810:27: replace == with != in LumenDrop::claim_message
+src/lib.rs:828:9: replace LumenDrop::check_expiry -> Result<(), Error> with Ok(())
+src/lib.rs:829:26: replace || with && in LumenDrop::check_expiry
+src/lib.rs:829:19: replace <= with > in LumenDrop::check_expiry
+src/lib.rs:829:36: replace > with == in LumenDrop::check_expiry
+src/lib.rs:829:36: replace > with < in LumenDrop::check_expiry
+src/lib.rs:829:36: replace > with >= in LumenDrop::check_expiry
+src/lib.rs:848:9: replace LumenDrop::check_limits -> Result<(), Error> with Ok(())
+src/lib.rs:851:19: replace > with == in LumenDrop::check_limits
+src/lib.rs:851:19: replace > with < in LumenDrop::check_limits
+src/lib.rs:851:19: replace > with >= in LumenDrop::check_limits
+src/lib.rs:855:61: replace > with == in LumenDrop::check_limits
+src/lib.rs:855:61: replace > with < in LumenDrop::check_limits
+src/lib.rs:855:61: replace > with >= in LumenDrop::check_limits
+src/lib.rs:862:9: replace LumenDrop::check_limit_values -> Result<(), Error> with Ok(())
+src/lib.rs:862:25: replace || with && in LumenDrop::check_limit_values
+src/lib.rs:862:21: replace < with == in LumenDrop::check_limit_values
+src/lib.rs:862:21: replace < with > in LumenDrop::check_limit_values
+src/lib.rs:862:21: replace < with <= in LumenDrop::check_limit_values
+src/lib.rs:862:34: replace < with == in LumenDrop::check_limit_values
+src/lib.rs:862:34: replace < with > in LumenDrop::check_limit_values
+src/lib.rs:862:34: replace < with <= in LumenDrop::check_limit_values
+src/lib.rs:879:37: replace < with == in LumenDrop::expired_drop
+src/lib.rs:879:37: replace < with > in LumenDrop::expired_drop
+src/lib.rs:879:37: replace < with <= in LumenDrop::expired_drop
+src/lib.rs:906:37: replace < with == in LumenDrop::expired_pool
+src/lib.rs:906:37: replace < with > in LumenDrop::expired_pool
+src/lib.rs:906:37: replace < with <= in LumenDrop::expired_pool
+src/lib.rs:916:19: replace <= with > in LumenDrop::refund_pool
+src/lib.rs:979:9: replace <impl Upgradeable for LumenDrop>::upgrade with ()
+src/lib.rs:983:24: replace != with == in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:987:16: replace < with == in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:987:16: replace < with > in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:987:16: replace < with <= in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:993:16: replace > with == in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:993:16: replace > with < in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:993:16: replace > with >= in <impl Upgradeable for LumenDrop>::upgrade
+src/lib.rs:1013:9: replace <impl Pausable for LumenDrop>::paused -> bool with true
+src/lib.rs:1013:9: replace <impl Pausable for LumenDrop>::paused -> bool with false
+src/lib.rs:1020:9: replace <impl Pausable for LumenDrop>::pause with ()
+src/lib.rs:1025:9: replace <impl Pausable for LumenDrop>::unpause with ()
+src/lib.rs:1034:9: replace <impl Ownable for LumenDrop>::get_owner -> Option<Address> with None
+src/lib.rs:1038:9: replace <impl Ownable for LumenDrop>::transfer_ownership with ()
+src/lib.rs:1042:9: replace <impl Ownable for LumenDrop>::accept_ownership with ()
+src/lib.rs:1046:9: replace <impl Ownable for LumenDrop>::renounce_ownership with ()

@@ -1,0 +1,15 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+date -u: 2026-12-11T18:58:25Z
+git HEAD: 02ca480dbf3f7537d6fa72aeb6170fa512ba1ccf
+lib.rs sha256: 3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6
+test.rs sha256: 6c376341f6c94b5ffd84da44facd5c38c6e941170a43d4f52b17c7814f510c0d
+Cargo.lock sha256: 07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291
+uname: Darwin arm64
+rustc 1.96.0 (ac68faa20 2026-05-25)
+cargo 1.96.0 (30a34c682 2026-05-25)
+stellar 30.0.1 (f2a7b74175c34585f3b30a1abf42a2d41cbcc390)
+cargo-audit-audit 0.22.2
+cargo-deny 0.20.2
+cargo-scout-audit 0.3.16
+cargo-llvm-cov 0.8.7
+cargo-mutants 27.1.0
