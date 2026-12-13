@@ -1,12 +1,22 @@
-# LumenDrop wasm pins: the sha256 each released version MUST build to.
+# LumenDrop wasm pins: the sha256 each released version MUST build to in the release workflow.
 #
-# .github/workflows/contract-release.yml builds a lumen-drop-v<version> tag with the release
-# binary of stellar-cli 30.0.1 (sha256-checked) and rustc 1.96.0, `stellar contract build
-# --locked`, and refuses to attest or publish a build whose hash differs from the line below for
-# its version. The hash moves with the CLI and rustc versions (both are stamped into the wasm
-# meta) and with any change to src/lib.rs, doc comments included, so a line here is a promise
-# that the public build reproduces exactly the bytes the owner proposed or installed.
+# .github/workflows/contract-release.yml builds a lumen-drop-v<version> tag on ubuntu-24.04
+# (x86_64) with the release binary of stellar-cli 30.0.1 (sha256-checked) and rustc 1.96.0,
+# `stellar contract build --locked`, and refuses to attest or publish a build whose hash differs
+# from the line below for its version. CI's contract-pin job runs the same build on every push.
 #
-# version  sha256                                                            where it runs
-0.3.0      eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1  testnet since 2026-12-11 (install 6a90311a...); the mainnet install is next
-0.4.0      29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  proposed on testnet 2026-12-11 18:09 UTC (d1cf1883...), installable from 2026-12-18 18:09 UTC
+# The hash moves with the CLI and rustc versions (both are stamped into the wasm meta), with any
+# change to src/lib.rs, doc comments included, and with the platform the build runs on: on
+# 2026-12-13 the same 0.3.0 source, rustc and CLI gave a51afdd3... on the Linux runner and
+# eaa7113b... on macOS arm64, both 23,108 bytes. So a line here is the hash of the PUBLIC build:
+# the one the workflow attests, the one CI rebuilds on every push, and the only wasm the owner
+# proposes or installs on mainnet. A build made on a developer's machine is not it.
+#
+# version  sha256 of the public build                                        where it runs
+0.3.0      a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366  nowhere yet; the mainnet install is next
+#
+# Not pins: the macOS arm64 builds of the same source that TESTNET runs. They were made, installed
+# and proposed before a public build existed; no public build reproduces them and they carry no
+# attestation.
+#   0.3.0  eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1  testnet since 2026-12-11 (install 6a90311a...)
+#   0.4.0  29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  proposed on testnet 2026-12-11 18:09 UTC (d1cf1883...), installable from 2026-12-18 18:09 UTC
