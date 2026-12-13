@@ -229,6 +229,22 @@ export interface Alert {
   severity: "critical" | "page" | "info";
   title: string;
   detail: string;
+  /**
+   * The event this alert is about, for an alert raised ONCE per event rather than on every run while
+   * a condition lasts: a governance event (the RPC's event id) or a forbidden sponsor operation (the
+   * Horizon operation id). The cooldown counts such an alert by its title AND this key, so a second,
+   * different event inside the cooldown is mailed too, while the same event read twice (a full
+   * getEvents page re-reads its last ledger) is mailed once. Left out, the title alone counts, which
+   * is right for a condition such as a low float that is raised again on every run until it clears.
+   */
+  key?: string;
+  /**
+   * For an alert with a `key`: how long the same key stays quiet once mailed, when that is not the
+   * default cooldown. A state that can last for good and that nobody can clear on the spot (a link
+   * whose sender cannot be paid) is mailed when it changes and then once in this long, not four
+   * times a day for ever.
+   */
+  holdMs?: number;
 }
 
 /** Whether a page can actually leave the Worker, and what is missing if it cannot. */
@@ -411,6 +427,27 @@ async function kvSet(key: string, value: string): Promise<boolean> {
 }
 
 /**
+ * A SET the store forgets on its own after `seconds`: the mailed stamp of a one-shot event page, which
+ * matters only for the cooldown and would otherwise leave one dead key behind per event. Never fatal.
+ */
+async function kvSetExpiring(key: string, value: string, seconds: number): Promise<boolean> {
+  const kv = kvConfigFromEnv();
+  if (!kv) return false;
+  try {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([["SET", key, value, "EX", String(Math.max(1, Math.ceil(seconds)))]]),
+    });
+    if (!res.ok) return false;
+    const [set] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    return set?.result === "OK";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A read the run needed (a scan cursor, the wasm pin) that the store could not answer. The check
  * that needed it is SKIPPED for the run, never restarted from scratch, and the scheduled run folds
  * every such skip into one `STORE_UNAVAILABLE_TITLE` line (see `runWatchdog`) instead of paging each
@@ -435,13 +472,16 @@ export const STORE_UNAVAILABLE_TITLE = "Watchdog store unavailable";
  */
 interface IsolateMemory {
   outage: { since: number; pagedAt: number | null } | null;
+  /** When each CONDITION page (no `key`) was last mailed; reset when the condition clears. */
   alerted: Map<string, number>;
+  /** Until when each one-shot EVENT page (with a `key`) is held; never reset, it simply runs out. */
+  events: Map<string, number>;
 }
 const memories = new Map<StellarNetwork, IsolateMemory>();
 function memoryOf(network: StellarNetwork): IsolateMemory {
   let m = memories.get(network);
   if (!m) {
-    m = { outage: null, alerted: new Map() };
+    m = { outage: null, alerted: new Map(), events: new Map() };
     memories.set(network, m);
   }
   return m;
@@ -686,6 +726,8 @@ async function checkSponsorAccount(
     const why = forbiddenSponsorOp(op, config, sponsorPublicKey);
     if (why === null) return;
     const tx = String(op.transaction_hash ?? "?");
+    // One page per operation (Alert.key), so a second one inside the cooldown is mailed too.
+    const once = eventKey(typeof op.id === "string" ? op.id : undefined, tx === "?" ? undefined : tx);
     const createdAt = typeof op.created_at === "string" ? op.created_at : "";
     const at = Date.parse(createdAt);
     /* Older than a day: an operation the watchdog never saw happen, typically a planned SetOptions
@@ -697,6 +739,7 @@ async function checkSponsorAccount(
       alerts.push({
         severity: "page",
         title: FORBIDDEN_OP_OLD_TITLE,
+        ...once,
         detail:
           `The sponsor sourced ${why} at ${createdAt} (transaction ${tx}), more than a day ago, and the watchdog ` +
           `is only now reading it (a first run, or a scan cursor the store lost). Not halted. If it was not a ` +
@@ -709,6 +752,7 @@ async function checkSponsorAccount(
     alerts.push({
       severity: "page",
       title: TRIPWIRE_FORBIDDEN_OP,
+      ...once,
       detail:
         `The sponsor sourced ${why}. The sponsor only opens 0-XLM accounts, sponsors their reserves, relays ` +
         `escrow calls and pays fees and rent. Transaction ${tx}${createdAt ? ` at ${createdAt}` : ""}. Treat the key ` +
@@ -762,6 +806,12 @@ async function checkSponsorAccount(
   return true;
 }
 
+/** The `key` of a one-shot alert: the event's own id, else its transaction, else none (the title counts). */
+function eventKey(id: string | undefined, txHash: string | undefined): { key?: string } {
+  const key = id || txHash;
+  return key ? { key } : {};
+}
+
 async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
   if (!config.lumendropContract) return true; // no escrow configured: nothing to watch
   const rpcUrl = config.sorobanRpcUrl;
@@ -791,7 +841,7 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
   // An out-of-range startLedger (the RPC only retains a rolling window) comes back as a
   // JSON-RPC error, and `rpcCall` throws it rather than swallowing it: it means the watchdog
   // has a blind spot, which is a real condition.
-  const events = await rpcCall<{ events?: Array<{ topic?: string[]; value?: string; ledger?: number; txHash?: string }> }>(
+  const events = await rpcCall<{ events?: Array<{ id?: string; topic?: string[]; value?: string; ledger?: number; txHash?: string }> }>(
     rpcUrl,
     "getEvents",
     {
@@ -817,12 +867,15 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
       const data = typeof ev.value === "string" ? nativeOf(ev.value) : undefined;
       const payload = (rest.length > 0 ? `; topics: ${rest.join(", ")}` : "") + (ev.value !== undefined ? `; data: ${describeNative(data)}` : "");
       const where = `Contract ${config.lumendropContract} emitted "${hit}" at ledger ${ev.ledger ?? "?"}` + (ev.txHash ? ` (tx ${ev.txHash})` : "") + payload;
+      // One page per event (Alert.key): the RPC's event id, else the transaction that emitted it.
+      const once = eventKey(ev.id, ev.txHash);
       if (hit === UPGRADE_PROPOSED_EVENT) {
         const hash = rest[0] ?? "(no hash topic)";
         const notBefore = notBeforeOf(data);
         alerts.push({
           severity: "critical",
           title: `Escrow governance event: ${hit}`,
+          ...once,
           detail:
             `${where}. New bytecode ${hash} is SCHEDULED for the escrow: it can be installed from ` +
             (notBefore
@@ -835,6 +888,7 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
         alerts.push({
           severity: "page",
           title: `Escrow governance event: ${hit}`,
+          ...once,
           detail: `${where}. If this was not you, the owner key is compromised: halt and rotate (ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
         });
       }
@@ -1283,10 +1337,27 @@ function alertSlug(title: string): string {
 }
 
 /**
+ * What the cooldown counts an alert by: its title, or for an alert raised once per event (`key`) the
+ * title and that event. Counting a one-shot alert by its title alone lost pages: on 2026-12-11 a
+ * second upgrade proposal (a different wasm hash) was raised fifteen minutes after the first one was
+ * mailed, the cooldown held it as a repeat, and since an event is raised only in the run that scans
+ * its ledger, that page was never sent at all.
+ */
+export function cooldownSlug(alert: Alert): string {
+  const title = alertSlug(alert.title);
+  if (!alert.key) return title;
+  const key = alert.key.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64);
+  return key ? `${title.slice(0, 40)}-${key}` : title;
+}
+
+/**
  * Drop alerts that were already emailed inside the cooldown, and reset the clock for any that
  * have since cleared, so a problem that comes back pages immediately instead of serving out a
  * stale silence. Fails OPEN: if the store is unreachable we send, because a missed page is
  * worse than a duplicate one.
+ *
+ * An alert is counted by `cooldownSlug`: its title, or for a one-shot event alert the title and the
+ * event, so a different event under the same title is never mistaken for a repeat.
  *
  * It does NOT start the cooldown: `markAlerted` does, once Resend has accepted the email. Stamping
  * here, before the send, let one failed send silence that page for six hours. `force` lets an alert
@@ -1299,7 +1370,11 @@ export async function withoutRepeats(
   opts: { now?: number; force?: (a: Alert) => boolean } = {},
 ): Promise<Alert[]> {
   const now = opts.now ?? Date.now();
-  const active = new Set(alerts.map((a) => alertSlug(a.title)));
+  /* Only CONDITIONS take part in the clear-and-reset bookkeeping below. A one-shot event is raised in
+   * the one run that reads it and absent from the next, so resetting its stamp on absence would make
+   * its cooldown last a single run: a scan that reads the same ledgers again (a lost cursor) mailed
+   * the same proposal twice. Its stamp lives under its own expiring key instead (`markAlerted`). */
+  const active = new Set(alerts.filter((a) => !a.key).map(cooldownSlug));
   const memory = memoryOf(network);
 
   /* Namespaced by network (D3). These keys were `watchdog:alerting` and `watchdog:alerted:<slug>`
@@ -1326,7 +1401,11 @@ export async function withoutRepeats(
       due.push(a);
       continue;
     }
-    const slug = alertSlug(a.title);
+    const slug = cooldownSlug(a);
+    if (a.key) {
+      if (await eventDue(a, network, now, a.holdMs ?? alertCooldownMs())) due.push(a);
+      continue;
+    }
     /* The stamp the store keeps, or, while the store cannot be read, the one this isolate kept when
      * it mailed (markAlerted): the store's outage is exactly when a page would otherwise be mailed on
      * every run. The later of the two counts; a stamp the store has reset to 0 wins nothing. */
@@ -1344,12 +1423,32 @@ export async function withoutRepeats(
  * is retried next run. Kept in the store and in this isolate's memory, so a store that cannot be
  * written does not re-mail the same page on every run while it lasts.
  */
-export async function markAlerted(alerts: Alert[], network: StellarNetwork, now = Date.now()): Promise<void> {
+export async function markAlerted(alerts: Alert[], network: StellarNetwork, now = Date.now(), holdMs = alertCooldownMs()): Promise<void> {
   const memory = memoryOf(network);
-  for (const slug of new Set(alerts.map((a) => alertSlug(a.title)))) {
-    memory.alerted.set(slug, now);
-    await kvSet(`watchdog:${network}:alerted:${slug}`, String(now));
+  // An event is held until its hold runs out; the ones that have are dropped so the map stays small.
+  for (const [slug, until] of memory.events) if (until <= now) memory.events.delete(slug);
+  // An alert that names its own hold keeps it; the caller's `holdMs` is for the ones that do not.
+  const slugs = new Map(alerts.map((a) => [cooldownSlug(a), a.key ? (a.holdMs ?? holdMs) : null] as const));
+  for (const [slug, eventHoldMs] of slugs) {
+    if (eventHoldMs !== null) {
+      memory.events.set(slug, now + eventHoldMs);
+      await kvSetExpiring(`watchdog:${network}:event:${slug}`, String(now), eventHoldMs / 1000);
+    } else {
+      memory.alerted.set(slug, now);
+      await kvSet(`watchdog:${network}:alerted:${slug}`, String(now));
+    }
   }
+}
+
+/**
+ * Whether a one-shot event page is due: not mailed inside `holdMs`, by the store's stamp (which also
+ * expires on its own) or by this isolate's, which is what holds it while the store cannot be read.
+ */
+async function eventDue(a: Alert, network: StellarNetwork, now: number, holdMs: number): Promise<boolean> {
+  const slug = cooldownSlug(a);
+  if ((memoryOf(network).events.get(slug) ?? 0) > now) return false;
+  const stored = Number.parseInt((await kvGet(`watchdog:${network}:event:${slug}`)) ?? "0", 10);
+  return !(Number.isFinite(stored) && stored > 0 && now - stored < holdMs);
 }
 
 /**

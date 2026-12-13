@@ -21,6 +21,7 @@
  *     backlog, says when it is behind, and keeps its cursor short of a tripwire whose halt failed;
  *   - the governance scan does not skip the events past a full getEvents page;
  *   - the alert cooldown is per network and starts only once Resend has accepted the email;
+ *   - a one-shot event alert (a governance event, a forbidden operation) is held only as a repeat of the SAME event;
  *   - the kill switch honours the env flag, the namespaced key and the legacy key, clears cleanly,
  *     and fails OPEN on a store error (decided and disclosed, not an accident);
  *   - the Worker's scheduled handler scans the sponsor ACCOUNT, not the signer, and stamps the heartbeat.
@@ -51,6 +52,7 @@ import {
   WASM_CONFIRM_DELAY_MS,
   WASM_UNCONFIRMED_TITLE,
   alertingStatus,
+  cooldownSlug,
   forbiddenSponsorOp,
   isAutoHaltTripwire,
   lastFullRunKey,
@@ -1912,6 +1914,66 @@ async function main() {
         titles(r.alerts).join(" | "),
       );
     }
+  }
+
+  console.log("[33] one page per EVENT: a second, different proposal inside the cooldown is mailed, the same event read twice is mailed once");
+  {
+    /* 2026-12-11 on testnet: a proposal was mailed at 18:00 UTC; at 18:09 the owner cancelled it and
+     * proposed another wasm; the 18:15 run raised both, and the cooldown, which counted by title, held
+     * the second "upgrade_proposed" as a repeat. Raised only in the run that scans its ledger, it was
+     * never mailed. These are the same three events, with the ids and hashes the RPC returned. */
+    const ev = (name: string, id: string, ledger: number, txByte: string) => ({ id, topic: [topic(name)], ledger, txHash: txByte.repeat(32) });
+    const first = ev(UPGRADE_PROPOSED_EVENT, "0026618287450263552-0000000000", 999_990, "b3");
+    const cancel = ev("upgrade_cancelled", "0026619253817950208-0000000000", 1_000_100, "6e");
+    const second = ev(UPGRADE_PROPOSED_EVENT, "0026619262407905280-0000000000", 1_000_102, "d1");
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    mailOn();
+    world.events = [first];
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("the first proposal is mailed", resend.length === 1 && resend[0]!.text.includes("b3".repeat(32)), resend.map((m) => m.subject).join(" / "));
+    world.latest = 1_000_200;
+    world.events = [first, cancel, second];
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("the next run raises the cancel and the second proposal", has(r.alerts, "Escrow governance event: upgrade_cancelled") && has(r.alerts, `Escrow governance event: ${UPGRADE_PROPOSED_EVENT}`));
+    check(
+      "and MAILS the second proposal, although the first one's title is inside the cooldown",
+      resend.length === 2 && resend[1]!.text.includes("d1".repeat(32)) && /CRITICAL/.test(resend[1]!.subject),
+      resend.map((m) => m.subject).join(" / "),
+    );
+    check("with the cancel in the same mail", (resend[1]?.text ?? "").includes("6e".repeat(32)));
+    check("and without the first proposal, which this run did not read", !(resend[1]?.text ?? "").includes("b3".repeat(32)));
+    // The scan reads the same ledgers again (a cursor the store lost): the same three events, no mail.
+    kv.delete(`watchdog:ledger:${config.lumendropContract}`);
+    const again = await runWatchdog(config, SPONSOR, WORKER);
+    check("the same events read again are raised again", titles(again.alerts).filter((t) => t.startsWith("Escrow governance event")).length === 3);
+    check("but mailed once: no third mail", resend.length === 2, resend.map((m) => m.subject).join(" / "));
+  }
+  quiet();
+  {
+    const page = (key?: string): Alert => ({ severity: "page", title: "A one-shot page", detail: key ?? "none", ...(key ? { key } : {}) });
+    check("an alert without a key counts by its title alone, as before", cooldownSlug(page()) === "a-one-shot-page");
+    check("an alert with a key counts by its title and the event", cooldownSlug(page("0026619262407905280-0000000000")) === "a-one-shot-page-0026619262407905280-0000000000");
+    await markAlerted([page("op-1")], "testnet");
+    check("the same event, once mailed, is held", (await withoutRepeats([page("op-1")], "testnet")).length === 0);
+    const due = await withoutRepeats([page("op-1"), page("op-2")], "testnet");
+    check("a different event under the same title is due inside the cooldown", due.length === 1 && due[0]!.key === "op-2");
+    check("and a keyed stamp does not hold the title-only alert", (await withoutRepeats([page()], "testnet")).length === 1);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  mailOn();
+  world.ops = [op("set_options", SPONSOR, 2)];
+  {
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("a forbidden operation pages", resend.length === 1 && resend[0]!.text.includes(op("set_options", SPONSOR, 2).transaction_hash));
+    world.ops = [op("set_options", SPONSOR, 2), op("set_options", SPONSOR, 5)];
+    await runWatchdog(config, SPONSOR, WORKER);
+    check(
+      "and a SECOND forbidden operation inside the cooldown is mailed too, by its own transaction",
+      resend.length === 2 && resend[1]!.text.includes(op("set_options", SPONSOR, 5).transaction_hash),
+      resend.map((m) => m.subject).join(" / "),
+    );
   }
 
   console.log("\n============================================================");
