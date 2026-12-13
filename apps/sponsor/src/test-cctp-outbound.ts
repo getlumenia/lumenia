@@ -908,5 +908,72 @@ section("12. GET /cctp-burn/quote: Circle's fee for the route");
   check("mainnet quotes from production Iris", urls[0] === "https://iris-api.circle.com/v2/burn/USDC/fees/27/6?forward=true");
 }
 
+section("13. the Worker routes");
+{
+  const worker = (await import("./worker.js")).default as { fetch(r: Request, env: Record<string, unknown>): Promise<Response> };
+  const ENV = {
+    STELLAR_NETWORK: "testnet",
+    SPONSOR_SECRET: sponsor.secret(),
+    USDC_ISSUER: USDC_ISSUERS.testnet,
+    RATE_CAP: "1000",
+    ACCOUNT_RATE_CAP: "1000",
+  };
+  const realFetch = globalThis.fetch;
+  const outside: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    outside.push(u);
+    if (u.includes("/v2/burn/USDC/fees/27/6")) return new Response(JSON.stringify([{ finalityThreshold: 2000, minimumFee: 0, forwardFee: { low: 52276, med: 52276, high: 52456 } }]), { status: 200 });
+    if (u.includes("/v2/messages/27")) return new Response(JSON.stringify(complete(MSG_A, { forwardState: "CONFIRMED", forwardTxHash: MINT_A, destinationMintTxHash: MINT_A })), { status: 200 });
+    return realFetch(url as string, init);
+  }) as typeof fetch;
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await worker.fetch(
+      new Request(`https://sponsor.test${path}`, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) }),
+      ENV,
+    );
+    const text = await res.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      json = { raw: text.slice(0, 80) };
+    }
+    return { status: res.status, json };
+  };
+  try {
+    let r = await call("POST", "/cctp-burn", {});
+    check("POST /cctp-burn without xdr and sourcePublicKey: 400", r.status === 400, JSON.stringify(r));
+    r = await call("POST", "/cctp-burn", { xdr: "AAAA", sourcePublicKey: "GNOTAKEY" });
+    check("POST /cctp-burn with a malformed sourcePublicKey: 400", r.status === 400 && /G\.\.\. account/.test(String(r.json.error)));
+    r = await call("POST", "/cctp-burn", { xdr: "AAAA", sourcePublicKey: alice.publicKey() });
+    check("POST /cctp-burn with an XDR that does not parse: 400, refused before anything else", r.status === 400 && /does not parse/.test(String(r.json.error)), JSON.stringify(r));
+    r = await call("GET", "/cctp-burn/status?hash=nothex");
+    check("GET /cctp-burn/status with a bad hash: 400", r.status === 400);
+    r = await call("GET", `/cctp-burn/status?hash=${BURN_A}`);
+    check("GET /cctp-burn/status: 200, minted, with the Base link", r.status === 200 && r.json.state === "minted" && r.json.mintedBy === "forwarding-service", JSON.stringify(r).slice(0, 200));
+    r = await call("GET", "/cctp-burn/quote");
+    check("GET /cctp-burn/quote: 200 with Circle's fee", r.status === 200 && (r.json.forwardFee as { med?: string } | null)?.med === "0.052276");
+    r = await call("DELETE", "/cctp-burn");
+    check("another method on /cctp-burn: 405", r.status === 405);
+    await withEnv({ CCTP_BURN_ENABLED: "0" }, async () => {
+      const a = await call("POST", "/cctp-burn", { xdr: "AAAA", sourcePublicKey: alice.publicKey() });
+      const b = await call("GET", `/cctp-burn/status?hash=${BURN_A}`);
+      const c = await call("GET", "/cctp-burn/quote");
+      check("switched off: all three routes answer 403 cctp-off", a.status === 403 && a.json.code === "cctp-off" && b.status === 403 && c.status === 403);
+    });
+    await withEnv({ SPONSOR_HALT: "1" }, async () => {
+      const a = await call("POST", "/cctp-burn", { xdr: "AAAA", sourcePublicKey: alice.publicKey() });
+      const b = await call("GET", `/cctp-burn/status?hash=${BURN_A}`);
+      const c = await call("GET", "/cctp-burn/quote");
+      check("halted: POST /cctp-burn is a value route and answers 503", a.status === 503 && /halted/.test(String(a.json.error)));
+      check("halted: the status and quote reads stay up", b.status === 200 && c.status === 200);
+    });
+    check("the routes reached nothing but the (faked) Circle hosts", outside.every((u) => u.startsWith("https://iris-api-sandbox.circle.com/")), outside.join(" "));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"} test-cctp-outbound: ${passed}/${passed + failed}`);
 if (failed > 0) process.exitCode = 1;

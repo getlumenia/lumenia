@@ -24,6 +24,8 @@ import { payoutHandler } from "./lib/payout.js";
 import { sweepHandler } from "./lib/sweep.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
+import { cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
+import { baseMintEnabled, notePlainBurn, noteUndecidedBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
 import {
   NearRelayRefusal,
   decodeForRelay,
@@ -303,6 +305,8 @@ const VALUE_ROUTES = new Set([
   "/faucet",
   "/demo-link",
   "/cctp-relay",
+  // The CCTP outbound relay pays the fee of a recipient-signed allowance or burn to Base (lib/cctp-outbound.ts).
+  "/cctp-burn",
   // The NEAR rail's relayer spends the relayer account's NEAR on gas (lib/near-relay.ts).
   "/near/relay",
   // ...and its practice links spend the relayer account's own USDC and gas (lib/near-practice.ts).
@@ -751,6 +755,68 @@ const handlers = {
         // observed to land (the same "accepted, undecided" answer every relay gives, D3 item g).
         const undecided = r.status === "pending" || r.confirmed === false;
         return json(undecided ? 202 : 200, r);
+      }
+
+      /* Circle CCTP OUTBOUND, Stellar to Base (SOW 3, "a second place to land"; lib/cctp-outbound.ts).
+       * POST /cctp-burn fee-bumps ONE recipient-signed allowance or burn under its own policy; it is a
+       * VALUE route, so the halt above covers it. GET /cctp-burn/status reads Circle's attestation and
+       * the mint on Base for a burn hash, and GET /cctp-burn/quote reads Circle's fee for the route;
+       * both stay up during a halt. All three sit behind the per-network switch CCTP_BURN_ENABLED:
+       * off on mainnet unless "1", on on testnet unless "0".
+       * The Worker's OWN MINT on Base (lib/cctp-base-mint.ts, on only with the secret
+       * CCTP_BASE_MINTER_KEY): for an attested PLAIN burn (no Forwarding Service hook, fee 0) relayed
+       * by this sponsor, the status read submits MessageTransmitterV2.receiveMessage from the
+       * Worker's Base key and answers `mintedBy: "worker"` once it lands; the quote says whether it
+       * will (`workerMints`). That mint spends ETH, so it checks the halt itself (a halted sponsor
+       * mints nothing, while the status read stays up), and POST /cctp-burn lists each plain burn
+       * for the 15-minute sweep in case the claim screen closes before the attestation. */
+      if (url === "/cctp-burn" || url === "/cctp-burn/status" || url === "/cctp-burn/quote") {
+        if (!cctpBurnEnabled(config.network)) {
+          return json(403, { error: "sending to Base is switched off on this network", code: "cctp-off" });
+        }
+        if (method === "POST" && url === "/cctp-burn") {
+          const body = (await readJson(request)) as { xdr?: string; sourcePublicKey?: string };
+          if (!body.xdr || !body.sourcePublicKey) return json(400, { error: "xdr and sourcePublicKey are required" });
+          if (!StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) return json(400, { error: "sourcePublicKey must be a G... account" });
+          const rl = await enforceRateLimit(clientIp(request), body.sourcePublicKey, { ipPrefix: "cctp:", accountPrefix: "cctp:" });
+          if (rl.limited) return json(429, { error: rl.reason });
+          const innerXdr = body.xdr;
+          const out = await relayCctpBurnHandler(config, signer, { xdr: innerXdr, sourcePublicKey: body.sourcePublicKey }).catch(async (e: unknown) => {
+            // Undecided is not refused: a plain burn that may still land is listed for the sweep as well
+            // (lib/cctp-base-mint.ts `noteUndecidedBurn`; any other failure lists nothing). The error goes on as it was.
+            await noteUndecidedBurn(config, innerXdr, e);
+            throw e;
+          });
+          // A plain burn is the Worker's to mint on Base: listed for the sweep (best effort, a no-op without the minter key).
+          if (out.burn && !out.burn.forwarded) await notePlainBurn(config.network, out.hash);
+          // 202 when the transaction is on the network but was not seen to land: accepted, undecided, here is the hash.
+          return json(out.confirmed ? 200 : 202, out);
+        }
+        if (method === "GET" && url === "/cctp-burn/status") {
+          const hash = new URL(request.url).searchParams.get("hash") ?? "";
+          if (!/^(0x)?[0-9a-fA-F]{64}$/.test(hash)) return json(400, { error: "hash (a Stellar transaction hash, 64 hex digits) is required" });
+          const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpst:" });
+          if (rl.limited) return json(429, { error: rl.reason });
+          const status = await readCctpBurnStatus(config.network, hash, {
+            stellarRpcUrl: config.sorobanRpcUrl,
+            baseRpcUrl: process.env.CCTP_BASE_RPC_URL || undefined,
+          });
+          // An attested plain burn is minted here by the Worker when its minter key is set (unchanged otherwise).
+          // The mint is handed to waitUntil as well as awaited: a claim screen that closes mid-request
+          // would otherwise cancel it between its locks and its send, and leave both held until they expire.
+          // The live signer's key is named so the mint can check whose signature the burn's fee bump carries.
+          // (While the signer cannot be built this is the stand-in's "", which names nobody: the mint
+          // then rests on the burn's hash, and a relayed burn is still minted during a signer outage.)
+          const answer = withWorkerMint(config, status, { sponsorKeys: [signer.publicKey()] });
+          ctx?.waitUntil?.(answer);
+          return json(200, await answer);
+        }
+        if (method === "GET" && url === "/cctp-burn/quote") {
+          const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpst:" });
+          if (rl.limited) return json(429, { error: rl.reason });
+          return json(200, await cctpBurnQuote(config.network, { workerMints: () => workerMintsAvailable(config) }));
+        }
+        return json(405, { error: "method not allowed" });
       }
 
       /* ------------------------------------------------------------------------------
@@ -1702,9 +1768,11 @@ const handlers = {
       return;
     }
     if (job === "return-sweep") {
-      /* Under the meter, so the run stops while it still has room for what must follow (lib/subrequests.ts). */
+      /* Under the meter, so the run stops while it still has room for what must follow (lib/subrequests.ts).
+         The Worker's own mints on Base follow in the same invocation, inside what the return sweep left. */
       const sweep = withSubrequestMeter(async () => {
         await runReturnSweep();
+        await runBaseMintSweepJob();
       });
       ctx.waitUntil(sweep);
       await sweep;
@@ -1754,6 +1822,29 @@ async function runReturnSweep(): Promise<void> {
     );
   } catch (e) {
     console.error(`[return-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * One run of the Worker's own mints on Base (lib/cctp-base-mint.ts `runBaseMintSweep`): the plain
+ * burns POST /cctp-burn listed, minted once Circle attests them when no claim screen stayed to poll.
+ * Skipped without CCTP_BASE_MINTER_KEY, with the outbound route switched off, and while the sponsor
+ * is halted (checked inside). Never throws.
+ */
+async function runBaseMintSweepJob(): Promise<void> {
+  // Without the minter key there is nothing to do: nothing is built, read or logged.
+  if (!baseMintEnabled(process.env.STELLAR_NETWORK === "mainnet" ? "mainnet" : "testnet")) return;
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (!cctpBurnEnabled(config.network)) return;
+    // Iris at its pinned URL, as GET /cctp-burn/status reads it.
+    const run = await runBaseMintSweep(config);
+    console.log(
+      `[base-mint-sweep] looked at ${run.looked}: ${run.minted} minted, ${run.submitted} submitted, ${run.forgotten} forgotten` +
+        `${run.skipped ? `; skipped: ${run.skipped}` : ""}${run.stopped ? `; stopped: ${run.stopped}` : ""}`,
+    );
+  } catch (e) {
+    console.error(`[base-mint-sweep] ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

@@ -2092,6 +2092,177 @@ section("12. the sweep (POST /cctp-burn lists, the 15-minute run mints)");
   );
 }
 
+section("13. the Worker routes and the cron");
+{
+  // The routes build their own service from the environment; the Stellar RPC is the fake one over HTTP.
+  const ENV: Record<string, string> = {
+    STELLAR_NETWORK: "testnet",
+    SPONSOR_SECRET: sponsor.secret(),
+    USDC_ISSUER: USDC_ISSUERS.testnet,
+    RATE_CAP: "1000",
+    ACCOUNT_RATE_CAP: "1000",
+    KV_REST_API_URL: KV_URL,
+    KV_REST_API_TOKEN: "t",
+    CCTP_BASE_MINTER_KEY: MINTER_KEY,
+    CCTP_BASE_RPC_URL: BASE_URL,
+    SOROBAN_RPC_URL: STELLAR_RPC_URL,
+    SOROBAN_RPC_FALLBACK_URL: "none",
+  };
+  for (const [k, v] of Object.entries(ENV)) process.env[k] = v;
+  resetServiceCache();
+  world();
+  const worker = (await import("./worker.js")).default as {
+    fetch(r: Request, env: Record<string, unknown>): Promise<Response>;
+    scheduled(event: unknown, env: Record<string, unknown>, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void>;
+  };
+  const call = async (path: string) => {
+    const res = await worker.fetch(new Request(`https://sponsor.test${path}`), ENV);
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  };
+  const plainBurnOnChain = (n: number) => {
+    iris.set(hashOf(n), complete(msg({ nonce: n })));
+    stellarTxs.set(hashOf(n), txOf(n).env);
+  };
+
+  let r = await call("/cctp-burn/quote");
+  check("GET /cctp-burn/quote: 200 with workerMints true (a boolean)", r.status === 200 && r.json.workerMints === true, js(r.json).slice(0, 200));
+  plainBurnOnChain(100);
+  r = await call(`/cctp-burn/status?hash=${hashOf(100)}`);
+  const tx = base.sends[0];
+  check(
+    "GET /cctp-burn/status on an attested plain burn: 200, minted, mintedBy worker, both links",
+    r.status === 200 && r.json.state === "minted" && r.json.mintedBy === "worker" && tx !== undefined && r.json.mintTxHash === tx.hash && (r.json.links as { base?: string }).base === `${T.base.explorerTx}${tx.hash}`,
+    js(r.json).slice(0, 300),
+  );
+  check("...the steps burned, attested, minted, and the transaction signed by the minter key", js(r.json.steps) === js({ burned: true, attested: true, minted: true }) && tx?.from.toLowerCase() === MINTER.toLowerCase());
+  r = await call(`/cctp-burn/status?hash=${hashOf(100)}`);
+  check("polled again: the same answer, nothing sent again", r.json.mintedBy === "worker" && base.sends.length === 1);
+
+  const relayedElsewhere = burnEnvelope({ feeSource: mallory, seq: 101 });
+  iris.set(envHash(relayedElsewhere), complete(msg({ nonce: 101 })));
+  stellarTxs.set(envHash(relayedElsewhere), relayedElsewhere);
+  r = await call(`/cctp-burn/status?hash=${envHash(relayedElsewhere)}`);
+  check("a plain burn another fee payer relayed: attested, workerMint declined, nothing sent", r.json.state === "attested" && (r.json.workerMint as { state?: string }).state === "declined" && base.sends.length === 1);
+  // The Stellar endpoint answers a real sponsor-relayed envelope for a stranger's hash: the hash does not match, declined.
+  const strangers = envHash(burnEnvelope({ feeSource: mallory, seq: 106 }));
+  iris.set(strangers, complete(msg({ nonce: 106 })));
+  stellarTxs.set(strangers, txOf(100).env);
+  r = await call(`/cctp-burn/status?hash=${strangers}`);
+  check(
+    "a Stellar endpoint that answers one of this sponsor's envelopes for a stranger's burn hash: declined, nothing sent",
+    r.json.state === "attested" && (r.json.workerMint as { state?: string }).state === "declined" && base.sends.length === 1,
+    js(r.json.workerMint),
+  );
+
+  plainBurnOnChain(102);
+  await withEnv({ SPONSOR_HALT: "1" }, async () => {
+    bm.__resetBaseMintForTests();
+    const s = await call(`/cctp-burn/status?hash=${hashOf(102)}`);
+    const q = await call("/cctp-burn/quote");
+    check("halted: the status read stays up, says attested and paused, sends nothing", s.status === 200 && s.json.state === "attested" && (s.json.workerMint as { reason?: string }).reason === bm.MINT_WAIT.paused && base.sends.length === 1);
+    check("halted: the quote says workerMints false", q.status === 200 && q.json.workerMints === false);
+  });
+  await withEnv({ CCTP_BASE_MINTER_KEY: undefined }, async () => {
+    bm.__resetBaseMintForTests();
+    const s = await call(`/cctp-burn/status?hash=${hashOf(102)}`);
+    const q = await call("/cctp-burn/quote");
+    check("no minter key: the status answer as before (attested, no workerMint)", s.json.state === "attested" && s.json.workerMint === undefined && base.sends.length === 1);
+    check("no minter key: workerMints false", q.json.workerMints === false);
+  });
+
+  // The cron: the return-sweep trigger runs the Worker's mint sweep after the return sweep.
+  bm.__resetBaseMintForTests();
+  plainBurnOnChain(103);
+  await bm.notePlainBurn("testnet", hashOf(103));
+  clockNow = Date.now(); // the fake store's TTLs follow the test clock; the module reads the real one here
+  const pendingWork: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (p: Promise<unknown>) => void pendingWork.push(p) };
+  await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2026, 11, 11, 10, 3) }, ENV, ctx);
+  await Promise.allSettled(pendingWork);
+  check("the 15-minute return-sweep trigger mints a listed plain burn", base.sends.length === 2 && base.sends[1]?.cctpNonce === nonceOf(msg({ nonce: 103 })), String(base.sends.length));
+  check("...and takes it off the list", !kv.zsets.get(PENDING_KEY)?.has(hashOf(103)));
+  plainBurnOnChain(104);
+  await bm.notePlainBurn("testnet", hashOf(104));
+  await withEnv({ SPONSOR_HALT: "1" }, async () => {
+    await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2026, 11, 11, 10, 18) }, ENV, ctx);
+  });
+  check("halted: the cron mints nothing and keeps the burn listed", base.sends.length === 2 && kv.zsets.get(PENDING_KEY)?.has(hashOf(104)) === true);
+
+  const src = readFileSync(fileURLToPath(new URL("./worker.ts", import.meta.url)), "utf8");
+  check(
+    "worker.ts: POST /cctp-burn lists only a returned PLAIN burn for the sweep",
+    /if \(out\.burn && !out\.burn\.forwarded\) await notePlainBurn\(config\.network, out\.hash\);/.test(src),
+  );
+  check(
+    "worker.ts: a relay that ends undecided hands its transaction and its error to noteUndecidedBurn, and the error goes on",
+    /relayCctpBurnHandler\(config, signer, \{ xdr: innerXdr, sourcePublicKey: body\.sourcePublicKey \}\)\.catch\(async \(e: unknown\) => \{[^}]*await noteUndecidedBurn\(config, innerXdr, e\);\s*throw e;\s*\}\)/.test(src),
+  );
+  check(
+    "worker.ts: the status route answers through withWorkerMint and names its live signer's key, the quote answers with workerMintsAvailable",
+    /withWorkerMint\(config, status, \{ sponsorKeys: \[signer\.publicKey\(\)\] \}\)/.test(src) && /workerMints: \(\) => workerMintsAvailable\(config\)/.test(src),
+  );
+  {
+    // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's.
+    bm.__resetBaseMintForTests();
+    plainBurnOnChain(105);
+    const held: Promise<unknown>[] = [];
+    const sendsBefore = base.sends.length;
+    const res = await (worker.fetch as unknown as (r: Request, env: Record<string, unknown>, ctx: { waitUntil(p: Promise<unknown>): void }) => Promise<Response>)(
+      new Request(`https://sponsor.test/cctp-burn/status?hash=${hashOf(105)}`),
+      ENV,
+      { waitUntil: (p) => void held.push(p) },
+    );
+    const body = (await res.json()) as Record<string, unknown>;
+    const handed = (await Promise.all(held)) as Array<Record<string, unknown> | undefined>;
+    check(
+      "GET /cctp-burn/status hands the mint to ctx.waitUntil: the promise held there is the answer the route gives",
+      res.status === 200 && body.mintedBy === "worker" && base.sends.length === sendsBefore + 1 && handed.some((h) => h?.mintedBy === "worker" && h.mintTxHash === body.mintTxHash),
+      `held=${held.length} ${js(body).slice(0, 160)}`,
+    );
+  }
+  {
+    // A signer outage in KMS mode: the read routes run on a stand-in service whose signer names no
+    // key (worker.ts `degradedService`). The mint on Base needs no Stellar signature, so a burn this
+    // sponsor relayed is still minted on the strength of its hash (as in the sweep), never called a
+    // stranger's and remembered as one.
+    const kmsKey = Keypair.random();
+    const byKms = burnEnvelope({ signedBy: kmsKey, seq: 107 });
+    iris.set(envHash(byKms), complete(msg({ nonce: 107 })));
+    stellarTxs.set(envHash(byKms), byKms);
+    const sendsBefore = base.sends.length;
+    const outage = {
+      KMS_KEY_ID: "arn:aws:kms:eu-central-1:000000000000:key/outage",
+      SPONSOR_ACCOUNT_ID: sponsor.publicKey(),
+      // No Region and no access pair: the signer cannot be built, and nothing is asked of KMS.
+      KMS_REGION: undefined,
+      AWS_REGION: undefined,
+      AWS_ACCESS_KEY_ID: undefined,
+      AWS_SECRET_ACCESS_KEY: undefined,
+    };
+    const said: string[] = [];
+    const real = { error: console.error, warn: console.warn, log: console.log };
+    let s: { status: number; json: Record<string, unknown> } | undefined;
+    await withEnv(outage, async () => {
+      resetServiceCache();
+      bm.__resetBaseMintForTests();
+      console.error = console.warn = console.log = (...a: unknown[]): void => void said.push(a.map(String).join(" "));
+      try {
+        s = await call(`/cctp-burn/status?hash=${envHash(byKms)}`);
+      } finally {
+        Object.assign(console, real);
+      }
+    });
+    resetServiceCache();
+    check(
+      "a signer outage in KMS mode (the stand-in service names no key): the status read still mints a burn this sponsor relayed",
+      said.some((l) => /the signer could not be built, read routes only/.test(l)) && s?.status === 200 && s.json.mintedBy === "worker" && base.sends.length === sendsBefore + 1,
+      `${js(s?.json.workerMint)} mintedBy=${String(s?.json.mintedBy)} said=${js(said.map((l) => l.slice(0, 90)))}`,
+    );
+    check("...and no pause calls it a stranger's burn", !kv.strings.has(notNowKey(nonceOf(msg({ nonce: 107 })))));
+  }
+  check("the routes and the cron reached nothing but the fakes", outside.length === 0, outside.join(" "));
+}
+
 globalThis.fetch = realFetch;
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"} test-cctp-base-mint: ${passed}/${passed + failed}`);
 if (failed > 0) process.exitCode = 1;
