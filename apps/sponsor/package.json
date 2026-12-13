@@ -78,6 +78,8 @@
     "deploy-check": "tsx src/cli/deploy-check.ts",
     "test:deploy-check": "tsx src/test-deploy-check.ts",
     "test:signer-health": "tsx src/test-signer-health.ts",
+    "test:canary": "tsx src/test-canary.ts",
+    "canary": "tsx src/cli/canary.ts",
     "page": "tsx src/cli/page.ts",
     "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts",
     "spike8:cctp-base-mint": "tsx src/spike8-cctp-base-mint.ts"
