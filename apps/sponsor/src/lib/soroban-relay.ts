@@ -12,6 +12,7 @@
 import { rpc, Address, Contract, TransactionBuilder, scValToNative, xdr, type Account, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
 import type { SponsorConfig } from "./config.js";
+import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
 import { feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
@@ -33,6 +34,54 @@ const ALLOWED_METHODS = new Set<string>(["claim", "claim_share"]);
 export const ALLOWED_DEPOSIT_METHODS = new Set<string>(["deposit", "create_drop"]);
 /** Argument count per method: deposit(from,link,amount,expiry) / create_drop(+slots). */
 const DEPOSIT_ARITY: Record<string, number> = { deposit: 4, create_drop: 5 };
+/** Where each method carries the link's expiry, and which kind of link it makes (lib/return-index.ts). */
+const DEPOSIT_EXPIRY_ARG: Record<string, number> = { deposit: 3, create_drop: 4 };
+const DEPOSIT_KIND: Record<string, ReturnKind> = { deposit: "drop", create_drop: "pool" };
+
+/**
+ * The link one deposit call makes, read from the call's own arguments: its kind, its id and its
+ * expiry (unix seconds), or null when the call is not a deposit or its arguments do not read as one.
+ * Shared by the relay's listing below and the backfill of links deposited before the index existed
+ * (lib/return-backfill.ts), so both read a deposit the same way.
+ */
+export function depositedLink(calledFn: string, args: xdr.ScVal[]): { kind: ReturnKind; linkHex: string; expiry: number } | null {
+  const kind = DEPOSIT_KIND[calledFn];
+  const expiryArg = DEPOSIT_EXPIRY_ARG[calledFn];
+  if (!kind || expiryArg === undefined || args.length !== DEPOSIT_ARITY[calledFn]) return null;
+  try {
+    const link = scValToNative(args[1]!) as unknown;
+    const expiry = scValToNative(args[expiryArg]!) as unknown;
+    if (!(link instanceof Uint8Array) || link.length !== 32) return null;
+    const expirySeconds = typeof expiry === "bigint" ? Number(expiry) : typeof expiry === "number" ? expiry : Number.NaN;
+    if (!Number.isSafeInteger(expirySeconds) || expirySeconds <= 0) return null;
+    return { kind, linkHex: Buffer.from(link).toString("hex"), expiry: expirySeconds };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * List a link the deposit relay just carried in the return index, so the scheduled sweep can send
+ * it back to its sender once it expires unclaimed (lib/return-index.ts, lib/return-sweep.ts).
+ *
+ * Called for a deposit that LANDED and for one whose outcome is undecided (it may still land; a
+ * row for a link that never came to exist is dropped the first time the sweep reads the escrow).
+ * Never for one that definitely did not happen. It is BEST EFFORT and never throws: the deposit is
+ * already decided on the ledger, and a link that is not listed still comes home by its sender's own
+ * `reclaim`. The link id and the expiry are read from the same XDR the ledger executed, as the
+ * amount is.
+ */
+async function listForReturn(config: SponsorConfig, calledFn: string, args: xdr.ScVal[]): Promise<void> {
+  try {
+    const made = depositedLink(calledFn, args);
+    if (!made || !config.lumendropContract) return;
+    await recordLink({ network: config.network, contract: config.lumendropContract }, { kind: made.kind, linkHex: made.linkHex }, made.expiry);
+  } catch (e) {
+    // A deployment without a store has no index at all (a local run, a suite): not a fault to report.
+    if (e instanceof ReturnIndexMissingError) return;
+    console.warn(`[v2-deposit] the link was not listed for its return: ${(e as Error).message}`);
+  }
+}
 
 /**
  * How many shares one group link may hold. Nothing else bounds this: the contract asks only that
@@ -858,7 +907,10 @@ export async function relayDepositHandler(
       reserve: 2,
     });
 
-    if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
+    if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      await listForReturn(config, calledFn, args);
+      return { hash, confirmed: true };
+    }
 
     // FAILED is a definitive on-ledger rejection — the deposit did not take effect, so the day's
     // budget goes back. (The fee does not: an included transaction pays its fee whatever it did.)
@@ -875,7 +927,11 @@ export async function relayDepositHandler(
      * mints a SECOND drop under a fresh link key — real money gone twice.
      *
      * So: say we could not confirm, hand back the hash, and keep the budget reserved. The caller
-     * settles it against the escrow, which is the only authority on whether the drop exists. */
+     * settles it against the escrow, which is the only authority on whether the drop exists.
+     *
+     * The link is listed for its return all the same: if the deposit lands, it has to come home
+     * like any other; if it never does, the sweep's first read of the escrow drops the row. */
+    await listForReturn(config, calledFn, args);
     return { hash, confirmed: false };
   } catch (e) {
     /* Everything that never reached the network (a fault before the send, a send refused outright,
@@ -883,6 +939,8 @@ export async function relayDepositHandler(
      * UNDECIDED submission keeps the reservation: a send that went unanswered, or an RPC that
      * stopped answering while the transaction was being watched, may still land. */
     if (!isSubmitUnconfirmed(e)) await releaseOnce();
+    // Undecided, so possibly on the ledger: listed for its return, as the unseen deposit above is.
+    else await listForReturn(config, calledFn, args);
     throw e;
   }
 }
