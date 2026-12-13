@@ -49,6 +49,7 @@ function prepared(over: Partial<PreparedDeposit> = {}): PreparedDeposit {
     // The private shape the extension makes (apps/web/lib/lumendrop.ts v2LinkUrl): the name after the key.
     link: `https://getlumenia.com/v2/c/${LINK_HEX}?src=ext#${SECRET}&s=Ayse`,
     linkHex: LINK_HEX.toUpperCase(),
+    sender: SENDER,
     retrySafeAfter: DEADLINE,
     innerHash: INNER,
     expiry: EXPIRY_S,

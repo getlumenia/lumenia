@@ -571,6 +571,8 @@ export default function SendPage() {
           hasLink: false, // no bearer link exists — the money is already the asker's to collect
           amount: amt.toFixed(2),
           from: "",
+          // The account that funded it: the balance's reclaim claimant, which /home must never close.
+          fromAddress: signer.publicKey(),
           toName: request!.name,
           toAddress: directTo,
           at: new Date().toISOString(),
@@ -830,6 +832,7 @@ export default function SendPage() {
             hasLink: false,
             amount: p.amount,
             from: "",
+            fromAddress: p.signed.source,
             toName: p.toName,
             toAddress: p.toAddress,
             at: new Date().toISOString(),

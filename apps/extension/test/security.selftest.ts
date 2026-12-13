@@ -115,7 +115,7 @@ run("SECURITY", "kept links, the paste guard, the stale pilot bound, record scop
   /* ---------------------------------------- [d] ---------------------------------------- */
   section("d", "link records belong to the account this extension holds");
   const mine = links.fromPrepared(
-    { link: "", linkHex: "11".repeat(32), retrySafeAfter: T0 + 120_000, innerHash: "22".repeat(32), expiry: Math.floor(T0 / 1000) + 7 * 86400, group: false, amount: "1.00" },
+    { link: "", linkHex: "11".repeat(32), sender: PUB, retrySafeAfter: T0 + 120_000, innerHash: "22".repeat(32), expiry: Math.floor(T0 / 1000) + 7 * 86400, group: false, amount: "1.00" },
     { net: "testnet", sender: PUB, from: "", locked: false, now: T0 },
   );
   const theirs = { ...mine, linkHex: "33".repeat(32), sender: Keypair.random().publicKey() };

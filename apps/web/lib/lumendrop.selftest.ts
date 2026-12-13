@@ -278,9 +278,11 @@ function sentRecords(): void {
   console.log("\n[9] the sent record: written before the POST, confirmed after, and a second send refused meanwhile");
   const t = now * 1000;
   const linkHex = "ab".repeat(32);
+  const funder = Keypair.random().publicKey();
   const single: PreparedDeposit = {
     link: `https://getlumenia.com/v2/c/${linkHex}#SECRETKEY`,
     linkHex,
+    sender: funder,
     retrySafeAfter: t + 120_000,
     innerHash: "cd".repeat(32),
     expiry: now + 7 * 24 * HOUR,
@@ -297,6 +299,7 @@ function sentRecords(): void {
       pending.retrySafeAfter === single.retrySafeAfter &&
       pending.expiry === single.expiry &&
       pending.from === "Ayse" &&
+      pending.fromAddress === funder &&
       pending.locked === true &&
       pending.slots === undefined &&
       pending.perShare === undefined &&

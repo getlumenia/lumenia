@@ -19,6 +19,7 @@ import {
   Contract,
   Keypair,
   Networks,
+  StrKey,
   TransactionBuilder,
   hash,
   nativeToScVal,
@@ -177,6 +178,12 @@ export interface PreparedDeposit {
   link: string;
   /** The link id (the ephemeral key's 32-byte public key, hex), the drop's on-chain key. */
   linkHex: string;
+  /**
+   * The account that signed and funded the deposit, as the escrow stores it. A return, a take-back
+   * and nothing else pays this account, so a caller that may later close accounts must keep it with
+   * its record (lib/sent-links.ts `fromAddress`).
+   */
+  sender: string;
   /** Unix ms after which the signed transaction can no longer be included. See DepositUncertainError. */
   retrySafeAfter: number;
   /** Hex hash of the SIGNED INNER transaction. The sponsor fee-bumps it, so this is the id the ledger can be asked about. */
@@ -503,6 +510,7 @@ export async function createV2Link(opts: {
   await opts.onPrepared?.({
     link: url,
     linkHex,
+    sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
     expiry: Number(expiry),
@@ -657,6 +665,7 @@ export async function createV2GroupLink(opts: {
   await opts.onPrepared?.({
     link: url,
     linkHex,
+    sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
     expiry: Number(expiry),
@@ -1682,6 +1691,71 @@ export async function v2DepositLanded(
   } catch {
     return "unknown";
   }
+}
+
+/**
+ * The account this link's money can still come back to: the sender the escrow stores, which is the
+ * only account its return or its take-back pays.
+ *
+ * Asked by the one reader that must never get it wrong, /home's merge of throwaway accounts, for a
+ * record written before the funding account was kept with it (lib/sent-senders.ts). Three answers:
+ *   - the sender's address, as soon as ANY provider shows an entry that still holds money. That
+ *     answer keeps an account open, it never closes one, and a record that is there is a fact;
+ *   - null, when nothing of this link can come back to any account: no escrow holds an entry for
+ *     it, or the entry it has is spent (a link that was claimed, taken back or returned sets
+ *     `claimed`; a group link's leftover that went back leaves `remaining` at zero). The contract
+ *     never deletes an entry, so without the second half the account behind a link that settled
+ *     long ago would be kept apart for good. An account is closed on this word, so only the
+ *     PRIMARY may say it (lib/failover.ts rule 9: a second provider a few ledgers behind has not
+ *     seen a deposit that landed);
+ *   - "unknown" when it could not be asked, or the entry does not read as expected. Never a guess.
+ */
+export async function v2SenderOf(linkHex: string, opts?: { group?: boolean; net?: NetworkConfig }): Promise<string | null | "unknown"> {
+  if (!isLinkHex(linkHex)) return "unknown";
+  const net = opts?.net ?? defaultNet();
+  const group = opts?.group === true;
+  type Held = { sender: string; spent: boolean };
+  /**
+   * Every escrow, current first. An entry that still holds money is the answer whatever the other
+   * escrows say; a spent one only when no escrow holds a live one; null when all answered and none
+   * holds an entry. Throws when one could not be asked and no live entry was found, because the
+   * escrow that was not read could be the one that holds it.
+   */
+  const ask = async (server: rpc.Server): Promise<Held | null> => {
+    let unread = false;
+    let spent: Held | null = null;
+    for (const contract of dropContracts(net)) {
+      try {
+        const entry = await readView<{ sender?: unknown; claimed?: unknown; remaining?: unknown }>(server, contract, group ? "get_pool" : "get_drop", linkHex, net);
+        if (entry == null) continue;
+        const held: Held = { sender: String(entry.sender ?? ""), spent: group ? isSpentAmount(entry.remaining) : entry.claimed === true };
+        if (!held.spent) return held;
+        spent = held;
+      } catch {
+        unread = true;
+      }
+    }
+    if (unread) throw new Error("couldn't read the escrow");
+    return spent;
+  };
+  const named = (sender: string): string | "unknown" => (StrKey.isValidEd25519PublicKey(sender) || StrKey.isValidContract(sender) ? sender : "unknown");
+  try {
+    const seen = await ask(failoverRpc(net.rpcUrl));
+    if (seen !== null && !seen.spent) return named(seen.sender);
+  } catch {
+    /* not answered: the primary below still can */
+  }
+  try {
+    const own = await ask(primaryRpc(net.rpcUrl));
+    return own === null || own.spent ? null : named(own.sender);
+  } catch {
+    return "unknown";
+  }
+}
+
+/** A group link's `remaining` that reads as zero. Anything that is not a number is not "spent". */
+function isSpentAmount(remaining: unknown): boolean {
+  return typeof remaining === "bigint" ? remaining <= 0n : typeof remaining === "number" && Number.isFinite(remaining) && remaining <= 0;
 }
 
 /**

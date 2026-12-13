@@ -22,6 +22,9 @@
  *       drops the attempted latches (lib/lumendrop.ts, lib/keystore.ts hasAccountKey)
  *   [j] W3: an app's built-in browser is recognised, named, and the backup put first (lib/webview.ts)
  *   [k] W4: the Argon KEK and the claim's bearer refs are dropped on every path
+ *   [l] /home's sweep never closes an account a link was sent from: matched on the account that
+ *       funded the send, never on the name typed, and nothing is closed while an older record's
+ *       funding account is still unknown (lib/sent-links.ts sentFrom, lib/sent-senders.ts)
  *
  * RUN: pnpm --filter @lumenia/web test:claimhome   (offline, no keys, no network)
  */
@@ -31,6 +34,9 @@ import { fileURLToPath } from "node:url";
 import { Keypair } from "@stellar/stellar-sdk";
 import { settleLinkAccount, type SettleDeps } from "./claim-home";
 import { adoptsHome, type AccountKind } from "./keystore";
+import { netKey } from "./scoped-store";
+import { sendersUnknown, sentFrom, setSender, type SentRecord } from "./sent-links";
+import { LANDING_MARGIN_MS, MAX_SENDERS_PER_VISIT, askSender, classicSenderOf, settleSenders } from "./sent-senders";
 
 let passed = 0;
 let failed = 0;
@@ -564,6 +570,167 @@ async function secretsDropped(ks: Keystore): Promise<void> {
   const claim = source("app", "v2", "c", "[linkHex]", "V2ClaimButton.tsx");
   ok("the claim screen drops its refs when the claim lands or settles, on a refusal with no retry, and on unmount", (claim.match(/dropKey\(\);/g) ?? []).length >= 5 && /if \(!info\.retryable\) dropKey\(\);/.test(claim) && /if \(gone\.current\) dropKey\(\);/.test(claim));
   ok("  ...but keeps them for a retry (a locked link re-enters the password against the half-key)", !/setFailure\(info\);\s*setState\("error"\);\s*dropKey\(\);/.test(claim));
+
+  console.log("\n[l] /home's sweep never closes an account a link was sent from (sentFrom, lib/sent-senders.ts)");
+  {
+    const throwaway = Keypair.random().publicKey();
+    const home = Keypair.random().publicKey();
+    const other = Keypair.random().publicKey();
+    /** A record as the product writes it: `from` is the NAME the sender typed, `fromAddress` the account that funded it. */
+    const rec = (fromAddress: string | undefined, balanceId: string, extra: Partial<SentRecord> = {}): SentRecord => ({
+      balanceId, hasLink: true, amount: "1.00", from: "Ayse", ...(fromAddress === undefined ? {} : { fromAddress }), at: "2026-09-19T15:51:22.000Z", ...extra,
+    });
+    const V2 = "2ec39dd281e4f392d06563a1e10206dd92402a1fc1fb36473458621490f145d0";
+    const CLASSIC = "00000000" + "cd".repeat(32);
+    const records: Record<string, SentRecord> = {
+      "f145d0": rec(throwaway, V2, { expiry: 1790437878 }),
+      "aa11bb22": rec(home, "00".repeat(28) + "aa11bb22"),
+      "cc33dd44": rec(throwaway, "00".repeat(32) + "cc33dd44", { hasLink: false, from: "", toAddress: other }),
+    };
+    ok("a throwaway that funded a v2 link and a classic pay is listed with both sends", sentFrom(throwaway, records).length === 2);
+    ok("an account that sent nothing is not listed", sentFrom(other, records).length === 0);
+    ok("the home account lists only its own send", sentFrom(home, records).length === 1 && sentFrom(home, records)[0].balanceId.endsWith("aa11bb22"));
+    ok("settled or not is not asked: a confirmed, claimed send still keeps its account open",
+      sentFrom(throwaway, { x: rec(throwaway, "11".repeat(32), { phase: "confirmed" }) }).length === 1);
+    ok("an empty store lists nothing", sentFrom(throwaway, {}).length === 0);
+    const junk = { a: null, b: "text", c: rec(throwaway, "22".repeat(32)) } as unknown as Record<string, SentRecord>;
+    ok("a malformed record is skipped, a good one beside it still counts", sentFrom(throwaway, junk).length === 1);
+
+    // The 2026-12 finding: the product wrote the typed NAME into `from`, and the guard compared it with an address.
+    const asShipped: Record<string, SentRecord> = { old1: rec(undefined, V2), old2: rec(undefined, CLASSIC, { hasLink: false, from: "", toAddress: other }) };
+    ok("the name the sender typed is never matched as an account, even when it happens to be an address",
+      sentFrom(throwaway, { x: rec(undefined, V2, { from: throwaway }) }).length === 0 && sentFrom("Ayse", asShipped).length === 0);
+    ok("a record with no funding account is listed as unknown, not as nobody's", sendersUnknown(asShipped).length === 2 && sendersUnknown(records).length === 0);
+    ok('a record the ledger settled as "nothing can come back" ("") is neither unknown nor anybody\'s',
+      sendersUnknown({ x: rec("", V2) }).length === 0 && sentFrom("", { x: rec("", V2) }).length === 0);
+    ok("a malformed entry is not counted as an unknown sender", sendersUnknown(junk).length === 0);
+
+    // What the ledger says about one record (askSender), with the two readers stubbed.
+    const T = 1_800_000_000_000;
+    const never = async (): Promise<string | null | "unknown"> => {
+      throw new Error("must not be asked");
+    };
+    const deps = (v2: string | null | "unknown", classic: string | null | "unknown" = "unknown", now = T) => ({ v2Sender: async () => v2, classicSender: async () => classic, now: () => now });
+    const asked: [string, boolean][] = [];
+    const a1 = await askSender(rec(undefined, V2), { ...deps(throwaway), v2Sender: async (id, group) => (asked.push([id, group]), throwaway) });
+    ok("a link the escrow holds: its stored sender, asked by the link id as a one-to-one link", typeof a1 === "object" && a1.sender === throwaway && asked[0][0] === V2 && asked[0][1] === false);
+    asked.length = 0;
+    await askSender(rec(undefined, V2.toUpperCase(), { slots: 3 }), { ...deps(throwaway), v2Sender: async (id, group) => (asked.push([id, group]), throwaway) });
+    ok("a group link is asked as a pool, by the lower-case id", asked[0][0] === V2 && asked[0][1] === true);
+    ok("a link no escrow holds, confirmed: nothing of it can come back", (await askSender(rec(undefined, V2, { phase: "confirmed" }), deps(null))) === "nothing");
+    ok("a record from before phases existed is a confirmed one: nothing", (await askSender(rec(undefined, V2), deps(null))) === "nothing");
+    ok("a signed deposit that may still land is never settled as nothing: unknown until its deadline and a margin have passed",
+      (await askSender(rec(undefined, V2, { phase: "submitted", retrySafeAfter: T }), deps(null, "unknown", T + LANDING_MARGIN_MS))) === "unknown" &&
+      (await askSender(rec(undefined, V2, { phase: "submitted", retrySafeAfter: T }), deps(null, "unknown", T + LANDING_MARGIN_MS + 1))) === "nothing");
+    ok("...and one with no deadline at all stays unknown", (await askSender(rec(undefined, V2, { phase: "submitted" }), deps(null))) === "unknown");
+    ok("an escrow that could not be read: unknown", (await askSender(rec(undefined, V2), deps("unknown"))) === "unknown");
+    const a2 = await askSender(rec(undefined, CLASSIC, { hasLink: false, toAddress: other }), { ...deps("unknown", throwaway), v2Sender: never });
+    ok("a classic balance that is still there: its reclaim claimant, and the escrow is not asked", typeof a2 === "object" && a2.sender === throwaway);
+    ok("a classic balance that is gone: nothing; one that could not be read: unknown",
+      (await askSender(rec(undefined, CLASSIC, { hasLink: false }), { ...deps("unknown", null), v2Sender: never })) === "nothing" &&
+      (await askSender(rec(undefined, CLASSIC, { hasLink: false }), { ...deps("unknown", "unknown"), v2Sender: never })) === "unknown");
+    ok("an id of no known shape cannot be asked about: unknown, with no request", (await askSender(rec(undefined, "not-an-id"), { v2Sender: never, classicSender: never, now: () => T })) === "unknown");
+
+    // settleSenders: every unknown record asked once, each answer written, the rest counted.
+    const store: Record<string, SentRecord> = {
+      known: rec(home, "33".repeat(32)),
+      link: rec(undefined, V2),
+      gone: rec(undefined, "44".repeat(32)),
+      classic: rec(undefined, CLASSIC, { hasLink: false, toAddress: other }),
+      dark: rec(undefined, "55".repeat(32)),
+    };
+    const calls: string[] = [];
+    const wired = {
+      records: () => store,
+      save: (id: string, fromAddress: string) => {
+        store[id] = { ...store[id], fromAddress };
+      },
+      now: () => T,
+      v2Sender: async (id: string) => {
+        calls.push(id);
+        return id === V2 ? throwaway : id === "44".repeat(32) ? null : ("unknown" as const);
+      },
+      classicSender: async (id: string) => {
+        calls.push(id);
+        return throwaway;
+      },
+    };
+    const first = await settleSenders(wired);
+    ok("settleSenders: three records settled, the one that could not be read left unknown, the known one not asked about",
+      first.settled === 3 && first.unknown === 1 && calls.length === 4 && !calls.includes("33".repeat(32)), JSON.stringify(first));
+    ok("  ...each answer is on its record: the sender, the classic claimant, and \"\" for the link nothing holds",
+      store.link.fromAddress === throwaway && store.classic.fromAddress === throwaway && store.gone.fromAddress === "" && store.dark.fromAddress === undefined);
+    ok("  ...so the throwaway is now kept, and the sweep is still told to close nothing (one unknown)", sentFrom(throwaway, store).length === 2 && first.unknown > 0);
+    calls.length = 0;
+    const second = await settleSenders({ ...wired, v2Sender: async (id: string) => (calls.push(id), other) });
+    ok("a later visit asks only about what is still unknown, and then nothing is", second.settled === 1 && second.unknown === 0 && calls.length === 1 && store.dark.fromAddress === other);
+    calls.length = 0;
+    const third = await settleSenders(wired);
+    ok("a device with nothing unknown makes no request", third.settled === 0 && third.unknown === 0 && calls.length === 0);
+    const refused: Record<string, SentRecord> = { link: rec(undefined, V2) };
+    const blocked = await settleSenders({ ...wired, records: () => refused, save: () => {} });
+    ok("a store that refuses the write leaves the record unknown: what was written is what counts", blocked.unknown === 1);
+    const thrower = await settleSenders({ ...wired, records: () => ({ link: rec(undefined, V2) }), v2Sender: async () => { throw new Error("rpc down"); } });
+    ok("a reader that throws counts as unknown, and settleSenders never throws", thrower.settled === 0 && thrower.unknown === 1);
+    const many: Record<string, SentRecord> = {};
+    for (let i = 0; i < MAX_SENDERS_PER_VISIT + 5; i += 1) many[`r${i}`] = rec(undefined, i.toString(16).padStart(64, "0"));
+    calls.length = 0;
+    const capped = await settleSenders({ ...wired, records: () => many, save: (id, fromAddress) => { many[id] = { ...many[id], fromAddress }; }, v2Sender: async (id: string) => (calls.push(id), throwaway) });
+    ok(`one visit asks about at most ${MAX_SENDERS_PER_VISIT} records and reports the rest as unknown`, calls.length === MAX_SENDERS_PER_VISIT && capped.settled === MAX_SENDERS_PER_VISIT && capped.unknown === 5, JSON.stringify(capped));
+
+    // setSender over the real record store (the minimal localStorage of the latch tests).
+    installFakeLocalStorage();
+    const KEY = netKey("lumenia.sent");
+    localStorage.setItem(KEY, JSON.stringify({ a: rec(undefined, V2), b: rec(home, "66".repeat(32)) }));
+    setSender("a", throwaway);
+    setSender("b", throwaway);
+    setSender("missing", throwaway);
+    const after = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, SentRecord>;
+    ok("setSender writes the funding account onto a record that lacks one, and never changes one that has it",
+      after.a.fromAddress === throwaway && after.a.balanceId === V2 && after.b.fromAddress === home && Object.keys(after).length === 2);
+
+    // classicSenderOf against a stubbed Horizon.
+    const NET = { id: "testnet", horizonUrl: "https://horizon.selftest.invalid" } as unknown as Parameters<typeof classicSenderOf>[2];
+    const realFetch = globalThis.fetch;
+    const answer = (status: number, body: unknown) => {
+      globalThis.fetch = (async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json" } })) as typeof fetch;
+    };
+    try {
+      const reclaim = { not: { rel_before: "604800" } };
+      answer(200, { id: CLASSIC, claimants: [{ destination: other, predicate: { unconditional: true } }, { destination: throwaway, predicate: reclaim }] });
+      ok("classicSenderOf: the claimant that may claim only later is the sender", (await classicSenderOf(CLASSIC, other, NET)) === throwaway);
+      answer(200, { id: CLASSIC, claimants: [{ destination: other, predicate: { unconditional: true } }, { destination: throwaway, predicate: { unconditional: true } }] });
+      ok("  ...and with no such claimant, the one that is not the recipient", (await classicSenderOf(CLASSIC, other, NET)) === throwaway);
+      ok("  ...which without a recipient to exclude cannot be told: unknown", (await classicSenderOf(CLASSIC, undefined, NET)) === "unknown");
+      answer(404, { status: 404, title: "Resource Missing" });
+      ok("classicSenderOf: a balance that is gone is null (nothing can come back)", (await classicSenderOf(CLASSIC, other, NET)) === null);
+      answer(503, "upstream unavailable");
+      ok("classicSenderOf: a failing Horizon, an answer that is not JSON and a claimant that is not an account are all unknown",
+        (await classicSenderOf(CLASSIC, other, NET)) === "unknown" &&
+          (answer(200, "<html>"), (await classicSenderOf(CLASSIC, other, NET)) === "unknown") &&
+          (answer(200, { claimants: [{ destination: "nobody", predicate: reclaim }] }), (await classicSenderOf(CLASSIC, other, NET)) === "unknown"));
+      globalThis.fetch = (async () => {
+        throw new TypeError("fetch failed");
+      }) as typeof fetch;
+      ok("classicSenderOf: no answer at all is unknown, never a throw", (await classicSenderOf(CLASSIC, other, NET)) === "unknown");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    const page = source("app", "(app)", "home", "page.tsx");
+    const loop = page.slice(page.indexOf("for (const other of sendersSettled ? others : [])"), page.lastIndexOf("await removeAccount(other.address);"));
+    const guardAt = loop.indexOf("if (sentFrom(other.address).length > 0) continue;");
+    ok("/home skips a sender before anything in its sweep loop can close it",
+      guardAt > 0 && guardAt < loop.indexOf("settlePendingSweep(") && guardAt < loop.indexOf("sweepIntoHome("));
+    ok("/home settles the old records first and enters the loop only when none is unknown",
+      /const sendersSettled = \(await settleSenders\(\)\)\.unknown === 0;\s*for \(const other of sendersSettled \? others : \[\]\) \{/.test(page));
+    const links = source("lib", "sent-links.ts");
+    const sendPage = source("app", "(app)", "send", "page.tsx");
+    ok("every record is written with its funding account: a link's from the signed deposit, a direct pay's from the signer or the signed source",
+      /from: ctx\.from,\s*fromAddress: p\.sender,/.test(links) && /fromAddress: signer\.publicKey\(\),/.test(sendPage) && /fromAddress: p\.signed\.source,/.test(sendPage));
+    ok("both link creators hand the signer's own account to onPrepared as the sender",
+      (drop.match(/await opts\.onPrepared\?\.\(\{\s*link: url,\s*linkHex,\s*sender,/g) ?? []).length === 2 && (drop.match(/const sender = opts\.signer\.publicKey\(\);/g) ?? []).length >= 2);
+  }
 }
 
 void main().then(
