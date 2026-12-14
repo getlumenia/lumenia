@@ -589,8 +589,8 @@ async function call(path: string, body: unknown, ip?: string): Promise<{ status:
 }
 
 /** Ask /recovery-otp for a code and read it off the local log line. */
-async function codeFor(email: string): Promise<string> {
-  const { result, lines } = await captureLogs(() => call("/recovery-otp", { email }));
+async function codeFor(email: string, ip?: string): Promise<string> {
+  const { result, lines } = await captureLogs(() => call("/recovery-otp", { email }, ip));
   const hit = lines.map((l) => CODE_LINE.exec(l)).find((m) => m !== null);
   if (result.status !== 200 || !hit) throw new Error(`no code for ${email}: ${result.status} ${JSON.stringify(result.json)}`);
   return hit[1]!;
@@ -771,6 +771,34 @@ async function routeChecks(): Promise<void> {
   );
   const budgetWrite = await call("/recovery", { id: vbId, box: OTHER_BOX, code: fresh });
   ok("and /recovery answers the same 429", budgetWrite.status === 429 && budgetWrite.json.code === "otp-budget");
+
+  console.log("\n[route] wrong guesses from elsewhere do not lock out whoever asked for the code");
+  const HOME = "198.51.100.7";
+  const homeEmail = "guessed-at@example.test";
+  const homeId = await idForEmail(homeEmail);
+  const fetchBox = (code: string, ip: string) => call("/recovery-fetch", { id: homeId, code }, ip);
+  const missOf = (code: string) => (code === "000000" ? "111111" : "000000");
+  await call("/recovery", { id: homeId, box: BOX, code: await codeFor(homeEmail, HOME) }, HOME);
+  const homeCode = await codeFor(homeEmail, HOME);
+  // Twelve strangers, one wrong guess each, while the code is live.
+  const misses: number[] = [];
+  for (let i = 0; i < 12; i++) misses.push((await fetchBox(missOf(homeCode), `203.0.113.${100 + i}`)).status);
+  const thirteenth = await fetchBox(homeCode, "203.0.113.200");
+  ok(
+    "strangers share one allowance whatever address each uses: after twelve, even the right code from another address is a 429",
+    misses.every((s) => s === 401) && thirteenth.status === 429 && thirteenth.json.code === "otp-budget",
+    `${misses.join(" ")} then ${thirteenth.status}`,
+  );
+  const opened = await fetchBox(homeCode, HOME);
+  ok("the person who asked for the code still opens their backup with it", opened.status === 200 && same(opened.json.box, BOX), `${opened.status} ${JSON.stringify(opened.json).slice(0, 90)}`);
+  const reused = await fetchBox(homeCode, HOME);
+  ok("and a code opens once: the same one again is refused", reused.status !== 200 && reused.json.box === undefined, `${reused.status}`);
+  const GUESSER = "203.0.113.201";
+  const askedByGuesser = await codeFor(homeEmail, GUESSER);
+  for (let i = 0; i < 12; i++) await fetchBox(missOf(askedByGuesser), GUESSER);
+  const guesserOut = await fetchBox(askedByGuesser, GUESSER);
+  const ownerNext = await fetchBox(await codeFor(homeEmail, HOME), HOME);
+  ok("a stranger who asks for the code gets twelve of their own, and the owner's next code still works", guesserOut.status === 429 && ownerNext.status === 200, `${guesserOut.status}, then ${ownerNext.status}`);
 
   console.log("\n[route] RECOVERY_REQUIRE_OWNER=1");
   process.env.RECOVERY_REQUIRE_OWNER = "1";

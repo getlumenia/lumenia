@@ -1211,7 +1211,7 @@ const handlers = {
           let inboxProof: "code" | "backup";
           const hasCode = body.code !== undefined && body.code !== null && body.code !== "";
           if (hasCode) {
-            const verdict = await verifyOtpDetailed(id, body.code);
+            const verdict = await verifyOtpDetailed(id, body.code, clientIp(request));
             if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
             if (verdict !== "ok") return json(401, { error: "That code is wrong or has expired.", code: "bad-code" });
             inboxProof = "code";
@@ -1286,7 +1286,7 @@ const handlers = {
         const body = (await readJson(request)) as { email?: unknown; purpose?: unknown };
         try {
           // "pilot" changes the words of the mail only: the code that confirms an email for /pilot-request.
-          await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery");
+          await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery", clientIp(request));
         } catch (e) {
           if (isOtpBudgetExceeded(e)) return json(429, OTP_BUDGET_BODY);
           throw e;
@@ -1310,7 +1310,7 @@ const handlers = {
         if (present(body.ticket)) {
           if (!(await consumeRecoveryTicket(body.ticket, body.id))) return json(401, { error: "invalid or expired code" });
         } else {
-          const verdict = await verifyOtpDetailed(body.id, body.code);
+          const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(request));
           if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
           if (verdict !== "ok") return json(401, { error: "invalid or expired code" });
         }
@@ -1374,7 +1374,7 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "rec:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { id?: unknown; code?: unknown };
-        const verdict = await verifyOtpDetailed(body.id, body.code);
+        const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(request));
         if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
         if (verdict !== "ok") return json(401, { error: "invalid or expired code" });
         const found = await getBoxState(body.id);
@@ -1584,7 +1584,7 @@ const handlers = {
           return json(400, { error: "proof is required" });
         }
         const resolved = await resolveProof(proof, {
-          verifyEmailOtp: async (email, code) => verifyOtp(await idForEmail(email), code),
+          verifyEmailOtp: async (email, code) => verifyOtp(await idForEmail(email), code, clientIp(request)),
         });
         if (!resolved) return json(401, { error: "we could not confirm that is yours" });
 

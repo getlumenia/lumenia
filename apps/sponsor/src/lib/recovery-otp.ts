@@ -5,7 +5,7 @@
  * box id (= SHA-256 of the normalized email, computed identically on the client). The
  * code is single-use (consumed on a correct verify) and attempt-limited. No raw email is
  * persisted — it is used only to send the code, then discarded; the store holds only
- * { codeHash, exp, tries }, keyed by the (non-reversible-in-practice) box id.
+ * { codeHash, exp, tries, by }, keyed by the (non-reversible-in-practice) box id.
  *
  * OWNER GATE: Resend's shared onboarding sender only delivers to the Resend account
  * owner's own address until a DOMAIN is verified. So OTP email to REAL users needs
@@ -13,7 +13,7 @@
  * this path works end-to-end only for the owner's own address (and logs the code when no
  * RESEND_API_KEY is set, for local/dev).
  */
-import { kvConfigFromEnv } from "./rate-limit.js";
+import { ipBucket, kvConfigFromEnv } from "./rate-limit.js";
 import { PublicRefusal } from "./caps.js";
 import { postResend, takeMailSlot } from "./mail-budget.js";
 
@@ -28,7 +28,16 @@ const MAX_TRIES = 5;
  * requesting a fresh code bought another 5 guesses. Both holes close the same way: a SEPARATE
  * counter, incremented ATOMICALLY (one Redis INCR, no read-modify-write), living on its OWN rolling
  * window so re-requesting a code cannot reset it. 6 digits stays (bank-standard, and 8 would hurt
- * the one flow a scared user runs); what makes 6 safe is that the budget below is hard. */
+ * the one flow a scared user runs); what makes 6 safe is that the budget below is hard.
+ *
+ * Each email has two kinds of allowance, because with one, anybody who knew the email could spend it
+ * on twelve wrong guesses and lock its owner out for the hour. Whoever asked for the live code (the
+ * record keeps a hash of their address) spends an allowance of their own; everybody else, and every
+ * guess made while no code is live, shares the other. The price: one mailed code can be guessed at
+ * most 12 + 12 = 24 times instead of 12, a chance of 24 in 1,000,000. Asking for the next code from a
+ * new address brings a new allowance, so the ten codes one hour allows (below) can take 10 x 12 + 12
+ * = 132 guesses where one allowance gave 12. The mail is what bounds the day: 20 codes to one inbox
+ * (lib/mail-budget.ts) x 24 = 480 guesses, twice the 20 x 12 = 240 there were. */
 const MAX_VERIFY_PER_WINDOW = 12;
 const VERIFY_WINDOW_SEC = 3600;
 
@@ -36,9 +45,11 @@ interface OtpRecord {
   codeHash: string;
   exp: number;
   tries: number;
+  /** Who asked for this code (`callerHash`). Absent when the caller's address was not given. */
+  by?: string;
 }
 const mem = new Map<string, OtpRecord>(); // local/test fallback (no KV)
-const tryMem = new Map<string, { n: number; exp: number }>(); // ditto, for the verify budget
+const tryMem = new Map<string, { n: number; exp: number }>(); // ditto, for the verify budget, by its store key
 
 /**
  * What a person is told when either per-email budget is spent: the request cap below, or the verify
@@ -95,6 +106,11 @@ function timingSafeEqualHex(a: string, b: string): boolean {
 /** The box id for an email — SHA-256(normalized email). The client computes the identical value. */
 export async function idForEmail(email: string): Promise<string> {
   return sha256Hex(email.trim().toLowerCase());
+}
+
+/** The caller's address as this email's records keep it: the limiter's unit (`ipBucket`), hashed with the box id. */
+async function callerHash(id: string, ip: string): Promise<string> {
+  return sha256Hex(`${id}:from:${ipBucket(ip)}`);
 }
 
 function sixDigit(): string {
@@ -231,9 +247,10 @@ async function overRequestCap(id: string): Promise<boolean> {
 /**
  * Email a fresh single-use code for `email` and store it hashed under its box id. `purpose` changes
  * the wording of the mail only ("pilot": the code that confirms an email when asking to join real
- * money, worker.ts /pilot-request). Throws OtpBudgetExceeded over the per-email request cap.
+ * money, worker.ts /pilot-request). `ip` is the caller's address: guesses from there spend their own
+ * allowance (see MAX_VERIFY_PER_WINDOW). Throws OtpBudgetExceeded over the per-email request cap.
  */
-export async function requestOtp(rawEmail: unknown, purpose: OtpPurpose = "recovery"): Promise<{ ok: true }> {
+export async function requestOtp(rawEmail: unknown, purpose: OtpPurpose = "recovery", ip?: string): Promise<{ ok: true }> {
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
   if (email.length > 200 || !EMAIL_RE.test(email)) throw new Error("invalid email");
   const id = await idForEmail(email);
@@ -246,7 +263,12 @@ export async function requestOtp(rawEmail: unknown, purpose: OtpPurpose = "recov
    * no code stored); the slot is taken BEFORE the code exists so a refusal leaves nothing behind. */
   await takeMailSlot("recovery-otp", email);
   const code = sixDigit();
-  const rec: OtpRecord = { codeHash: await sha256Hex(`${id}:${code}`), exp: Date.now() + TTL_SEC * 1000, tries: 0 };
+  const rec: OtpRecord = {
+    codeHash: await sha256Hex(`${id}:${code}`),
+    exp: Date.now() + TTL_SEC * 1000,
+    tries: 0,
+    ...(ip !== undefined ? { by: await callerHash(id, ip) } : {}),
+  };
   const kv = kvConfigFromEnv();
   if (!kv) mem.set(id, rec);
   else await kvSetJson(kv, otpKey(id), rec, TTL_SEC);
@@ -255,19 +277,20 @@ export async function requestOtp(rawEmail: unknown, purpose: OtpPurpose = "recov
 }
 
 /**
- * Spend one unit of the per-id verify budget, ATOMICALLY, and report whether the budget is now
- * blown. Counted BEFORE the code is compared, so a wrong guess and a right guess cost the same —
- * an attacker cannot buy attempts by racing, and cannot reset the counter by requesting a new code
- * (this key has its own window and `requestOtp` never touches it).
+ * Spend one unit of a verify allowance, ATOMICALLY, and report whether it is now blown: `by`'s own
+ * when the live code's requester is guessing, the email's shared one otherwise. Counted BEFORE the
+ * code is compared, so a wrong guess and a right guess cost the same: an attacker cannot buy attempts
+ * by racing, and cannot reset the counter by requesting a new code (this key has its own window and
+ * `requestOtp` never touches it).
  */
-async function overVerifyBudget(id: string): Promise<boolean> {
+async function overVerifyBudget(id: string, by?: string): Promise<boolean> {
   const kv = kvConfigFromEnv();
-  const key = `lumenia:recovery-otptry:${id}`;
+  const key = `lumenia:recovery-otptry:${id}${by ? `:${by}` : ""}`;
   if (!kv) {
     const now = Date.now();
-    const rec = tryMem.get(id);
+    const rec = tryMem.get(key);
     if (!rec || now > rec.exp) {
-      tryMem.set(id, { n: 1, exp: now + VERIFY_WINDOW_SEC * 1000 });
+      tryMem.set(key, { n: 1, exp: now + VERIFY_WINDOW_SEC * 1000 });
       return false;
     }
     rec.n += 1;
@@ -294,28 +317,39 @@ async function overVerifyBudget(id: string): Promise<boolean> {
 
 /**
  * Verify AND consume the code for `id`: "ok" only for a correct, unexpired, unused code; "budget"
- * when this email's verify budget for the hour is spent (the code was not even compared); "wrong"
- * for everything else, a malformed id or code included. The routes answer "budget" with 429
- * OTP_BUDGET_BODY, so a person locked out for the hour is told so instead of "wrong code". Throws
- * OtpCheckUnavailable when the budget cannot be read (nothing is compared, nothing is consumed).
+ * when the caller's allowance for this email is spent for the hour (the code was not even compared);
+ * "wrong" for everything else, a malformed id or code included. `ip` is the caller's address, as
+ * `requestOtp` got it. The routes answer "budget" with 429 OTP_BUDGET_BODY, so a person locked out for
+ * the hour is told so instead of "wrong code". Throws OtpCheckUnavailable when the store cannot be
+ * read (nothing is compared, nothing is consumed).
  */
-export async function verifyOtpDetailed(rawId: unknown, rawCode: unknown): Promise<"ok" | "wrong" | "budget"> {
+export async function verifyOtpDetailed(rawId: unknown, rawCode: unknown, ip?: string): Promise<"ok" | "wrong" | "budget"> {
   const id = typeof rawId === "string" && ID_RE.test(rawId) ? rawId : "";
   const code = typeof rawCode === "string" ? rawCode.trim() : "";
   if (!id || !/^\d{6}$/.test(code)) return "wrong";
-  // The hard cap comes first — before any store read, so a flood costs the attacker a budget unit
-  // whatever else happens.
-  if (await overVerifyBudget(id)) return "budget";
   const kv = kvConfigFromEnv();
   const key = otpKey(id);
-  const rec = kv ? await kvGetJson(kv, key) : (mem.get(id) ?? null);
+  // The record is read first only to learn whose allowance this guess spends. The hard cap still comes
+  // before the code is compared, so a flood costs a unit whatever else happens.
+  let rec: OtpRecord | null;
+  try {
+    rec = kv ? await kvGetJson(kv, key) : (mem.get(id) ?? null);
+  } catch {
+    throw new OtpCheckUnavailable();
+  }
+  const own = rec?.by !== undefined && ip !== undefined && rec.by === (await callerHash(id, ip));
+  if (await overVerifyBudget(id, own ? rec!.by : undefined)) return "budget";
   if (!rec) return "wrong";
-  if (Date.now() > rec.exp || rec.tries >= MAX_TRIES) {
+  if (Date.now() > rec.exp) {
     if (kv) await kvDel(kv, key);
     else mem.delete(id);
     return "wrong";
   }
+  // Worn out. Kept until it expires, because it still says whose allowance the next guess spends.
+  if (rec.tries >= MAX_TRIES) return "wrong";
   if (!timingSafeEqualHex(await sha256Hex(`${id}:${code}`), rec.codeHash)) {
+    // Only its requester's misses wear a code out. A stranger's are bounded by the shared allowance.
+    if (!own && rec.by !== undefined) return "wrong";
     rec.tries += 1;
     const remainSec = Math.max(1, Math.ceil((rec.exp - Date.now()) / 1000));
     if (kv) await kvSetJson(kv, key, rec, remainSec);
@@ -332,9 +366,9 @@ export async function verifyOtpDetailed(rawId: unknown, rawCode: unknown): Promi
  * Verify AND consume the code for `id`. True only on a correct, unexpired, unused code. The boolean
  * API the identity routes use: an unreadable budget is false here, as it always was.
  */
-export async function verifyOtp(rawId: unknown, rawCode: unknown): Promise<boolean> {
+export async function verifyOtp(rawId: unknown, rawCode: unknown, ip?: string): Promise<boolean> {
   try {
-    return (await verifyOtpDetailed(rawId, rawCode)) === "ok";
+    return (await verifyOtpDetailed(rawId, rawCode, ip)) === "ok";
   } catch (e) {
     if (e instanceof OtpCheckUnavailable) return false;
     throw e;

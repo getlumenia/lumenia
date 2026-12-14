@@ -267,9 +267,9 @@ function writeProof(kp: Keypair, id: string) {
 }
 
 /** Ask this host for a real-money code (purpose "pilot") and read it out of the mail it sent. */
-async function pilotCode(mails: SentMail[], email: string): Promise<string> {
+async function pilotCode(mails: SentMail[], email: string, ip?: string): Promise<string> {
   const before = mails.length;
-  const res = await post("/recovery-otp", { email, purpose: "pilot" });
+  const res = await post("/recovery-otp", { email, purpose: "pilot" }, ip);
   const mail = mails.slice(before).find((m) => m.to?.[0] === email);
   const code = /^Your Lumenia code: (\d{6})$/.exec(mail?.subject ?? "")?.[1];
   if (res.status !== 200 || !code) throw new Error(`no code for ${email}: ${res.status} ${JSON.stringify(res.json)}`);
@@ -974,6 +974,20 @@ async function signedProofChecks(): Promise<void> {
   for (let i = 0; i < 12; i++) await post("/pilot-request", { pubkey: w4.publicKey(), email: E4, owner: await pilotProof(w4, E4), code: miss });
   const spent = await post("/pilot-request", { pubkey: w4.publicKey(), email: E4, owner: await pilotProof(w4, E4), code: realCode });
   check("past the per-email verify budget even the right code is a 429 otp-budget", spent.status === 429 && spent.json.code === "otp-budget", JSON.stringify(spent.json));
+
+  // The same budget on the shared store, where the record says who asked: somebody else's guesses are theirs.
+  const E5 = "guessed-at@example.test";
+  const w5 = Keypair.random();
+  const ASKER = "198.51.100.7";
+  const ownCode = await pilotCode(mails, E5, ASKER);
+  const record = JSON.parse(store.get(`lumenia:recovery-otp:${await idForEmail(E5)}`) ?? "{}") as { by?: string };
+  check("the code's record says who asked for it, as a hash and never the address", /^[0-9a-f]{64}$/.test(record.by ?? "") && !JSON.stringify(record).includes(ASKER), JSON.stringify(record));
+  for (let i = 0; i < 12; i++) {
+    const wrongCode = ownCode === "000000" ? "111111" : "000000";
+    await post("/pilot-request", { pubkey: w4.publicKey(), email: E5, owner: await pilotProof(w4, E5), code: wrongCode }, "203.0.113.90");
+  }
+  const still = await post("/pilot-request", { pubkey: w5.publicKey(), email: E5, owner: await pilotProof(w5, E5), code: ownCode }, ASKER);
+  check("twelve wrong codes from another address leave the right one working for whoever asked for it", still.status === 200 && still.json.ok === true, `${still.status} ${JSON.stringify(still.json)}`);
   clearMainnetEnv();
 }
 
