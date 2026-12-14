@@ -67,6 +67,14 @@ function timingSafeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * What an approve/decline link signs. It names the network: the two Workers have a secret each, and
+ * if one is ever pasted into both, a practice approval still opens nothing on real money.
+ */
+function approvalMessage(action: "approve" | "reject", pubkey: string, exp: number): string {
+  return `${process.env.STELLAR_NETWORK === "mainnet" ? "mainnet" : "testnet"}:${action}:${pubkey}:${exp}`;
+}
+
 /** `{ token, exp }` for an approve/decline link, or null when no secret is configured. */
 export async function mintApprovalToken(
   action: "approve" | "reject",
@@ -76,7 +84,7 @@ export async function mintApprovalToken(
   const secret = approveSecret();
   if (!secret) return null;
   const exp = Math.floor(nowMs / 1000) + APPROVE_TTL_SEC;
-  return { token: await hmacHex(secret, `${action}:${pubkey}:${exp}`), exp };
+  return { token: await hmacHex(secret, approvalMessage(action, pubkey, exp)), exp };
 }
 
 /** Is this a link we minted, for this action and wallet, that has not expired? */
@@ -91,7 +99,7 @@ export async function verifyApprovalToken(
   if (!secret || !token || !/^[0-9a-f]{64}$/.test(token)) return false;
   const exp = Number.parseInt(rawExp, 10);
   if (!Number.isFinite(exp) || exp * 1000 < nowMs) return false;
-  return timingSafeEqualHex(token, await hmacHex(secret, `${action}:${pubkey}:${exp}`));
+  return timingSafeEqualHex(token, await hmacHex(secret, approvalMessage(action, pubkey, exp)));
 }
 
 function maxTx(): number {

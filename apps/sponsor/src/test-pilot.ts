@@ -605,6 +605,14 @@ async function main() {
     !(await verifyApprovalToken("approve", W, minted.token, String(minted.exp + 3600), NOW)),
   );
   check("a garbage token is refused", !(await verifyApprovalToken("approve", W, "nope", String(minted.exp), NOW)));
+  {
+    const net = process.env.STELLAR_NETWORK;
+    process.env.STELLAR_NETWORK = net === "mainnet" ? "testnet" : "mainnet";
+    check("a link minted on one network is refused on the other, with the same secret in both", !(await verifyApprovalToken("approve", W, minted.token, String(minted.exp), NOW)));
+    if (net === undefined) delete process.env.STELLAR_NETWORK;
+    else process.env.STELLAR_NETWORK = net;
+    check("and still works where it was minted", await verifyApprovalToken("approve", W, minted.token, String(minted.exp), NOW));
+  }
   check(
     "the raw shared secret is NOT itself a valid token (the old scheme is gone)",
     !(await verifyApprovalToken("approve", W, "test-owner-secret", String(minted.exp), NOW)),
