@@ -31,7 +31,7 @@ same machine and the same rustc, cargo, stellar-cli, cargo-llvm-cov and cargo-mu
 | `src/test.rs` sha256 | What it is | Runs made with it |
 |---|---|---|
 | `6c376341f6c94b5ffd84da44facd5c38c6e941170a43d4f52b17c7814f510c0d` | The working tree on 2026-12-11 at 18:58 UTC. | Rows 1 to 13 (raw 00 to 15). |
-| `91418e8975c1c792646968b953d56ee7f338cb43e8260655a1ec37c3483d167e` | The same file after the doc comment for invariant 16 was moved onto the test that proves it, on 2026-12-11 at 23:47 UTC ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), PK-4). This is the file commit `2a5e0ba` carries. Undoing that one move on the committed file gives `6c376341...` again, so the two differ by that comment alone. | No test run in this package. CI ran its tests on 2026-12-13 (run 49163629932: 61 passed, 2 ignored). |
+| `91418e8975c1c792646968b953d56ee7f338cb43e8260655a1ec37c3483d167e` | The same file after the doc comment for invariant 16 was moved onto the test that proves it, on 2026-12-11 at 23:47 UTC ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), PK-4). This is the file commit `0dee5f1` carries. Undoing that one move on the committed file gives `6c376341...` again, so the two differ by that comment alone. | No test run in this package. CI ran its tests on 2026-12-13 (run 49163629932: 61 passed, 2 ignored). |
 | `692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538` | The committed file plus one test, `pool_with_a_leftover_refuses_a_claim_past_its_slots`, added on 2026-12-13 (P1-55). | Rows 17 to 21 (raw 18 to 25). |
 
 Until 2026-12-13 this page and [README.md](README.md) gave only the first hash, which the
@@ -67,11 +67,12 @@ wasm: row 21 rebuilds the contract with the third file in the tree and gets the 
 | 22 | The mutation run and Scout on the public Linux runner (the same CI run, 2026-12-13) | Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 14 min, the result of row 20. Scout **could not run** (its detector library does not build, as in row 9) | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
 | 23 | The whole workflow again, now that a surviving mutant and an unread finding fail it (CI run 49284789437 on `3d2a305`, 2026-12-14) | Fuzzing: **95,781 runs, no crash**, coverage 9,417. Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 8 min. Scanner: `errors: []`, the same findings as in row 15 and no other. Scout **could not run** | [27](tool-outputs/27-ci-contract-security-2026-12-14-v0.4.0.txt) |
 
-The 0.4.0 source was committed on 2026-12-13 (`2a5e0ba`), after rows 1 to 13. CI's `contract-pin`
+The 0.4.0 source was committed on 2026-12-13 (`591efb3` to `0dee5f1`), after rows 1 to 13. CI's `contract-pin`
 job has built it since (see below), and the `contract-security` workflow, which carries the fuzzer
 and the scanner, ran on the branch tip `186a9fc` that night (rows 14, 15 and 22) and on `3d2a305`
 the day after (row 23). It is a weekly workflow of the default branch: its own schedule sees 0.4.0
-from the merge on.
+from the merge on. A commit named next to a run is the one the run's page shows; what it became when
+the branch was cut into small commits is in [commit-map.md](../evidence/sow3/commit-map.md).
 
 ## Details
 
