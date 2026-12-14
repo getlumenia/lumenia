@@ -57,7 +57,7 @@ async function call(
   method: string,
   path: string,
   body?: unknown,
-): Promise<{ status: number; json: Record<string, unknown> }> {
+): Promise<{ status: number; json: Record<string, unknown>; origin: string | null }> {
   const request = new Request(`${BASE}${path}`, {
     method,
     ...(body === undefined
@@ -72,7 +72,7 @@ async function call(
   } catch {
     json = { raw: text.slice(0, 120) };
   }
-  return { status: res.status, json };
+  return { status: res.status, json, origin: res.headers.get("access-control-allow-origin") };
 }
 
 /** The account's own authorization for an attach — the `links` proof, over the literal `attach`. */
@@ -175,6 +175,11 @@ async function main(): Promise<void> {
   ok("account → name", fedId.status === 200 && fedId.json.stellar_address === "meric*getlumenia.com");
   ok("an unknown name 404s", (await call("GET", "/federation?q=nobody*getlumenia.com&type=name")).status === 404);
   ok("an unsupported type 404s", (await call("GET", "/federation?q=x&type=txid")).status === 404);
+  /* SEP-0002: a wallet on another site reads this answer from its own page. The other routes keep
+     answering the one origin the deployment names (ENV.ALLOWED_ORIGIN above). */
+  ok("every origin may read a federation answer", (await call("GET", "/federation?q=meric*getlumenia.com&type=name")).origin === "*");
+  ok("a refusal too", (await call("GET", "/federation?q=x&type=txid")).origin === "*");
+  ok("the other routes still name one origin", (await call("GET", "/handle-of?pubkey=junk")).origin === "https://getlumenia.com");
 
   console.log("\n[3] ways back in over HTTP");
   const providers = await call("GET", "/identity-providers");

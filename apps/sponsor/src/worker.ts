@@ -170,6 +170,37 @@ function json(status: number, body: unknown): Response {
   });
 }
 
+/**
+ * GET /federation, SEP-0002. Answers `name` and `id`, and says so plainly for the two types it does
+ * not serve. Readable from every origin, as the standard asks: another wallet's page resolves our
+ * names from its own site, where the one-origin header of the other routes would hide the answer.
+ */
+async function federation(request: Request, network: Service["config"]["network"]): Promise<Response> {
+  const answer = (status: number, body: unknown): Response => {
+    const res = json(status, body);
+    res.headers.set("access-control-allow-origin", "*");
+    return res;
+  };
+  const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "lookup:" });
+  if (rl.limited) return answer(429, { error: rl.reason });
+  const params = new URL(request.url).searchParams;
+  const q = params.get("q") ?? "";
+  const type = params.get("type") ?? "";
+  // Shape before the store, and before anything becomes a cache key: a well-formed name or a G... account.
+  if (type === "name") {
+    const [local, domain] = q.split("*");
+    if (!local || !domain || domain.length > 253 || validateHandleShape(normalizeHandle(local)).ok !== true) {
+      return answer(404, { detail: "invalid federation address" });
+    }
+  } else if (type === "id") {
+    if (!StrKey.isValidEd25519PublicKey(q)) return answer(404, { detail: "not found" });
+  } else {
+    return answer(404, { detail: "unsupported federation type" });
+  }
+  const found = await lookupCached(`fed:${network}:${type}:${q.toLowerCase()}`, () => federationLookup(q, type, network));
+  return "ok" in found ? answer(404, { detail: found.reason }) : answer(200, found);
+}
+
 /** A tiny HTML page — for the one-tap approve link the owner opens from their email. */
 function html(status: number, inner: string): Response {
   return new Response(
@@ -1517,27 +1548,7 @@ const handlers = {
         return result.ok ? json(200, result) : json(409, { error: result.reason });
       }
 
-      /** SEP-0002. Answers `name` and `id`; says so plainly for the two types it does not serve. */
-      if (method === "GET" && url === "/federation") {
-        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "lookup:" });
-        if (rl.limited) return json(429, { error: rl.reason });
-        const params = new URL(request.url).searchParams;
-        const q = params.get("q") ?? "";
-        const type = params.get("type") ?? "";
-        // Shape before the store, and before anything becomes a cache key: a well-formed name or a G... account.
-        if (type === "name") {
-          const [local, domain] = q.split("*");
-          if (!local || !domain || domain.length > 253 || validateHandleShape(normalizeHandle(local)).ok !== true) {
-            return json(404, { detail: "invalid federation address" });
-          }
-        } else if (type === "id") {
-          if (!StrKey.isValidEd25519PublicKey(q)) return json(404, { detail: "not found" });
-        } else {
-          return json(404, { detail: "unsupported federation type" });
-        }
-        const answer = await lookupCached(`fed:${config.network}:${type}:${q.toLowerCase()}`, () => federationLookup(q, type, config.network));
-        return "ok" in answer ? json(404, { detail: answer.reason }) : json(200, answer);
-      }
+      if (method === "GET" && url === "/federation") return federation(request, config.network);
 
       /* ------------------------------------------------------------------------------
        * WAYS BACK IN — docs/IDENTITY_AND_ACCOUNTS.md §5.
