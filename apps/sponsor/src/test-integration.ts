@@ -78,7 +78,9 @@ async function main() {
   const USDC = new Asset("USDC", issuer.publicKey());
 
   console.log("=== start sponsor service (child) — per-account cap = 3 ===");
-  const child = spawn("tsx", ["src/index.ts"], {
+  // One process, not the `tsx` command: that one starts node as its own child, and the SIGKILL below
+  // ended the wrapper only and left the server listening.
+  const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     env: {
       ...process.env,
       STELLAR_NETWORK: "testnet",
