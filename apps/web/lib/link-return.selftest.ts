@@ -6,6 +6,7 @@
  *   [c] the receipts this device keeps
  *   [d] what the app does when it opens: paced, gated on the escrow, bounded, never a signature
  *   [e] what /sent says about a link's way home, and its one ask per page load
+ *   [f] the links that ended while the app was closed: which are still asked about, and which never
  *
  * RUN: pnpm --filter @lumenia/web test:linkreturn   (offline, no keys, no network)
  */
@@ -13,7 +14,10 @@ import {
   askForReturn,
   askOnceAboutSent,
   homeView,
+  noteNothing,
+  readNothingNotes,
   shouldAskOnSent,
+  unexplainedSends,
   MAX_RECEIPTS,
   MAX_RETURNS_PER_OPEN,
   readReturnAnswer,
@@ -24,10 +28,12 @@ import {
   returnExpiredOnOpen,
   returnReceiptOf,
   supportFromSimulation,
+  type LinkReturnReceipt,
   type ReturnAnswer,
 } from "./link-return";
 import type { NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
+import type { SentRecord } from "./sent-links";
 import { supportFromSimulation as supportFromSimulationDirect, type ReclaimableV2 } from "./lumendrop";
 
 let passed = 0;
@@ -228,6 +234,52 @@ async function main() {
   }) as unknown as typeof askForReturn });
   ok("an ask that throws hands back null, never a throw", sentThrew === null);
 
+  console.log("\n[f] the links that ended without this device hearing how");
+  const DAY = 86_400;
+  const EXP = 1_800_000_000; // unix seconds the links below stopped paying out
+  const iso = (s: number) => new Date(s * 1000).toISOString();
+  const id = (n: number) => n.toString(16).padStart(64, "0");
+  const ME = "GME";
+  const rec = (n: number, o: Partial<SentRecord> = {}): SentRecord => ({
+    balanceId: id(n),
+    hasLink: true,
+    amount: "5",
+    from: "",
+    fromAddress: ME,
+    at: iso(EXP - 7 * DAY),
+    phase: "confirmed",
+    expiry: EXP,
+    ...o,
+  });
+  const book = (...rs: SentRecord[]): Record<string, SentRecord> => Object.fromEntries(rs.map((r) => [r.balanceId.slice(-8), r]));
+  const NOW = EXP + 3_600;
+  const asksAbout = (records: Record<string, SentRecord>, now = NOW, receipts: Record<string, LinkReturnReceipt> = {}, noted: string[] = []) =>
+    unexplainedSends(now, records, receipts, noted).map((l) => l.linkHex);
+  ok("a link past its expiry with no word about its end is asked about, with its kind", same(unexplainedSends(NOW, book(rec(1), rec(2, { slots: 3 })), {}, []), [
+    { linkHex: id(1), group: false, expiry: EXP },
+    { linkHex: id(2), group: true, expiry: EXP },
+  ]));
+  ok("not before its expiry, nor in the half minute after it (the sponsor waits as long)", asksAbout(book(rec(1)), EXP - 1).length === 0 && asksAbout(book(rec(1)), EXP + 29).length === 0 && asksAbout(book(rec(1)), EXP + 30).length === 1);
+  ok("not once a receipt is here, nor once the sponsor said there was no return", asksAbout(book(rec(1)), NOW, { [id(1)]: { hash: H, at: EXP + 60 } }).length === 0 && asksAbout(book(rec(1)), NOW, {}, [id(1)]).length === 0);
+  ok("not for a link this device took back itself", asksAbout(book(rec(1, { tookBackUsd: "5.0000000" }))).length === 0);
+  ok("not ninety days later: the sponsor no longer keeps the receipt", asksAbout(book(rec(1)), EXP + 90 * DAY).length === 1 && asksAbout(book(rec(1)), EXP + 90 * DAY + 1).length === 0);
+  ok("a payment to an address has no link, so nothing is asked", asksAbout(book(rec(1, { balanceId: "00000000" + id(1) }))).length === 0);
+  ok("a deposit whose tab died before the answer is asked about too: it may have landed", asksAbout(book(rec(1, { phase: "submitted", retrySafeAfter: (EXP - 7 * DAY) * 1000 }))).length === 1);
+  const old = rec(1);
+  delete old.expiry;
+  ok("a record with no expiry on it: after the longest a link can live (seven days and an hour)", asksAbout({ a: old }, EXP + 3_600 + 29).length === 0 && asksAbout({ a: old }, EXP + 3_600 + 30).length === 1);
+  ok("  ...and never when it does not say when it was made either", asksAbout({ a: { ...old, at: "yesterday" } }).length === 0);
+  ok("newest expiry first, each link once, and anything that is not a record skipped", same(asksAbout({ x: rec(1, { expiry: EXP - 50 }), y: rec(2), z: rec(2, { balanceId: id(2).toUpperCase() }), n: null as unknown as SentRecord, m: "x" as unknown as SentRecord, q: {} as SentRecord }), [id(2), id(1)]));
+  store.clear();
+  noteNothing(id(1).toUpperCase());
+  noteNothing(id(2));
+  noteNothing(id(1));
+  noteNothing("not-a-link");
+  ok("the notes keep each link once, newest last", same(readNothingNotes(), [id(2), id(1)]));
+  for (let i = 0; i < MAX_RECEIPTS + 3; i++) noteNothing(id(1_000 + i));
+  ok(`  ...at most ${MAX_RECEIPTS} of them`, readNothingNotes().length === MAX_RECEIPTS && !readNothingNotes().includes(id(1)));
+  store.set(netKey("lumenia.returns.nothing"), '{"not":"a list"}');
+  ok("  ...and garbage in storage reads as no notes, never a throw", same(readNothingNotes(), []));
   console.log("\n============================================================");
   if (failed === 0) console.log(` LINK RETURN SELF-TEST PASS (${passed}/${passed})`);
   else console.log(` LINK RETURN SELF-TEST FAIL: ${failed} of ${passed + failed}`);

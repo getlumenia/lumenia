@@ -91,6 +91,8 @@ function KeepAccountReceivable() {
  * the app opens with an account on this device, its own expired, unclaimed links are asked to go
  * home through the sponsor's /v2-return. No signature, nothing to approve, nothing on screen: the
  * sponsor's 15-minute sweep does the same on its own, and this covers the time it is behind or down.
+ * It also asks what became of links that ended while the app was closed, which is how a return the
+ * sweep made is told as one instead of as money from nobody.
  *
  * `returnExpiredOnOpen` (lib/link-return.ts) decides everything else: only on an escrow that says it
  * sends links home, at most every ten minutes per device, a few links per opening, and never a throw.
@@ -100,7 +102,13 @@ function SendLinksHome() {
   const { account, network } = useWallet();
   useEffect(() => {
     if (!account) return;
-    void returnExpiredOnOpen(account.address);
+    // An app kept on the home screen is opened by coming back into view far more often than by a load.
+    const opened = () => {
+      if (document.visibilityState === "visible") void returnExpiredOnOpen(account.address);
+    };
+    opened();
+    document.addEventListener("visibilitychange", opened);
+    return () => document.removeEventListener("visibilitychange", opened);
   }, [account, network]);
   return null;
 }
