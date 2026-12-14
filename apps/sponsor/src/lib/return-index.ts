@@ -95,9 +95,10 @@ export const RECEIPT_TTL_SECONDS = 90 * 86_400;
 
 /**
  * What the index learned when it settled a link. `returned` carries the transaction that sent the
- * money home, so the sender's app can show it whichever of the sweep or the route sent it; `nothing`
- * says there was nothing left to return (claimed, taken back, or returned by somebody else: the
- * escrow keeps one flag for all three).
+ * money home, so the sender's app can show it whichever of the sweep or the route sent it, and the
+ * second the ledger holding it closed, which is the time the sender's history shows for the money;
+ * `nothing` says there was nothing left to return (claimed, taken back, or returned by somebody
+ * else: the escrow keeps one flag for all three).
  */
 export type ReturnReceipt =
   | { status: "returned"; hash: string; at: number }

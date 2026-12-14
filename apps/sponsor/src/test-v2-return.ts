@@ -72,6 +72,7 @@ import { resetServiceCache } from "./lib/service.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import { setRelayPollMsForTests, type RelayRpc } from "./lib/soroban-relay.js";
 import { subrequestsUsed, withSubrequestMeter } from "./lib/subrequests.js";
+import { closeSecondOf } from "./lib/tx-time.js";
 import {
   RETURN_BLOCKED_WAIT_SECONDS,
   RETURN_GRACE_SECONDS,
@@ -383,6 +384,8 @@ function fakeEscrow() {
     get: (_n: number): GetPlan => "SUCCESS",
     viewRaw: undefined as xdr.ScVal | undefined,
     viewError: undefined as string | undefined,
+    /** The second the ledger holding a landed transaction closed, as the RPC names it. */
+    closedAt: undefined as number | undefined,
     counted: false,
   };
   const sent: Array<Transaction | FeeBumpTransaction> = [];
@@ -463,6 +466,8 @@ function fakeEscrow() {
         latestLedgerCloseTime: 0,
         oldestLedger: 1,
         oldestLedgerCloseTime: 0,
+        // A string of digits, the way the RPC sends it (and the SDK passes it on).
+        ...(st !== "NOT_FOUND" && plan.closedAt !== undefined ? { createdAt: String(plan.closedAt) } : {}),
       } as unknown as rpc.Api.GetTransactionResponse;
     },
   };
@@ -679,6 +684,18 @@ async function main() {
     check("the day's return counter took one", kv.count(returnDayKey(clock(), "testnet")) === 1);
     check("the fee budget counted the bid", kv.count(feeDayKey(clock(), "testnet")) === 60_000 + V2_RETURN_INCLUSION_FEE);
     check("and the escrow now reads the link as settled", (await readLinkState(esc.rpcClient, TESTNET, link)).state === "settled");
+
+    const timed = esc.add(drop(), { expiry: T0 - 600 });
+    esc.plan.closedAt = T0 + 6;
+    const timedOut = await relayReturn(TESTNET, recordingSigner().signer, timed, undefined, esc.deps());
+    esc.plan.closedAt = undefined;
+    check("the return carries the second its ledger closed, and none when the RPC names none", timedOut.status === "returned" && timedOut.at === T0 + 6 && !("earlier" in timedOut) && !("at" in out), JSON.stringify(timedOut));
+    check(
+      "the close time is read as the RPC sends it, a string, and as the SDK's type says, a number; anything else is no time",
+      closeSecondOf({ createdAt: "1797234072" }) === 1_797_234_072 &&
+        closeSecondOf({ createdAt: 1_797_234_072 }) === 1_797_234_072 &&
+        [{}, null, undefined, { createdAt: "" }, { createdAt: "0" }, { createdAt: 0 }, { createdAt: -5 }, { createdAt: 1.5 }, { createdAt: " 1797234072" }, { createdAt: "2026-12-14T07:41:12Z" }, { createdAt: null }, { createdAt: true }].every((x) => closeSecondOf(x) === undefined),
+    );
 
     const p = esc.add(pool(), { expiry: T0 - 600 });
     const rec2 = recordingSigner();
