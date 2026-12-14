@@ -35,6 +35,7 @@ import { buildReceiveUri, moneyOrigin, NETWORK_LABEL, getTestMoney } from "../..
 import { usePolling, agoLabel } from "../../../lib/poll";
 import { formatUsd } from "../../../lib/money";
 import { copy } from "../../../lib/copy";
+import { GoHome } from "../../../components/brand/GoHome";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { ActivateMainnet } from "../../../components/brand/ActivateMainnet";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
@@ -119,10 +120,7 @@ export default function AddMoneyPage() {
   }, [account]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   const origin = moneyOrigin(health?.usdcIssuer);
   const network = NETWORK_LABEL[origin];

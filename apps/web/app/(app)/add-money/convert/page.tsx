@@ -52,6 +52,7 @@ import {
   type SwapFailure,
   type SwapQuote,
 } from "../../../../lib/swap";
+import { GoHome } from "../../../../components/brand/GoHome";
 import { MoneyCard } from "../../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
 import type { Signer } from "../../../../lib/signer";
@@ -206,10 +207,7 @@ export default function ConvertPage() {
   }, [amount, amountOk, working, stage, net.id, slippageBps]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading...</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   /** Ask the sponsor to open the dollar line, the same repair the other add-money screens do. */
   async function repair() {

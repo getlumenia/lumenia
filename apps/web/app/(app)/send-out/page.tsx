@@ -46,6 +46,7 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
+import { GoHome } from "../../../components/brand/GoHome";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { activeNetwork, explorerTx } from "../../../lib/network";
@@ -275,10 +276,7 @@ export default function SendOutPage() {
      values the effect reads come from state alone, so they compute happily before an account
      exists, and the effect's own `status !== "ready"` check does the gating the returns used to. */
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   const needsTag = Boolean(destination && !destination.muxed);
   // Not a Stellar address? Name the network they actually copied instead of shrugging.
