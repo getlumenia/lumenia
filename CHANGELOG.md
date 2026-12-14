@@ -32,6 +32,69 @@ owner's and is listed in the evidence index. On real money the new screens stay 
 the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link comes back by
 itself only when the escrow answers that it can.
 
+### SOW 3: what the reviews had left open (2026-12-14)
+
+The rows of [security/REMEDIATION_LOG.md](security/REMEDIATION_LOG.md) that were still open when the
+engineering was committed: 25 then, 4 now. This part merges last, and the web goes live before the
+Workers, because a sign-in now comes back with its ticket after the `#`, which only the new pages read.
+Until that deploy the sponsor's lines below are true of the code and of a local run against testnet
+([evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md)), not of either Worker.
+
+#### Added
+
+- **A way out stays paid for.** New links stop when four fifths of the day's fee budget is spent; claims,
+  take-backs and cash-outs run to the end of it. One account's claims, cash-outs and sweeps are paid up to
+  50 times a day, and that count never closes a way out when it cannot be read.
+- **An agent has a daily limit that a restart does not reset:** 50 dollars in 24 hours unless its operator
+  says otherwise. Agent hosts are told which tools spend money, and before a payment the sponsor has to
+  answer and name the network that is signed for.
+- **Practice money has a limit and a way back** (testnet): ten dollars a day for one account, 120 for one
+  connection, and demo links nobody opened return to the practice account.
+- **A suite that makes fewer checks than it did turns CI red.** Every suite starts through
+  `ops/counted.mjs`, which holds it to its number in `ops/test-counts.json`. The whole gate can also be
+  started by hand on a branch.
+- **Dependabot covers the Rust crates,** with security updates only for the deployed contracts, whose
+  builds are pinned.
+
+#### Fixed
+
+- **The sponsor does nothing for an account that did not sign.** An address is public, so anybody could
+  post somebody else's with an unsigned transaction and hold its pilot place, its share of the day and a
+  bid from the fee budget. It also never opens an account for one of its own channel accounts, which would
+  have locked a reserve of ours.
+- **Sign-in and backups.** A sign-in ticket is spent once and stays out of addresses and logs. Two first
+  backups of one email never overwrite each other, a connected passkey is always bound to its own proof, a
+  name is saved only when the store says so, and an approval link opens nothing on the other network.
+- **Face ID.** A second backup no longer replaces the passkey the phone already holds, coming back with
+  Face ID keeps the password that was there, and a wrong code says that it is wrong.
+- **An outside wallet's own copy is what gets sent.** Such a wallet signs a copy and hands it back, and five
+  callers submitted the original. A signature from another of its accounts is refused with the account to
+  switch to.
+- **A refusal says what happened and what helps.** One connection's share of the day's new accounts is not
+  everybody's, a spent day limit no longer says to try again, an opening whose answer was lost is no longer
+  called a failure, and no screen prints the service's raw reply.
+- **The link checker knows the links we make today.** It called every link from Send, Group and the
+  extension invalid. It now asks the escrow, names a look-alike address, and never reads the key.
+- **A conversion is settled by its own transaction,** not by any rise in the balance.
+- **The extension.** Forget asks when the backup was never confirmed, a ready link shows under its own money
+  only, real money asks for a link password on its own, a take-back needs the transaction it names, and a
+  server that never answers reads as offline after 20 seconds.
+- **The texts.** The landing, the guides, the terms, How it works and the store text say who can still
+  change the escrow's code. The questions and `/safety` say what happens to a key if the site goes away. The
+  privacy page lists three records it had left out.
+- **Smaller ones in the sponsor.** One bad channel key no longer stops every route, opening an account bids
+  the headroom the other routes have, two practice payments that collide are both made, a mint on Base is
+  written off only when every endpoint says so, and another wallet's page can read our federation server.
+
+#### Changed
+
+- A browser keeps the CORS answer for two hours, which saves nearly every POST of the web app a round trip.
+- The notify-me lists stop at 5,000 addresses each.
+
+#### Removed
+
+- The `shadcn` command-line package, a production dependency of the app for one unused stylesheet.
+
 ### SOW 3, D3: a claim that lands on Base, monitoring that runs itself, the risk page (testnet, 2026-12-11 to 2026-12-13)
 
 #### Added
@@ -72,7 +135,7 @@ itself only when the escrow answers that it can.
   page's own reads as JSON (a failed read keeps its reason; endpoints appear as hosts only).
 - **A security review package** in [`security/`](security/): a STRIDE threat model, the invariant
   specification with the code and the tests behind each of the 23 invariants, every tool run with
-  its raw output, and a remediation log of our own reviews (167 rows, 25 of them open). It is a
+  its raw output, and a remediation log of our own reviews (176 rows, 4 of them open). It is a
   self-review, written with AI assistance. No third-party audit has been done.
 
 #### Fixed
