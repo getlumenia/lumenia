@@ -3,10 +3,9 @@
 Every item the SOW's success criteria name, where its evidence is, and what still has to happen.
 Sprint 2026-12-01 to 2026-12-30. "Owner" marks a step that needs the owner's keys, money or
 accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository can close those.
-Last brought up to date on 2026-12-13 at 22:05 UTC. The testnet Worker runs this tree's sponsor code as
-version `f30c0ad0` (deployed 2026-12-11 23:59:42 UTC from the working tree; on 2026-12-13 its 40 settings
-equalled the committed `wrangler.toml` and no sponsor source file other than one test had changed since);
-the mainnet Worker and the mainnet escrow are untouched.
+Last brought up to date on 2026-12-14 at 05:05 UTC. The testnet Worker runs commit `bb9c132` of this
+branch as version `06a5727e` (deployed 2026-12-14 04:54:35 UTC; until then `f30c0ad0`, deployed from the
+working tree on 2026-12-11); the mainnet Worker and the mainnet escrow are untouched.
 The whole offline gate (69 commands) was run again on 2026-12-13 at 20:02, at 21:03 (the tree of
 `e225f17`), at 21:33 (with the JSON copy of the risk page) and at 22:03 UTC (with the contract
 test added that evening), with no failure.
@@ -16,6 +15,9 @@ release workflow, the pins and CI's `contract-pin` job (`6735f11`), the correcte
 49163629932), the JSON copy of the risk page (`fa31f24`, CI run 49167091252), then one contract
 test with the review package's repeated runs and corrections. A row that says "working tree" or
 "uncommitted" means those commits; committing deployed nothing.
+On 2026-12-14 a fault was found on the live testnet Worker, fixed, tested in Cloudflare's own runtime
+and redeployed the same morning ([incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md)).
+**The mainnet Worker has it too, until its next deploy.**
 
 ## D1: mainnet keys and governance
 
@@ -29,7 +31,7 @@ test with the review package's repeated runs and corrections. A row that says "w
 | Governance proof rewritten for propose, wait, upgrade | `apps/sponsor/src/lumendrop-governance-proof.ts`, `governance-proof.md` | `before` done (24/24); `after` from 2026-12-18 18:09 UTC |
 | 0.3.0 wasm built in public CI at a tagged commit | `.github/workflows/contract-release.yml`, `contracts/lumen-drop/release-pins.txt` | workflow ready; the tag pushes are the owner's. CI's `contract-pin` job ran the release's build on the public Linux runner on 2026-12-13, and the macOS-built pins did not reproduce: 0.3.0 builds to `a51afdd3...` there (runs 49161640680 and 49162532961), not `eaa7113b...`, and 0.4.0 to `f09e9f14...` (run 49162706681), not `29828751...`; the same sizes, other bytes. `release-pins.txt` now pins the runner's hashes, the only ones the release workflow can attest. Order matters: `c7438ef` (the 0.3.0 source, the workflow, the corrected pin) gets the tag `lumen-drop-v0.3.0`, and the tip of the branch gets `lumen-drop-v0.4.0`; a merge must keep the commits (a merge commit, not a squash). Testnet runs the macOS builds, which carry no attestation (PK-19) |
 | 0.3.0 install on mainnet (2-of-3), pending_upgrade empty, owner unchanged, sponsor re-pinned | `mainnet-owner.md` (written by `ops/mainnet-owner.sh`) | owner |
-| Mainnet Worker on the hardened build: version before and after, one full watchdog cycle | `deploy-check.md` (written by `pnpm -C apps/sponsor deploy-check`) | testnet done 2026-12-12: version `f30c0ad0`, all nine checks pass, first full watchdog run 00:00:21 UTC, no page mailed; mainnet: owner (deploy), then the check |
+| Mainnet Worker on the hardened build: version before and after, one full watchdog cycle | `deploy-check.md` (written by `pnpm -C apps/sponsor deploy-check`) | testnet done twice, all nine checks pass both times: 2026-12-12 (version `f30c0ad0`, first full watchdog run 00:00:21 UTC, no page mailed) and 2026-12-14 (version `06a5727e` from commit `bb9c132`, first full run 05:00:21 UTC); mainnet: owner (deploy), then the check |
 | One $0.10 mainnet link claimed end to end | `deploy-check.md` | owner |
 | KMS on both Workers: the SetOptions adding the key, `/health` with `signer.kind = kms`, the first fee bump it signed | `ops/kms/`, `ops/RUNBOOK_SPONSOR_KEY.md` section 2 | owner (AWS) |
 | A KMS outage fails closed: 503 on value routes, `/health` reports the signer unavailable | `apps/sponsor/src/test-kms-signer.ts` [8b], `test-signer-health.ts` | done offline; the live drill follows the cutover |
@@ -42,7 +44,7 @@ test with the review package's repeated runs and corrections. A row that says "w
 | Evidence | Where | Status |
 |---|---|---|
 | Returns, single-link expiry, limits, a 14-day window on proposals | `contracts/lumen-drop/src/lib.rs`, its tests | done |
-| Invariants, unit, property and mutation tests, coverage gate | `security/` (tool outputs), `contracts/lumen-drop/README.md` | done 2026-12-13: 62 tests, `lib.rs` line coverage 95.26%, all 112 viable mutants caught (127 mutants, 15 unviable). The run of 2026-12-11 missed one, in the `DropEmpty` guard of `claim_share`; it was not equivalent, and a test for it was added (`security/REMEDIATION_LOG.md`, P1-55) |
+| Invariants, unit, property and mutation tests, coverage gate | `security/` (tool outputs), `contracts/lumen-drop/README.md` | done 2026-12-13: the solvency fuzzer ran 77,488 times on 0.4.0 without a crash and OpenZeppelin's scanner reported nothing new (CI run 49177441232 on `186a9fc`); 62 tests, `lib.rs` line coverage 95.26%, all 112 viable mutants caught (127 mutants, 15 unviable). The run of 2026-12-11 missed one, in the `DropEmpty` guard of `claim_share`; it was not equivalent, and a test for it was added (`security/REMEDIATION_LOG.md`, P1-55) |
 | Snapshot rehearsal on the real escrow state (mainnet and testnet) | `contracts/lumen-drop/rehearsal/README.md`, Results | done 2026-12-11 (mainnet ledger 65,943,801: 3 links, 1.50 USDC, all returned) |
 | 0.4.0 proposed on testnet (2-of-3) | `governance-proof.md`, `release-pins.txt` | done 2026-12-11 18:09:11 UTC (the macOS build `29828751...`; the release pin for 0.4.0 is `f09e9f14...`, see D1) |
 | 0.4.0 installed on testnet after seven days; a link returned with nobody signing | `governance-proof.md` (`after`) | from 2026-12-18 18:09 UTC |
@@ -70,5 +72,5 @@ test with the review package's repeated runs and corrections. A row that says "w
 | Watchdog checks added by the security review: the escrow's owner account against a pinned line (PK-11), the issuer's freeze and clawback flags on the escrow's USDC (PK-12), links that do not return (PK-18), the halting mails graded CRITICAL (PK-6) | `apps/sponsor/src/lib/owner-watch.ts`, `watchdog.ts`, `LUMENDROP_OWNER_PIN` in `wrangler.toml`, `ops/RUNBOOK_GOVERNANCE.md` section 8; `test:owner-watch` 103/103, `test:watchdog-offline` 579/579 | live on the testnet Worker since `f30c0ad0` (its first full run paged nothing); mainnet with that Worker's deploy |
 | The heartbeat workflow fails, and opens an issue, for a halted Worker or one that cannot sign (PK-17) | `.github/workflows/watchdog-heartbeat.yml`; `test:heartbeat-workflow` 45/45 | done; takes effect with the push that carries the workflow file |
 | The Worker's own Base mint, reviewed line by line after run 4 | `security/REMEDIATION_LOG.md` section 7 (BM-1 to BM-21: 15 fixed, 1 partly, 5 open); `test:cctp-base-mint` 271/271 | fixes in the working tree and on the testnet Worker (`f30c0ad0`), where the mint itself stays off without a minter key; the seven live re-checks are BM-21 |
-| The security review package at the tag | `security/` (README with the versions and the known limits, THREAT_MODEL, MONITORING_PLAN, INVARIANTS, TOOL_OUTPUTS, REMEDIATION_LOG: 158 rows, of which 22 fixed, 19 fixed on testnet only, 27 fixed and uncommitted when the log was checked (committed with it on 2026-12-13), 16 partly fixed, 67 open, 6 owner action, 1 not verifiable) | written, and current as of 2026-12-12 (testnet Worker `f30c0ad0`); on 2026-12-13 three rows changed (PK-19, P1-55, PK-20) and the contract's tests, coverage and mutation run were repeated; the full offline gate (69 commands) passed on 2026-12-11 at 23:58 UTC and again on 2026-12-13 at 20:02 UTC; it is frozen when the owner pushes the tag |
+| The security review package at the tag | `security/` (README with the versions and the known limits, THREAT_MODEL, MONITORING_PLAN, INVARIANTS, TOOL_OUTPUTS, REMEDIATION_LOG: 159 rows, of which 25 fixed, 20 fixed on testnet only, 27 fixed and uncommitted when the log was checked (committed with it on 2026-12-13), 16 partly fixed, 64 open, 6 owner action, 1 not verifiable) | written, and current as of 2026-12-12 (testnet Worker `f30c0ad0`); on 2026-12-13 three rows changed (PK-19, P1-55, PK-20) and the contract's tests, coverage and mutation run were repeated, and on 2026-12-14 four more (PK-3, PK-8, PK-15, PK-21); the full offline gate (69 commands) passed on 2026-12-11 at 23:58 UTC and again on 2026-12-13 at 20:02 UTC; it is frozen when the owner pushes the tag |
 | Testnet reset of 2026-12-16 | SDF cancelled it (no further reset in 2026), so there is no rebuilt testnet; the testnet records above stand as they are | not needed |
