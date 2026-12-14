@@ -14,6 +14,7 @@
  * once (`noteFailure`), so /health does not say "available" between a failed claim and the next
  * probe; a later success or a passing probe clears it.
  */
+import { SharedRead } from "./shared-read.js";
 
 export class SignerUnavailableError extends Error {
   readonly code = "signer-unavailable";
@@ -38,11 +39,14 @@ export const SIGNER_UNAVAILABLE_BODY = {
 
 /** How long one probe answer stands. */
 export const SIGNER_PROBE_TTL_MS = 30_000;
+/** How long /health waits for another request's probe: a KMS call gives up after 5 s (KMS_TIMEOUT_MS). */
+const SIGNER_PROBE_JOIN_MS = 6_000;
 
 export class SignerProbe {
   private checkedAt = Number.NEGATIVE_INFINITY;
   private last: boolean | null = null;
-  private inFlight: Promise<boolean> | null = null;
+  /** The probe in flight. The answer is kept in `last` above, which a signature's outcome also writes. */
+  private readonly probing = new SharedRead<boolean>(0, SIGNER_PROBE_JOIN_MS);
 
   constructor(
     private readonly probe: () => Promise<boolean>,
@@ -65,7 +69,7 @@ export class SignerProbe {
   /** Whether the signer can sign, from the cached answer or one fresh probe (never throws). */
   async available(): Promise<boolean> {
     if (this.last !== null && this.now() - this.checkedAt < this.ttlMs) return this.last;
-    this.inFlight ??= (async () => {
+    return this.probing.get(async () => {
       let ok = false;
       try {
         ok = await this.probe();
@@ -75,9 +79,6 @@ export class SignerProbe {
       this.last = ok;
       this.checkedAt = this.now();
       return ok;
-    })().finally(() => {
-      this.inFlight = null;
     });
-    return this.inFlight;
   }
 }
