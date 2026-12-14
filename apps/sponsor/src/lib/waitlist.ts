@@ -18,7 +18,7 @@
  * quoted as evidence in a funding document — folding a different intent into it would quietly
  * change a number somebody else is relying on.
  */
-import { countToday, dayCountKey } from "./day-count.js";
+import { countToday, dayCountKey, type DayCountVerdict } from "./day-count.js";
 import { postResend } from "./mail-budget.js";
 import { ipBucket, kvConfigFromEnv } from "./rate-limit.js";
 import { storeCommand } from "./store-command.js";
@@ -35,7 +35,9 @@ export const MAX_PER_LIST = 5_000;
 
 /**
  * The most NEW addresses one connection may add in a day, on all lists together: more than a room
- * full of people on one network, and fifty days of work to fill a list.
+ * full of people on one network, and fifty days of work to fill a list. Both Workers keep one set
+ * of lists, so they share this count too. IPv6 is counted by the /48, the widest block a provider
+ * is advised to give one customer: by the /64, one home line with a /56 could fill a list in a day.
  */
 export const NEW_PER_CONNECTION = 100;
 
@@ -50,8 +52,9 @@ export type SavedContact = { ok: true; added: boolean } | { ok: false; status: 4
  * makes a repeat sign-up a no-op, and a repeat should not become a repeat notification. An address
  * the store did not take is never answered as kept (it used to be, with only a log line left).
  *
- * The address goes in first and comes out again when there was no room for it, so somebody who is
- * already on a full list is told they are on it, and two people cannot both take the last place.
+ * The address goes in LAST, when nothing can refuse it any more, so it is never on a list for a
+ * moment and then off it: somebody who signs up again in that moment would be told that they are on
+ * it. Two people can take the last place at once; a list that is one too long harms nobody.
  */
 export async function saveContact(list: string, email: string, connection = ""): Promise<SavedContact> {
   if (!LISTS.has(list)) throw new Error("unknown list");
@@ -65,31 +68,42 @@ export async function saveContact(list: string, email: string, connection = ""):
     return { ok: true, added: true };
   }
   const key = `lumenia:${list}`;
-  const ask = (...command: (string | number)[]) => storeCommand(kv, command, "contact store");
+  /** One command whose answer has to be a number: an answer that is none must not read as "room". */
+  const ask = async (...command: string[]): Promise<number> => {
+    const n = Number((await storeCommand(kv, command, "contact store")) ?? Number.NaN);
+    if (!Number.isFinite(n)) throw new Error("contact store answered no number");
+    return n;
+  };
+  const isOn = async () => (await ask("SISMEMBER", key, clean)) === 1;
+
+  let today: DayCountVerdict | undefined;
   try {
-    // SADD answers 1 for a new member, 0 for one that was already there.
-    if (Number(await ask("SADD", key, clean)) !== 1) return { ok: true, added: false };
-    if (Number(await ask("SCARD", key)) > MAX_PER_LIST) {
-      await ask("SREM", key, clean);
+    if (await isOn()) return { ok: true, added: false };
+    if ((await ask("SCARD", key)) >= MAX_PER_LIST) {
       console.error(`[contact:${list}] the list is full at ${MAX_PER_LIST} addresses: nothing was added`);
       return { ok: false, status: 503, reason: "This list is full right now.", full: true };
     }
-    const today = await countToday(
+    today = await countToday(
       [
         {
-          key: dayCountKey("contacts", Date.now(), `src:${ipBucket(connection.trim() || "unknown")}`),
+          key: dayCountKey("contacts", Date.now(), `src:${ipBucket(connection.trim() || "unknown", 48)}`, "all"),
           max: NEW_PER_CONNECTION,
           refusal: "Too many addresses came from this connection today. Try again tomorrow.",
         },
       ],
       { counter: "the day's counter of new contacts" },
     );
-    if (!today.ok) {
-      await ask("SREM", key, clean);
-      return { ok: false, status: 429, reason: today.reason! };
-    }
-    return { ok: true, added: true };
+    if (!today.ok) return { ok: false, status: 429, reason: today.reason! };
+    const added = await ask("SADD", key, clean).catch(async (e: unknown) => {
+      // The address may be in and only the answer lost: look, before saying that it was not kept.
+      if (!(await isOn())) throw e;
+      return 1;
+    });
+    // 0: the same address came in by another request meanwhile. It is on the list, and no news.
+    if (added !== 1) await today.release?.();
+    return { ok: true, added: added === 1 };
   } catch (e) {
+    await today?.release?.();
     console.error(`[contact:${list}] ${e instanceof Error ? e.message : String(e)}`);
     return { ok: false, status: 503, reason: "This could not be saved. Try again in a minute." };
   }

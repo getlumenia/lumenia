@@ -50,7 +50,7 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SCARD/SMEMBERS/GETDEL, and EVAL of
+ * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL, and EVAL of
  * the code module's two fenced scripts) and the single-command paths (`/get/<key>`,
  * `/set/<key>?EX=` with the value as the body, `/del/<key>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
@@ -69,6 +69,8 @@ function installFakeKv(
   opts: {
     failGets?: () => boolean;
     hang?: () => boolean;
+    /** One request that fails: "refused" before it was carried out, "lost" after. */
+    fault?: (cmds: string[][]) => "refused" | "lost" | undefined;
     /** How INCR's answer is written. Unset: the number, as Upstash writes it. */
     counter?: () => "no field" | "null" | "digits" | undefined;
     mailStatus?: () => number;
@@ -79,6 +81,7 @@ function installFakeKv(
   const ttls = new Map<string, number>();
   const sets = new Map<string, Set<string>>();
   const mails: SentMail[] = [];
+  const commands: string[][] = [];
   process.env.KV_REST_API_URL = "https://fake-kv.test";
   process.env.KV_REST_API_TOKEN = "t";
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => result }) as unknown as Response;
@@ -119,6 +122,9 @@ function installFakeKv(
       return ok({ result: had ? 1 : 0 });
     }
     const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
+    commands.push(...cmds);
+    const fault = opts.fault?.(cmds);
+    if (fault === "refused") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
     const results = cmds.map((c) => {
       const [op, k, arg] = c;
       switch (op) {
@@ -179,6 +185,8 @@ function installFakeKv(
           return { result: sets.get(k!)?.delete(arg!) ? 1 : 0 };
         case "SCARD":
           return { result: sets.get(k!)?.size ?? 0 };
+        case "SISMEMBER":
+          return { result: sets.get(k!)?.has(arg!) ? 1 : 0 };
         case "SMEMBERS":
           return { result: [...(sets.get(k!) ?? new Set<string>())] };
         case "SCAN": {
@@ -192,9 +200,10 @@ function installFakeKv(
           throw new Error(`unexpected command ${op}`);
       }
     });
+    if (fault === "lost") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
     return ok(results);
   }) as typeof fetch;
-  return { store, ttls, sets, mails };
+  return { store, ttls, sets, mails, commands };
 }
 function clearKv() {
   delete process.env.KV_REST_API_URL;
@@ -832,6 +841,7 @@ async function main() {
   await legacyPathChecks();
   await answerMailChecks();
   await ownerCliChecks();
+  await notifyListChecks();
 
   console.log("\n============================================================");
   console.log(fail === 0 ? ` ✅ PILOT GUARD TESTS PASS (${pass}/${pass})` : ` ❌ ${fail} FAILURES (${pass} passed)`);
@@ -1531,7 +1541,7 @@ async function answerMailChecks(): Promise<void> {
  * ------------------------------------------------------------------------------------------ */
 async function ownerCliChecks(): Promise<void> {
   console.log("[20] the owner CLI: counts per state, where each asked from, and the no-account waitlist");
-  const { store, sets, mails } = installFakeKv();
+  const { store } = installFakeKv();
   process.env.STELLAR_NETWORK = "mainnet";
   const [P, A, D, R] = [0, 1, 2, 3].map(() => Keypair.random().publicKey()) as [string, string, string, string];
   store.set(`pilot:mainnet:status:${P}`, "pending");
@@ -1570,47 +1580,95 @@ async function ownerCliChecks(): Promise<void> {
     wl.length === 3 && wl[0]!.startsWith("waitlist: 2 address(es)") && wl[1] === "  amy@example.test" && wl[2] === "  zed@example.test",
     wl.join(" | "),
   );
-  // Anybody can post an address here, so a list has an end, and an address that was not kept is said not to be.
-  const twice = await saveContact("pilot", "AMY@example.test ");
-  check("the same address twice is on the list once, and is no news the second time", twice.ok && !twice.added, JSON.stringify(twice));
-  process.env.OWNER_EMAIL = OWNER;
-  process.env.RESEND_API_KEY = "re_test";
-  sets.set("lumenia:cashout", new Set(Array.from({ length: MAX_PER_LIST }, (_, i) => `${i}@example.test`)));
-  const full = await post("/waitlist", { list: "cashout", email: "one-more@example.test" }, "203.0.113.90");
-  check(
-    "a full list takes nobody else, and says so with a 503",
-    full.status === 503 && full.json.error === "This list is full right now." && sets.get("lumenia:cashout")!.size === MAX_PER_LIST && !sets.get("lumenia:cashout")!.has("one-more@example.test"),
-    JSON.stringify(full),
-  );
-  const already = await post("/waitlist", { list: "cashout", email: "42@example.test" }, "203.0.113.90");
-  check("somebody who is on the full list is told so, not turned away", already.status === 200, JSON.stringify(already));
-  await post("/waitlist", { list: "cashout", email: "and-another@example.test" }, "203.0.113.90");
-  const told = mails.filter((m) => /list is full/.test(m.subject ?? ""));
-  check("the owner is told once a day, with no address in the mail", told.length === 1 && told[0]!.to?.[0] === OWNER && /lumenia:cashout/.test(told[0]!.text ?? "") && !/@example/.test(told[0]!.text ?? ""), `${told.length} mail(s)`);
-  const other = await post("/waitlist", { list: "waitlist", email: "new@example.test" }, "203.0.113.91");
-  check("...while the other lists go on", other.status === 200, String(other.status));
-  // One connection cannot fill a list by itself: the bound of a day is on NEW addresses.
-  process.env.RATE_CAP = "1000";
-  const flood = async (n: number, ip: string) => post("/waitlist", { list: "waitlist", email: `flood-${n}@example.test` }, ip);
-  const answers: number[] = [];
-  for (let n = 0; n < NEW_PER_CONNECTION; n++) answers.push((await flood(n, `2001:db8:7:7::${n.toString(16)}`)).status);
-  const before = sets.get("lumenia:waitlist")!.size;
-  const over = await flood(NEW_PER_CONNECTION, "2001:db8:7:7:ffff::1");
-  check(
-    `one connection adds ${NEW_PER_CONNECTION} new addresses a day, a whole IPv6 allocation counted as one, and the next is not kept`,
-    answers.every((st) => st === 200) && over.status === 429 && /from this connection today/.test(String(over.json.error)) && sets.get("lumenia:waitlist")!.size === before,
-    JSON.stringify(over),
-  );
-  const onIt = await flood(0, "2001:db8:7:7::1");
-  const elsewhere = await flood(NEW_PER_CONNECTION, "203.0.113.92");
-  check("an address it already left is still answered, and another connection is not touched", onIt.status === 200 && elsewhere.status === 200, `${onIt.status} ${elsewhere.status}`);
-  for (const k of ["RATE_CAP", "OWNER_EMAIL", "RESEND_API_KEY"]) delete process.env[k];
   const st = pilotStatusLines("mainnet", R, await pilotStatus(R), await getPilotSrc(R));
   check("'pilot status' prints revoked and src", st.includes("  revoked:  true") && st.includes("  src:      -"), st.join(" | "));
   const sa = pilotStatusLines("mainnet", A, await pilotStatus(A), await getPilotSrc(A));
   check("and an approved extension wallet reads revoked false, src ext", sa.includes("  revoked:  false") && sa.includes("  src:      ext"), sa.join(" | "));
   delete process.env.STELLAR_NETWORK;
   clearKv();
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [21] The notify-me lists (lib/waitlist.ts). Anybody can post an address, so a list has an end, one
+ * connection has a share of the day, and an address that was not kept is never said to be.
+ * ------------------------------------------------------------------------------------------ */
+async function notifyListChecks(): Promise<void> {
+  console.log("[21] the notify-me lists: their end, one connection's share of a day, a store that fails half way, and the owner's mail");
+  let fault: ((cmds: string[][]) => "refused" | "lost" | undefined) | undefined;
+  const { store, sets, mails, commands } = installFakeKv({ fault: (cmds) => fault?.(cmds) });
+  mainnetEnv();
+  const FULL = "lumenia:cashout";
+  const ask = (list: string, email: string, ip: string) => post("/waitlist", { list, email }, ip);
+  const on = (list: string, email: string) => sets.get(`lumenia:${list}`)?.has(email) === true;
+  const ownerMails = (subject: RegExp) => mails.filter((m) => m.to?.[0] === OWNER && subject.test(m.subject ?? ""));
+  const opOn = (cmds: string[][], op: string, key: string) => cmds.some((c) => c[0] === op && c[1] === key);
+
+  await saveContact("pilot", "amy@example.test");
+  const twice = await saveContact("pilot", "AMY@example.test ");
+  check("the same address twice is on the list once, and is no news the second time", twice.ok && !twice.added, JSON.stringify(twice));
+
+  // The end of a list, and the owner's mail about it.
+  sets.set(FULL, new Set(Array.from({ length: MAX_PER_LIST }, (_, i) => `${i}@example.test`)));
+  const full = await ask("cashout", "one-more@example.test", "203.0.113.90");
+  check(
+    "a full list takes nobody else, and says so with a 503",
+    full.status === 503 && full.json.error === "This list is full right now." && sets.get(FULL)!.size === MAX_PER_LIST && !on("cashout", "one-more@example.test"),
+    JSON.stringify(full),
+  );
+  const already = await ask("cashout", "42@example.test", "203.0.113.90");
+  check("somebody who is on the full list is told so, not turned away", already.status === 200, JSON.stringify(already));
+  await ask("cashout", "and-another@example.test", "203.0.113.90");
+  const told = ownerMails(/list is full/);
+  check("the owner is told once a day, with no address in the mail", told.length === 1 && /lumenia:cashout/.test(told[0]!.text ?? "") && !/@example/.test(told[0]!.text ?? ""), `${told.length} mail(s)`);
+  const both = await Promise.all([0, 1].map(() => ask("cashout", "twice@example.test", "203.0.113.90")));
+  check("the same new address twice at once on a full list: neither is told that it is on it", both.every((a) => a.status === 503) && !on("cashout", "twice@example.test"), both.map((a) => a.status).join(" "));
+  const other = await ask("waitlist", "new@example.test", "203.0.113.91");
+  check("...while the other lists go on", other.status === 200 && on("waitlist", "new@example.test"), String(other.status));
+
+  // One connection cannot fill a list by itself: the bound of a day is on NEW addresses.
+  const flood = (n: number, ip: string) => ask("waitlist", `flood-${n}@example.test`, ip);
+  const answers: number[] = [];
+  for (let n = 0; n < NEW_PER_CONNECTION; n++) answers.push((await flood(n, `2001:db8:7:${n.toString(16)}::1`)).status);
+  const before = sets.get("lumenia:waitlist")!.size;
+  const over = await flood(NEW_PER_CONNECTION, "2001:db8:7:ffff::1");
+  check(
+    `one connection adds ${NEW_PER_CONNECTION} new addresses a day, an IPv6 /48 counted as one, and the next is not kept`,
+    answers.every((st) => st === 200) && over.status === 429 && /from this connection today/.test(String(over.json.error)) && sets.get("lumenia:waitlist")!.size === before,
+    JSON.stringify(over),
+  );
+  const onIt = await flood(0, "2001:db8:7:7::1");
+  const elsewhere = await flood(NEW_PER_CONNECTION, "203.0.113.92");
+  check("an address it already left is still answered, and another connection is not touched", onIt.status === 200 && elsewhere.status === 200, `${onIt.status} ${elsewhere.status}`);
+  process.env.STELLAR_NETWORK = "testnet";
+  const otherWorker = await saveContact("waitlist", "from-testnet@example.test", "2001:db8:7:1::1");
+  process.env.STELLAR_NETWORK = "mainnet";
+  check("both Workers keep one set of lists, and one count with them", !otherWorker.ok && otherWorker.status === 429 && !on("waitlist", "from-testnet@example.test"), JSON.stringify(otherWorker));
+  const [spent, hers] = await Promise.all([ask("waitlist", "victim@example.test", "2001:db8:7:2::1"), ask("waitlist", "victim@example.test", "203.0.113.93")]);
+  check(
+    "a connection at its end cannot take off a list what somebody else puts on it in the same moment",
+    spent.status === 429 && hers.status === 200 && on("waitlist", "victim@example.test") && !commands.some((c) => c[0] === "SREM" && /^lumenia:(waitlist|cashout|pilot)$/.test(c[1]!)),
+    `${spent.status} ${hers.status}`,
+  );
+
+  // A store that fails half way: nobody is told "not saved" about an address that stayed on the list.
+  const PILOT = "lumenia:pilot";
+  const interest = () => mails.filter((m) => m.to?.[0] === OWNER && /cleo@example\.test|dora@example\.test/.test(`${m.subject} ${m.text} ${m.html}`)).length;
+  fault = (cmds) => (opOn(cmds, "SCARD", PILOT) ? "refused" : undefined);
+  const half = await ask("pilot", "cleo@example.test", "203.0.113.94");
+  check("the list's size cannot be read: not saved, and not on the list either", half.status === 503 && !on("pilot", "cleo@example.test"), JSON.stringify(half));
+  fault = undefined;
+  const again = await ask("pilot", "cleo@example.test", "203.0.113.94");
+  check("...so the next try is the new one, and the owner hears of it", again.status === 200 && on("pilot", "cleo@example.test") && interest() === 1, `${again.status}, ${interest()} mail(s)`);
+  fault = (cmds) => (opOn(cmds, "SADD", PILOT) ? "lost" : undefined);
+  const lost = await ask("pilot", "dora@example.test", "203.0.113.94");
+  check("the write landed and its answer was lost: saved, and the owner hears of it", lost.status === 200 && on("pilot", "dora@example.test") && interest() === 2, `${lost.status}, ${interest()} mail(s)`);
+  const dayKey = [...store.keys()].find((k) => k.startsWith("contacts:") && k.endsWith("203.0.113.94"))!;
+  const counted = store.get(dayKey);
+  fault = (cmds) => (opOn(cmds, "SADD", PILOT) ? "refused" : undefined);
+  const refused = await ask("pilot", "eve@example.test", "203.0.113.94");
+  check("the write was refused: not saved, and the day's place is given back", refused.status === 503 && !on("pilot", "eve@example.test") && store.get(dayKey) === counted, `${refused.status}, ${counted} then ${store.get(dayKey)}`);
+  fault = undefined;
+  clearMainnetEnv();
 }
 
 main().catch((e) => {
