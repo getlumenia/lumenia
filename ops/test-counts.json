@@ -5,7 +5,7 @@
   "apps/sponsor test:channels": 39,
   "apps/sponsor test:events": 82,
   "apps/sponsor test:cctp": 58,
-  "apps/sponsor test:pilot": 242,
+  "apps/sponsor test:pilot": 243,
   "apps/sponsor test:recovery-store": 162,
   "apps/sponsor test:identity": 102,
   "apps/sponsor test:identity-routes": 97,

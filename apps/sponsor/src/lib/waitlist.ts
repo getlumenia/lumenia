@@ -18,6 +18,7 @@
  * quoted as evidence in a funding document — folding a different intent into it would quietly
  * change a number somebody else is relying on.
  */
+import { postResend } from "./mail-budget.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { storeCommand } from "./store-command.js";
 
@@ -31,8 +32,11 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
  */
 export const MAX_PER_LIST = 5_000;
 
-/** `added`: the address was NEW to the list. `ok: false`: it was not kept, and `reason` may be shown. */
-export type SavedContact = { ok: true; added: boolean } | { ok: false; reason: string };
+/**
+ * `added`: the address was NEW to the list. `ok: false`: it was not kept, and `reason` may be shown.
+ * `full`: the list itself has no room left (tell the owner).
+ */
+export type SavedContact = { ok: true; added: boolean } | { ok: false; reason: string; full?: true };
 
 /**
  * Put an address on a list. The caller uses `added` to decide whether anyone needs telling: a set
@@ -61,13 +65,36 @@ export async function saveContact(list: string, email: string): Promise<SavedCon
     if (Number(await ask("SCARD", key)) > MAX_PER_LIST) {
       await ask("SREM", key, clean);
       console.error(`[contact:${list}] the list is full at ${MAX_PER_LIST} addresses: nothing was added`);
-      return { ok: false, reason: "This list is full right now." };
+      return { ok: false, reason: "This list is full right now.", full: true };
     }
     return { ok: true, added: true };
   } catch (e) {
     console.error(`[contact:${list}] ${e instanceof Error ? e.message : String(e)}`);
     return { ok: false, reason: "This could not be saved. Try again in a minute." };
   }
+}
+
+/** Tell the owner that a list takes nobody else, once a day. Best effort: the refusal was answered already. */
+export async function notifyListFull(list: string): Promise<void> {
+  const to = process.env.OWNER_EMAIL;
+  const key = process.env.RESEND_API_KEY;
+  const kv = kvConfigFromEnv();
+  if (!to || !key || !kv) return;
+  if ((await storeCommand(kv, ["SET", `lumenia:${list}:full`, "1", "NX", "EX", 86_400], "contact store")) !== "OK") return;
+  await postResend(
+    key,
+    {
+      from: process.env.RESEND_FROM ?? "Lumenia <onboarding@resend.dev>",
+      to: [to],
+      subject: `The ${list} list is full (${process.env.STELLAR_NETWORK ?? "testnet"})`,
+      text:
+        `The "${list}" list holds ${MAX_PER_LIST} addresses and takes nobody else until it is shorter.\n\n` +
+        `Read it with the owner CLI ("pilot waitlist" prints the pilot one). It is the set lumenia:${list} ` +
+        `in the Upstash store: remove what does not belong there, or save it elsewhere and delete the set.\n`,
+    },
+    "contact:full",
+    { owner: true },
+  );
 }
 
 /**

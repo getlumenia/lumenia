@@ -1530,7 +1530,7 @@ async function answerMailChecks(): Promise<void> {
  * ------------------------------------------------------------------------------------------ */
 async function ownerCliChecks(): Promise<void> {
   console.log("[20] the owner CLI: counts per state, where each asked from, and the no-account waitlist");
-  const { store, sets } = installFakeKv();
+  const { store, sets, mails } = installFakeKv();
   process.env.STELLAR_NETWORK = "mainnet";
   const [P, A, D, R] = [0, 1, 2, 3].map(() => Keypair.random().publicKey()) as [string, string, string, string];
   store.set(`pilot:mainnet:status:${P}`, "pending");
@@ -1572,6 +1572,8 @@ async function ownerCliChecks(): Promise<void> {
   // Anybody can post an address here, so a list has an end, and an address that was not kept is said not to be.
   const twice = await saveContact("pilot", "AMY@example.test ");
   check("the same address twice is on the list once, and is no news the second time", twice.ok && !twice.added, JSON.stringify(twice));
+  process.env.OWNER_EMAIL = OWNER;
+  process.env.RESEND_API_KEY = "re_test";
   sets.set("lumenia:cashout", new Set(Array.from({ length: MAX_PER_LIST }, (_, i) => `${i}@example.test`)));
   const full = await post("/waitlist", { list: "cashout", email: "one-more@example.test" }, "203.0.113.90");
   check(
@@ -1581,8 +1583,12 @@ async function ownerCliChecks(): Promise<void> {
   );
   const already = await post("/waitlist", { list: "cashout", email: "42@example.test" }, "203.0.113.90");
   check("somebody who is on the full list is told so, not turned away", already.status === 200, JSON.stringify(already));
+  await post("/waitlist", { list: "cashout", email: "and-another@example.test" }, "203.0.113.90");
+  const told = mails.filter((m) => /list is full/.test(m.subject ?? ""));
+  check("the owner is told once a day, with no address in the mail", told.length === 1 && told[0]!.to?.[0] === OWNER && /lumenia:cashout/.test(told[0]!.text ?? "") && !/@example/.test(told[0]!.text ?? ""), `${told.length} mail(s)`);
   const other = await post("/waitlist", { list: "waitlist", email: "new@example.test" }, "203.0.113.91");
   check("...while the other lists go on", other.status === 200, String(other.status));
+  for (const k of ["OWNER_EMAIL", "RESEND_API_KEY"]) delete process.env[k];
   const st = pilotStatusLines("mainnet", R, await pilotStatus(R), await getPilotSrc(R));
   check("'pilot status' prints revoked and src", st.includes("  revoked:  true") && st.includes("  src:      -"), st.join(" | "));
   const sa = pilotStatusLines("mainnet", A, await pilotStatus(A), await getPilotSrc(A));

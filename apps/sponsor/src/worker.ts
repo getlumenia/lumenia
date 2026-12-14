@@ -59,7 +59,7 @@ import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
 import { sweepDemoLinks } from "./lib/demo-sweep.js";
 import { takeDemoLink, refillDemoPool } from "./lib/demo-pool.js";
-import { saveContact } from "./lib/waitlist.js";
+import { notifyListFull, saveContact } from "./lib/waitlist.js";
 import { saveFeedback } from "./lib/feedback.js";
 import { handleEvent, recordEvent, eventsSummary } from "./lib/events.js";
 import { canaryAccounts } from "./lib/canary-accounts.js";
@@ -1085,7 +1085,14 @@ const handlers = {
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
         const saved = await saveContact(body.list, body.email);
-        if (!saved.ok) return json(503, { error: saved.reason });
+        if (!saved.ok) {
+          if (saved.full) {
+            const tell = notifyListFull(body.list).catch(() => undefined);
+            if (ctx?.waitUntil) ctx.waitUntil(tell);
+            else await tell;
+          }
+          return json(503, { error: saved.reason });
+        }
         // Asking for real money is a request TO somebody. The other two lists are notify-me
         // captures with nobody waiting on them, but this one had a person on the other end who
         // was never told — the ask reached a database and stopped there. Only for a NEW address,
