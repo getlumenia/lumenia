@@ -23,6 +23,8 @@
  *   - the alert cooldown is per network and starts only once Resend has accepted the email;
  *   - a one-shot event alert (a governance event, a forbidden operation) is held only as a repeat of the SAME event;
  *   - the sponsor's channel accounts are held to the same allowlist, ten a run, inside the run's subrequests;
+ *   - the escrow's balance moves by exactly what its events say (less is CRITICAL once a second reading agrees),
+ *     and no link is paid more than was paid into it;
  *   - the kill switch honours the env flag, the namespaced key and the legacy key, clears cleanly,
  *     and fails OPEN on a store error (decided and disclosed, not an accident);
  *   - the Worker's scheduled handler scans the sponsor ACCOUNT, not the signer, and stamps the heartbeat.
@@ -31,6 +33,7 @@
  *
  * RUN: pnpm --filter @lumenia/sponsor test:watchdog-offline
  */
+import { readFileSync } from "node:fs";
 import { Address, Asset, Keypair, Networks, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { makeConfig, USDC_ISSUERS } from "./lib/config.js";
 import {
@@ -38,6 +41,11 @@ import {
   BLIND_GRACE_MS,
   AUTO_HALT_SKIPPED_TITLE,
   AUTO_HALT_TITLE,
+  BOOKS_INFO_TITLE,
+  BOOKS_OVERPAID_TITLE,
+  BOOKS_SHORT_TITLE,
+  BOOKS_UNCONFIRMED_TITLE,
+  BOOKS_UNREADABLE_TITLE,
   CODE_MISSING_TITLE,
   EVENTS_MAX_CALLS,
   EVENTS_MISSED_TITLE,
@@ -68,6 +76,7 @@ import {
   WASM_INSTALLED_AS_ANNOUNCED,
   UPGRADE_PROPOSED_EVENT,
   LIMITS_PROPOSED_EVENT,
+  LINK_ACCOUNT_TTL_SECONDS,
   USDC_BALANCE_INFO_TITLE,
   USDC_BALANCE_MISSING_TITLE,
   USDC_CLAWBACK_TITLE,
@@ -77,11 +86,13 @@ import {
   WASM_UNCONFIRMED_TITLE,
   alertingStatus,
   cooldownSlug,
+  escrowBooksKey,
   eventsCursorLedger,
   forbiddenSponsorOp,
   isAutoHaltTripwire,
   lastFullRunKey,
   lastRunKey,
+  linkAccountKey,
   markAlerted,
   ownerBaselineKey,
   resetWatchdogMemory,
@@ -95,6 +106,7 @@ import {
   type WatchdogOptions,
 } from "./lib/watchdog.js";
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
+import { MONEY_EVENTS, keepBooks, linkOf, moneyMoved, parseBooks, unaccounted, writeBooks, type Books } from "./lib/escrow-books.js";
 import { SWEEP_STOPPED_UNSUPPORTED, dueKey, parkedKey, sweepStampKey } from "./lib/return-index.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { SUBREQUEST_BUDGET, withSubrequestMeter } from "./lib/subrequests.js";
@@ -170,7 +182,8 @@ interface World {
   ops: Op[];
   /** Accounts with operations of their own (null: Horizon has no such account, a 404). Every other account reads `ops`. */
   opsOf: Map<string, Op[] | null>;
-  events: Array<{ topic: string[]; ledger: number; txHash: string }>;
+  /** `fromCall`: the node leaves the event out of every getEvents answer before that one (the first is 1). */
+  events: Array<{ topic: string[]; ledger: number; txHash: string; value?: string; fromCall?: number; inSuccessfulContractCall?: boolean }>;
   runningWasm: string;
   /** Per-read answers for the escrow instance, used up in order; null = no instance entry on that read. */
   wasmReads: Array<string | null>;
@@ -208,6 +221,10 @@ interface World {
   balanceAuthorized: boolean;
   balanceClawback: boolean;
   balanceOddShape: boolean;
+  /** How much it holds, the ledger it last changed in, and how many ledgers the node that answers getLedgerEntries is behind. */
+  balanceAmount: bigint;
+  balanceSince: number;
+  entriesLag: number;
   /**
    * Fail these upstreams: "horizon" a 502, "rpc" Cloudflare's throttle (429, "error code: 1015"), "kv" a
    * 500 for every store request, "kv-throw" a store that cannot be reached at all (fetch rejects).
@@ -224,7 +241,7 @@ interface World {
   pipelineSetFails: boolean;
   /** The same for matching keys only (a store that refuses one write while the rest works). */
   setFails: RegExp | null;
-  /** Plain GETs of matching keys answer 500 (a store that fails one read while the rest works). */
+  /** Reads of matching keys fail, plain or in a pipeline (a store that fails one read while the rest works). */
   getFails: RegExp | null;
   /** Pipelines that start with a GET answer this many ms late (a read still in flight). */
   readDelayMs: number;
@@ -277,6 +294,9 @@ const world: World = {
   balanceAuthorized: true,
   balanceClawback: false,
   balanceOddShape: false,
+  balanceAmount: 15_000_000n,
+  balanceSince: 400_000,
+  entriesLag: 0,
   down: new Set(),
   retryAfter: null,
   feeSpent: 0n,
@@ -291,6 +311,8 @@ const world: World = {
 };
 
 const kv = new Map<string, string>();
+/** The seconds each key was last written to live for, when a SET in a pipeline named any. */
+const livesFor = new Map<string, number>();
 /** The store's sorted sets (the return index): key -> member -> score. Only the reads the watchdog makes are faked. */
 const zsets = new Map<string, Map<string, number>>();
 /** A score bound as the store reads it: a number, or -inf / +inf. */
@@ -375,9 +397,9 @@ function balanceEntryXdr(sac: string): string {
       key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Balance"), Address.fromString(CONTRACT).toScVal()]),
       durability: xdr.ContractDataDurability.persistent(),
       val: world.balanceOddShape
-        ? nativeToScVal(15_000_000n, { type: "i128" }) // a bare amount: not the map the host writes
+        ? nativeToScVal(world.balanceAmount, { type: "i128" }) // a bare amount: not the map the host writes
         : xdr.ScVal.scvMap([
-            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(15_000_000n, { type: "i128" }) }),
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: nativeToScVal(world.balanceAmount, { type: "i128" }) }),
             new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("authorized"), val: xdr.ScVal.scvBool(world.balanceAuthorized) }),
             new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("clawback"), val: xdr.ScVal.scvBool(world.balanceClawback) }),
           ]),
@@ -508,7 +530,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
       const place = (ledger: number, i: number): bigint => (BigInt(ledger) << 32n) | (BigInt(i) << 12n);
       const found = world.events
         .map((e, i) => ({ e, at: place(e.ledger, i) }))
-        .filter((x) => x.e.ledger >= start && x.e.ledger < end && (at === null || x.at > at))
+        .filter((x) => x.e.ledger >= start && x.e.ledger < end && (at === null || x.at > at) && (x.e.fromCall ?? 1) <= eventsAsked.length)
         .slice(0, limit);
       const full = found.length === limit;
       return json({
@@ -532,7 +554,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
         }
         if (kind === "balance") {
           const sac = Address.fromScAddress(xdr.LedgerKey.fromXDR(k, "base64").contractData().contract()).toString();
-          return world.balanceMissing ? [] : [{ key: k, xdr: balanceEntryXdr(sac), liveUntilLedgerSeq: world.balanceUntil }];
+          return world.balanceMissing ? [] : [{ key: k, xdr: balanceEntryXdr(sac), liveUntilLedgerSeq: world.balanceUntil, lastModifiedLedgerSeq: world.balanceSince }];
         }
         if (kind === "account") {
           // An account entry has no expiry. The asked account, or (a misbehaving RPC) somebody else's.
@@ -542,7 +564,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
         }
         return world.codeMissing ? [] : [{ key: k, xdr: "AAAA", liveUntilLedgerSeq: world.codeUntil }];
       });
-      return json({ jsonrpc: "2.0", id: 1, result: { latestLedger: world.latest, entries } });
+      return json({ jsonrpc: "2.0", id: 1, result: { latestLedger: world.latest - world.entriesLag, entries } });
     }
     return json({ jsonrpc: "2.0", id: 1, error: { message: `unknown method ${req.method}` } });
   }
@@ -563,11 +585,12 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
       }
       if (cmds[0]?.[0] === "GET" && world.readDelayMs > 0) await new Promise((r) => setTimeout(r, world.readDelayMs));
       return json(
-        cmds.map(([op, key, value]) => {
-          if (op === "GET") return { result: kv.has(key!) ? kv.get(key!) : null };
+        cmds.map(([op, key, value, ex, seconds]) => {
+          if (op === "GET") return world.getFails?.test(key!) ? { error: "ERR the key could not be read" } : { result: kv.has(key!) ? kv.get(key!) : null };
           if (op === "SET") {
             if (world.pipelineSetFails || world.setFails?.test(key!)) return { error: "READONLY You can't write against a read only replica." };
             kv.set(key!, String(value));
+            if (ex === "EX") livesFor.set(key!, Number(seconds));
             return { result: "OK" };
           }
           if (op === "DEL") return { result: kv.delete(key!) ? 1 : 0 };
@@ -669,6 +692,9 @@ function quiet(): void {
   world.balanceAuthorized = true;
   world.balanceClawback = false;
   world.balanceOddShape = false;
+  world.balanceAmount = 15_000_000n;
+  world.balanceSince = 400_000;
+  world.entriesLag = 0;
   world.down.clear();
   world.retryAfter = null;
   world.feeSpent = 0n;
@@ -681,6 +707,7 @@ function quiet(): void {
   world.resendStatus = 200;
   world.returnIndexFails = false;
   kv.clear();
+  livesFor.clear();
   zsets.clear();
   resend.length = 0;
   horizonRequests.length = 0;
@@ -3389,6 +3416,488 @@ async function main() {
       );
     }
     for (const name of [...Object.keys(NEAR_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
+  }
+
+  console.log("[39] the escrow's books: its USDC balance moves by exactly what its events say, and no link is paid more than it held; either is CRITICAL, and never a halt");
+  {
+    const BOOKS = escrowBooksKey(CONTRACT);
+    const USDC = 10_000_000n;
+    const kept = (): Books => parseBooks(kv.get(BOOKS) ?? null)!;
+    const line = (alerts: Alert[]): string => detail(alerts, BOOKS_INFO_TITLE);
+    const quietBooks = (alerts: Alert[]): boolean => ![BOOKS_SHORT_TITLE, BOOKS_OVERPAID_TITLE, BOOKS_UNCONFIRMED_TITLE, BOOKS_UNREADABLE_TITLE].some((t) => has(alerts, t));
+    let n = 0;
+    /** A link's id; each call is another link. */
+    const link = (): Buffer => Buffer.from((++n).toString(16).padStart(64, "0"), "hex");
+    /** An event as LumenDrop publishes it: [name, link], and a map with the amount. Without a link named, it is about one nobody saw before. */
+    const event = (name: string, amount: bigint, ledger: number, more: Partial<World["events"][number]> = {}, id = link()): World["events"][number] => ({
+      topic: [topic(name), nativeToScVal(id).toXDR("base64")],
+      value: nativeToScVal({ amount, sender: SPONSOR }, { type: { amount: ["symbol", "i128"], sender: ["symbol", "address"] } }).toXDR("base64"),
+      ledger,
+      txHash: (++n).toString(16).padStart(64, "e"),
+      ...more,
+    });
+    /** A quarter of an hour passes and the scheduled run follows. */
+    const pass = async (opts: WatchdogOptions = WORKER) => {
+      eventsAsked.length = 0;
+      return runWatchdog(config, SPONSOR, opts);
+    };
+    const later = (ledgers = 180): void => {
+      world.latest += ledgers;
+      world.oldest += ledgers;
+    };
+    /** USDC that moves through the contract: the balance changes and the event says so. */
+    const move = (name: string, amount: bigint, ledger = world.latest - 60, id = link()): void => {
+      world.balanceAmount += MONEY_EVENTS.get(name)! * amount;
+      world.balanceSince = ledger;
+      world.events.push(event(name, amount, ledger, {}, id));
+    };
+    /** USDC that moves any other way: the balance changes and no event says so. */
+    const slip = (amount: bigint, ledger = world.latest - 30): void => {
+      world.balanceAmount += amount;
+      world.balanceSince = ledger;
+    };
+    const start = async (): Promise<void> => {
+      quiet();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+      await pass();
+    };
+    const paidTwice = (alerts: Alert[]): string => detail(alerts, BOOKS_OVERPAID_TITLE);
+    /** What the store says a link holds. */
+    const account = (kind: "d" | "p", id: Buffer): string | undefined => kv.get(linkAccountKey(CONTRACT, `${kind}:${id.toString("hex")}`));
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    {
+      const r = await pass();
+      check("the first run opens the books on the balance it finds and raises nothing", quietBooks(r.alerts) && kept().held === 15_000_000n && kept().at === world.latest && kept().missing === 0n && /^opened at ledger 1000000 on the 1\.5 USDC found there; the next run compares\.$/.test(line(r.alerts)), line(r.alerts));
+      later();
+      const r2 = await pass();
+      check("the next run, with nothing moved, says the balance is what the events account for", quietBooks(r2.alerts) && line(r2.alerts) === "1.5 USDC held at ledger 1000180, exactly what the escrow's events account for since ledger 1000000.", line(r2.alerts));
+      const calls = trace.filter((t) => t.startsWith("kv:") && t.includes(BOOKS));
+      check("the books travel with the scan's cursor: one read and one write for both", calls.join(" | ") === Array(2).fill(`kv:pipeline GET watchdog:ledger:${CONTRACT}, GET ${BOOKS} | kv:pipeline SET watchdog:ledger:${CONTRACT}, SET ${BOOKS}`).join(" | "), calls.join(" | "));
+      trace.length = 0;
+      later();
+      await pass();
+      const rpc = trace.filter((t) => t.startsWith("rpc:"));
+      check("and the balance is the one the expiry check reads: no request of its own", rpc.filter((t) => t === "rpc:getLedgerEntries:balance").length === 1 && rpc.filter((t) => t === "rpc:getLedgerEntries:instance").length === 1 && rpc.filter((t) => t === "rpc:getEvents").length === 1, rpc.join());
+    }
+
+    await start();
+    {
+      const seen: string[] = [];
+      for (const [name, sign] of MONEY_EVENTS) {
+        if (sign > 0n) {
+          later();
+          move(name, 9n * USDC);
+          const r = await pass();
+          if (!quietBooks(r.alerts) || !/exactly what/.test(line(r.alerts))) seen.push(`${name}: ${line(r.alerts)}`);
+        }
+      }
+      for (const [name, sign] of MONEY_EVENTS) {
+        if (sign < 0n) {
+          later();
+          move(name, 2n * USDC);
+          const r = await pass();
+          if (!quietBooks(r.alerts) || !/exactly what/.test(line(r.alerts))) seen.push(`${name}: ${line(r.alerts)}`);
+        }
+      }
+      check("each of the contract's eight money events is counted on its side, alone in a run", seen.length === 0 && world.balanceAmount === 15_000_000n + 6n * USDC, seen.join(" / "));
+      later();
+      for (let i = 0; i < 250; i++) move(i % 5 === 0 ? "claim" : "deposit", 1_000_000n, world.latest - 170 + Math.floor(i / 2));
+      const r = await pass();
+      check("250 of them in one quarter of an hour, two a ledger, across more than a page", quietBooks(r.alerts) && /exactly what/.test(line(r.alerts)) && eventsAsked.length === 2, `${eventsAsked.length} calls; ${line(r.alerts)}`);
+      const source = readFileSync(new URL("../../../contracts/lumen-drop/src/lib.rs", import.meta.url), "utf8");
+      const withAmount = [...source.matchAll(/#\[contractevent\(topics = \["(\w+)"\]\)\][^{]*\{([^}]*)\}/g)].filter((m) => /pub amount: i128/.test(m[2]!)).map((m) => m[1]!);
+      check("the list is the contract's own: every event in its source that carries an amount, and no other", withAmount.length === 8 && withAmount.slice().sort().join() === [...MONEY_EVENTS.keys()].sort().join(), withAmount.join());
+    }
+
+    await start();
+    mailOn();
+    {
+      const opened = kept().at;
+      later();
+      slip(-3n * 1_000_000n);
+      const r = await pass();
+      const text = detail(r.alerts, BOOKS_SHORT_TITLE);
+      check("0.3 USDC leaves and no event says so: a CRITICAL page", titles(r.alerts, "critical").includes(BOOKS_SHORT_TITLE) && !has(r.alerts, BOOKS_UNCONFIRMED_TITLE), titles(r.alerts).join(" | "));
+      check("after a second reading of the same ledgers, from the last comparison on", eventsAsked.length === 2 && eventsAsked[1] === opened + 1, eventsAsked.join());
+      check("it names the amount, the ledgers it left between and what is there now", text.startsWith(`0.3 USDC left the escrow ${CONTRACT} between ledger 1000000 and ledger 1000180 and no event of the escrow accounts for it. It held 1.2 USDC at ledger 1000180.`), text.slice(0, 200));
+      check("and what to do: the tool, the pause, the key to delete once it is explained", /escrow-books --network testnet/.test(text) && /owner's pause/.test(text) && text.includes(BOOKS));
+      check("mailed as CRITICAL, and nothing halts: the exits stay open", resend.length === 1 && resend[0]!.subject === `CRITICAL: Lumenia testnet alert: ${BOOKS_SHORT_TITLE}` && !r.autoHalted && !halted() && !isAutoHaltTripwire(BOOKS_SHORT_TITLE), resend.map((m) => m.subject).join(" / "));
+      later();
+      const r2 = await pass();
+      check("a run later it is still a page, read once, and not mailed again inside the cooldown", has(r2.alerts, BOOKS_SHORT_TITLE) && eventsAsked.length === 1 && resend.length === 1, `${eventsAsked.length} calls, ${resend.length} mails`);
+      later();
+      move("deposit", 5n * USDC);
+      const r3 = await pass();
+      check("links made meanwhile change the balance and not what is missing", detail(r3.alerts, BOOKS_SHORT_TITLE).startsWith("0.3 USDC left") && kept().missing === 3_000_000n);
+      later();
+      slip(1_000_000n);
+      const r4 = await pass();
+      check("0.1 USDC paid in to the escrow's address leaves 0.2 missing", detail(r4.alerts, BOOKS_SHORT_TITLE).startsWith("0.2 USDC left") && kept().missing === 2_000_000n, detail(r4.alerts, BOOKS_SHORT_TITLE).slice(0, 80));
+      later();
+      slip(-5_000_000n);
+      const r5 = await pass();
+      check("a second loss is added, and the ledgers now reach to it", detail(r5.alerts, BOOKS_SHORT_TITLE).startsWith(`0.7 USDC left the escrow ${CONTRACT} between ledger 1000000 and ledger ${world.latest} `), detail(r5.alerts, BOOKS_SHORT_TITLE).slice(0, 180));
+      later();
+      slip(7_000_000n);
+      const r6 = await pass();
+      check("the rest paid in clears it", quietBooks(r6.alerts) && kept().missing === 0n && kept().missingFrom === 0 && kept().missingTo === 0);
+      later();
+      slip(-1n);
+      const r7 = await pass();
+      check("and it pages again from scratch, down to the smallest unit of USDC", detail(r7.alerts, BOOKS_SHORT_TITLE).startsWith("0.0000001 USDC left") && resend.length === 2, `${resend.length} mails`);
+      kv.delete(BOOKS);
+      later();
+      const r8 = await pass();
+      check("deleting the key starts the books again from the balance found", quietBooks(r8.alerts) && /^opened at ledger/.test(line(r8.alerts)) && kept().missing === 0n, line(r8.alerts));
+    }
+
+    await start();
+    {
+      later();
+      slip(2n * USDC);
+      const r = await pass();
+      check("USDC sent straight to the escrow's address is a line, not a page", quietBooks(r.alerts) && /^3\.5 USDC held at ledger 1000180, 2 USDC more than the escrow's events account for since ledger 1000000: USDC was sent straight/.test(line(r.alerts)), line(r.alerts));
+      later();
+      slip(-1n * USDC);
+      const r2 = await pass();
+      check("and it does not cover for money that leaves later", detail(r2.alerts, BOOKS_SHORT_TITLE).startsWith("1 USDC left"), titles(r2.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      later();
+      move("claim", 5_000_000n);
+      world.events.at(-1)!.fromCall = 2; // the first answer leaves the event out
+      const r = await pass();
+      check("an answer that left an event out: the second reading has it, and nothing is raised", eventsAsked.length === 2 && quietBooks(r.alerts) && /^1 USDC held at ledger 1000180, exactly what/.test(line(r.alerts)), `${eventsAsked.length} calls; ${line(r.alerts)}`);
+      later();
+      const r2 = await pass();
+      check("and the next run goes on from there", quietBooks(r2.alerts) && eventsAsked.length === 1);
+    }
+
+    await start();
+    mailOn();
+    {
+      later();
+      move("claim", 5_000_000n);
+      world.events.at(-1)!.fromCall = 99;
+      world.eventsFailFrom = 2;
+      const before = kept();
+      const r = await pass();
+      const text = detail(r.alerts, BOOKS_UNCONFIRMED_TITLE);
+      check("the second reading fails: a page that says seen once, not the CRITICAL one", titles(r.alerts, "page").includes(BOOKS_UNCONFIRMED_TITLE) && !has(r.alerts, BOOKS_SHORT_TITLE) && text.startsWith(`The escrow ${CONTRACT} holds 0.5 USDC less than its balance at ledger 1000000`) && /the second reading failed \(getEvents: HTTP 429/.test(text), text.slice(0, 260));
+      check("and the books stay at the last comparison, with the events read kept", kept().at === before.at && kept().held === before.held && kept().through === world.latest && kept().missing === 0n && !halted());
+      later();
+      world.eventsFailFrom = null;
+      world.events.at(-1)!.fromCall = 2; // the node has it now, and it lies before this run's own start
+      const r2 = await pass();
+      check("the next run compares the same ledgers again, finds the event and raises nothing", quietBooks(r2.alerts) && /exactly what the escrow's events account for since ledger 1000000/.test(line(r2.alerts)), titles(r2.alerts).join(" | ") + line(r2.alerts));
+      later();
+      slip(-5_000_000n);
+      world.eventsFailFrom = 2;
+      await pass();
+      later();
+      world.eventsFailFrom = null;
+      const r3 = await pass();
+      check("a real loss is confirmed by that next run, and its page is mailed whatever the first one's cooldown says", has(r3.alerts, BOOKS_SHORT_TITLE) && resend.at(-1)!.subject === `CRITICAL: Lumenia testnet alert: ${BOOKS_SHORT_TITLE}`, resend.map((m) => m.subject).join(" / "));
+    }
+
+    await start();
+    {
+      later();
+      world.eventsLag = 4;
+      move("claim", 5_000_000n, world.latest - 1); // the events' node has not reached the ledger the claim is in
+      const r = await pass();
+      check("the balance changed in a ledger the events do not reach yet: not compared, no page", quietBooks(r.alerts) && eventsAsked.length === 1 && line(r.alerts) === "not compared on this run: the balance and the events do not meet in one ledger yet; last compared at ledger 1000000.", line(r.alerts));
+      later();
+      world.eventsLag = 0;
+      const r2 = await pass();
+      check("the next run compares across both", quietBooks(r2.alerts) && /^1 USDC held at ledger 1000360, exactly what the escrow's events account for since ledger 1000000/.test(line(r2.alerts)), line(r2.alerts));
+      later();
+      world.entriesLag = 6;
+      world.events.push(event("deposit", 2n * USDC, world.latest - 2)); // the balance's node stands before it and shows the old balance
+      const r3 = await pass();
+      check("the other way round: an event newer than the balance waits for a newer balance", quietBooks(r3.alerts) && /^1 USDC held at ledger 1000534, exactly what/.test(line(r3.alerts)) && kept().net === 2n * USDC, `${line(r3.alerts)} net ${kept().net}`);
+      world.balanceAmount += 2n * USDC;
+      world.balanceSince = world.latest - 2;
+      world.entriesLag = 0;
+      later();
+      const r4 = await pass();
+      check("and is counted once when that comes", quietBooks(r4.alerts) && /^3 USDC held at ledger 1000720, exactly what/.test(line(r4.alerts)) && kept().net === 0n, line(r4.alerts));
+      later();
+      world.entriesLag = 400; // a node so far behind that it stands before the last comparison
+      const r5 = await pass();
+      check("a balance from before its own last change is not compared", quietBooks(r5.alerts) && /^not compared/.test(line(r5.alerts)) && kept().at === 1_000_720, line(r5.alerts));
+    }
+
+    await start();
+    {
+      // A claim the events already count, and a node that keeps showing the balance from before it.
+      later();
+      world.entriesLag = 6;
+      world.events.push(event("claim", 5_000_000n, world.latest - 2));
+      await pass();
+      later(3);
+      const r = await pass();
+      check("a balance older than the events already counted is not compared with them", kept().net === -5_000_000n && /^not compared/.test(line(r.alerts)) && kept().at === 1_000_174, `${line(r.alerts)} at ${kept().at}`);
+      world.entriesLag = 0;
+      world.balanceAmount -= 5_000_000n;
+      later();
+      slip(-3_000_000n);
+      const r2 = await pass();
+      check("a loss beside such a claim pages the loss alone: the second reading counts the claim once", detail(r2.alerts, BOOKS_SHORT_TITLE).startsWith("0.3 USDC left"), titles(r2.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      // Three days without a run, with links claimed all along: caught up in two runs of three reads each.
+      const from = world.latest;
+      later(51_840);
+      for (let i = 1; i <= 10; i++) move("deposit", USDC, from + i * 5_000);
+      const r = await pass();
+      check("three days blind: the first run only adds up what it could read", quietBooks(r.alerts) && has(r.alerts, EVENTS_SCAN_BEHIND_TITLE) && /^not compared/.test(line(r.alerts)) && kept().at === 1_000_000 && kept().net === 5n * USDC, `${line(r.alerts)} net ${kept().net}`);
+      const r2 = await pass();
+      check("and the one that reaches the newest ledger compares the whole stretch", quietBooks(r2.alerts) && /^11\.5 USDC held at ledger 1051840, exactly what the escrow's events account for since ledger 1000000/.test(line(r2.alerts)), line(r2.alerts));
+      // Ten days: three of them are gone from the RPC.
+      later(172_800);
+      slip(4n * USDC, world.latest - 150_000);
+      const r3 = await pass();
+      check("ledgers nobody can read any more: the books open again and say which, without a false page", quietBooks(r3.alerts) && has(r3.alerts, EVENTS_MISSED_TITLE) && /^opened at ledger \d+ on the 15\.5 USDC found there \(the ledgers from 1051841 to \d+ are missing from the books\)/.test(line(r3.alerts)), line(r3.alerts));
+    }
+
+    await start();
+    {
+      later();
+      slip(-3_000_000n);
+      await pass();
+      later(172_800);
+      slip(4n * USDC, world.latest - 150_000);
+      let r = await pass();
+      for (let i = 0; i < 6 && has(r.alerts, EVENTS_SCAN_BEHIND_TITLE); i++) r = await pass();
+      check("a shortage already found is not forgotten when the books open again", kept().missing === 3_000_000n && detail(r.alerts, BOOKS_SHORT_TITLE).startsWith("0.3 USDC left"), titles(r.alerts).join(" | "));
+    }
+
+    await start();
+    mailOn();
+    {
+      later();
+      const odd = { ...event("claim", 1n, world.latest - 50), value: nativeToScVal({ sum: 5n }, { type: { sum: ["symbol", "i128"] } }).toXDR("base64") };
+      world.events.push(odd);
+      slip(-5_000_000n);
+      const before = kv.get(BOOKS);
+      const r = await pass();
+      const text = detail(r.alerts, BOOKS_UNREADABLE_TITLE);
+      check("a money event without a readable amount is a page that shows it, not a guess", titles(r.alerts, "page").includes(BOOKS_UNREADABLE_TITLE) && !has(r.alerts, BOOKS_SHORT_TITLE) && text.includes(`published "claim" at ledger ${world.latest - 50} (tx ${odd.txHash})`) && text.includes('{"sum":"5"}'), text.slice(0, 260));
+      check("and the kept books are not moved", kv.get(BOOKS) === before && !halted());
+      world.events.pop();
+      later();
+      world.events.push(event("claim", 5_000_000n, world.latest - 50, { topic: [topic("claim"), topic("nobody")] }));
+      const r1 = await pass({});
+      check("nor is one that names no link", has(r1.alerts, BOOKS_UNREADABLE_TITLE) && kv.get(BOOKS) === before, titles(r1.alerts).join(" | "));
+      world.events.pop();
+      later();
+      const r2 = await pass();
+      check("the next run starts them again, and the event is mailed once", quietBooks(r2.alerts) && /^opened at ledger/.test(line(r2.alerts)) && resend.length === 1, `${line(r2.alerts)} ${resend.length} mails`);
+      later();
+      world.events.push(event("claim", 5n * USDC, world.latest - 9, { inSuccessfulContractCall: false }));
+      world.events.push({ topic: [topic("paused")], ledger: world.latest - 8, txHash: "f0".repeat(32) }, { topic: [], ledger: world.latest - 7, txHash: "f1".repeat(32) });
+      const r3 = await pass();
+      check("an event of a call that was rolled back, and events that move no money, count for nothing", quietBooks(r3.alerts) && /exactly what/.test(line(r3.alerts)), line(r3.alerts));
+    }
+
+    await start();
+    {
+      later();
+      world.balanceMissing = true;
+      const r = await pass();
+      check("no balance entry to read: not compared, and the expiry check pages it", quietBooks(r.alerts) && has(r.alerts, USDC_BALANCE_MISSING_TITLE) && line(r.alerts) === "not compared on this run: the balance could not be read; last compared at ledger 1000000.", line(r.alerts));
+      world.balanceMissing = false;
+      later();
+      move("reclaim", USDC);
+      const r2 = await pass();
+      check("and the run that reads it again compares from the last time", quietBooks(r2.alerts) && /since ledger 1000000\.$/.test(line(r2.alerts)), line(r2.alerts));
+      kv.set(BOOKS, '{"v":1,"at":"now"}');
+      later();
+      const r3 = await pass();
+      check("a text that is no books opens them again", quietBooks(r3.alerts) && /^opened at ledger/.test(line(r3.alerts)), line(r3.alerts));
+      later();
+      slip(-USDC / 10n);
+      const before = kv.get(BOOKS);
+      const r4 = await pass({});
+      check("an operator's run compares with the kept books and writes none", has(r4.alerts, BOOKS_SHORT_TITLE) && kv.get(BOOKS) === before && resend.length === 0);
+      world.eventsNoCursor = true;
+      world.balanceAmount += USDC / 10n;
+      const r5 = await pass();
+      check("an answer that does not say how far it read is no basis for a comparison", quietBooks(r5.alerts) && /^not compared/.test(line(r5.alerts)) && kept().at === parseBooks(before!)!.at, line(r5.alerts));
+      world.eventsNoCursor = false;
+      world.getFails = /^watchdog:books:/;
+      later();
+      const r6 = await pass();
+      check("books the store cannot read are not missing books: the scan is skipped, as for its cursor", !r6.checked.includes("escrow-governance") && !has(r6.alerts, BOOKS_INFO_TITLE) && quietBooks(r6.alerts), titles(r6.alerts).join(" | "));
+    }
+
+    await start();
+    mailOn();
+    {
+      const a = link();
+      later();
+      move("deposit", 5n * USDC, world.latest - 100, a);
+      trace.length = 0;
+      await pass();
+      const key = linkAccountKey(CONTRACT, `d:${a.toString("hex")}`);
+      check("a link's account opens with its deposit, for sixty days, and costs the run one request", account("d", a) === "50000000" && livesFor.get(key) === LINK_ACCOUNT_TTL_SECONDS && LINK_ACCOUNT_TTL_SECONDS === 5_184_000 && trace.filter((t) => t.includes("watchdog:link:")).join(" | ") === `kv:pipeline GET ${key} | kv:pipeline SET watchdog:ledger:${CONTRACT}, SET ${BOOKS}, SET ${key}`, trace.filter((t) => t.includes("watchdog:link:")).join(" | "));
+      later();
+      move("claim", 5n * USDC, world.latest, a); // in the ledger the scan stops in, which the next run reads once more
+      const r = await pass();
+      later();
+      const r2 = await pass();
+      check("its claim empties it, and reading that ledger twice does not count it twice", quietBooks(r.alerts) && quietBooks(r2.alerts) && account("d", a) === "0" && resend.length === 0, titles(r2.alerts).join(" | "));
+      later();
+      move("deposit", 20n * USDC);
+      move("claim", 5n * USDC, world.latest - 50, a); // the contract pays the same link again, and says so
+      const r3 = await pass();
+      const text = paidTwice(r3.alerts);
+      check("a link paid a second time is CRITICAL although the balance agrees with the events", titles(r3.alerts, "critical").join() === BOOKS_OVERPAID_TITLE && /exactly what/.test(line(r3.alerts)), titles(r3.alerts).join(" | "));
+      check("the page names the transaction, the link, what it paid and what it held, and how to read the record", text.startsWith(`At ledger ${world.latest - 50} (tx ${world.events.at(-1)!.txHash}) the escrow ${CONTRACT} paid 5 USDC out of the link ${a.toString("hex")}, which held 0 USDC by the escrow's own events.`) && text.includes(`--send=no -- get_drop --link ${a.toString("hex")};`), text.slice(0, 330));
+      check("it is mailed as CRITICAL and halts nothing", resend.length === 1 && resend[0]!.subject === `CRITICAL: Lumenia testnet alert: ${BOOKS_OVERPAID_TITLE}` && !r3.autoHalted && !halted() && !isAutoHaltTripwire(BOOKS_OVERPAID_TITLE), resend.map((m) => m.subject).join(" / "));
+      later();
+      move("returned", 1n, world.latest - 50, a);
+      const r4 = await pass();
+      check("a third payment a run later, a return this time, is mailed inside the cooldown of the second", /^At ledger \d+ \(tx \w+\) the escrow \w+ paid 0\.0000001 USDC/.test(paidTwice(r4.alerts)) && resend.length === 2, `${resend.length} mails`);
+      later();
+      const r5 = await pass();
+      check("each is raised once: the next run has nothing to say", quietBooks(r5.alerts) && resend.length === 2);
+    }
+
+    await start();
+    {
+      const [pool, single] = [link(), link()];
+      later();
+      move("newpool", 3n * USDC, world.latest - 100, pool);
+      for (let i = 0; i < 2; i++) move("share", USDC, world.latest - 90 + i, pool);
+      const r = await pass();
+      later();
+      move("repool", USDC, world.latest - 50, pool);
+      const r2 = await pass();
+      check("a group link: its shares and the rest that went back add up to what it held", quietBooks(r.alerts) && quietBooks(r2.alerts) && account("p", pool) === "0", titles(r2.alerts).join(" | "));
+      later();
+      move("pool_returned", USDC, world.latest - 50, pool);
+      const r3 = await pass();
+      check("one more is a page that says group link and names its getter", /out of the group link /.test(paidTwice(r3.alerts)) && /-- get_pool --link /.test(paidTwice(r3.alerts)), paidTwice(r3.alerts).slice(0, 200));
+      later();
+      move("deposit", 2n * USDC, world.latest - 100, pool); // the same id as a link: two records in the contract
+      move("claim", 2n * USDC, world.latest - 90, pool);
+      const r4 = await pass();
+      check("a link and a group link with one id are two accounts", quietBooks(r4.alerts) && account("d", pool) === "0" && account("p", pool) === "0");
+      later();
+      move("newpool", 5n * USDC, world.latest - 100, single);
+      for (let i = 0; i < 6; i++) move("share", USDC, world.latest - 90 + i, single);
+      move("deposit", 9n * USDC);
+      const r5 = await pass();
+      check("six shares out of five in one quarter of an hour: the sixth alone is paged", titles(r5.alerts).filter((t) => t === BOOKS_OVERPAID_TITLE).length === 1 && paidTwice(r5.alerts).includes(world.events.at(-2)!.txHash) && /which held 0 USDC/.test(paidTwice(r5.alerts)), paidTwice(r5.alerts).slice(0, 120));
+    }
+
+    quiet();
+    process.env.LUMENDROP_WASM_HASH = WASM;
+    {
+      const a = link();
+      move("deposit", 2n * USDC, world.latest - 300, a); // inside the hour the first run looks back
+      await pass();
+      later();
+      move("claim", 3n * USDC, world.latest - 100, a);
+      const r = await pass();
+      check("a link made in the hour the first run looks back has its account, and a first payment past it is seen", /paid 3 USDC out of the link \w+, which held 2 USDC/.test(paidTwice(r.alerts)) && account("d", a) === "0", titles(r.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      const [older, olderPool] = [link(), link()];
+      world.balanceAmount += 10n * USDC;
+      kv.delete(BOOKS);
+      await pass(); // the books open on a balance that holds both
+      later();
+      move("claim", 5n * USDC, world.latest - 100, older);
+      for (let i = 0; i < 3; i++) move("share", USDC, world.latest - 90 + i, olderPool);
+      const r = await pass();
+      check("links made before the books: their payments are taken as they are", quietBooks(r.alerts) && account("d", older) === "0" && account("p", olderPool) === undefined, titles(r.alerts).join(" | "));
+      later();
+      move("reclaim", 5n * USDC, world.latest - 100, older);
+      const r2 = await pass();
+      check("and a second payment of such a link is seen", /paid 5 USDC out of the link \w+, which held 0 USDC/.test(paidTwice(r2.alerts)), titles(r2.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      const a = link();
+      later();
+      move("deposit", 5n * USDC, world.latest - 100, a);
+      await pass();
+      later();
+      move("claim", 5n * USDC, world.latest - 100, a);
+      world.getFails = /^watchdog:link:/;
+      const cursor = kv.get(`watchdog:ledger:${CONTRACT}`);
+      const before = kv.get(BOOKS);
+      const r = await pass();
+      check("accounts the store cannot read: the stretch is left for the next run, not guessed", !r.checked.includes("escrow-governance") && has(r.alerts, STORE_UNAVAILABLE_TITLE) && !has(r.alerts, "Watchdog check failed: escrow governance") && quietBooks(r.alerts) && kv.get(`watchdog:ledger:${CONTRACT}`) === cursor && kv.get(BOOKS) === before, titles(r.alerts).join(" | "));
+      world.getFails = null;
+      later();
+      const r2 = await pass();
+      check("which then counts it once", quietBooks(r2.alerts) && account("d", a) === "0" && /exactly what/.test(line(r2.alerts)), titles(r2.alerts).join(" | "));
+      later();
+      move("claim", 5n * USDC, world.latest - 100, a);
+      const r3 = await pass({});
+      check("an operator's run sees the second payment and writes nothing", paidTwice(r3.alerts) !== "" && account("d", a) === "0" && kv.get(BOOKS) !== before && parseBooks(kv.get(BOOKS)!)!.through < world.latest);
+      // The second reading goes back to the last comparison, past movements an earlier run has counted already.
+      await start();
+      const b = link();
+      later();
+      move("deposit", 5n * USDC, world.latest - 100, b);
+      await pass();
+      later();
+      world.entriesLag = 6;
+      world.events.push(event("claim", 5n * USDC, world.latest - 2, {}, b));
+      await pass(); // counts the claim, and has no balance newer than it yet
+      world.entriesLag = 0;
+      world.balanceAmount -= 5n * USDC;
+      later();
+      slip(-1n);
+      const r4 = await pass();
+      check("a second reading counts no link's payment again", has(r4.alerts, BOOKS_SHORT_TITLE) && !has(r4.alerts, BOOKS_OVERPAID_TITLE) && account("d", b) === "0" && eventsAsked.length === 2, titles(r4.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      // One ledger with more events than a run may read: the tail is never seen, so nothing may be concluded from it.
+      const full = world.latest + 1;
+      later();
+      for (let i = 0; i < EVENTS_MAX_CALLS * EVENTS_PAGE_SIZE + 30; i++) move("deposit", 1_000n, full);
+      const said: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const r = await pass(); // stops in it, reads it once more from its start, then goes past it
+        said.push(quietBooks(r.alerts) ? line(r.alerts) : "PAGED");
+      }
+      check("a ledger fuller than a run can read: not compared, then opened again past it, never a false page", /^not compared/.test(said[0]!) && /^not compared/.test(said[1]!) && /^opened at ledger/.test(said[2]!), said.join(" / "));
+    }
+
+    {
+      const some: Books = { at: 5, held: 2n ** 100n, net: -(2n ** 90n), through: 9, missing: 7n, missingFrom: 2, missingTo: 4 };
+      const back = parseBooks(writeBooks(some))!;
+      check("the books survive the store, amounts past what a JSON number holds included", JSON.stringify(Object.entries(back).map(String)) === JSON.stringify(Object.entries(some).map(String)), writeBooks(some));
+      const bad = [null, "", "{", "7", "null", '{"v":2}', writeBooks(some).replace('"through":9', '"through":4'), writeBooks({ ...some, missing: -1n }), writeBooks(some).replace('"at":5', '"at":5.5'), writeBooks(some).replace('"net":"', '"net":"x')];
+      check("and anything else in their place reads as none", bad.every((t) => parseBooks(t) === null), bad.map((t) => String(parseBooks(t))).join());
+      const id = Buffer.alloc(32, 0xab);
+      check("an event's link is the 32 bytes of its second topic, and a group link's is told apart", linkOf("claim", id) === `d:${"ab".repeat(32)}` && linkOf("pool_returned", id) === `p:${"ab".repeat(32)}` && linkOf("claim", id.subarray(1)) === null && linkOf("claim", "ab") === null && linkOf("claim", undefined) === null);
+      check("an amount that is no whole number above zero is unreadable, never zero", [undefined, null, {}, { amount: 0n }, { amount: -5n }, { amount: 5 }, { amount: "5" }].every((d) => moneyMoved("claim", d) === "unreadable") && moneyMoved("claim", { amount: 5n }) === -5n && moneyMoved("deposit", { amount: 5n }) === 5n && moneyMoved("upgraded", {}) === null);
+      const odd = unaccounted(
+        [{ tx: "a", amount: 5n }, { tx: "b", amount: -2n }, { tx: "c", amount: -1n }, { tx: "c", amount: -1n }, { tx: "d", amount: 3n }],
+        [{ tx: "c", amount: -2n }, { tx: "a", amount: 5n }, { tx: "b", amount: -3n }, { tx: "e", amount: -4n }],
+      );
+      check("the tool that looks for the movement names each transaction where the two sides differ, and only those", JSON.stringify(odd.map((o) => [o.tx, String(o.said), String(o.moved)])) === '[["b","-2","-3"],["d","3","0"],["e","0","-4"]]', odd.map((o) => `${o.tx} ${o.said}/${o.moved}`).join());
+      const first = keepBooks(null, { start: 100, complete: 200 }, [{ ledger: 90, amount: 1n, link: "d:x" }], { amount: 5n, since: 50, at: 98 });
+      check("the books do not open on a balance from before the first ledger the scan read", first.kind === "waiting" && first.books === null, first.kind);
+    }
   }
 
   console.log("\n============================================================");
