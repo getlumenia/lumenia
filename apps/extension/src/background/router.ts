@@ -94,6 +94,9 @@ async function countersAllowed(): Promise<boolean> {
 /**
  * The usage counters (lib/events.ts): an event name, two one-way hashes cut to 8 bytes, and the
  * marker src "ext". Never a URL, a link secret or an address.
+ *
+ * A send's two counters carry the account as BOTH ids, on purpose and as on the website: there is no
+ * link yet when a send starts, and the funnel is joined on the account (lib/events.ts "On ids").
  */
 async function beacon(event: "send_started" | "send_link_created" | "link_shared", claimId: string, account: string, net: NetworkConfig): Promise<void> {
   try {
