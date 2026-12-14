@@ -292,18 +292,19 @@ async function readCapped(request: Request): Promise<string> {
  */
 class BodyNotJson extends Error {}
 
-/** Each request's body, read once and kept for as long as the request is (`unlessPostedBefore` asks again). */
-const bodies = new WeakMap<Request, Promise<Record<string, unknown>>>();
+/** The body of a request that was read, for as long as the request lives (`unlessPostedBefore` asks again). */
+const bodies = new WeakMap<Request, Record<string, unknown>>();
 
 /** The body as an object. An empty body is an empty object: the route then names the field it needs. */
-function readJson(request: Request): Promise<Record<string, unknown>> {
-  let body = bodies.get(request);
-  if (!body) bodies.set(request, (body = parseJson(request)));
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const kept = bodies.get(request);
+  if (kept) return kept;
+  const body = parseJson(await readCapped(request));
+  bodies.set(request, body);
   return body;
 }
 
-async function parseJson(request: Request): Promise<Record<string, unknown>> {
-  const text = await readCapped(request);
+function parseJson(text: string): Record<string, unknown> {
   if (!text) return {};
   let body: unknown;
   try {
