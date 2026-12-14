@@ -41,6 +41,7 @@ const CLEARED = [
   "CCTP_BURN_MAX_DAY_TXS_PER_ACCOUNT",
   "CCTP_FORWARD_MAX_FEE_USDC",
   "CCTP_BASE_RPC_URL",
+  "CCTP_BASE_RPC_FALLBACK_URL",
   "CCTP_BASE_MINTER_KEY",
   "CCTP_BASE_MAX_GAS_PRICE_GWEI",
   "CCTP_BASE_MAX_DAY_MINTS",
@@ -58,7 +59,8 @@ const { withSubrequestMeter } = await import("./lib/subrequests.js");
 const { SubmitUnconfirmedError } = await import("./lib/stellar.js");
 const { resetServiceCache } = await import("./lib/service.js");
 const { TESTNET_SWEEP_CRON } = await import("./lib/schedule.js");
-const { CCTP_OUT_PINS, cctpBurnQuote, cctpOutPolicyFromEnv, readCctpBurnStatus } = await import("./lib/cctp-outbound.js");
+const { CCTP_OUT_PINS, baseRpcUrlFromEnv, cctpBurnQuote, cctpOutPolicyFromEnv, readCctpBurnStatus } = await import("./lib/cctp-outbound.js");
+const { BASE_FALLBACKS, __resetFailoverForTests, __setFailoverForTests, endpointsFor } = await import("./lib/failover.js");
 const bm = await import("./lib/cctp-base-mint.js");
 type CctpBurnStatus = import("./lib/cctp-outbound.js").CctpBurnStatus;
 type BaseMintConfig = import("./lib/cctp-base-mint.js").BaseMintConfig;
@@ -103,6 +105,8 @@ const MINTER_KEY = generatePrivateKey();
 const MINTER = privateKeyToAccount(MINTER_KEY).address;
 const KV_URL = "https://fake-kv.test";
 const BASE_URL = "https://base-rpc.test";
+/** A second endpoint of the same chain, with a provider's key in its path. */
+const BASE_2_URL = "https://base-second.test/v2/SECOND-KEY-0123456789";
 const IRIS = "https://iris-api-sandbox.circle.com";
 const STELLAR_RPC_URL = "https://stellar-rpc.test";
 const CLOCK0 = Date.UTC(2026, 11, 11, 12, 0, 0);
@@ -408,6 +412,10 @@ const base = {
   sendHttpSays: null as null | string,
   /** Every batch is answered with ONE error object and HTTP 200: a rate limit in front of the node. */
   batchLimited: false,
+  /** Which requests the first endpoint (BASE_URL) and the second one (BASE_2_URL) turn away, as Base's own did on 2026-12-14. */
+  turnsAway: { first: "none", second: "none" } as Record<"first" | "second", "none" | "all" | "sends">,
+  /** What each endpoint was asked, request by request: the methods joined, served or not. */
+  asked: { first: [] as string[], second: [] as string[] },
   /** A transaction count of its own for an address (lowercase), instead of `latest` and `pending`: a second key. */
   countOf: new Map<string, number>(),
   /** The addresses a transaction count was asked for, in order. */
@@ -665,7 +673,15 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     if (kv.lostWhen?.(cmds)) return new Response("gateway timeout", { status: 504 });
     return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
   }
-  if (url.startsWith(BASE_URL)) {
+  if (url.startsWith(BASE_URL) || url.startsWith(BASE_2_URL)) {
+    const at = url.startsWith(BASE_2_URL) ? "second" : "first";
+    const asked = JSON.parse(body) as { method: string } | Array<{ method: string }>;
+    const methods = (Array.isArray(asked) ? asked : [asked]).map((c) => c.method).join(",");
+    base.asked[at].push(methods);
+    if (base.turnsAway[at] === "all" || (base.turnsAway[at] === "sends" && methods.includes("eth_sendRawTransaction"))) {
+      base.requests++;
+      return new Response(JSON.stringify({ code: -32007, message: "25/second request limit reached" }), { status: 429, headers: { "content-type": "application/json" } });
+    }
     try {
       return await baseHandle(body);
     } catch (e) {
@@ -722,6 +738,8 @@ function world(): void {
     sendHttp: 0,
     sendHttpSays: null,
     batchLimited: false,
+    turnsAway: { first: "none", second: "none" },
+    asked: { first: [], second: [] },
   });
   base.used.clear();
   base.blocked.clear();
@@ -738,6 +756,8 @@ function world(): void {
   prov = provRpc();
   resetHaltCache();
   bm.__resetBaseMintForTests();
+  __resetFailoverForTests(); // no endpoint is cooling down...
+  __setFailoverForTests({ now: clock }); // ...and one that is, is for as long as THIS clock says
 }
 const noSleep = async (): Promise<void> => {};
 function cfg(over: Partial<BaseMintConfig> = {}): BaseMintConfig {
@@ -1181,8 +1201,8 @@ await waits("the store answering 500: waiting, Base never asked", () => void (kv
     const o = await bm.mintOnBase(TESTNET, burn(52), deps({ receiptPolls: 40 }));
     used = (await import("./lib/subrequests.js")).subrequestsUsed();
     return o;
-  }, 14);
-  check("receipt polls stop inside the request's budget: submitted, at most 14 subrequests", out2.kind === "submitted" && used <= 14 && base.sends.length === 1, `${js(out2)} used=${used}`);
+  }, 18);
+  check("receipt polls stop inside the request's budget: submitted, at most 18 subrequests", out2.kind === "submitted" && used <= 18 && base.sends.length === 1, `${js(out2)} used=${used}`);
 }
 {
   world();
@@ -1513,7 +1533,7 @@ section("10. the send, and what a later read does");
   world();
   base.send = "stale";
   const n163 = nonceOf(msg({ nonce: 163 }));
-  const cut = await withSubrequestMeter(() => bm.mintOnBase(TESTNET, burn(163), deps({ receiptPolls: 40 })), 14);
+  const cut = await withSubrequestMeter(() => bm.mintOnBase(TESTNET, burn(163), deps({ receiptPolls: 40 })), 18);
   check(
     "'nonce too low' with the receipt window cut short by the request's budget: nothing is concluded, the record stays sent",
     cut.kind === "submitted" && rec(n163)?.s === "sent" && kv.strings.get(DAY_MINTS) === "1",
@@ -2133,7 +2153,7 @@ section("12. the sweep (POST /cctp-burn lists, the 15-minute run mints)");
   for (let run = 0; run < 3; run++) {
     irisAsked = [];
     resetHaltCache(); // so each run spends the same two subrequests before its first look
-    await withSubrequestMeter(() => bm.runBaseMintSweep(TESTNET, { ...deps() }), 19); // room for exactly one look
+    await withSubrequestMeter(() => bm.runBaseMintSweep(TESTNET, { ...deps() }), bm.SWEEP_SUBREQUESTS_PER_LOOK + 3); // room for exactly one look
     turns.push(irisAsked.join(","));
     clockNow += 900_000;
   }
@@ -2317,6 +2337,144 @@ section("13. the Worker routes and the cron");
     check("...and no pause calls it a stranger's burn", !kv.strings.has(notNowKey(nonceOf(msg({ nonce: 107 })))));
   }
   check("the routes and the cron reached nothing but the fakes", outside.length === 0, outside.join(" "));
+}
+
+section("14. Base's endpoint turns the Worker away: the one behind it answers the read and takes the send");
+{
+  // Base's public endpoints count requests per address, and a Worker shares its address with others:
+  // https://mainnet.base.org answered 28 of 30 requests from Cloudflare's network with this 429 on
+  // 2026-12-14 (lib/failover.ts). Until then this module asked it alone, and the quote said "no mint".
+  process.env.CCTP_BASE_RPC_URL = BASE_URL;
+  process.env.CCTP_BASE_RPC_FALLBACK_URL = BASE_2_URL;
+  const lines: string[] = [];
+  const listening = async <X>(fn: () => Promise<X>): Promise<X> => {
+    const real = { error: console.error, warn: console.warn, log: console.log };
+    const hear = (...a: unknown[]): void => void lines.push(a.map(String).join(" "));
+    console.error = console.warn = console.log = hear;
+    __setFailoverForTests({ log: hear });
+    try {
+      return await fn();
+    } finally {
+      Object.assign(console, real);
+    }
+  };
+  const READS = "eth_chainId,eth_getBlockByNumber";
+  const SEND = "eth_sendRawTransaction";
+
+  world();
+  base.turnsAway.first = "all";
+  const offered = await listening(() => bm.workerMintsAvailable(TESTNET, { cfg: cfg(), now: CLOCK0 }));
+  check(
+    "the quote: the first endpoint answers 429, the second the same batch whole: workerMints true",
+    offered === true && base.asked.first.length === 1 && base.asked.second.join(" ") === base.asked.first[0],
+    js(base.asked),
+  );
+
+  world();
+  base.turnsAway.first = "all";
+  const n200 = nonceOf(msg({ nonce: 200 }));
+  const through = await listening(() => bm.mintOnBase(TESTNET, burn(200), deps()));
+  check(
+    "a mint with the first endpoint turning everything away: read, sent and seen mined through the second, one transaction, the cost settled",
+    through.kind === "minted" && base.sends.length === 1 && base.sends[0]!.cctpNonce === n200 && rec(n200)?.s === "minted" && kv.strings.get(DAY_MINTS) === "1" && kv.strings.get(DAY_WEI) === realCost().toString(),
+    `${js(through)} ${js(base.asked)}`,
+  );
+  check(
+    "...and the first is asked once, then left alone while it cools down",
+    base.asked.first.length === 1 && base.asked.first[0]!.startsWith(READS) && base.asked.second.length === 3 && base.asked.second[1] === SEND,
+    js(base.asked),
+  );
+  clockNow += 10_001;
+  await listening(() => bm.mintOnBase(TESTNET, burn(201), deps()));
+  check("...for the ten seconds of a rate limit, and then asked first again", base.asked.first.length === 2, js(base.asked.first));
+
+  world();
+  base.turnsAway.first = "all";
+  base.used.add(nonceOf(msg({ nonce: 202 })));
+  iris.set(hashOf(202), complete(msg({ nonce: 202 })));
+  const seen = await listening(() => readCctpBurnStatus("testnet", hashOf(202), { baseRpcUrl: baseRpcUrlFromEnv("testnet"), stellarRpc: prov.server }));
+  check("the status read learns from the second endpoint that the burn is minted", seen.state === "minted" && base.asked.first.length === 1 && base.asked.second.join(" ") === "eth_call", `${seen.state} ${js(base.asked)}`);
+
+  world();
+  base.turnsAway.first = "sends";
+  const n203 = nonceOf(msg({ nonce: 203 }));
+  const resent = await listening(() => bm.mintOnBase(TESTNET, burn(203), deps()));
+  check(
+    "only the send turned away: the SAME signed bytes go to the second endpoint, one hash, one reservation",
+    resent.kind === "minted" && base.sends.length === 1 && resent.txHash === base.sends[0]!.hash && base.asked.first.filter((m) => m === SEND).length === 1 && base.asked.second[0] === SEND && kv.strings.get(DAY_MINTS) === "1" && rec(n203)?.s === "minted",
+    `${js(resent)} ${js(base.asked)}`,
+  );
+
+  world();
+  base.send = "unanswered"; // the first endpoint's node takes it, and the connection drops
+  const n204 = nonceOf(msg({ nonce: 204 }));
+  const undecided = await listening(() => bm.mintOnBase(TESTNET, burn(204), deps()));
+  check(
+    "a send whose connection dropped may be out there: not sent to the second endpoint, the record stays sent",
+    undecided.kind === "submitted" && base.sends.length === 1 && !base.asked.second.includes(SEND) && rec(n204)?.s === "sent",
+    `${js(undecided)} ${js(base.asked)}`,
+  );
+  const followed = await listening(() => bm.mintOnBase(TESTNET, burn(204), deps()));
+  check("...and the next read finds it mined, through the second endpoint while the first cools down", followed.kind === "minted" && base.sends.length === 1 && base.asked.second.length === 1, `${js(followed)} ${js(base.asked)}`);
+
+  world();
+  base.turnsAway = { first: "sends", second: "sends" };
+  const n205 = nonceOf(msg({ nonce: 205 }));
+  const refused = await listening(() => bm.mintOnBase(TESTNET, burn(205), deps()));
+  check(
+    "a send every endpoint turned away: nothing is out there, the record and the reservation go back",
+    refused.kind === "waiting" && refused.reason === bm.MINT_WAIT.refused && base.sends.length === 0 && rec(n205) === null && kv.strings.get(DAY_MINTS) === "0" && kv.strings.get(DAY_WEI) === "0" && base.asked.first.includes(SEND) && base.asked.second.includes(SEND),
+    `${js(refused)} ${js(base.asked)}`,
+  );
+
+  world();
+  base.turnsAway = { first: "all", second: "all" };
+  lines.length = 0;
+  const blind = await listening(() => bm.mintOnBase(TESTNET, burn(206), deps()));
+  check("every endpoint turning every read away: Base did not answer, nothing is signed", blind.kind === "waiting" && blind.reason === bm.MINT_WAIT.baseDown && base.sends.length === 0 && kv.strings.get(DAY_MINTS) === undefined, js(blind));
+  world();
+  base.turnsAway.first = "all";
+  base.receiptAfter = 99;
+  let spent = 0;
+  const cramped = await listening(() =>
+    withSubrequestMeter(async () => {
+      const o = await bm.mintOnBase(TESTNET, burn(207), deps({ receiptPolls: 40 }));
+      spent = (await import("./lib/subrequests.js")).subrequestsUsed();
+      return o;
+    }, bm.MINT_SUBREQUESTS + 1),
+  );
+  check(
+    "with the least room a mint starts in, the detours included, it stays inside the budget and keeps its record",
+    cramped.kind === "submitted" && spent <= bm.MINT_SUBREQUESTS + 1 && base.sends.length === 1 && rec(nonceOf(msg({ nonce: 207 })))?.s === "sent",
+    `${js(cramped)} spent=${spent}`,
+  );
+
+  // Which endpoints stand behind which, as an operator sets them.
+  await withEnv({ CCTP_BASE_RPC_URL: undefined, CCTP_BASE_RPC_FALLBACK_URL: undefined }, async () => {
+    for (const network of ["testnet", "mainnet"] as const) {
+      __resetFailoverForTests();
+      const pinned = CCTP_OUT_PINS[network].base.rpcUrl;
+      const list = endpointsFor(baseRpcUrlFromEnv(network));
+      check(
+        `${network}, nothing set: the pinned endpoint first, then the two behind it`,
+        baseRpcUrlFromEnv(network) === pinned && list.length === 3 && list[0] === `${pinned}/` && BASE_FALLBACKS[pinned]!.every((f, i) => new URL(f).href === new URL(list[i + 1]!).href),
+        js(list),
+      );
+    }
+    check("every pinned Base endpoint has others behind it, and nothing else is in that table", js(Object.keys(BASE_FALLBACKS).sort()) === js([CCTP_OUT_PINS.mainnet.base.rpcUrl, CCTP_OUT_PINS.testnet.base.rpcUrl].sort()));
+  });
+  await withEnv({ CCTP_BASE_RPC_FALLBACK_URL: "none", CCTP_BASE_RPC_URL: undefined }, async () => {
+    __resetFailoverForTests();
+    check('CCTP_BASE_RPC_FALLBACK_URL="none": the pinned endpoint alone', endpointsFor(baseRpcUrlFromEnv("testnet")).length === 1);
+  });
+  await withEnv({ CCTP_BASE_RPC_URL: " https://base.provider.test/v2/OWN-KEY ", CCTP_BASE_RPC_FALLBACK_URL: undefined }, async () => {
+    __resetFailoverForTests();
+    const own = baseRpcUrlFromEnv("mainnet");
+    check("an operator's own endpoint gets no public one behind it unless they name one", own === "https://base.provider.test/v2/OWN-KEY" && endpointsFor(own).length === 1, js(endpointsFor(own)));
+  });
+  const workerSrc = readFileSync(fileURLToPath(new URL("./worker.ts", import.meta.url)), "utf8");
+  check("worker.ts: the status route reads Base through the same endpoints as the mint", /readCctpBurnStatus\(config\.network, hash, \{[^}]*baseRpcUrl: baseRpcUrlFromEnv\(config\.network\),/.test(workerSrc));
+  check("nothing outside the fakes was reached", outside.length === 0, outside.join(" "));
 }
 
 globalThis.fetch = realFetch;

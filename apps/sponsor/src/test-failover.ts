@@ -903,6 +903,12 @@ async function main(): Promise<void> {
   );
   check("lib/stellar.ts horizon() is failoverHorizon", /return failoverHorizon\(config\.horizonUrl\);/.test(src("./lib/stellar.ts")));
   const wd = src("./lib/watchdog.ts");
+  const baseMint = src("./lib/cctp-base-mint.ts");
+  const outbound = src("./lib/cctp-outbound.ts");
+  check(
+    "every request to Base goes through failoverFetch: the mint's one door to it, and the status reader's",
+    !/[^.\w]fetch\(/.test(baseMint.replace(/^\s*(?:\*|\/\/|\/\*).*$/gm, "")) && /res = await failoverFetch\(\s*url,/.test(baseMint) && /fetchImpl: typeof fetch = readBase\)/.test(outbound) && /readBase = [^\n]*failoverFetch\(input, init, \{ attemptTimeoutMs: BASE_READ_TIMEOUT_MS \}\)/.test(outbound),
+  );
   check("the watchdog's Horizon and RPC reads use failoverFetch", /await failoverFetch\(url\);/.test(wd) && /await failoverFetch\(url, \{\s*method: "POST"/.test(wd));
   check(
     "the watchdog's scan of the sponsor's and the channels' operations is a history list, so it is the primary's alone (a second provider's shorter list can never hide an operation)",

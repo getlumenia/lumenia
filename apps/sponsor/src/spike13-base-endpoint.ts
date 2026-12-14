@@ -25,12 +25,16 @@ import { createPublicClient, http, keccak256, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
 import { broadcast } from "./lib/cctp-base-mint.js";
+import { registerEndpoints } from "./lib/failover.js";
 
 const URL_ = process.env.BASE_SEPOLIA_RPC ?? "https://sepolia.base.org";
 const OUT = process.env.PROBE_OUT;
 const MAX_READS = Number(process.env.PROBE_MAX_READS ?? 600);
 const key = (JSON.parse(readFileSync(fileURLToPath(new URL("../.env.cctp-spike.json", import.meta.url)), "utf8")) as { privateKey: Hex }).privateKey;
 const funded = privateKeyToAccount(key);
+// This one endpoint's words, and nobody else's: without this line the module's send would carry a
+// refusal on to the next endpoint (lib/failover.ts) and print that one's answer instead.
+registerEndpoints(URL_, []);
 const base = createPublicClient({ chain: baseSepolia, transport: http(URL_) });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
