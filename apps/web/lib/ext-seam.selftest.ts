@@ -1344,6 +1344,32 @@ async function main() {
       answerSendLink(() => json(200, { hash: HASH, balanceId: "00".repeat(36) }));
       const r200 = await pay();
       ok("payToAddress: a 200 returns the hash and the balance id", "value" in r200 && r200.value.hash === HASH && r200.value.balanceId === "00".repeat(36));
+      {
+        // The hook a screen keeps the payment in: called with what was signed, before anything leaves.
+        const keeping = (onPrepared: (p: import("./send").PreparedPayment) => void | Promise<void>) =>
+          outcome(sendLib.payToAddress({ sponsorUrl: SPONSOR, signer: sender, amount: "1.00", to: Keypair.random().publicKey(), onPrepared }));
+        reset();
+        answerSendLink(() => page(502));
+        let handed: import("./send").PreparedPayment | null = null;
+        let postsThen = -1;
+        const lost = await keeping(async (p) => {
+          await Promise.resolve();
+          handed = p;
+          postsThen = sent.filter((s) => s.url.endsWith("/send-link")).length;
+        });
+        const kept = handed as import("./send").PreparedPayment | null;
+        ok(
+          "payToAddress: what was signed is handed over before the POST, and it is the payment that was posted",
+          postsThen === 0 && kept !== null && kept.signed.innerHash === signedHash() && kept.signed.source === sender.publicKey() && kept.signed.sequence === "101" && kept.signed.maxTime > 0,
+        );
+        ok("  ...with the id the undecided error names too", isSendUnconfirmed(lost) && kept?.balanceId === lost.error.balanceId);
+        reset();
+        answerSendLink(() => json(200, { hash: HASH, balanceId: "00".repeat(36) }));
+        const stopped = await keeping(() => {
+          throw new Error("could not keep it");
+        });
+        ok("  ...a hook that fails stops the payment: nothing is posted", "error" in stopped && (stopped.error as Error).message === "could not keep it" && !sent.some((s) => s.url.endsWith("/send-link")));
+      }
 
       // --- the cash-out (lib/payout.ts sendOut): the one payment with no way back ------------------------
       const payoutLib = await import("./payout");

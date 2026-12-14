@@ -46,7 +46,7 @@
   "apps/web test:cctp-web": 32,
   "apps/web test:group": 130,
   "apps/web test:swap": 94,
-  "apps/web test:extseam": 265,
+  "apps/web test:extseam": 268,
   "apps/web test:walletkit": 23,
   "apps/web test:agentmcp": 165,
   "apps/web test:linkprivacy": 83,

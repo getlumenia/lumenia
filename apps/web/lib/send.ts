@@ -79,6 +79,16 @@ async function postJson(url: string, body: unknown, signed?: SignedFacts): Promi
 }
 
 /**
+ * A payment that is signed and about to be posted. Keep it before the request leaves: the sponsor may
+ * submit the payment and its answer never arrive, and then this is all there is to ask the ledger with.
+ */
+export interface PreparedPayment {
+  /** the id of the claimable balance this payment creates, if it lands */
+  balanceId: string;
+  signed: SignedFacts;
+}
+
+/**
  * The shared sponsored-CB submit: build the begin/create/end inner tx with
  * [claimantDestination: unconditional, sender: reclaim-7d], sign, POST /send-link.
  * Exactly the shape the sponsor's send policy pins (2 claimants, unconditional +
@@ -89,6 +99,7 @@ async function submitSponsoredCB(opts: {
   signer: Signer;
   amount: string;
   claimantDestination: string;
+  onPrepared?: (p: PreparedPayment) => void | Promise<void>;
 }): Promise<{ hash: string; balanceId: string; usdcIssuer: string }> {
   const net = activeNetwork();
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
@@ -125,6 +136,7 @@ async function submitSponsoredCB(opts: {
   // Index 1 is the createClaimableBalance op, the shape the sponsor's send policy pins.
   const expectedId = inner.getClaimableBalanceId(1);
   const signed = signedFacts(inner);
+  await opts.onPrepared?.({ balanceId: expectedId, signed });
   let res: { hash: string; balanceId: string };
   try {
     res = (await postJson(
@@ -186,12 +198,15 @@ export async function payToAddress(opts: {
   amount: string;
   /** the asker's account address (the request link's `to` param, validated). */
   to: string;
+  /** Awaited after the payment is signed and before anything is sent; if it throws, nothing is posted. */
+  onPrepared?: (p: PreparedPayment) => void | Promise<void>;
 }): Promise<PayResult> {
   const res = await submitSponsoredCB({
     sponsorUrl: opts.sponsorUrl,
     signer: opts.signer,
     amount: opts.amount,
     claimantDestination: opts.to,
+    onPrepared: opts.onPrepared,
   });
   return { balanceId: res.balanceId, hash: res.hash };
 }
