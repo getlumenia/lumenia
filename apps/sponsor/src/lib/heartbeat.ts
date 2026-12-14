@@ -13,7 +13,9 @@
  *   - `watchdog.lastRun` missing, unparseable, in the future, or older than 35 minutes (the Worker's
  *     watchdog cron is every 15 minutes, so one missed run is tolerated and two are not);
  *   - `watchdog.lastFullRun` missing, in the future, or older than 3 hours;
- *   - mainnet only, as in the workflow: `alerting.configured` is not true (the Worker cannot mail).
+ *   - mainnet only, as in the workflow: `alerting.configured` is not true (the Worker cannot mail);
+ *   - `alerting.lastOwnerMail.accepted` is false: the provider refused the last mail to the owner, so
+ *     a page may never have arrived. A Worker that has mailed nothing yet reports null and is healthy.
  *
  * AGES ARE MEASURED AGAINST THE SPONSOR'S OWN CLOCK: the HTTP `Date` header of the /health answer,
  * which Cloudflare sets, so a drifting VPS clock cannot make a fresh stamp look stale or a stale
@@ -65,6 +67,7 @@ export type FindingCode =
   | "full_run_future"
   | "full_run_stale"
   | "alerting_unconfigured"
+  | "owner_mail_refused"
   | "clock_skew";
 
 export interface Finding {
@@ -145,6 +148,11 @@ export function evaluateHealth(target: HeartbeatTarget, r: HealthReading, nowMs:
       const missing = Array.isArray(al?.missing) ? (al!.missing as unknown[]).map(String).join(", ") : "";
       f("alerting_unconfigured", `alerting.configured is not true${missing ? ` (missing: ${missing})` : ""}: the Worker cannot send its own pages`);
     }
+  }
+  const mail = (h.alerting as { lastOwnerMail?: { accepted?: unknown; at?: unknown; status?: unknown } | null } | null | undefined)?.lastOwnerMail;
+  if (mail?.accepted === false) {
+    const when = parseStamp(mail.at) === null ? "at an unreadable time" : `at ${String(mail.at)}`;
+    f("owner_mail_refused", `the last mail to the owner was refused ${when} (${typeof mail.status === "number" ? `HTTP ${mail.status}` : "the provider did not answer"}): a page may not have arrived`);
   }
 
   if (r.serverDate !== null && Math.abs(nowMs - r.serverDate) > th.clockSkewMs) {

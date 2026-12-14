@@ -16,13 +16,17 @@
 #     on every run since, so part of the sponsor is unobserved while the stamp looks alive;
 #   - on MAINNET, /health says alerting is not configured: no page can leave that Worker, so a fresh
 #     stamp proves nothing to a person. Testnet reports the same field and passes;
+#   - /health says the mail provider refused the last mail to the owner (alerting.lastOwnerMail.accepted
+#     is false: a spent quota, a revoked key, an unverified sender), on either Worker: the settings can
+#     all be there and a page still never arrive. A Worker that has mailed nothing yet passes;
 #   - /health says the sponsor is HALTED (halt.halted is true): every value-moving route answers 503.
 #     The watchdog mails when IT halts the sponsor, but a halt set by hand, or by anybody who can
 #     write the store, mailed nothing and was only printed here until 2026-12-12. It is reported
 #     whether or not it was planned: a drill or a maintenance halt is closed by the next healthy run;
 #   - /health says the sponsor cannot sign (ok is false, or signer.available is false: a KMS outage
 #     or a key that was disabled): every value route fails while the stamps stay fresh.
-# A Worker too old to report ok or signer.available reads "unknown" for them, which is not a failure.
+# A Worker too old to report ok, signer.available or lastOwnerMail reads "unknown" for them, which is
+# not a failure.
 #
 # Schedules run on the default branch only, and GitHub runs them at most every 5 minutes with no
 # guarantee of punctuality (docs.github.com/en/actions/reference/workflows-and-actions/events-that-
@@ -66,7 +70,7 @@ jobs:
       report: ${{ steps.probe.outputs.report }}
       # "1" when a REAL probe line failed (the drill's synthetic line does not count).
       real_failed: ${{ steps.probe.outputs.real_failed }}
-      # "1" when the watchdog itself is unobserved on a Worker (fetch, stamps, mainnet alerting).
+      # "1" when the watchdog itself is unobserved on a Worker (fetch, stamps, mainnet alerting, a refused owner mail).
       watch_failed: ${{ steps.probe.outputs.watch_failed }}
       # "1" when a Worker reports the kill switch set; "1" when one reports it cannot sign.
       halted: ${{ steps.probe.outputs.halted }}
@@ -88,7 +92,7 @@ jobs:
           MAX_FULL_AGE=10800  # 3 hours since a run in which every check completed
           MAX_AHEAD=300       # a stamp more than 5 minutes in the future is a failure, not a fresh run
           failed=0
-          watch_failed=0   # the watchdog is unobserved somewhere: fetch, stamps, mainnet alerting
+          watch_failed=0   # the watchdog is unobserved somewhere: fetch, stamps, mainnet alerting, a refused owner mail
           any_halted=0     # a Worker reports the kill switch set
           any_unsigned=0   # a Worker reports it cannot sign
           report=""
@@ -100,10 +104,12 @@ jobs:
           # One line per field, in this order: network, lastRun, lastRun as epoch seconds (empty when
           # unreadable), lastFullRun ("absent" when /health lacks the field), lastFullRun as epoch,
           # halted, alerting.configured, ok, signer.available, then where a halt came from and its
-          # reason. Booleans print as true/false/unknown: `//` would turn a false into its fallback,
-          # which is how an un-halted Worker used to read "halted=unknown". The halt reason is text
-          # whoever set the halt wrote, so it is cut to 160 characters and loses every character that
-          # could end a line, close a code fence or read as a workflow command (`str`).
+          # reason, then the last mail to the owner: accepted, when, and the provider's HTTP status
+          # (empty when it did not answer). Booleans print as true/false/unknown: `//` would turn a
+          # false into its fallback, which is how an un-halted Worker used to read "halted=unknown".
+          # The halt reason is text whoever set the halt wrote, so it is cut to 160 characters and
+          # loses every character that could end a line, close a code fence or read as a workflow
+          # command (`str`).
           read_fields='
             def str: if . == null then "" else (tostring | gsub("[\\r\\n\\t`%]"; " ") | .[0:160]) end;
             def epoch: if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$")
@@ -121,7 +127,10 @@ jobs:
               ([.ok?][0] | flag),
               ([.signer.available?][0] | flag),
               ([.halt.source?][0] | str),
-              ([.halt.reason?][0] | str)'
+              ([.halt.reason?][0] | str),
+              ([.alerting.lastOwnerMail?.accepted?][0] | flag),
+              ([.alerting.lastOwnerMail?.at?][0] | str),
+              ([.alerting.lastOwnerMail?.status?][0] | str)'
           for target in \
             "testnet https://lumenia-sponsor.avakit.workers.dev/health" \
             "mainnet https://lumenia-sponsor-mainnet.avakit.workers.dev/health"; do
@@ -140,8 +149,8 @@ jobs:
               watch_failed=1
               continue
             fi
-            network="" last="" last_s="" full="" full_s="" halted="" alerting="" okflag="" signer="" hsource="" hreason=""
-            { read -r network; read -r last; read -r last_s; read -r full; read -r full_s; read -r halted; read -r alerting; read -r okflag; read -r signer; read -r hsource; read -r hreason; } <<< "$fields" || true
+            network="" last="" last_s="" full="" full_s="" halted="" alerting="" okflag="" signer="" hsource="" hreason="" mail="" mail_at="" mail_status=""
+            { read -r network; read -r last; read -r last_s; read -r full; read -r full_s; read -r halted; read -r alerting; read -r okflag; read -r signer; read -r hsource; read -r hreason; read -r mail; read -r mail_at; read -r mail_status; } <<< "$fields" || true
             problems=""
             addp() { if [ -z "$problems" ]; then problems="$1"; else problems="$problems; $1"; fi; }
             # The sponsor's own state first: it is reported even when the stamps below end this Worker's probe early.
@@ -152,6 +161,10 @@ jobs:
             if [ "$okflag" = false ] || [ "$signer" = false ]; then
               any_unsigned=1
               addp "the sponsor cannot sign (ok=$okflag, signer.available=$signer): every value route fails until the signer is back"
+            fi
+            if [ "$mail" = false ]; then
+              watch_failed=1
+              addp "the mail provider refused the last mail to the owner (${mail_status:+HTTP }${mail_status:-no answer}, at ${mail_at:-an unknown time}): a page may not have arrived"
             fi
             state="halted=$halted, ok=$okflag, signer=$signer"
             if [ -z "$last" ]; then
@@ -198,7 +211,7 @@ jobs:
               addp "alerting.configured is $alerting: no page can leave the mainnet Worker (set RESEND_API_KEY and ALERT_NOTIFY_TO)"; watch=1
             fi
             if [ "$watch" = 1 ]; then watch_failed=1; fi
-            summary="network=$network, watchdog ran ${age}s ago, last full run $full_note, $state, alerting=$alerting"
+            summary="network=$network, watchdog ran ${age}s ago, last full run $full_note, $state, alerting=$alerting, owner mail accepted=$mail"
             if [ -n "$problems" ]; then
               bad "$label: $problems [$summary]"
             else
@@ -276,6 +289,12 @@ jobs:
               "Alerting not configured on mainnet means no page can reach a person. Check `wrangler tail`, the",
               "Worker's cron trigger and secrets, and the store it writes to (ops/RUNBOOK_SPONSOR_KEY.md",
               "section 4). While this is open the project may not describe the sponsor as monitored.",
+              "",
+              "A refused mail to the owner means the mail provider did not take it (a spent quota, a revoked",
+              "key, an unverified sender), so a page may not have arrived: read the watchdog's lines in",
+              "`wrangler tail` and fix the mail settings. The watchdog mails a page again on its next run while",
+              "the condition lasts. Any later mail to the owner that the provider accepts clears this, such as a",
+              "problem report sent to that Worker's /feedback with no contact address.",
               "",
               "HALTED means the kill switch is set on that Worker (the SPONSOR_HALT variable, or the store's",
               "halt key): claims, sends, take-backs, returns and every other value route answer 503 until it",

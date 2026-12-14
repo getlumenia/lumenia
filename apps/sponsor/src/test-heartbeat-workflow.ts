@@ -14,7 +14,9 @@
  * What it holds the workflow to (PK-17, 2026-12-12): a halted sponsor and a sponsor that cannot
  * sign fail the run and raise the issue, even when the watchdog's stamps are fresh, and even when
  * the stamps end that Worker's probe early; text an attacker could put in a halt reason is one
- * clean line that runs nothing; and everything the heartbeat did before still fails as before.
+ * clean line that runs nothing; and everything the heartbeat did before still fails as before. And
+ * (P1-4) a mail to the owner that the provider refused fails the run, here AND in the second
+ * watcher's heartbeat (lib/heartbeat.ts, cli/heartbeat.ts), which is run on the same answers.
  *
  * Needs bash, curl and jq on the machine (GitHub's ubuntu runner and a developer Mac have them).
  * No network beyond 127.0.0.1.
@@ -27,6 +29,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_TARGETS, evaluateHealth, renderIssue } from "./lib/heartbeat.js";
 
 let pass = 0;
 let fail = 0;
@@ -222,6 +226,44 @@ async function main(): Promise<void> {
       check("the drill adds one synthetic failure and records that no REAL line failed", drill.exit === 1 && drill.outputs.real_failed === "0" && drill.report.includes("TEST ALERT"), flags(drill));
     }
 
+    console.log("[6b] a mail to the owner that the provider refused fails both heartbeats, on either Worker");
+    {
+      const withMail = (network: string, lastOwnerMail: unknown, over: Health = {}) => health(network, { alerting: { configured: true, missing: [], lastOwnerMail }, ...over });
+      const REFUSED = { accepted: false, at: iso(900), status: 429 };
+      const quota = await probe(OK, withMail("mainnet", REFUSED));
+      check("refused on mainnet with every stamp fresh: the step FAILS, as an unobserved watchdog", quota.exit === 1 && quota.outputs.real_failed === "1" && quota.outputs.watch_failed === "1" && quota.outputs.halted === "0" && quota.outputs.unsigned === "0", flags(quota));
+      check("the line carries the provider's status and the time", quota.report.includes(`the mail provider refused the last mail to the owner (HTTP 429, at ${REFUSED.at})`), quota.report);
+      const silent = await probe(withMail("testnet", { accepted: false, at: iso(900), status: null }), OK_MAIN);
+      check("a provider that did not answer, on testnet: a failure too", silent.exit === 1 && silent.outputs.watch_failed === "1" && silent.report.includes("(no answer, at "), silent.report);
+      const noStamp = await probe(OK, withMail("mainnet", REFUSED, { watchdog: {} }));
+      check("with no watchdog stamp: the refusal is not lost to the early exit", noStamp.report.includes("refused the last mail to the owner") && noStamp.report.includes("no watchdog stamp in /health"), noStamp.report);
+      const fine = await probe(withMail("testnet", null), withMail("mainnet", { accepted: true, at: iso(900), status: 200 }));
+      check("nothing mailed yet, or the last one accepted: healthy", fine.exit === 0 && /testnet .*owner mail accepted=unknown/.test(fine.report) && /mainnet .*owner mail accepted=true/.test(fine.report), fine.report);
+      const odd = await probe(OK, withMail("mainnet", "refused"));
+      check("a field of another shape is unknown, never an abort", odd.exit === 0 && odd.report.includes("owner mail accepted=unknown"), odd.report);
+
+      const [testnet, mainnet] = DEFAULT_TARGETS;
+      const now = Date.now();
+      const codes = (target: typeof testnet, body: string) => evaluateHealth(target!, { network: target!.network, status: 200, body: JSON.parse(body), serverDate: now }, now);
+      check("the second watcher: both healthy Workers give no finding", codes(testnet, withMail("testnet", null)).length === 0 && codes(mainnet, withMail("mainnet", { accepted: true, at: iso(900), status: 200 })).length === 0 && codes(mainnet, OK_MAIN).length === 0);
+      const found = codes(mainnet, withMail("mainnet", REFUSED));
+      check("refused: one finding, owner_mail_refused, with the status and the time", found.length === 1 && found[0]!.code === "owner_mail_refused" && found[0]!.detail.includes(`at ${REFUSED.at} (HTTP 429)`), JSON.stringify(found));
+      check("and on testnet, where unconfigured alerting alone is no finding", codes(testnet, withMail("testnet", REFUSED)).map((f) => f.code).join() === "owner_mail_refused" && codes(testnet, health("testnet", { alerting: { configured: false, missing: ["RESEND_API_KEY"] } })).length === 0);
+      check("a time that is no time is not repeated into the issue", !renderIssue(codes(mainnet, withMail("mainnet", { accepted: false, at: "@everyone <b>", status: 429 })), iso(0)).body.includes("@everyone"));
+
+      answers.testnet = withMail("testnet", null);
+      answers.mainnet = withMail("mainnet", REFUSED);
+      const cli = await new Promise<{ exit: number | null; out: string }>((resolve) => {
+        const args = ["--no-page", "--state-dir", join(dir, "second"), "--testnet-url", `${base}/testnet/health`, "--mainnet-url", `${base}/mainnet/health`];
+        const child = spawn(process.execPath, [...process.execArgv, fileURLToPath(new URL("./cli/heartbeat.ts", import.meta.url)), ...args], { cwd: dir });
+        let out = "";
+        child.stdout.on("data", (d) => void (out += String(d)));
+        child.stderr.on("data", (d) => void (out += String(d)));
+        child.on("close", (exit) => resolve({ exit, out }));
+      });
+      check("and its CLI exits 1 naming it", cli.exit === 1 && /mainnet: owner_mail_refused/.test(cli.out) && /testnet: ok/.test(cli.out), cli.out.trim());
+    }
+
     console.log("[7] the issue: its title says which kind of failure");
     {
       type Call = [kind: string, title: string, body: string];
@@ -255,7 +297,9 @@ async function main(): Promise<void> {
       check("a signer outage with fresh stamps: titled cannot sign", (await issue({ ...BASE, UNSIGNED: "1" }))[0]![1] === UNSIGNED);
       check("halted and unable to sign: the halt names the issue", (await issue({ ...BASE, HALTED: "1", UNSIGNED: "1" }))[0]![1] === HALTED);
       check("a halt beside an unobserved watchdog: the heartbeat's title, as before", (await issue({ ...BASE, WATCH_FAILED: "1", HALTED: "1" }))[0]![1] === HEARTBEAT);
-      check("a stale stamp alone: the heartbeat's title", (await issue({ ...BASE, WATCH_FAILED: "1" }))[0]![1] === HEARTBEAT);
+      const watch = await issue({ ...BASE, WATCH_FAILED: "1" });
+      check("a stale stamp alone: the heartbeat's title", watch[0]![1] === HEARTBEAT);
+      check("its body says what a refused mail means and what clears it", watch[0]![2].includes("A refused mail to the owner means") && watch[0]![2].includes("that the provider accepts clears this"));
       check("a probe that never wrote its outputs: read as a real heartbeat failure", (await issue({ REPORT: "", TEST_ALERT: "false", REAL_FAILED: "", WATCH_FAILED: "", HALTED: "", UNSIGNED: "" }))[0]![1] === HEARTBEAT);
       check("the drill keeps its TEST title", /^TEST: watchdog heartbeat alert drill/.test((await issue({ ...BASE, TEST_ALERT: "true", REAL_FAILED: "0" }))[0]![1]));
       check("a drill run that finds a real halt is never titled a test", (await issue({ ...BASE, TEST_ALERT: "true", HALTED: "1" }))[0]![1] === HALTED);
