@@ -16,6 +16,7 @@ import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit
 import { ChannelManager } from "./lib/channels.js";
 import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
+import { SharedReads } from "./lib/shared-read.js";
 import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge, mailEventAlerts } from "./lib/watchdog.js";
 import { createAccountHandler } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
@@ -327,8 +328,8 @@ const MAX_BODY_BYTES = 16 * 1024;
 
 /**
  * /health's store readings (watchdog stamps, fee day, day counters), cached per isolate for a few
- * seconds. The cache holds the READ IN FLIGHT, not just its result, so a burst of requests on a cold
- * or expired cache shares one refresh: at most five store requests per isolate per window (two stamp
+ * seconds. The read in flight is shared too (lib/shared-read.ts), so a burst of requests on a cold
+ * or expired cache makes one refresh: at most five store requests per isolate per window (two stamp
  * GETs, two fee GETs, one counters pipeline), whatever the request rate. Before D3 /health read no
  * store at all, and an anonymous amplifier is the class of hole the /pilot-status comment warns
  * about. A rate limiter would not do this job, because the limiter itself writes to the store on
@@ -343,28 +344,26 @@ type HealthReadings = {
   /** The return index's counts and the last sweep's stamp; null when there is no escrow or the store did not answer. */
   returns: IndexHealth | null;
 };
-let healthCache: { at: number; network: string; value: Promise<HealthReadings> } | null = null;
+const healthCache = new SharedReads<HealthReadings>(HEALTH_CACHE_MS);
 
+/** A refresh that fails is not kept: the next request tries again. */
 function healthReadings(network: string, now: number, contract?: string): Promise<HealthReadings> {
-  if (healthCache && healthCache.network === network && now - healthCache.at >= 0 && now - healthCache.at < HEALTH_CACHE_MS) {
-    return healthCache.value;
-  }
-  const value = Promise.all([
-    watchdogStamps(network as "testnet" | "mainnet"),
-    readSponsorFeeDay(undefined, now),
-    readDayCounters(now),
-    // One more pipeline per window. It never fails /health: an unread index reads as null.
-    contract
-      ? indexHealth({ network: network as "testnet" | "mainnet", contract }, Math.floor(now / 1000)).catch(() => null)
-      : Promise.resolve(null),
-  ]).then(([stamps, fees, counters, returns]) => ({ stamps, fees, counters, returns }));
-  const entry = { at: now, network, value };
-  healthCache = entry;
-  // A refresh that fails is not kept: the next request tries again.
-  value.catch(() => {
-    if (healthCache === entry) healthCache = null;
-  });
-  return value;
+  return healthCache.get(
+    network,
+    async () => {
+      const [stamps, fees, counters, returns] = await Promise.all([
+        watchdogStamps(network as "testnet" | "mainnet"),
+        readSponsorFeeDay(undefined, now),
+        readDayCounters(now),
+        // One more pipeline per window. It never fails /health: an unread index reads as null.
+        contract
+          ? indexHealth({ network: network as "testnet" | "mainnet", contract }, Math.floor(now / 1000)).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      return { stamps, fees, counters, returns };
+    },
+    now,
+  );
 }
 
 /**
@@ -395,7 +394,7 @@ function degradedService(): Service & { degraded: true } {
 
 /** Tests only: forget the cached /health readings so a suite can see a store change at once. */
 export function resetHealthCache(): void {
-  healthCache = null;
+  healthCache.clear();
 }
 
 /* ------------------------------- the NEAR rail's plumbing ------------------------------- */
@@ -409,31 +408,21 @@ function nearDeps(near: NearConfigured, secret: string): NearRelayDeps {
 
 /**
  * /near/health's readings (two RPC reads and a store read), cached per isolate for a few seconds
- * like /health's store readings, with the read IN FLIGHT shared, so an anonymous GET is not a free
+ * like /health's store readings, with the read in flight shared, so an anonymous GET is not a free
  * amplifier onto the NEAR RPC. Keyed on the configuration, so a changed variable is never served
  * from the previous one's cache.
  */
 const NEAR_HEALTH_CACHE_MS = 5_000;
-let nearHealthCache: { at: number; key: string; value: Promise<NearHealthReport> } | null = null;
+const nearHealthCache = new SharedReads<NearHealthReport>(NEAR_HEALTH_CACHE_MS);
 
 function nearHealthReadings(near: NearConfigured, now: number): Promise<NearHealthReport> {
   const key = JSON.stringify([near.config, near.secret !== null, kvConfigFromEnv()?.url ?? null]);
-  if (nearHealthCache && nearHealthCache.key === key && now - nearHealthCache.at >= 0 && now - nearHealthCache.at < NEAR_HEALTH_CACHE_MS) {
-    return nearHealthCache.value;
-  }
-  const value = nearHealth({ ...nearDeps(near, near.secret ?? ""), secret: near.secret });
-  const entry = { at: now, key, value };
-  nearHealthCache = entry;
-  // A refresh that fails is not kept: the next request tries again.
-  value.catch(() => {
-    if (nearHealthCache === entry) nearHealthCache = null;
-  });
-  return value;
+  return nearHealthCache.get(key, () => nearHealth({ ...nearDeps(near, near.secret ?? ""), secret: near.secret }), now);
 }
 
 /** Tests only: forget the cached /near/health report. */
 export function resetNearHealthCache(): void {
-  nearHealthCache = null;
+  nearHealthCache.clear();
 }
 
 /**
@@ -450,7 +439,7 @@ function nearRefusal(e: NearRelayRefusal): Response {
 
 /**
  * The name lookups' cache (GET /handle, /handle-of, /federation): one store read per key per
- * LOOKUP_CACHE_MS on this isolate, the read IN FLIGHT shared as /health's is, so a flood of the same
+ * LOOKUP_CACHE_MS on this isolate, the read in flight shared as /health's is, so a flood of the same
  * name costs one read. Before this (review 2026-10-11 #22) each of those GETs reached the shared
  * store unmetered, and on mainnet a store outage a flood can cause fails the pilot allowlist and the
  * caps CLOSED. A name write (/handle-claim, /handle-release) drops the whole cache on its isolate;
@@ -460,37 +449,27 @@ function nearRefusal(e: NearRelayRefusal): Response {
  */
 const LOOKUP_CACHE_MS = 10_000;
 const LOOKUP_CACHE_MAX = 2_000;
-const lookupCache = new Map<string, { at: number; value: Promise<unknown> }>();
-const lookupStats = { hits: 0, misses: 0 };
+const lookupCache = new SharedReads<unknown>(LOOKUP_CACHE_MS, LOOKUP_CACHE_MAX);
+const lookupStats = { asked: 0, misses: 0 };
 
 function lookupCached<T>(key: string, read: () => Promise<T>): Promise<T> {
-  const now = Date.now();
-  const hit = lookupCache.get(key);
-  if (hit && now - hit.at >= 0 && now - hit.at < LOOKUP_CACHE_MS) {
-    lookupStats.hits++;
-    return hit.value as Promise<T>;
-  }
-  lookupStats.misses++;
-  if (lookupCache.size >= LOOKUP_CACHE_MAX) lookupCache.clear();
-  const value = read();
-  const entry = { at: now, value };
-  lookupCache.set(key, entry);
-  // A read that fails is not kept: the next request tries again.
-  value.catch(() => {
-    if (lookupCache.get(key) === entry) lookupCache.delete(key);
-  });
-  return value;
+  lookupStats.asked++;
+  const counted = (): Promise<T> => {
+    lookupStats.misses++;
+    return read();
+  };
+  return lookupCache.get(key, counted) as Promise<T>;
 }
 
 /** Tests only: the lookup cache's hit and miss counts since the last reset. */
 export function lookupCacheStatsForTests(): { hits: number; misses: number } {
-  return { ...lookupStats };
+  return { hits: lookupStats.asked - lookupStats.misses, misses: lookupStats.misses };
 }
 
 /** Forget every cached lookup: after a name write on this isolate, and in tests. */
 export function resetLookupCache(): void {
   lookupCache.clear();
-  lookupStats.hits = 0;
+  lookupStats.asked = 0;
   lookupStats.misses = 0;
 }
 
