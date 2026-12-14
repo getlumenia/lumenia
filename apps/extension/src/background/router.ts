@@ -21,7 +21,7 @@ import {
 import { API_HOSTS, VERSION, netConfig } from "../config";
 import { readBalance } from "../lib/balance";
 import { ext, isFirefox } from "../lib/browser";
-import { ExtError, MESSAGES, fail, openLinksMessage, toFailure } from "../lib/errors";
+import { ExtError, fail, lossOnLeaving, openLinksMessage, toFailure } from "../lib/errors";
 import { openLinks } from "../lib/links";
 import { RequestSchema, type Request, type ResponseMap } from "../lib/messages";
 import { sealLink, unsealLink } from "../lib/sealed";
@@ -287,8 +287,11 @@ async function handle(req: Request): Promise<ResponseMap[Request["type"]]> {
       const open = openLinks(await allRecords());
       if (open.length > 0 && !req.leaveOpenLinks) throw new ExtError("open-links", openLinksMessage(open));
       // An account made here and never backed up has no other copy anywhere: forgetting it deletes
-      // the account and any money in it, for good.
-      if ((await backupView()).needed && !req.loseAccount) throw new ExtError("not-backed-up", MESSAGES["not-backed-up"]);
+      // the account and any money in it, for good. One whose backup nobody confirmed as its own may
+      // have no other copy either, so it is asked about too, as backup.useExisting does.
+      const [backup, held] = await Promise.all([backupView(), accountView()]);
+      const loss = lossOnLeaving(backup.needed, held ? held.bound : true);
+      if (loss && !req.loseAccount) throw new ExtError("not-backed-up", loss);
       return forget();
     }
     case "settings.set": {

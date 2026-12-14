@@ -94,6 +94,15 @@ export const UNCONFIRMED_LOSS =
   "We can't confirm a backup that opens this account. If it has none, it and any money in it are gone for good once it leaves this browser.";
 
 /**
+ * What an account may lose when it leaves this browser, or null when its backup is confirmed as its
+ * own. One rule for the popup, which says it before asking, and the worker, which refuses with it.
+ */
+export function lossOnLeaving(backupNeeded: boolean, bound: boolean | null): string | null {
+  if (backupNeeded) return MESSAGES["not-backed-up"];
+  return bound === true ? null : UNCONFIRMED_LOSS;
+}
+
+/**
  * "Forget this account" while links are open: what is at stake, in words. The worker refuses with
  * it and the popup shows it before asking, from the same records.
  */

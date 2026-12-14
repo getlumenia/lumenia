@@ -35,7 +35,7 @@ import {
 } from "../core";
 import { finishBackup, startBackup, type BackupDeps } from "../lib/backup";
 import { ext } from "../lib/browser";
-import { ExtError, MESSAGES, UNCONFIRMED_LOSS, fail, openLinksMessage } from "../lib/errors";
+import { ExtError, MESSAGES, fail, lossOnLeaving, openLinksMessage } from "../lib/errors";
 import { sameEmail } from "../lib/identity";
 import { asRecord, isLinkKey } from "../lib/links";
 import { BackupConflict, checkMine, fetchBox, releaseEmail, storeBox } from "../lib/recovery-client";
@@ -529,9 +529,9 @@ export async function backupUseExisting(
     // one with no backup at all (or none confirmed) may be lost for good, and so may its open links.
     const rec = await backupRecordFor(acct.pubkey);
     const lost = (await backupView()).needed;
-    const confirmed = rec?.bound === true && !lost;
-    if (!confirmed && !opts.loseAccount) throw new ExtError("not-backed-up", lost ? MESSAGES["not-backed-up"] : UNCONFIRMED_LOSS);
-    if (!confirmed && opts.open.length > 0 && !opts.leaveOpenLinks) throw new ExtError("open-links", openLinksMessage(opts.open));
+    const loss = lossOnLeaving(lost, rec?.bound ?? null);
+    if (loss && !opts.loseAccount) throw new ExtError("not-backed-up", loss);
+    if (loss && opts.open.length > 0 && !opts.leaveOpenLinks) throw new ExtError("open-links", openLinksMessage(opts.open));
     await leaveHeldAccount(acct.pubkey, { dropLinks: lost });
     await savePhase2(other, seed, password, DEFAULT_ARGON, "user");
     await local().set({ [K.account]: { pubkey: other, restoredAt: Date.now() } });

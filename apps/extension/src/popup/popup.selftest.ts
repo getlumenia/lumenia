@@ -29,7 +29,7 @@ import {
   REAL_MONEY_WARNING,
   disclosureParts,
 } from "../lib/copy";
-import { MESSAGES } from "../lib/errors";
+import { MESSAGES, UNCONFIRMED_LOSS, lossOnLeaving } from "../lib/errors";
 import { maskEmail as maskEmailLib, shortAddress as shortLib } from "../lib/identity";
 import { CHECKING, pilotStanding, standingCopy, standingRefusal, type Standing } from "../lib/standing";
 import type { ErrorCode, LinkRecord, PilotInfo } from "../lib/types";
@@ -450,6 +450,12 @@ check(
     settingsSrc.includes("Back this account up first. It lives only in this browser."),
 );
 check("E7 Settings: Change backup email", settingsSrc.includes("Change backup email"));
+// What an account may lose when it leaves this browser: the popup says it before asking, and the worker
+// refuses with the same sentence (router.ts forget, account.ts backupUseExisting), from one rule.
+check("Forget: never backed up, so it is gone for good, whatever the record says", [true, false, null].every((bound) => lossOnLeaving(true, bound) === MESSAGES["not-backed-up"]));
+check("Forget: a backup nobody confirmed (or tied to no account) is said as that", lossOnLeaving(false, null) === UNCONFIRMED_LOSS && lossOnLeaving(false, false) === UNCONFIRMED_LOSS);
+check("Forget: only a confirmed backup goes without the warning", lossOnLeaving(false, true) === null);
+check("Forget: the screen asks again when the worker knows better", settingsSrc.includes("workerLoss ?? lossOnLeaving(ws.backup.needed, bound)") && settingsSrc.includes('if (r.code === "not-backed-up") {'));
 check("E8 Settings: the lock sentence says whose key", settingsSrc.includes("Your key in this extension locks itself after this long without use."));
 check("E3 Settings: copying an address that is not open on real money says so", settingsSrc.includes("Open it on real money first, or dollars sent here can't arrive."));
 check("E1 Settings: the stale 'You're approved' line is gone, the money line says when it was checked", !settingsSrc.includes("<p class=\"fine\">You're approved for real money.</p>") && settingsSrc.includes("Checked {when(info.at)}.") && settingsSrc.includes("Check again"));
