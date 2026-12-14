@@ -234,8 +234,16 @@ export default function SendPage() {
   const [external, setExternal] = useState<{ address: string; usd: string | null } | null>(null);
   const [connecting, setConnecting] = useState(false);
 
-  async function connectWallet() {
+  /** What the last try was told belongs to it: it goes with the next try, and when another account pays. */
+  function clearAnswer() {
     setError("");
+    setRefusedByPilot(null);
+    setNeedsPassword(false);
+    setNeedsBackup(false);
+  }
+
+  async function connectWallet() {
+    clearAnswer();
     setConnecting(true);
     try {
       const { address } = await connectExternalWallet(activeNetwork());
@@ -252,6 +260,7 @@ export default function SendPage() {
   }
 
   async function switchToLumeniaAccount() {
+    clearAnswer();
     setExternal(null);
     await disconnectExternalWallet();
   }
@@ -455,10 +464,7 @@ export default function SendPage() {
   }
 
   async function sendOnce() {
-    setError("");
-    setRefusedByPilot(null);
-    setNeedsPassword(false);
-    setNeedsBackup(false);
+    clearAnswer();
     // Validate the ROUNDED amount — "0.001" parses > 0 but formats to "0.00",
     // which the ledger (and /r's parser) rejects. The guard must see what ships.
     const amt = Math.round(Number.parseFloat(amount) * 100) / 100;
