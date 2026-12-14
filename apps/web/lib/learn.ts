@@ -29,7 +29,7 @@ export const GUIDES: Guide[] = [
     body: [
       "You choose an amount and get a link. You share that link on WhatsApp, just like you'd share anything else. That's the transfer. No forms, no account numbers.",
       "Your recipient taps the link and sees the money right away, before creating anything. One more tap and it's theirs, in their browser. Afterwards they can lock it to their phone with their face or a password they choose.",
-      "The exact amount arrives, held in dollars. Receiving is free. If nobody claims the link within 7 days, you can take it back from the browser or extension you sent it from. It does not happen by itself: until you take it back, whoever holds the link can still claim it.",
+      "The exact amount arrives, held in dollars. Receiving is free. If nobody claims the link within 7 days, it stops working and the money comes back to you by itself.",
     ],
   },
   {
@@ -38,7 +38,7 @@ export const GUIDES: Guide[] = [
     summary: "Not with us, and that's the whole point.",
     body: [
       "The moment you send, your money moves into escrow on a public ledger, a shared record no single company controls. Lumenia never holds it, so we can't lend it, invest it, or lose it.",
-      "Only two people can move it: your recipient, who can claim it any time, and you, who can take it back if it isn't claimed within 7 days. The rules it waits under give nobody else a way in, us included.",
+      "It can only go to two people: your recipient, who has 7 days to claim it, and you, because it comes back by itself if nobody does. The rules it waits under give nobody else a way in, us included.",
       "Those rules can still be changed, because the product is young and fixes need a way in. Our safety page, getlumenia.com/safety, shows who can change them and how much notice it takes.",
       "Every transfer produces a public record you can check yourself. You don't have to trust a page; you can verify it.",
     ],
