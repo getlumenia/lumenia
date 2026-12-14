@@ -315,6 +315,7 @@ export const copy = {
     halted: "Lumenia is paused right now. Your money hasn't moved, and nothing on a link is lost. Please try again later.",
     busy: "The network is busy right now. Your money hasn't moved. Try again in a moment.",
     tooLate: "That took too long to reach us. Your money hasn't moved. Check that this device's clock is right, then try again.",
+    clockAhead: "This device's clock is ahead. Your money hasn't moved. Set the date and time to automatic, then try again.",
     yourDay: (limit: string) => `That goes over your limit of ${limit} a day. Your money hasn't moved. Try a smaller amount, or try again tomorrow.`,
     yourPayments: (n: number) => `You've made today's ${n} payments. Your money hasn't moved. Try again tomorrow.`,
     ourDay: "Lumenia has reached today's limit on what it can cover. Your money hasn't moved. Try again tomorrow, after midnight UTC.",

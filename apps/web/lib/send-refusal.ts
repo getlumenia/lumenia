@@ -63,6 +63,7 @@ export function sendRefusalWords(e: unknown): string | null {
   if (/\bhalted\b/i.test(why)) return w.halted;
   if (/network is busy/i.test(why)) return w.busy;
   if (/has expired; build and sign it again/i.test(why)) return w.tooLate;
+  if (/stays valid for too long/i.test(why)) return w.clockAhead;
   // One sender's share of the day: dollars in links, or payments sent straight to an account.
   const dollars = /per-sender limit of (\d{1,9}(?:\.\d+)?) USDC/i.exec(why)?.[1];
   if (dollars) return w.yourDay(whole(dollars));

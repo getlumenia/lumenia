@@ -2,7 +2,7 @@
  * What a refused send tells the sender (lib/send-refusal.ts), offline.
  *
  * The sentences on the left are the sponsor's own, copied from apps/sponsor/src/lib: caps.ts,
- * send-budget.ts, soroban-relay.ts, rate-limit.ts, client-signed.ts and pilot.ts. If one changes there
+ * send-budget.ts, soroban-relay.ts, rate-limit.ts, client-signed.ts, posted-once.ts and pilot.ts. If one changes there
  * and not here, this suite still passes and the screen falls back to its general line, so change both.
  *
  * RUN: pnpm --filter @lumenia/web test:sendrefusal
@@ -37,6 +37,7 @@ const CASES: Array<[string, Error, string | null]> = [
   ["the halt", answer(503, "sponsor temporarily halted"), w.halted],
   ["a busy network", answer(503, "the network is busy; try again shortly"), w.busy],
   ["a transaction past its own deadline", answer(400, "that transaction has expired; build and sign it again"), w.tooLate],
+  ["one a fast clock made valid for days", answer(400, "that transaction stays valid for too long; check this device's date and time, then build and sign it again"), w.clockAhead],
   ["a counter that cannot be read", answer(400, "canary cap: daily cap counter unavailable (fail-closed): the store did not answer within 2000 ms"), w.notNow],
   ["no answer at all", new Error("couldn't reach the sponsor"), w.offline],
   ["the pilot's own refusal keeps its own screen", answer(403, "this wallet is not on the pilot allowlist yet"), null],
