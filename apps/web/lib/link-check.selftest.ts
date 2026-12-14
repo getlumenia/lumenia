@@ -182,6 +182,9 @@ async function main() {
   const broken: LinkReaders = { ...readers({}), drop: async () => { throw new Error("no signal"); } };
   ok("a read that failed is never 'nothing'", is(await checkLink(one, net, broken, NOW), { state: "unread" }));
   const old: Checkable = { kind: "practice", balanceId: balance };
+  const askedOn: string[] = [];
+  await checkLink(old, net, { ...readers({}), balance: async (_id, on) => (askedOn.push(on.id), "pending") }, NOW);
+  ok("  ...asked of the network the link lives on, whatever this browser is switched to", askedOn.join() === net.id);
   ok("the first kind: waiting, done, unread", (await ask(old, { balance: "pending" })).state === "waiting" && (await ask(old, { balance: "settled" })).state === "done" && (await ask(old, { balance: "unknown" })).state === "unread");
 
   console.log("\n[6] the words");

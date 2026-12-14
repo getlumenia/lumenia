@@ -52,8 +52,8 @@ export interface ReclaimableSend {
 }
 
 /** The active network's Horizon, failing over to the second provider behind it (lib/failover.ts). */
-function server(): Horizon.Server {
-  return failoverHorizon(activeNetwork().horizonUrl);
+function server(net: NetworkConfig = activeNetwork()): Horizon.Server {
+  return failoverHorizon(net.horizonUrl);
 }
 
 // USDC carries 7 decimals; sum in integer stroops so many small balances add up
@@ -251,11 +251,12 @@ export async function loadTransfer(
  * A sent link's status straight from the ledger (FRONTEND_PLAN §1: /sent status =
  * Horizon reads on the claimable-balance id — no DB). "pending" = the balance still
  * exists (waiting to be claimed); "settled" = it's gone (claimed by the recipient,
- * or reclaimed by the sender after 7 days).
+ * or reclaimed by the sender after 7 days). `net` for a link that names its own network; without
+ * it, the one this browser is on.
  */
-export async function loadLinkStatus(balanceId: string): Promise<"pending" | "settled" | "unknown"> {
+export async function loadLinkStatus(balanceId: string, net?: NetworkConfig): Promise<"pending" | "settled" | "unknown"> {
   try {
-    await server().claimableBalances().claimableBalance(balanceId).call();
+    await server(net).claimableBalances().claimableBalance(balanceId).call();
     return "pending";
   } catch (e) {
     if ((e as { response?: { status?: number } })?.response?.status === 404) return "settled";

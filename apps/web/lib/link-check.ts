@@ -29,7 +29,7 @@ export type LinkAnswer =
   | { state: "unread" };
 
 export interface LinkReaders {
-  balance: (balanceId: string) => Promise<"pending" | "settled" | "unknown">;
+  balance: (balanceId: string, net: NetworkConfig) => Promise<"pending" | "settled" | "unknown">;
   drop: (linkHex: string, opts: { net: NetworkConfig }) => Promise<DropState | null>;
   pool: (linkHex: string, opts: { net: NetworkConfig }) => Promise<PoolState | null>;
   /** Does this escrow send what nobody claimed home by itself? */
@@ -37,7 +37,8 @@ export interface LinkReaders {
 }
 
 /**
- * Ask the ledger. `net` is the network the link names, or null when this build does not serve it.
+ * Ask the ledger. `net` is the network the LINK names (practice links live on testnet only), never
+ * the one this browser is switched to, or null when this build does not serve it.
  *
  * A link that says it is a group is asked about as one and as nothing else, because a record of the
  * other kind under the same id costs a stranger next to nothing. Without that hint the one-to-one
@@ -50,12 +51,12 @@ export async function checkLink(
   nowSec: number,
 ): Promise<LinkAnswer> {
   try {
+    if (!net) return { state: "unread" };
     if (link.kind === "practice") {
-      const status = await read.balance(link.balanceId);
+      const status = await read.balance(link.balanceId, net);
       if (status === "unknown") return { state: "unread" };
       return status === "settled" ? { state: "done" } : { state: "waiting", until: null, goesHome: true };
     }
-    if (!net) return { state: "unread" };
     const goesHome = async (contract: string) => (await read.sendsHome(net, contract)) === "yes";
     const drop = link.group ? null : await read.drop(link.linkHex, { net });
     if (drop) {
