@@ -1042,7 +1042,9 @@ async function checkChannels(config: SponsorConfig, alerts: Alert[], run: Run): 
   let read = 0;
   if (subrequestsLeft() > channelScanReserve(alerts)) {
     const turn = Math.floor(run.now / RUN_INTERVAL_MS);
-    const from = Math.floor(turn / runs); // one further on each round, so runs that are cut short do not keep missing the same ones
+    // Each round begins three further on, so runs cut short do not keep missing the same ones: where
+    // seven of the ten were read, the next round reads the other three.
+    const from = Math.floor(turn / runs) * 3;
     const accounts = Array.from({ length: size }, (_, i) => Keypair.fromSecret(pool[(turn * CHANNELS_PER_RUN + ((from + i) % size)) % pool.length]!).publicKey());
     const cursors = await kvReadMany(accounts.map(opsCursorKey));
     if (!cursors.ok) {
