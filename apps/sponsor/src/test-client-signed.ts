@@ -16,6 +16,7 @@
  *     network, and it takes no second place, share of the day or signature, on any of the six.
  * [5] the mark that tells a copy from a first post: whose it is, how long it stays, when it goes.
  * [6] a late repeat, which a browser can send by itself: never a refusal, whatever the reason.
+ * [7] the first post itself: what became of it here is its answer, whatever is left of its mark.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:client-signed
  */
@@ -74,8 +75,8 @@ const messageOf = async (run: () => unknown): Promise<string> => {
 
 const realFetch = globalThis.fetch;
 
-/** What a command is called here: its name, and a script that counts is not one that gives back. */
-const named = (c: string[]): string => (c[1] === RESERVE_SCRIPT ? "RESERVE" : c[0]!);
+/** What a command is called here: its name, and for a script what it does. EVAL is a give-back of something counted. */
+const named = (c: string[]): string => (c[1] === RESERVE_SCRIPT ? "RESERVE" : c[0] === "EVAL" && c[3]!.startsWith("posted:") ? "FORGET" : c[0]!);
 
 /**
  * The store, in memory: every command is logged, and one named command can be made to fail before it
@@ -561,6 +562,47 @@ async function lateRepeats(): Promise<void> {
   }
 }
 
+/** The ways out a wallet can be refused on, each with a transaction of its own shape. */
+async function firstPosts(): Promise<void> {
+  console.log("[7] what became of a first post is its own answer");
+  const ledger = await localLedger();
+  const quiet = { error: console.error, warn: console.warn };
+  console.error = console.warn = () => {};
+  try {
+    let failing: string | null = null;
+    const { store } = installStore(() => failing);
+    onMainnetPilot(ledger.settings);
+    await approvePilot(wallet.publicKey());
+    let sequence = 900;
+    const mine = (ops: xdr.Operation[], fee?: string) => signed(build(ops, { network: Networks.PUBLIC, fee, sequence: String(sequence++) }), wallet);
+    const held = (tx: Transaction) => store.has(`posted:mainnet:${tx.hash().toString("hex")}`);
+
+    // Refused by what runs behind the mark: the amount, the escrow's own simulation, or the shape.
+    const refusedHere: Array<[path: string, tx: Transaction]> = [
+      ["/send-link", mine(sendOps("6"))],
+      ["/v2-deposit", mine(depositOps(), "1000000")],
+      ["/v2-reclaim", mine([new Contract(ESCROW).call("reclaim", key(wallet), link())], "1000000")],
+      ["/payout", mine(merge())],
+      ["/sweep", mine(merge())],
+      ["/feebump", mine(merge())],
+    ];
+    failing = "FORGET";
+    const told: string[] = [];
+    const copied: string[] = [];
+    for (const [path, tx] of refusedHere) {
+      const first = await post(path, tx);
+      if (first.status !== 400 || !held(tx)) told.push(`${path}: ${first.status} ${first.error}, mark ${held(tx)}`);
+      const copy = await post(path, tx);
+      if (copy.status !== 202 || copy.body.hash !== tx.hash().toString("hex")) copied.push(`${path}: ${copy.status} ${copy.error}`);
+    }
+    check("refused on all six routes, and its mark could not be taken back: it still hears the refusal", told.length === 0 && ledger.posts.length === 0, told.join(" | "));
+    check("and a copy, which cannot know that nothing came of the first, is undecided", copied.length === 0, copied.join(" | "));
+  } finally {
+    Object.assign(console, quiet);
+    ledger.close();
+  }
+}
+
 /** The mark by itself, for the outcomes the routes above do not reach. */
 async function theMark(): Promise<void> {
   console.log("[5] the mark belongs to the post that left it");
@@ -650,6 +692,7 @@ async function main(): Promise<void> {
   await copies();
   await theMark();
   await lateRepeats();
+  await firstPosts();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }

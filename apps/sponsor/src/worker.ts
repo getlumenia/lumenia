@@ -396,11 +396,24 @@ const MAX_BODY_BYTES = 16 * 1024;
 const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim"]);
 
 /**
+ * The requests that were the first post of their transaction. What became of one here is its answer,
+ * whatever the store says about its mark: a mark that could not be taken back made a send over the
+ * limit, which submitted nothing, read "undecided".
+ */
+const firstPosts = new WeakSet<Request>();
+
+/** `handler`, for the one post that gets to run it. */
+const asFirstPost = <T>(request: Request, handler: () => Promise<T>) => (): Promise<T> => {
+  firstPosts.add(request);
+  return handler();
+};
+
+/**
  * `handler` for a transaction that `account` signed, once: the same one posted again reserves nothing,
  * is signed by nobody and is answered undecided (lib/posted-once.ts).
  */
-async function signedOnce<T>(config: SponsorConfig, envelope: string, account: string, handler: () => Promise<T>): Promise<T> {
-  return postedOnce(refuseUnsignedEnvelope(envelope, config.networkPassphrase, account), config.network, handler);
+async function signedOnce<T>(request: Request, config: SponsorConfig, envelope: string, account: string, handler: () => Promise<T>): Promise<T> {
+  return postedOnce(refuseUnsignedEnvelope(envelope, config.networkPassphrase, account), config.network, asFirstPost(request, handler));
 }
 
 /**
@@ -408,9 +421,9 @@ async function signedOnce<T>(config: SponsorConfig, envelope: string, account: s
  * wallet's pilot places. `tx` was read by the route (`readSend`, `readDeposit`), so it is a send that
  * the wallet signed; it must end before its mark does, or a copy of it could hold a place later.
  */
-async function sentOnce<T>(config: SponsorConfig, tx: Transaction, sender: string, handler: () => Promise<T>): Promise<T | { error: string }> {
+async function sentOnce<T>(request: Request, config: SponsorConfig, tx: Transaction, sender: string, handler: () => Promise<T>): Promise<T | { error: string }> {
   refuseLongLived(tx);
-  return postedOnce(tx, config.network, () => withPilotSlot(sender, handler));
+  return postedOnce(tx, config.network, asFirstPost(request, () => withPilotSlot(sender, handler)));
 }
 
 /** A transaction that is, or may be, on the network and was not seen decided: its hash is what settles it. */
@@ -420,10 +433,11 @@ const answerUndecided = (hash?: string): Response => json(202, { error: "submit 
  * The last look at a refusal on one of those routes. A transaction that was posted here before is
  * answered undecided, whatever the reason was for refusing the copy (lib/posted-once.ts says what a
  * refusal would do). It stands behind the routes, not in them, so that it covers the halt, the limiter,
- * the time window and a key that cannot sign, and the next reason somebody adds.
+ * the time window and a key that cannot sign, and the next reason somebody adds. The first post itself
+ * has nothing to ask.
  */
 async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
-  if (answer.status < 400 || request.method !== "POST" || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
+  if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
   try {
     const { config } = serviceConfigFromEnv();
     const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network);
@@ -785,7 +799,7 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), body.recipientPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
         const claim = { xdr: body.xdr, recipientPublicKey: body.recipientPublicKey, balanceId: body.balanceId };
-        return json(200, await signedOnce(config, claim.xdr, claim.recipientPublicKey, () => feebumpHandler(server, config, signer, claim)));
+        return json(200, await signedOnce(request, config, claim.xdr, claim.recipientPublicKey, () => feebumpHandler(server, config, signer, claim)));
       }
 
       if (method === "POST" && url === "/send-link") {
@@ -796,7 +810,7 @@ const handlers = {
         if (rl.limited) return json(429, { error: rl.reason });
         const send = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
         const { inner } = readSend(config, signer, send);
-        const out = await sentOnce(config, inner, send.senderPublicKey, () => sendLinkHandler(server, config, signer, send));
+        const out = await sentOnce(request, config, inner, send.senderPublicKey, () => sendLinkHandler(server, config, signer, send));
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         return json(200, out);
       }
@@ -812,7 +826,7 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
         const payout = { xdr: body.xdr, senderPublicKey: body.senderPublicKey, destination: body.destination, amount: body.amount };
-        return json(200, await signedOnce(config, payout.xdr, payout.senderPublicKey, () => payoutHandler(server, config, signer, payout)));
+        return json(200, await signedOnce(request, config, payout.xdr, payout.senderPublicKey, () => payoutHandler(server, config, signer, payout)));
       }
 
       if (method === "POST" && url === "/sweep") {
@@ -834,7 +848,7 @@ const handlers = {
           balanceId: body.balanceId,
           amount: body.amount,
         };
-        return json(200, await signedOnce(config, sweep.xdr, sweep.throwawayPublicKey, () => sweepHandler(server, config, signer, sweep)));
+        return json(200, await signedOnce(request, config, sweep.xdr, sweep.throwawayPublicKey, () => sweepHandler(server, config, signer, sweep)));
       }
 
       /* Circle CCTP inbound (hackathon build, 2026-09-19): the sponsor pays the Soroban fee to mint
@@ -1036,7 +1050,7 @@ const handlers = {
         if (rl.limited) return json(429, { error: rl.reason });
         const deposit = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
         const { inner } = readDeposit(config, deposit);
-        const out = await sentOnce(config, inner, deposit.senderPublicKey, () => relayDepositHandler(config, signer, deposit));
+        const out = await sentOnce(request, config, inner, deposit.senderPublicKey, () => relayDepositHandler(config, signer, deposit));
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         /* 202, not 200, when the transaction is on the network but we could not observe it land.
          * 200 asserts the deposit happened, and the client turned anything else into "your money
@@ -1057,7 +1071,7 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
         const reclaim = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
-        const out = await signedOnce(config, reclaim.xdr, reclaim.senderPublicKey, () => relayReclaimHandler(config, signer, reclaim));
+        const out = await signedOnce(request, config, reclaim.xdr, reclaim.senderPublicKey, () => relayReclaimHandler(config, signer, reclaim));
         // Same 202 contract as /v2-deposit and /v2-claim: accepted, undecided, here is the hash.
         return json(out.confirmed === false ? 202 : 200, out);
       }

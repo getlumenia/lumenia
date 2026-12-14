@@ -1350,8 +1350,8 @@ async function main() {
     const never = counted({ get: ["NOT_FOUND"] });
     const cut = await metered(() => relayDepositHandler(TESTNET, realSigner, { xdr: deposit("1000000").toXDR(), senderPublicKey: sender.publicKey() }, never.deps));
     check(
-      `a deposit the RPC never shows stops polling with five subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
-      cut.used === LIMIT - 5 && never.calls.get > 0 && never.calls.get < 41,
+      `a deposit the RPC never shows stops polling with four subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
+      cut.used === LIMIT - 4 && never.calls.get > 0 && never.calls.get < 41,
       `${cut.used} used, ${never.calls.get} polls`,
     );
     check("and answers what a closed window answers: {confirmed:false} with the hash (the Worker's 202)", !!cut.out.returned && cut.out.returned.confirmed === false && /^[0-9a-f]{64}$/.test(cut.out.returned.hash), cut.out.message);
