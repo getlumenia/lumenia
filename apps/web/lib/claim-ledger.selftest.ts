@@ -8,10 +8,13 @@
  *   [b] which readings may replace which: a non-answer never replaces an answer, and nothing replaces
  *       a settled screen
  *   [c] the patience timer and the settled screen
+ *   [f] an escrow that would not take a deposit, in words (lib/deposit-refusal.ts)
  *
  * RUN: pnpm --filter @lumenia/web test:claimledger   (offline, no keys, no network)
  */
 import { afterPatience, afterSettled, decideDrop, keepAnswer, withAnswer, type LedgerRead } from "./claim-ledger";
+import { copy } from "./copy";
+import { DepositRefusedError, depositRefusalOf, depositRefusalWords, type DepositRefusal } from "./deposit-refusal";
 
 let passed = 0;
 let failed = 0;
@@ -67,6 +70,30 @@ ok("patience turns an endless 'reading' into the honest 'unread' line", same(aft
 ok("...and leaves every other state alone", [AMOUNT, UNREAD, NONE, SPENT, OFF].every((l) => same(afterPatience(l), l)));
 ok("a settled claim hides the figure", same(afterSettled(), SPENT));
 ok("the decisions return fresh objects (no caller can change what the next one gets)", decideDrop({ kind: "none" }, false).ledger !== decideDrop({ kind: "none" }, false).ledger);
+
+const CHAIN_WORDS = /\b(wallet|crypto|usdc|stellar|blockchain|gas|on-chain|ledger|escrow|contract|transaction)\b/i;
+console.log("\n[f] an escrow that would not take a deposit, in words");
+const sim = (n: number) => `HostError: Error(Contract, #${n})\n\nEvent log (newest first):\n   0: [Diagnostic Event] topics:[error, Error(Contract, #10)]`;
+const REFUSALS: [number, DepositRefusal, string | null][] = [
+  [17, "link-limit", copy.errors.linkLimit],
+  [18, "escrow-limit", copy.errors.escrowLimit],
+  [1000, "paused", copy.errors.linksPaused],
+  [10, "not-enough", copy.errors.notEnough],
+  [1, "other", null],
+  [12, "other", null],
+  [170, "other", null],
+];
+for (const [n, refusal, words] of REFUSALS) {
+  ok(`#${n} is "${refusal}": the first error counts, not the ones the event log repeats`, depositRefusalOf(sim(n)) === refusal);
+  const e = new DepositRefusedError("deposit", sim(n));
+  ok(`  ...and ${words === null ? "has no sentence of its own" : "has its sentence"}`, e.refusal === refusal && depositRefusalWords(e) === words);
+}
+ok("text with no contract error in it is 'other'", ["", "Error(WasmVm, MissingValue)", "Error(Auth, InvalidAction)", "timeout"].every((t) => depositRefusalOf(t) === "other"));
+ok("the error keeps the text other code reads ('deposit simulation failed: ...')", /^deposit simulation failed: HostError/.test(new DepositRefusedError("deposit", sim(17)).message) && /^group deposit simulation failed: /.test(new DepositRefusedError("group deposit", sim(17)).message));
+ok("only that error gets these words: an Error with the same text does not", depositRefusalWords(new Error(`deposit simulation failed: ${sim(17)}`)) === null && depositRefusalWords(null) === null);
+const SENTENCES = [copy.errors.linkLimit, copy.errors.escrowLimit, copy.errors.linksPaused, copy.errors.notEnough, copy.errors.linkNotMade];
+ok("every one of them says the money has not moved, in plain words", SENTENCES.every((s) => /Your money hasn't moved/.test(s) && !CHAIN_WORDS.test(s) && /^[\x20-\x7e]*$/.test(s)));
+ok("  ...and only the ones that another try can fix say to try again", /try again later/i.test(copy.errors.escrowLimit) && /try again later/i.test(copy.errors.linksPaused) && !/try again/i.test(copy.errors.linkLimit) && !/try again/i.test(copy.errors.notEnough));
 
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"} CLAIM LEDGER SELF-TEST ${passed}/${passed + failed}`);
 if (failed > 0) process.exit(1);

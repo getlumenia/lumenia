@@ -53,6 +53,7 @@ import {
   MIN_POOL_SLOTS,
 } from "../../../lib/lumendrop";
 import { claimPasswordProblem } from "../../../lib/claim-password";
+import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
@@ -434,6 +435,12 @@ export default function GroupPage() {
          the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
          record goes, or /sent would list a pot that holds nothing. */
       if (kept.record) forgetSent(kept.id);
+      /* The escrow refused the pot in its simulation: its limits and its pause have their own words,
+         and anything else it can say is a contract error, which is machinery too. */
+      if (e instanceof DepositRefusedError) {
+        setError(depositRefusalWords(e) ?? copy.errors.linkNotMade);
+        return;
+      }
       const msg = (e as Error).message ?? "";
       /* The refusals worth repeating verbatim are the ones written for the person who hit them -
          the network scope, the share count, the per-share floor. Anything with a status code or an
@@ -444,7 +451,7 @@ export default function GroupPage() {
          filter what is left. */
       const clean = msg.replace(/^\/[\w-]+\s*(?:->|→)\s*\d{3}:\s*/, "");
       setError(
-        clean && !/^\/|xdr|\d{3}:/i.test(clean) ? clean : "We couldn't make that link. Your money hasn't moved.",
+        clean && !/^\/|xdr|\d{3}:/i.test(clean) ? clean : copy.errors.linkNotMade,
       );
     } finally {
       setBusy(false);

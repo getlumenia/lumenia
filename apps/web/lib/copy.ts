@@ -247,6 +247,14 @@ export const copy = {
     // never reach a money surface (vocabulary law). Honest: a rejected inner tx
     // means nothing moved.
     moneySafe: "We couldn't finish. Your money hasn't moved. Try again.",
+    // What the escrow itself refused before anything was signed (lib/deposit-refusal.ts). "Try again"
+    // is said only where trying again can work.
+    linkLimit: "That's more than one link can hold right now. Your money hasn't moved. Try a smaller amount.",
+    escrowLimit:
+      "All open links together can hold only so much, and this one would go over it. Your money hasn't moved. Try a smaller amount, or try again later.",
+    linksPaused: "New links are paused right now. Your money hasn't moved, and links already out keep working. Please try again later.",
+    notEnough: "That's more than you have. Your money hasn't moved.",
+    linkNotMade: "We couldn't make that link. Your money hasn't moved.",
     // Collect: the waiting money is already GONE (collected earlier, or the sender
     // reclaimed it after 7 days). Terminal, not retryable — the list refreshes so
     // the stale item disappears. Told calmly, never as "try again forever".

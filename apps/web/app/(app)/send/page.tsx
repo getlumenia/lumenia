@@ -30,6 +30,7 @@ import type { Signer } from "../../../lib/signer";
 import { payToAddress, SendUnconfirmedError } from "../../../lib/send";
 import { submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
 import { createV2Link, DepositUncertainError, errorName, linkOrigin, v2DepositLanded } from "../../../lib/lumendrop";
+import { depositRefusalWords } from "../../../lib/deposit-refusal";
 import { claimPasswordProblem } from "../../../lib/claim-password";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
@@ -681,6 +682,15 @@ export default function SendPage() {
           hashes: submitHashes(e),
           signed: e.signed,
         });
+        return;
+      }
+
+      /* The escrow's own answer to this amount, read before anything was signed: the most one link
+         may hold, the most all of them may hold together, or its pause (LumenDrop 0.4.0). "Try
+         again" would be false for the first, so each says what can be done about it. */
+      const refused = depositRefusalWords(e);
+      if (refused) {
+        setError(refused);
         return;
       }
 

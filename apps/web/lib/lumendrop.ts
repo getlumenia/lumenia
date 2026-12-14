@@ -37,6 +37,7 @@ import { submitOrConfirm } from "./submit";
    back "this payout already has a share" is a SUCCESS wearing a failure's clothes, and the classifier
    is what knows the difference. (No cycle: claim-error.ts imports nothing from here.) */
 import { classifyClaimError } from "./claim-error";
+import { DepositRefusedError } from "./deposit-refusal";
 
 import { netKey } from "./scoped-store";
 /* What a link carries besides its id is read and written in lib/link-fragment.ts, a pure module the
@@ -475,7 +476,7 @@ export async function createV2Link(opts: {
     .build();
 
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`deposit simulation failed: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new DepositRefusedError("deposit", sim.error);
   // Sender authorizes (source-account auth covers the SAC transfer). The transaction the signer
   // RETURNS is the one that goes on the wire: a local key signs in place, but an external wallet
   // (lib/wallets-kit.ts) signs a copy it received as XDR, and the copy is where the signature is.
@@ -641,7 +642,7 @@ export async function createV2GroupLink(opts: {
     .build();
 
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`group deposit simulation failed: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new DepositRefusedError("group deposit", sim.error);
   const prepared = await opts.signer.sign(rpc.assembleTransaction(tx, sim).build());
   const retrySafeAfter = Number(prepared.timeBounds?.maxTime ?? 0) * 1000 || Number.POSITIVE_INFINITY;
 
