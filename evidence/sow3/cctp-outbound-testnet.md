@@ -1,7 +1,7 @@
 # CCTP outbound on testnet: Stellar testnet to Base Sepolia
 
 SOW 3, "a second place to land". Recorded 2026-12-11; run 5, the first on the deployed testnet
-Worker, on 2026-12-12.
+Worker, on 2026-12-12; run 6, the deployed Worker minting on Base itself, on 2026-12-14.
 
 ## What was run
 
@@ -212,6 +212,88 @@ WEB_URL=http://localhost:3005 SPONSOR_REISSUE=1 BASE_LANDING_RECORD=1 \
 Every figure in the table was read back from Horizon, from Base Sepolia's public RPC and from the
 Worker's status route after the run, not copied from the test's own output.
 
+### Run 6: the deployed Worker mints on Base itself, and the recipient leaves
+
+Recorded 2026-12-14 between 08:40 and 10:03 UTC. The review of the Worker's own mint
+(`security/REMEDIATION_LOG.md`, section 7) had left its assumptions about live services open as
+BM-21, because no deployed Worker had a minter key. At 08:46 UTC the testnet Worker got one: a key
+made for this and nothing else, `0x1657551Ec68c7F30636b01e257C698133e314389`, with 0.005 Base
+Sepolia ETH (`0x3df1260a72076a3b2dd7c39559816a0f33c1e3ef20b0ed3ddd82f0576271804f`). No mainnet Worker
+has one.
+
+**1. What a Base endpoint says when it refuses.** `spike13` (`apps/sponsor/src/spike13-base-endpoint.ts`)
+sent one transaction per refusal to `sepolia.base.org` through the module's own send, and twice all
+14 answers were read the way a mint needs them:
+
+| Sent | The endpoint | The module reads |
+|---|---|---|
+| a used nonce; a mined transaction's bytes again | `nonce too low: next nonce 15, tx nonce 14` | taken: the receipt decides |
+| a key with no ETH; more value than the key holds | `insufficient funds for gas * price + value: ...` | rejected |
+| too little gas; more than a block's | `intrinsic gas too low`; `exceeds block gas limit` | rejected |
+| another chain's id; 130 KB of data | `invalid chain ID`; `oversized data: transaction size 131316, limit 131072` | rejected |
+| a price under the base fee; a second transaction for a waiting nonce at the same price | `transaction underpriced`; `replacement transaction underpriced` | rejected |
+| the same bytes again | `already known` | accepted |
+| a request over the limit | HTTP 429 `{"code":-32007,"message":"25/second request limit reached"}` | turned away: nothing was sent |
+
+A body that is not JSON gets HTTP 400 and an unknown method HTTP 401. The refusals are pinned in
+`test:cctp-base-mint`.
+
+**2. The store.** `store-scripts` ran every store script of `apps/sponsor/src/lib` on the testnet's
+real store, ten at once: 28 checks passed. Until then they had run against local stand-ins only.
+
+**3. How far back the Stellar RPC remembers.** 120,960 ledgers, 7.0 days, on both networks' primary
+providers. The sweep gives a listed burn up after three days at most, so the transaction it checks a
+burn against is always still there.
+
+**4. Base's own public endpoint turned the Worker away.** It allows 25 requests a second per address,
+and the addresses a Worker's requests leave from are shared with other people's Workers. A laptop
+never sees this, which is why runs 3 and 4 looked clean. Asked from Cloudflare's network:
+
+| Endpoint | The mint's batch of eight reads, served |
+|---|---|
+| `sepolia.base.org` | 58 of 69 |
+| `base-sepolia-rpc.publicnode.com` | 29 of 29 |
+| `base-sepolia-public.nodies.app` | 23 of 23 |
+| `mainnet.base.org` | **2 of 30** |
+| `base-mainnet.g.alchemy.com/public` | 23 of 23 |
+| `base-public.nodies.app` | 23 of 23 |
+
+So the quote offered the Worker's own mint on and off: with the key just set, 1 of 29 quotes said it
+would mint. Two fixes followed. A refused request now goes to the next endpoint (`1bf2ac8`). And the
+endpoint counts calls, not requests, so it can serve half a batch and refuse the rest inside an HTTP
+200: of 120 batches of five, 74 came back whole, 31 as HTTP 429 and 15 half refused. That counts as a
+refusal too (`3d0d4bb`). Measured on the deployed Worker after the first fix, 14 of 16 quotes said
+`workerMints: true`; after the second, 30 of 30.
+
+**5. The recipient closes the claim screen.** `spike14` (`apps/sponsor/src/spike14-closed-tab-mint.ts`)
+burns 0.1 USDC for a new Base address, drops the connection in the middle of the Worker's first look
+at the attested burn (or never asks the Worker at all), and from then on looks at Base and Circle only.
+
+| | Closed 0.9 s into the poll | Closed 0.25 s in | Closed 0.25 s in | Closed 0.1 s in | Closed before the attestation |
+|---|---|---|---|---|---|
+| Worker | `48a45609` | `48a45609` | `bf59be91` | `bf59be91` | `bf59be91` |
+| burn (Stellar) | `48fc7d416be9639be5c48ed650a1515adac73a1d89e248a9a44b50505dc4ff9e` (09:36:42Z) | `2e7ed84f27cb3635b6d8e9d8be3a3533bd94fa972743caf66b3828692c90862e` (09:37:22Z) | `6a40a6bc42f925fd9bc1f10f50872cae0edbd505df67342718ff8aeffe22a413` (09:52:58Z) | `1f51161b766418ce1d814a4e2c987733193193cefa5bfef5cd8f951d4ab36586` (09:53:18Z) | `d6c1ee0651234194f20649ba9b52f095e28dde1425a34484d3392f9b474ac7d5` (09:58:23Z) |
+| the Worker's request | cancelled | cancelled | cancelled | cancelled | none was made |
+| mint (Base Sepolia) | `0x0aeac5118e2f1dbf780c4d486221ccfe7a84ac721c216bea35514314005b5428` (09:36:49Z) | `0xef2822488cf9b84b71db3fefb38aa889ec8c94be676030936ea8ce1d3db6b51f` (10:03:29Z) | `0x3fded059e3071b044d5bbd1b33b5110de3d4be4fe18fd3733ef79e1a2700c9e2` (09:53:04Z) | `0x2f7c85d8cb4f8e9c1309728c9e810818f25c012f43bd6f81ef55246868e5683e` (09:53:25Z) | `0x5c9d64c6f4fa433e3f3edd35e01e635b36e81b675a3cf39508abf3dfbc2e57c7` (10:03:31Z) |
+| minted by | the cancelled request | **not by it**; the 15-minute run, 26 minutes later | the cancelled request | the cancelled request | the 15-minute run |
+| burn to mint | 7 s | 26 min | 6 s | 7 s | 308 s |
+
+Each recipient is a new address that had never held anything; each ended with 0.1 USDC and no ETH,
+read from Base Sepolia. Every mint was sent by the Worker's minter key and cost about 0.000001 ETH.
+
+The second column is a fault this run found. The Worker handed a mint to `waitUntil` once it had begun
+one, but the reads before it died with the connection, so a screen closed in the first instant left
+the money to the 15-minute run. Since `a1e0a6d` the whole of every request is handed over, and the two
+columns after it are the same test on the fixed version. The same fault, on the sender's side, is in
+[incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md).
+
+The claim screen was then run once more in a browser against that version
+(`apps/web/e2e/base-landing.spec.ts`, `SPONSOR_REISSUE=1`): it passed, and it still chose Circle's
+forwarding, which costs the recipient about $0.05 and the sponsor nothing. $0.30 was burned in
+`8dee949c9a437469af5e0be05a636710cbbecec44dbaf7137cb3e4e9a9a6c40f` (10:14:33Z) and minted by Circle's
+relayer 6 s later in `0xb0e6b6b20a0e6e4620c57f2c9ed6875f89b9ebe2b0212502eac29e1de51abe7e`: fee
+0.052298, received 0.247702 USDC.
+
 ## What this shows
 
 - **The Forwarding Service accepts a Stellar-source burn to Base on testnet.** The docs list Base as a forwarding destination but say nothing about Stellar as a forwarding source. In both runs Circle's own relayer submitted the mint, from an address that is not ours. Iris named that transaction both as `forwardTxHash` and as `destinationMintTxHash`.
@@ -224,8 +306,8 @@ Worker's status route after the run, not copied from the test's own output.
 ## Not proven here
 
 - **Mainnet.** The SOW's $1.00 transfer of the builder's own money, with its burn-to-mint time, is still to be done. On mainnet the route stays off (`CCTP_BURN_ENABLED` unset), and it can be opened to one account with `CCTP_BURN_ONLY_FOR`. Stellar-to-Base forwarding on mainnet is **UNVERIFIED**.
-- **The deployed Worker's own mint.** Runs 1 and 2 ran the policy in a local process with a throwaway fee payer. Run 3 ran the whole Worker under a local `wrangler dev`, with the same kind of fee payer. Run 4 ran a local `wrangler dev` that signed with the testnet sponsor key. Run 5 is the first on the deployed testnet Worker (`f30c0ad0`), and it covers the forwarded way only: that Worker has no minter key, so its own mint has never run there.
-- **The Worker-side `receiveMessage` submitter** for burns the Forwarding Service does not mint is built (`apps/sponsor/src/lib/cctp-base-mint.ts`) and was proven on testnet by run 3. It stays off on a Worker until the owner sets the secret `CCTP_BASE_MINTER_KEY` and funds that key with ETH on Base. It has not run on the deployed testnet Worker. It was reviewed on 2026-12-11 after run 4 (findings BM-1 to BM-21 in `security/REMEDIATION_LOG.md`, `test:cctp-base-mint` 271/271); the review's seven live re-checks wait for that key (BM-21). On mainnet it is **UNVERIFIED** and off, as the outbound route itself is.
+- **The Worker's own mint for real money.** On testnet the deployed Worker mints by itself (run 6). On mainnet it is **UNVERIFIED** and off, as the outbound route itself is: it needs the owner's own minter key (`CCTP_BASE_MINTER_KEY`) with a little ETH on Base, and an endpoint of the owner's own in `CCTP_BASE_RPC_URL`. Base calls its public endpoints rate limited and "not suitable for production apps", and from Cloudflare's network `mainnet.base.org` refused 28 of 30 batches; the two public endpoints behind it served every one, but nobody owes us that tomorrow.
+- **Known limits of that mint**, open in `security/REMEDIATION_LOG.md`: a final record is never re-opened (BM-11), nothing pages for a low minter balance (BM-13), a transaction stuck under a risen base fee is not replaced (BM-18), and two nodes that disagree can leave a mined mint out of the day's count (BM-19).
 - **The claim screen on the deployed site.** Run 4 used a local production build and a local Worker; run 5 the same local build against the deployed Worker. getlumenia.com itself does not carry the screen until the web is pushed. After the push the same spec runs with no overrides: `pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts`.
 - **A real phone.** The recordings are headless Chrome at a phone's size. No handset and no in-app webview was used.
-- **Timing is thirteen samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, and 9 s through the deployed Worker. Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser. It is not a distribution.
+- **Timing is nineteen samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, and 9 and 6 s through the deployed Worker. Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser, and 6, 7 and 7 s after a closed tab; left to the 15-minute run, 5 minutes and 26 minutes. It is not a distribution.

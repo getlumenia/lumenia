@@ -72,6 +72,56 @@ that a second provider's 404, 410 or 403 is never an answer, that a list of hist
 `apps/web/lib/failover.selftest.ts` **115/115** and `apps/sponsor/src/test-failover.ts` **93/93**
 (both 2026-12-11, after the review).
 
+## Base, behind the Worker's own mint (2026-12-14)
+
+The Worker asks Base too: for the quote, for the state of a burn and for its own mint. Until
+2026-12-14 it asked one endpoint per network, Base's public one. Setting the testnet Worker's minter key
+that morning showed what no laptop had: from Cloudflare's network that endpoint turned most of the
+requests away. It allows 25 a second per address, and a Worker's requests leave from addresses shared
+with other people's Workers. Base says so itself: its public endpoints are rate limited and
+["not suitable for production apps"](https://docs.base.org/base-chain/quickstart/connecting-to-base).
+
+| Asked from Cloudflare's network, the mint's batch of eight reads | Served |
+|---|---|
+| `sepolia.base.org`, the primary | 58 of 69 |
+| `base-sepolia-rpc.publicnode.com`, second | 29 of 29 |
+| `base-sepolia-public.nodies.app`, third | 23 of 23 |
+| `mainnet.base.org`, the primary | 2 of 30 |
+| `base-mainnet.g.alchemy.com/public`, second | 23 of 23 |
+| `base-public.nodies.app`, third | 23 of 23 |
+
+Every read of Base and the send of a mint now go through the same layer. One rule is new. The endpoint
+counts calls, not requests, so it can serve half a batch and refuse the rest inside an HTTP 200: of 120
+batches of the quote's five reads, 74 came back whole, 31 as HTTP 429 and 15 half refused. The caller
+tells the layer what a refusal looks like in an answer (`turnedAway`), and a refusal there counts as a
+429: the whole batch goes to the next endpoint, and the first one rests for ten seconds. A send moves
+on only after such a refusal, as the same signed bytes.
+
+On the deployed testnet Worker the quote offered the Worker's mint in 1 read of 29 before, in 14 of 16
+with the failover, and in 30 of 30 once half an answer counted as a refusal. `CCTP_BASE_RPC_URL` and
+`CCTP_BASE_RPC_FALLBACK_URL` choose the endpoints; for real money the owner names their own first.
+
+Offline: `apps/sponsor/src/test-failover.ts` 109/109 and `test-cctp-base-mint.ts` 302/302. Live, with
+Base's endpoints taken away on both networks, the whole check again at 2026-12-14 10:12 UTC, **PASS
+29/29**; its Stellar part repeats the one below, and its Base part says:
+
+```
+[Base Sepolia] primary base-testnet.primary-taken-away.invalid: taken away; behind it: base-sepolia-rpc.publicnode.com, base-sepolia-public.nodies.app
+    log [failover] base-testnet.primary-taken-away.invalid: unreachable; trying base-sepolia-rpc.publicnode.com, base-testnet.primary-taken-away.invalid skipped for 60 s
+  ok   a batch of reads with the primary away: answered by the next endpoint, on the pinned chain  (HTTP 200, chain 84532, block 71606299, 191 ms)
+  ok   base-sepolia-rpc.publicnode.com alone: the pinned chain  (HTTP 200, chain 84532, block 71606299, 63 ms)
+  ok   base-sepolia-public.nodies.app alone: the pinned chain  (HTTP 200, chain 84532, block 71606301, 288 ms)
+  ok   the status reader (usedNonces) with the primary away: the burn minted on 2026-12-11 is minted  (true, 64 ms)
+
+[Base] primary base-mainnet.primary-taken-away.invalid: taken away; behind it: base-mainnet.g.alchemy.com, base-public.nodies.app
+    log [failover] base-mainnet.primary-taken-away.invalid: unreachable; trying base-mainnet.g.alchemy.com, base-mainnet.primary-taken-away.invalid skipped for 60 s
+  ok   a batch of reads with the primary away: answered by the next endpoint, on the pinned chain  (HTTP 200, chain 8453, block 70263768, 264 ms)
+  ok   base-mainnet.g.alchemy.com alone: the pinned chain  (HTTP 200, chain 8453, block 70263769, 50 ms)
+  ok   base-public.nodies.app alone: the pinned chain  (HTTP 200, chain 8453, block 70263770, 316 ms)
+
+PASS LIVE FAILOVER CHECK 29/29
+```
+
 ## Web client output
 
 ```
