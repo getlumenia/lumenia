@@ -1,4 +1,14 @@
-/** The post-deploy checks (lib/deploy-check.ts), offline. */
+/**
+ * The post-deploy checks, offline: lib/deploy-check.ts, and the refusals of the two live checks that
+ * spend (cli/concurrency-check.ts, live-payout-check.ts), run as processes against a local stand-in.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { allPassed, checkHealth, formatChecks, onlyWaiting, waitForDeploy, type HealthSnapshot } from "./lib/deploy-check.js";
 
 let pass = 0;
@@ -31,6 +41,59 @@ function healthy(over: Partial<HealthSnapshot> = {}): HealthSnapshot {
 
 const failed = (h: HealthSnapshot | null, e = { network: "mainnet" as const, since: DEPLOY }) =>
   checkHealth(h, e).filter((l) => !l.ok).map((l) => l.name);
+
+/**
+ * The two checks that make the sponsor spend, each against a stand-in Worker that says which network
+ * it serves and refuses everything else, so no run here reaches a real network. HOME is a folder of
+ * its own: on mainnet concurrency-check writes the keys it is about to use under it.
+ */
+async function spendingChecks(): Promise<void> {
+  console.log("[4] the two live checks that spend ask the Worker for its network first");
+  const home = mkdtempSync(join(tmpdir(), "lumenia-check-"));
+  const keyFiles = () => (existsSync(join(home, ".lumenia")) ? readdirSync(join(home, ".lumenia")) : []);
+  const G = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+  let serves = "mainnet";
+  let asked: string[] = [];
+  const worker = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.statusCode = req.url === "/health" ? 200 : 503;
+    res.end(JSON.stringify(req.url === "/health" ? { ok: true, network: serves, account: G, sponsorPublicKey: G, contract: `C${"A".repeat(55)}`, usdcCode: "USDC", usdcIssuer: G } : { error: "stand-in" }));
+  });
+  await new Promise<void>((ok) => worker.listen(0, "127.0.0.1", ok));
+  const url = `http://127.0.0.1:${(worker.address() as AddressInfo).port}`;
+  const run = async (network: string, file: string, ...args: string[]) => {
+    serves = network;
+    asked = [];
+    const child = spawn(process.execPath, [...process.execArgv, fileURLToPath(new URL(file, import.meta.url)), ...args], { env: { ...process.env, HOME: home, SPONSOR_URL: url } });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const code = await new Promise<number | null>((ok) => child.on("close", ok));
+    return { code, out, onlyHealth: asked.join() === "GET /health", posts: asked.filter((a) => a === "POST /create-account").length };
+  };
+  const said = (r: { out: string }) => r.out.split("\n").filter((l) => /serves|add --yes|stand-in/.test(l)).join(" ").trim().slice(0, 200);
+  const CONCURRENCY = "./cli/concurrency-check.ts";
+  const PAYOUT = "./live-payout-check.ts";
+  const YES = "--yes-lock-mainnet-reserve";
+
+  let r = await run("mainnet", CONCURRENCY, "--url", url, "--count", "2");
+  check("concurrency-check built for testnet refuses a mainnet Worker before asking it for an account", r.code === 2 && r.onlyHealth && /serves mainnet, not testnet/.test(r.out), said(r));
+  r = await run("testnet", CONCURRENCY, "--url", url, "--count", "2", "--network", "mainnet", YES);
+  check("and built for mainnet it refuses a testnet Worker, before it writes a key", r.code === 2 && r.onlyHealth && /serves testnet, not mainnet/.test(r.out) && keyFiles().length === 0, said(r));
+  r = await run("mainnet", CONCURRENCY, "--url", url, "--count", "2", "--network", "mainnet");
+  check("on mainnet it stops without the explicit flag, naming what the run would lock", r.code === 2 && r.onlyHealth && /3 XLM for 2: add --yes-lock-mainnet-reserve/.test(r.out) && keyFiles().length === 0, said(r));
+  r = await run("mainnet", CONCURRENCY, "--url", url, "--count", "2", "--network", "mainnet", YES);
+  check("with the flag it goes ahead, the keys on disk first", r.posts === 2 && keyFiles().length === 1, `${r.posts} requests for an account, ${keyFiles().length} key file`);
+  r = await run("testnet", CONCURRENCY, "--url", url, "--count", "2");
+  check("on a matching testnet Worker it needs no flag", r.posts === 2, `${r.posts} requests for an account`);
+  r = await run("mainnet", PAYOUT);
+  check("live-payout-check, which builds for testnet only, refuses a mainnet Worker before asking for an account", r.code === 1 && r.onlyHealth && /serves mainnet/.test(r.out), said(r));
+  r = await run("testnet", PAYOUT);
+  check("and goes ahead on a testnet one", r.posts === 1, said(r));
+
+  worker.close();
+  rmSync(home, { recursive: true, force: true });
+}
 
 async function main(): Promise<void> {
   console.log("[1] one reading");
@@ -90,6 +153,8 @@ async function main(): Promise<void> {
   check("a markdown table with a header", t.startsWith("| Check | Result | Detail |\n|---|---|---|"));
   check("pipes in details are escaped", t.includes("a\\|b"));
   check("failures read FAIL", /\| not halted \| FAIL \|/.test(t));
+
+  await spendingChecks();
 
   console.log(fail === 0 ? `\n DEPLOY CHECK TESTS PASS (${pass}/${pass})` : `\n DEPLOY CHECK TESTS: ${fail} FAILED (${pass} passed)`);
   if (fail > 0) process.exit(1);

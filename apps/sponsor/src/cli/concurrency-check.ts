@@ -8,13 +8,15 @@
  *
  *   RUN: pnpm --filter @lumenia/sponsor exec tsx src/cli/concurrency-check.ts \
  *          --url https://lumenia-sponsor.avakit.workers.dev --count 20
- *   NEEDS: internet. Add `--network mainnet` to check the mainnet sponsor — that spends real
- *          sponsor reserve (1.5 XLM per account created), so keep --count small there.
+ *   NEEDS: internet. `--network mainnet` checks the mainnet sponsor. That spends real sponsor
+ *          reserve (1.5 XLM per account created), so it also needs --yes-lock-mainnet-reserve, and
+ *          a small --count.
  */
 import { Keypair, Horizon, TransactionBuilder, Networks, type Transaction } from "@stellar/stellar-sdk";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { argFail, readDeployment } from "./deployment.js";
 
 /* The network is a flag, not a constant. Hardcoding testnet here meant a run pointed at the
  * MAINNET sponsor still built and submitted against testnet: the sponsor handed out real mainnet
@@ -72,6 +74,14 @@ async function main() {
   const baseUrl = arg("--url");
   const count = Number.parseInt(arg("--count", "20")!, 10);
   if (!baseUrl) throw new Error("pass --url <sponsor base url>");
+
+  /* The Worker names its network before a key is made or anything is asked of it: pointed at the
+   * mainnet sponsor without the flag, a run spent mainnet onboarding slots on accounts it then tried
+   * to submit to testnet. */
+  await readDeployment("concurrency-check", MAINNET ? "mainnet" : "testnet", { sponsorUrl: baseUrl });
+  if (MAINNET && !process.argv.includes("--yes-lock-mainnet-reserve")) {
+    argFail("concurrency-check", `mainnet locks 1.5 XLM of sponsor reserve per account, ${count * 1.5} XLM for ${count}: add --yes-lock-mainnet-reserve to mean it`);
+  }
 
   console.log("============================================================");
   console.log(` CONCURRENCY CHECK — ${count} concurrent /create-account`);
