@@ -6,7 +6,7 @@ in the wasm?) was added on 2026-12-12. Rows 17 to 21 were run on 2026-12-13 betw
 UTC, after one test was added to `src/test.rs`: they repeat the tests, the coverage, the mutation
 run and the clean build. Rows 14, 15 and 22 are the contract-security workflow, run by hand on the
 public Linux runner that night, from 23:14 to 23:28 UTC: the fuzzer and the scanner had not seen
-0.4.0 before.
+0.4.0 before. Row 23 is the same workflow on 2026-12-14, after it was changed so that it can fail.
 `src/lib.rs` and `Cargo.lock` are the same bytes in every run.
 
 The raw output of each run is in [`tool-outputs/`](tool-outputs/), with local paths redacted and
@@ -65,11 +65,13 @@ wasm: row 21 rebuilds the contract with the third file in the tree and gets the 
 | 21 | The build of row 2, in a fresh, empty target directory, with the new test in the tree (2026-12-13) | exit 0; wasm sha256 `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`, 34,602 bytes: the hash of rows 1 and 2, so the test file is not an input to the wasm | [25](tool-outputs/25-clean-rebuild-wasm-2026-12-13.txt) |
 
 | 22 | The mutation run and Scout on the public Linux runner (the same CI run, 2026-12-13) | Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 14 min, the result of row 20. Scout **could not run** (its detector library does not build, as in row 9) | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
+| 23 | The whole workflow again, now that a surviving mutant and an unread finding fail it (CI run 49284789437 on `3d2a305`, 2026-12-14) | Fuzzing: **95,781 runs, no crash**, coverage 9,417. Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 8 min. Scanner: `errors: []`, the same findings as in row 15 and no other. Scout **could not run** | [27](tool-outputs/27-ci-contract-security-2026-12-14-v0.4.0.txt) |
 
 The 0.4.0 source was committed on 2026-12-13 (`2a5e0ba`), after rows 1 to 13. CI's `contract-pin`
 job has built it since (see below), and the `contract-security` workflow, which carries the fuzzer
-and the scanner, ran on the branch tip `186a9fc` that night (rows 14, 15 and 22). It is a weekly
-workflow of the default branch: its own schedule sees 0.4.0 from the merge on.
+and the scanner, ran on the branch tip `186a9fc` that night (rows 14, 15 and 22) and on `3d2a305`
+the day after (row 23). It is a weekly workflow of the default branch: its own schedule sees 0.4.0
+from the merge on.
 
 ## Details
 
@@ -251,7 +253,7 @@ What stays open is the comment at `src/lib.rs:575-580`, which still calls the mu
 `lib.rs` is frozen at the pinned and proposed build, so the comment is corrected with the next
 contract version ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), P1-55, partly fixed).
 
-### Fuzzing and soroban-scanner (rows 14, 15 and 22)
+### Fuzzing and soroban-scanner (rows 14, 15, 22 and 23)
 
 Both run only on Linux, in `.github/workflows/contract-security.yml`. Run 49177441232 was started
 by hand on 2026-12-13 at 23:14 UTC, on commit `186a9fc`, whose `src/lib.rs` and `src/test.rs` are
@@ -271,7 +273,13 @@ the files this package is frozen at (raw 26):
 - **Scout** did not run: its detector library fails to build from the nightly it pins, as it has
   since 2026-07-27 (P1-52). No findings were produced, which is not the same as finding none.
 
-The weekly run before it, on 2026-12-07 at commit `02ca480`, built the **0.3.0** source (raw 16):
+Run 49284789437 (raw 27) repeated all four on 2026-12-14 at 12:20 UTC, on commit `3d2a305` with the
+same `src/lib.rs` and `src/test.rs`, and from a new seed: 95,781 fuzzing runs in 601 s, again
+without a crash. It is the first run of the workflow after the change that lets it fail. Until then
+the mutation step ended in `|| true` and the scanner's report was stored without being read, so a
+green run said little about either (P1-52).
+
+The weekly run before them, on 2026-12-07 at commit `02ca480`, built the **0.3.0** source (raw 16):
 96,952 fuzzing runs without a crash, and the same two scanner findings.
 
 ## What this page does not cover

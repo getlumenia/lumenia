@@ -17,7 +17,7 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model, in the Stellar docs' STRIDE template, with the data-flow diagram. Covers threats, mitigations with file references, and residual risk. |
 | MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the links to it in the other files do not resolve yet. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
-| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22). |
+| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22) and again on 2026-12-14 (row 23). |
 | [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-14), with its fix and status. Open findings are stated as open. |
 
 ## Scope
