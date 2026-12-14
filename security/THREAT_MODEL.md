@@ -32,8 +32,9 @@ Each mitigation carries one of these status words:
 - **testnet Worker**: in code and live on the testnet sponsor only. The mainnet sponsor still runs
   the 2026-10-10 build (version `dd9408b4`, commit `c961c69`).
 - **web**: in the web app on `main`, which the web host deploys.
-- **code only**: committed on the branch `sow3/engineering` (pull request #72), not deployed.
-- **pull request #72**: the same, for the web app: the website runs it once the request is merged.
+- **code only**: on `main`, and not deployed or installed anywhere yet.
+- **pull request #72**: in the web app since that request was merged; getlumenia.com runs it since
+  2026-12-14 19:02 UTC.
 - **open**: not done.
 
 ## 1. What are we working on?
@@ -172,7 +173,7 @@ flowchart LR
 | F1 | Sender client to Worker | `/v2-deposit`: a link funded by a sender-signed `deposit` or `create_drop`. `/send-link`: a v1 claimable balance to a known address. `/create-account` and `/feebump`. All are value routes behind the kill switch, the caps and, on mainnet, the pilot list. |
 | F2 | Worker to RPC or Horizon to the network | Fee-bumped transactions. The fee source is the sponsor, or a channel account that the sponsor fee-bumps. |
 | F3 | Sender to recipient | The link URL. After `#` sits the link secret, or a seed when the link has a password. This flow is outside every system the project runs. |
-| F4 | Recipient browser to RPC or Horizon | Link status, balances and history. The deployed site also reads the `claim_message` bytes it signs here; pull request #72 builds them in the browser (Tamper.4). |
+| F4 | Recipient browser to RPC or Horizon | Link status, balances and history. Until 2026-12-14 the site also read the `claim_message` bytes it signs here; since pull request #72 the browser builds them (Tamper.4). |
 | F5 | Recipient browser to Worker | `/create-account`: a sponsored 0-XLM account and a USDC trustline. `/v2-claim`: the link public key, the signature and the payout. |
 | F6 | Worker cron, or anyone, to the network | `return_drop` / `return_pool` after expiry (0.4.0), directly or through `/v2-return`. The sender's own `reclaim` goes through `/v2-reclaim`. |
 | F7 | Recipient (payout account) to Worker to network to Circle to Base | `/cctp-burn`: `approve` and `deposit_for_burn(_with_hook)` signed by the payout account. Circle attests the burn, and its Forwarding Service mints on Base. A plain burn (no hook, fee 0) is minted by whoever submits Circle's attested message; where the Worker holds a Base key (`CCTP_BASE_MINTER_KEY`, set on the testnet Worker since 2026-12-14 and on no mainnet one) it submits that mint itself for the burns it relayed. |
@@ -257,7 +258,7 @@ Severity uses the scale of the Stellar monitoring template:
 | Tamper.1 | A malicious or compromised sponsor answers with a transaction that does more than the user expects (account setup, trustline), and the browser signs it. | F5 | High |
 | Tamper.2 | A crafted inner transaction makes the sponsor sign or pay for a value-moving operation, or for a call into a contract other than the escrow. | F1, F5, F6, F7 | High |
 | Tamper.3 | A flaw in the escrow's logic pays twice, pays the wrong party, overruns a group link's slots, or lets one link draw on another's escrow. | contract | Critical |
-| Tamper.4 | A web client that signs the `claim_message` bytes an RPC returns, without building them itself, lets a dishonest RPC obtain a link signature that names its own payout. The deployed site does this until pull request #72 ships. | F4, F5 | High |
+| Tamper.4 | A web client that signs the `claim_message` bytes an RPC returns, without building them itself, lets a dishonest RPC obtain a link signature that names its own payout. The website did this until 2026-12-14 (pull request #72). | F4, F5 | High |
 | Tamper.5 | Someone with write access to the store edits the halt flag, caps and budgets, the pilot list, the return index or the name registry. | F9 | High |
 | Tamper.6 | **Supply chain:** a dependency, the toolchain, CI or the installed wasm differs from the reviewed source. | build, F8 | Critical |
 | Tamper.7 | The web app's code is tampered with (an injected script or a malicious deploy) and reads keys or link secrets in the browser. | F13 | Critical |
@@ -570,8 +571,8 @@ remains.
 
 - **Tamper.6.R.1**: exact version pins and lockfiles. CI installs with a frozen lockfile and
   builds the contract with `--locked` (`.github/workflows/ci.yml`).
-- **Tamper.6.R.2** (code only; the workflow has never run, because no `lumen-drop-v*` tag exists
-  yet): the release workflow (`.github/workflows/contract-release.yml`).
+- **Tamper.6.R.2** (it ran for both versions on 2026-12-14): the release workflow
+  (`.github/workflows/contract-release.yml`).
   - It builds a `lumen-drop-v<version>` tag with the sha256-checked stellar-cli 30.0.1 release
     binary and rustc 1.96.0.
   - It refuses a wasm whose hash differs from `contracts/lumen-drop/release-pins.txt`.
@@ -587,8 +588,8 @@ remains.
 - **Tamper.6.R.4**: secret scanning and push protection are on (GitHub settings, read
   2026-12-11), and a gitleaks workflow runs on pushes.
 - **Residual (open):**
-  - 104 open Dependabot alerts on 2026-12-14, 2 of them critical. One critical is in a
-    development-only dependency, the other in a crate outside this package. 88 still apply to the
+  - 104 open Dependabot alerts on 2026-12-14, before that day's merges, 2 of them critical. One critical
+    is in a development-only dependency, the other in a crate outside this package. 88 still apply to the
     branch that follows pull request #72.
   - No Dependabot pull request has been merged since 2026-09-27; 13 are open (P1-51).
   - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
@@ -766,9 +767,8 @@ remains.
 **Info.6, this package maps the gaps (Low)**
 
 - **Info.6.R.1**: only facts that are already public in the source and on chain are recorded.
-- **Info.6.R.2**: the owner decides before the tag whether MONITORING_PLAN.md ships in the
-  public tag or goes to reviewers on request, as the Stellar template advises (see its
-  publication note).
+- **Info.6.R.2**: the filled-in MONITORING_PLAN.md is not in the public repository or the tag. It goes
+  to the chapter lead and to reviewers on request, as the Stellar template advises.
 - **Info.6.R.3**: deploy the mainnet Worker before publishing, because several rows describe gaps
   that are live on mainnet today.
 
@@ -953,10 +953,10 @@ remains.
     provider took the last mail to the owner.
   - A GitHub workflow reads them every 30 minutes, nominally (`.github/workflows/watchdog-heartbeat.yml`).
     GitHub actually ran it about twice a day in the two weeks to 2026-12-11. It opens one issue on
-    an unreachable `/health`, a stale stamp, or unconfigured mail on mainnet. The file on `main`
-    prints the halt flag and opens no issue for it; the one in pull request #72 also fails the run,
-    and opens the issue, for a halted Worker, one that cannot sign (PK-17) and a refused mail to the
-    owner (P1-4), all checked by `test:heartbeat-workflow`.
+    an unreachable `/health`, a stale stamp, or unconfigured mail on mainnet. Since
+    2026-12-14 it also fails the run, and opens the issue, for a halted Worker, one that cannot sign
+    (PK-17) and a refused mail to the owner (P1-4), all checked by `test:heartbeat-workflow`. Its first
+    run from `main` passed for both Workers (49374434541).
   - A one-shot check runs a full watchdog cycle after a deploy (`apps/sponsor/src/lib/deploy-check.ts`).
 - **DoS.10.R.2** (code only; not installed on any host): a second watcher on a host outside
   Cloudflare and GitHub.
@@ -969,12 +969,10 @@ remains.
 - **Residual (open):**
   - GitHub fired the scheduled heartbeat about twice a day, against 48 scheduled runs (30 runs from
     2026-11-28 to 2026-12-11), so a dead watchdog can go unnoticed for half a day (N3).
-  - A halt set through the store pages nothing that runs today; the heartbeat workflow reports it
-    from the push that carries the new file (PK-17).
+  - A halt set through the store pages nothing by itself; the heartbeat workflow reports it, as rarely as
+    GitHub runs it (PK-17).
   - A mail the provider accepts and then does not deliver (a spam folder, a full inbox) is seen by
     nothing here.
-  - The workflow that reads a halt, a signer that is out and a refused mail runs from `main`, so it
-    waits for the merge (P1-48, PK-17, P1-4).
 
 **DoS.11, user key loss (High)**
 
@@ -1166,7 +1164,8 @@ and risks no money.
     it, only the recipient's own screen would show it waiting.
   - Base's public endpoints are rate limited per address and promise nothing. For real money the owner
     sets an endpoint of their own (BM-22).
-  - The browser's half is in pull request #72, and nothing of this runs on mainnet.
+  - The browser's half is on the website since 2026-12-14, for practice money only; nothing of this runs
+    on mainnet.
 
 ## 4. Did we do a good job?
 
@@ -1198,15 +1197,13 @@ For the contract and the sponsor's value paths, largely yes, in code. Not yet fo
   LumenDrop 0.2.0 (PK-10).
 - **Key custody:** one person holds the three owner keys, and KMS is not provisioned.
 - **Open findings:** the quota flood (S5) and how seldom GitHub runs the outside heartbeat (N3).
-- **Fixed, and not on the website yet:** the claim bytes (Tamper.4), the merge guard (DoS.8) and the
-  browser's failover rules (Tamper.8, DoS.5) wait for pull request #72.
 
 **Have additional issues been found after the threat model?**
 
 Yes. Writing the monitoring plan and the package index turned up three more, all logged:
 
-- a halt set through the store pages nothing that runs today (DoS.9, PK-17; the heartbeat
-  workflow reports it from the push that carries the new file);
+- a halt set through the store paged nothing (DoS.9, PK-17; the heartbeat workflow on `main` reports it
+  since 2026-12-14);
 - the return sweep paged nobody about links it cannot return (DoS.8, PK-18; the watchdog pages
   them, on testnet since 2026-12-12);
 - the wasm pins came from macOS builds, whose bytes the public Linux runner does not reproduce. CI
