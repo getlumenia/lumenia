@@ -198,8 +198,14 @@ async function federation(request: Request, network: Service["config"]["network"
   } else {
     return answer(404, { detail: "unsupported federation type" });
   }
-  const found = await lookupCached(`fed:${network}:${type}:${q.toLowerCase()}`, () => federationLookup(q, type, network));
-  return "ok" in found ? answer(404, { detail: found.reason }) : answer(200, found);
+  try {
+    const found = await lookupCached(`fed:${network}:${type}:${q.toLowerCase()}`, () => federationLookup(q, type, network));
+    return "ok" in found ? answer(404, { detail: found.reason }) : answer(200, found);
+  } catch (e) {
+    // The store did not answer. Said here, with the open header, or the other wallet's page could not read it.
+    console.error(`[federation] ${oneLogLine((e as Error).message, LOG_REASON_MAX)}`);
+    return answer(503, { detail: "names cannot be looked up right now; try again in a minute" });
+  }
 }
 
 /** A tiny HTML page — for the one-tap approve link the owner opens from their email. */
@@ -1555,7 +1561,7 @@ const handlers = {
         return result.ok ? json(200, result) : json(409, { error: result.reason });
       }
 
-      if (method === "GET" && url === "/federation") return federation(request, config.network);
+      if (method === "GET" && url === "/federation") return await federation(request, config.network);
 
       /* ------------------------------------------------------------------------------
        * WAYS BACK IN — docs/IDENTITY_AND_ACCOUNTS.md §5.

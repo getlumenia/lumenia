@@ -369,6 +369,25 @@ async function main(): Promise<void> {
     ok("/federation type=id with a malformed account is not found, read nowhere", badFedId.status === 404 && badFedId.json.detail === "not found");
     const badType = await call("GET", "/federation?q=x&type=txid");
     ok("/federation with an unsupported type says so", badType.status === 404 && /unsupported/.test(String(badType.json.detail)));
+    // A store that is down. The lookup used to throw out of the Worker: a platform error page, which
+    // another wallet's page cannot read either.
+    const realFetch = globalThis.fetch;
+    const realError = console.error;
+    try {
+      resetLookupCache();
+      console.error = () => {};
+      globalThis.fetch = (async () => new Response("down", { status: 500 })) as typeof fetch;
+      Object.assign(process.env, { KV_REST_API_URL: "https://store.test", KV_REST_API_TOKEN: "t" });
+      const down = await worker.fetch(new Request(`${BASE}/federation?q=meric*getlumenia.com&type=name`), ENV);
+      const said = (await down.json()) as { detail?: unknown };
+      ok("/federation with the store down answers 503 in JSON, readable from every origin", down.status === 503 && /try again/.test(String(said.detail)) && down.headers.get("access-control-allow-origin") === "*", `${down.status} ${JSON.stringify(said)}`);
+    } finally {
+      globalThis.fetch = realFetch;
+      console.error = realError;
+      delete process.env.KV_REST_API_URL;
+      delete process.env.KV_REST_API_TOKEN;
+      resetLookupCache();
+    }
     const provider = OAUTH_PROVIDERS[0]!;
     const badState = await worker.fetch(new Request(`${BASE}/oauth/${provider}/callback?code=abc&state=not-hex`), ENV);
     ok("the OAuth callback with a malformed state is 400 before the store", badState.status === 400);
