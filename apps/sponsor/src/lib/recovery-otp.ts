@@ -16,6 +16,7 @@
 import { ipBucket, kvConfigFromEnv } from "./rate-limit.js";
 import { PublicRefusal } from "./caps.js";
 import { postResend, takeMailSlot } from "./mail-budget.js";
+import { storeFetch } from "./store-fetch.js";
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const ID_RE = /^[0-9a-f]{64}$/;
@@ -119,25 +120,48 @@ function sixDigit(): string {
 }
 
 /* ---- Upstash REST helpers (a keyed value with TTL; in-memory fallback elsewhere) ---- */
+type Kv = { url: string; token: string };
 function otpKey(id: string): string {
   return `lumenia:recovery-otp:${id}`;
 }
-async function kvSetJson(kv: { url: string; token: string }, key: string, val: unknown, ttlSec: number): Promise<void> {
-  const res = await fetch(`${kv.url}/set/${key}?EX=${ttlSec}`, {
+async function kvSetJson(kv: Kv, key: string, val: unknown, ttlSec: number): Promise<void> {
+  const res = await storeFetch(`${kv.url}/set/${key}?EX=${ttlSec}`, {
     method: "POST",
     headers: { authorization: `Bearer ${kv.token}` },
     body: JSON.stringify(val),
   });
   if (!res.ok) throw new Error(`otp store returned ${res.status}`);
 }
-async function kvGetJson(kv: { url: string; token: string }, key: string): Promise<OtpRecord | null> {
-  const res = await fetch(`${kv.url}/get/${key}`, { headers: { authorization: `Bearer ${kv.token}` } });
+/** The stored record as its bytes, so a later write can name exactly what it read. */
+async function kvGet(kv: Kv, key: string): Promise<string | null> {
+  const res = await storeFetch(`${kv.url}/get/${key}`, { headers: { authorization: `Bearer ${kv.token}` } });
   if (!res.ok) throw new Error(`otp store returned ${res.status}`);
   const data = (await res.json()) as { result?: string | null };
-  return data.result ? (JSON.parse(data.result) as OtpRecord) : null;
+  return data.result || null;
 }
-async function kvDel(kv: { url: string; token: string }, key: string): Promise<void> {
-  await fetch(`${kv.url}/del/${key}`, { method: "POST", headers: { authorization: `Bearer ${kv.token}` } }).catch(() => {});
+
+/* Between reading a record and writing it back another guess, or a new code, may have changed it. Both
+ * scripts act only while the key still holds the bytes this guess was compared with: of two right
+ * guesses at once one takes the code out and the other finds it gone, and a miss is never written over
+ * a code that was just used or just replaced (a plain SET put a used code back). */
+const TAKE_CODE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+const COUNT_MISS =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[1], ARGV[2]); redis.call('expire', KEYS[1], ARGV[3]); return 1 else return 0 end";
+
+/** Run one of the two. True when it acted. Throws OtpCheckUnavailable when the store did not answer. */
+async function fenced(kv: Kv, script: string, key: string, args: string[]): Promise<boolean> {
+  try {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([["EVAL", script, "1", key, ...args]]),
+    });
+    const [row] = res.ok ? ((await res.json()) as Array<{ result?: unknown; error?: string }>) : [];
+    if (!row || row.error) throw new Error(row?.error ?? `HTTP ${res.status}`);
+    return Number(row.result) === 1;
+  } catch {
+    throw new OtpCheckUnavailable();
+  }
 }
 
 /**
@@ -228,7 +252,7 @@ async function overRequestCap(id: string): Promise<boolean> {
     return rec.n > MAX_OTP_PER_WINDOW;
   }
   try {
-    const res = await fetch(`${kv.url}/pipeline`, {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
       method: "POST",
       headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
       body: JSON.stringify([
@@ -297,7 +321,7 @@ async function overVerifyBudget(id: string, by?: string): Promise<boolean> {
     return rec.n > MAX_VERIFY_PER_WINDOW;
   }
   try {
-    const res = await fetch(`${kv.url}/pipeline`, {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
       method: "POST",
       headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
       body: JSON.stringify([
@@ -321,7 +345,7 @@ async function overVerifyBudget(id: string, by?: string): Promise<boolean> {
  * "wrong" for everything else, a malformed id or code included. `ip` is the caller's address, as
  * `requestOtp` got it. The routes answer "budget" with 429 OTP_BUDGET_BODY, so a person locked out for
  * the hour is told so instead of "wrong code". Throws OtpCheckUnavailable when the store cannot be
- * read (nothing is compared, nothing is consumed).
+ * read (nothing is compared), or does not say that the code was taken out of it (nothing is opened).
  */
 export async function verifyOtpDetailed(rawId: unknown, rawCode: unknown, ip?: string): Promise<"ok" | "wrong" | "budget"> {
   const id = typeof rawId === "string" && ID_RE.test(rawId) ? rawId : "";
@@ -331,18 +355,21 @@ export async function verifyOtpDetailed(rawId: unknown, rawCode: unknown, ip?: s
   const key = otpKey(id);
   // The record is read first only to learn whose allowance this guess spends. The hard cap still comes
   // before the code is compared, so a flood costs a unit whatever else happens.
+  let raw: string | null = null;
   let rec: OtpRecord | null;
   try {
-    rec = kv ? await kvGetJson(kv, key) : (mem.get(id) ?? null);
+    if (kv) raw = await kvGet(kv, key);
+    rec = kv ? (raw ? (JSON.parse(raw) as OtpRecord) : null) : (mem.get(id) ?? null);
   } catch {
     throw new OtpCheckUnavailable();
   }
+  /** Take the code out of the store. False when it is no longer the one this guess was compared with. */
+  const take = async (): Promise<boolean> => (kv ? fenced(kv, TAKE_CODE, key, [raw!]) : mem.get(id) === rec && mem.delete(id));
   const own = rec?.by !== undefined && ip !== undefined && rec.by === (await callerHash(id, ip));
   if (await overVerifyBudget(id, own ? rec!.by : undefined)) return "budget";
   if (!rec) return "wrong";
   if (Date.now() > rec.exp) {
-    if (kv) await kvDel(kv, key);
-    else mem.delete(id);
+    if (!kv) await take(); // the store drops it by itself
     return "wrong";
   }
   // Worn out. Kept until it expires, because it still says whose allowance the next guess spends.
@@ -350,16 +377,13 @@ export async function verifyOtpDetailed(rawId: unknown, rawCode: unknown, ip?: s
   if (!timingSafeEqualHex(await sha256Hex(`${id}:${code}`), rec.codeHash)) {
     // Only its requester's misses wear a code out. A stranger's are bounded by the shared allowance.
     if (!own && rec.by !== undefined) return "wrong";
-    rec.tries += 1;
-    const remainSec = Math.max(1, Math.ceil((rec.exp - Date.now()) / 1000));
-    if (kv) await kvSetJson(kv, key, rec, remainSec);
-    else mem.set(id, rec);
+    const missed: OtpRecord = { ...rec, tries: rec.tries + 1 };
+    if (kv) await fenced(kv, COUNT_MISS, key, [raw!, JSON.stringify(missed), String(Math.max(1, Math.ceil((rec.exp - Date.now()) / 1000)))]);
+    else if (mem.get(id) === rec) mem.set(id, missed);
     return "wrong";
   }
-  // correct → single-use: consume it
-  if (kv) await kvDel(kv, key);
-  else mem.delete(id);
-  return "ok";
+  // Correct, and single use: only the guess that takes it out of the store opens anything.
+  return (await take()) ? "ok" : "wrong";
 }
 
 /**

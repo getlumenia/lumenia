@@ -343,6 +343,7 @@ async function main(): Promise<void> {
   await registryChecks();
   await goldenVectors();
   await otpChecks();
+  await oneCodeOneDoor();
   await routeChecks();
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} RECOVERY STORE TESTS ${passed}/${passed + failed}`);
@@ -548,6 +549,103 @@ async function otpChecks(): Promise<void> {
     );
     ok("an unreadable verify budget is 'could not check', not a spent budget", outage === "unavailable", outage);
     ok("and the boolean verifyOtp the identity routes use stays a plain false", (await verifyOtp(id, "123456")) === false);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+  }
+}
+
+/* ---- One code opens one door, in the shared store, whatever else happens at the same moment ---- */
+async function oneCodeOneDoor(): Promise<void> {
+  console.log("\n[codes] in the shared store: a code is used once, and a miss never puts it back");
+  const sha = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const id = await idForEmail("one-door@example.test");
+  const key = `lumenia:recovery-otp:${id}`;
+  const CODE = "123456";
+  const record = async (code: string, tries = 0) => JSON.stringify({ codeHash: await sha(`${id}:${code}`), exp: Date.now() + 600_000, tries });
+
+  // What the module sends: GET of a key, and pipelines of INCR, EXPIRE and the two fenced scripts.
+  const strings = new Map<string, string>();
+  const counts = new Map<string, number>();
+  let reads = 0;
+  /** Reads are answered only when this many have arrived, so every guess has read before one acts. */
+  let readsTogether = 1;
+  let waiting: Array<() => void> = [];
+  /** Runs just before a script acts: what another guess, or a new code, did in between. */
+  let before: (() => void) | null = null;
+  let scriptsFail = false;
+  const realFetch = globalThis.fetch;
+  process.env.KV_REST_API_URL = "https://fake-kv.test";
+  process.env.KV_REST_API_TOKEN = "t";
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path.startsWith("/get/")) {
+      reads++;
+      const value = strings.get(decodeURIComponent(path.slice("/get/".length))) ?? null;
+      await new Promise<void>((go) => {
+        waiting.push(go);
+        if (waiting.length >= readsTogether) {
+          for (const g of waiting) g();
+          waiting = [];
+        }
+      });
+      return Response.json({ result: value });
+    }
+    const cmds = JSON.parse(String(init?.body)) as string[][];
+    if (scriptsFail && cmds[0]![0] === "EVAL") return new Response("{}", { status: 500 });
+    return Response.json(
+      cmds.map(([op, ...a]) => {
+        if (op === "INCR") {
+          counts.set(a[0]!, (counts.get(a[0]!) ?? 0) + 1);
+          return { result: counts.get(a[0]!) };
+        }
+        if (op === "EXPIRE") return { result: 1 };
+        const [script, , k, held, next] = a;
+        const deletes = /^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then return redis\.call\('del', KEYS\[1\]\) else return 0 end$/.test(script!);
+        const writes = /^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then redis\.call\('set', KEYS\[1\], ARGV\[2\]\); redis\.call\('expire', KEYS\[1\], ARGV\[3\]\); return 1 else return 0 end$/.test(script!);
+        if (op !== "EVAL" || (!deletes && !writes)) return { error: `UNSUPPORTED ${op}` };
+        before?.();
+        before = null;
+        if (strings.get(k!) !== held) return { result: 0 };
+        if (deletes) strings.delete(k!);
+        else strings.set(k!, next!);
+        return { result: 1 };
+      }),
+    );
+  }) as typeof fetch;
+  const fresh = async (tries = 0) => {
+    counts.clear();
+    strings.set(key, await record(CODE, tries));
+  };
+  try {
+    await fresh();
+    readsTogether = 2;
+    const both = await Promise.all([verifyOtpDetailed(id, CODE), verifyOtpDetailed(id, CODE)]);
+    readsTogether = 1;
+    ok("two right guesses that read the code at the same moment: one opens, the other is refused", reads === 2 && both.sort().join() === "ok,wrong" && !strings.has(key), both.join());
+
+    await fresh();
+    before = () => void strings.delete(key); // the right guess took it while the miss was being compared
+    const late = await verifyOtpDetailed(id, "000000");
+    ok("a miss that finishes after the code was used does not put it back", late === "wrong" && !strings.has(key));
+
+    await fresh();
+    const replaced = await record("777777");
+    before = () => void strings.set(key, replaced); // a new code was asked for in between
+    await verifyOtpDetailed(id, "000000");
+    ok("nor does it write the old code over a new one", strings.get(key) === replaced && (await verifyOtpDetailed(id, "777777")) === "ok");
+
+    await fresh();
+    scriptsFail = true;
+    const outcome = await verifyOtpDetailed(id, CODE).then((v) => `resolved ${v}`, (e: unknown) => (e instanceof OtpCheckUnavailable ? "unavailable" : (e as Error).message));
+    scriptsFail = false;
+    ok("a store that does not say the code was taken out opens nothing: could not check, try again", outcome === "unavailable" && strings.has(key), outcome);
+    ok("and the same code opens it once the store answers", (await verifyOtpDetailed(id, CODE)) === "ok");
+
+    await fresh();
+    for (let i = 0; i < 5; i++) await verifyOtpDetailed(id, "000000");
+    ok("five misses wear a code out: the right one no longer opens it", (JSON.parse(strings.get(key)!) as { tries: number }).tries === 5 && (await verifyOtpDetailed(id, CODE)) === "wrong");
   } finally {
     globalThis.fetch = realFetch;
     delete process.env.KV_REST_API_URL;

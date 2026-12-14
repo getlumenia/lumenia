@@ -395,7 +395,7 @@ export async function relayReturn(
 
     try {
       // Three subrequests are kept for what follows the window (lib/subrequests.ts): the channel's
-      // release, the index row's move, and a sweep's stamp. Polling never spends them.
+      // release, the index row's move, and a sweep's stamp or the route's turn. Polling never spends them.
       const { hash, got } = await payAndSubmit(server, signer, submitTx, "v2-return", deps, {
         pollMs: V2_RETURN_POLL_MS,
         maxPolls: V2_RETURN_MAX_POLLS,
@@ -462,6 +462,46 @@ export async function applyOutcome(scope: IndexScope, link: IndexedLink, outcome
   }
 }
 
+/* ------------------------------------- one ask at a time ------------------------------------- */
+
+/** When a turn nobody gave back lapses: past the transaction's own time bound. */
+const RETURN_TURN_SECONDS = V2_RETURN_TIMEOUT_SECONDS + 30;
+/** Give the turn back only while it is still this ask's, never a successor's. */
+const GIVE_BACK = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+
+/**
+ * Take the link's turn for one return, or null when another ask has it. Two asks at once (two open
+ * tabs) both find the row due and both simulate against an open link, and the one that loses on the
+ * ledger has still cost the sponsor its fee and one of the day's returns. The turn saves those and
+ * decides nothing: when the store does not answer, the ask goes on without one and the escrow decides.
+ */
+async function takeReturnTurn(scope: IndexScope, link: IndexedLink): Promise<(() => Promise<void>) | null> {
+  const free = async () => {};
+  const kv = kvConfigFromEnv();
+  if (!kv) return free;
+  const key = `v2return:${scope.network}:${scope.contract}:${link.linkHex}`;
+  const token = crypto.randomUUID();
+  const send = async (cmd: string[]): Promise<unknown> => {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([cmd]),
+    });
+    const [row] = res.ok ? ((await res.json()) as Array<{ result?: unknown; error?: string }>) : [];
+    if (!row || row.error) throw new Error(row?.error ?? `the store returned ${res.status}`);
+    return row.result;
+  };
+  try {
+    if ((await send(["SET", key, token, "NX", "EX", String(RETURN_TURN_SECONDS)])) !== "OK") return null;
+  } catch (e) {
+    console.warn(`[v2-return] no turn for this return: ${(e as Error).message}`);
+    return free;
+  }
+  return async () => {
+    await send(["EVAL", GIVE_BACK, "1", key, token]).catch((e: Error) => console.warn(`[v2-return] the turn is left to lapse: ${e.message}`));
+  };
+}
+
 /* ------------------------------------- the route ------------------------------------- */
 
 export interface ReturnRouteAnswer {
@@ -492,8 +532,9 @@ export function scopeOf(config: SponsorConfig): IndexScope {
  *
  * A link whose row says "look again later" (not expired yet, or a return of it was sent a moment
  * ago and is still undecided) is answered `waiting` from the index alone, with no read and no
- * transaction: that is what stops a loop of requests, or two open tabs, from paying twice for one
- * link while its first return is still on its way.
+ * transaction: that is what stops a loop of requests from paying twice for one link while its first
+ * return is still on its way. Asks that arrive together, before any row has moved, take turns
+ * (`takeReturnTurn`): one pays, the others are told `busy`.
  */
 export async function returnRouteHandler(
   config: SponsorConfig,
@@ -527,15 +568,23 @@ export async function returnRouteHandler(
     return { http: 200, body: { status: "waiting", dueAt: listed.dueAt } };
   }
 
-  const outcome = await relayReturn(config, signer, link, channels, deps);
+  const giveBack = await takeReturnTurn(scope, link);
+  if (!giveBack) return { http: 503, body: { status: "busy", error: "this link is being sent back right now; try again shortly" } };
+  let outcome: ReturnOutcome;
   try {
-    /* A parked link somebody asked for by name gets one more scheduled life when the try shows it
-     * is still open and still blocked; any other outcome is applied as the scheduled run applies it. */
-    if (listed.parked && outcome.status === "blocked") await unparkLink(scope, link, nowSeconds + RETURN_BLOCKED_WAIT_SECONDS);
-    else await applyOutcome(scope, link, outcome, nowSeconds);
-  } catch (e) {
-    // The return itself is decided on the ledger; a row that could not be moved is looked at again.
-    console.warn(`[v2-return] the index row could not be updated: ${(e as Error).message}`);
+    outcome = await relayReturn(config, signer, link, channels, deps);
+    try {
+      /* A parked link somebody asked for by name gets one more scheduled life when the try shows it
+       * is still open and still blocked; any other outcome is applied as the scheduled run applies it. */
+      if (listed.parked && outcome.status === "blocked") await unparkLink(scope, link, nowSeconds + RETURN_BLOCKED_WAIT_SECONDS);
+      else await applyOutcome(scope, link, outcome, nowSeconds);
+    } catch (e) {
+      // The return itself is decided on the ledger; a row that could not be moved is looked at again.
+      console.warn(`[v2-return] the index row could not be updated: ${(e as Error).message}`);
+    }
+  } finally {
+    // After the row has moved, so the next ask reads what this one did.
+    await giveBack();
   }
 
   switch (outcome.status) {

@@ -49,7 +49,8 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL) and the single-command
+ * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL, and EVAL of the code
+ * module's two fenced scripts) and the single-command
  * paths (`/get/<key>`, `/set/<key>?EX=` with the value as the body, `/del/<key>`, `/sadd/<key>/<m>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
@@ -64,7 +65,14 @@ interface SentMail {
   html?: string;
 }
 function installFakeKv(
-  opts: { failGets?: () => boolean; hang?: () => boolean; mailStatus?: () => number; mailThrows?: () => boolean } = {},
+  opts: {
+    failGets?: () => boolean;
+    hang?: () => boolean;
+    /** How INCR's answer is written. Unset: the number, as Upstash writes it. */
+    counter?: () => "no field" | "null" | "digits" | undefined;
+    mailStatus?: () => number;
+    mailThrows?: () => boolean;
+  } = {},
 ) {
   const store = new Map<string, string>();
   const ttls = new Map<string, number>();
@@ -139,10 +147,22 @@ function installFakeKv(
           ttls.delete(k!);
           return { result: had ? 1 : 0 };
         }
+        case "EVAL": {
+          // lib/recovery-otp.ts: act on KEYS[1] only while it still holds ARGV[1].
+          const [, script, , key2, held, next] = c;
+          if (!/^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then /.test(script!)) throw new Error("unexpected script");
+          if (store.get(key2!) !== held) return { result: 0 };
+          if (next === undefined) store.delete(key2!);
+          else store.set(key2!, next);
+          return { result: 1 };
+        }
         case "INCR": {
+          const form = opts.counter?.();
+          if (form === "no field") return {};
+          if (form === "null") return { result: null };
           const n = Number(store.get(k!) ?? "0") + 1;
           store.set(k!, String(n));
-          return { result: n };
+          return { result: form === "digits" ? String(n) : n };
         }
         case "DECR": {
           const n = Number(store.get(k!) ?? "0") - 1;
@@ -367,6 +387,22 @@ async function main() {
       hung.reason,
     );
     check(`decided at the deadline (${STORE_TIMEOUT_MS} ms), not at the platform's timeout`, took >= STORE_TIMEOUT_MS - 100 && took < STORE_TIMEOUT_MS + 1_500, `${took} ms`);
+  }
+
+  console.log("[7c] fail-closed: a store that answers the counter without a number is refused, not admitted");
+  {
+    let form: "no field" | "null" | "digits" | undefined;
+    installFakeKv({ counter: () => form });
+    await approvePilot(W);
+    for (const countless of ["no field", "null"] as const) {
+      form = countless;
+      const odd = await enforcePilot(W);
+      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): the store answered without a count/.test(odd.reason ?? ""), odd.reason);
+    }
+    form = "digits";
+    let admitted = 0;
+    for (let i = 0; i < 6; i++) if ((await enforcePilot(W)).ok) admitted++;
+    check("digits in a string are a count: five admitted, the sixth refused", admitted === 5, `${admitted}/6`);
   }
 
   console.log("[8] the allowlist is namespaced per network");

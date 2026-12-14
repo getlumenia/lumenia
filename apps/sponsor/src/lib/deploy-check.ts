@@ -8,8 +8,8 @@
  *     the deploy started);
  *   - the sponsor is not halted, its signer is available (and of the expected kind), and its
  *     account and escrow are the expected ones when given;
- *   - mainnet runs in pilot mode, and alerting is configured (a page that cannot be mailed is a
- *     page nobody reads);
+ *   - mainnet runs in pilot mode, alerting is configured, and the mail provider did not refuse the
+ *     last mail to the owner (a page that cannot be mailed is a page nobody reads);
  *   - the build reports the return index (`returns`), which only the hardened build has;
  *   - the watchdog has completed one FULL run (every check finished) after the deploy: the
  *     scheduled half of the Worker works on the new code, not only the fetch half.
@@ -28,7 +28,7 @@ export interface HealthSnapshot {
   signer?: { kind?: string; publicKey?: string; available?: boolean } | null;
   halt?: { halted?: boolean; source?: string | null; reason?: string | null } | null;
   watchdog?: { lastRun?: string | null; lastFullRun?: string | null } | null;
-  alerting?: { configured?: boolean; missing?: string[] } | null;
+  alerting?: { configured?: boolean; missing?: string[]; lastOwnerMail?: { accepted?: boolean; at?: string; status?: number | null } | null } | null;
   returns?: unknown;
 }
 
@@ -80,6 +80,12 @@ export function checkHealth(h: HealthSnapshot | null, e: DeployExpectations): Ch
     "alerting is configured",
     h.alerting?.configured === true,
     h.alerting?.configured === true ? "configured" : `missing: ${(h.alerting?.missing ?? ["?"]).join(", ")}`,
+  );
+  const mail = h.alerting?.lastOwnerMail;
+  add(
+    "the last mail to the owner was not refused",
+    mail?.accepted !== false,
+    mail ? `${mail.accepted === false ? `refused (${typeof mail.status === "number" ? `HTTP ${mail.status}` : "no answer"})` : "accepted"} at ${mail.at ?? "?"}` : "none sent yet",
   );
   add("the hardened build (return index reported)", h.returns !== undefined && h.returns !== null, h.returns ? "returns present" : "no returns field: an older build");
   const full = h.watchdog?.lastFullRun ? Date.parse(h.watchdog.lastFullRun) : Number.NaN;
