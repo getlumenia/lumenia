@@ -48,8 +48,8 @@ export function parseSlots(raw: string | string[] | null | undefined): number | 
   return n >= MIN_POOL_SLOTS && n <= MAX_POOL_SLOTS ? n : null;
 }
 
-/** The longest sender name a claim screen prints. */
-const NAME_MAX = 24;
+/** The longest sender name a claim screen prints, so the longest a form should take. */
+export const SENDER_NAME_MAX = 24;
 /* What a name may not carry onto the screen: the bidi controls (the marks, ALM included, the
    embeddings and overrides, the isolates), which can make "Ayse" render as somebody else's name
    or flip the sentence around it, and every C0/C1 control. */
@@ -73,7 +73,7 @@ export function sanitizeSenderName(raw: string | null | undefined): string | nul
   } catch {
     return null; // malformed percent-encoding is not a name
   }
-  name = name.replace(UNSAFE_NAME_CHARS, "").trim().slice(0, NAME_MAX);
+  name = name.replace(UNSAFE_NAME_CHARS, "").trim().slice(0, SENDER_NAME_MAX);
   if (/[\uD800-\uDBFF]$/.test(name)) name = name.slice(0, -1);
   return name || null;
 }

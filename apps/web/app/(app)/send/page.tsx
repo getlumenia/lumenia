@@ -37,6 +37,7 @@ import { connectExternalWallet, disconnectExternalWallet, externalWalletSigner, 
 import type { Signer } from "../../../lib/signer";
 import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
+import { SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
 import { isValidAddress } from "../../../lib/request";
@@ -1154,6 +1155,7 @@ export default function SendPage() {
               <input
                 value={from}
                 onChange={(e) => setFrom(e.target.value)}
+                maxLength={SENDER_NAME_MAX}
                 placeholder="e.g. Alex"
                 aria-label="Your name"
                 className="mt-2 w-full rounded-[14px] border border-line bg-surface px-3 py-3 text-ink"

@@ -49,7 +49,7 @@ import {
   maxPoolSlots,
   MAINNET_MAX_POOL_SLOTS,
 } from "../../../lib/link-facts";
-import { MIN_POOL_SLOTS } from "../../../lib/link-fragment";
+import { MIN_POOL_SLOTS, SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -682,6 +682,7 @@ export default function GroupPage() {
         <input
           value={from}
           onChange={(e) => setFrom(e.target.value)}
+          maxLength={SENDER_NAME_MAX}
           placeholder="e.g. Alex"
           aria-label="Your name"
           className="mt-2 w-full rounded-[14px] border border-line bg-surface px-3 py-3 text-ink"

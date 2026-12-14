@@ -641,7 +641,7 @@ async function main() {
     ["left empty", "", "", ""],
     ["only spaces", "   ", "", ""],
     ["with spaces around it", "  Ayse  ", "Ayse", "Ayse"],
-    ["sixty characters long", "x".repeat(60), "x".repeat(40), "x".repeat(40)],
+    ["longer than a claim screen prints", "x".repeat(60), "x".repeat(24), "x".repeat(24)],
   ];
   for (const [what, typed, linkName, recordName] of fromRows) {
     const rig = makeRig();
@@ -649,7 +649,7 @@ async function main() {
     const sealedLink = [...rig.sealed.values()][0] ?? "";
     const fragment = sealedLink.split("#")[1] ?? "";
     ok(
-      `a sender name ${what}: createLink gets ${linkName.length > 10 ? "the first forty characters" : JSON.stringify(linkName)}, the record keeps ${recordName ? "the trimmed name" : "nothing"}`,
+      `a sender name ${what}: createLink gets ${linkName.length > 10 ? "the part a claim screen prints" : JSON.stringify(linkName)}, the record keeps ${recordName ? "the trimmed name" : "nothing"}`,
       rig.creates[0]!.from === linkName && rig.puts[0]!.from === recordName,
     );
     ok(

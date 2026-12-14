@@ -13,7 +13,7 @@
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MIN_USD } from "../../config";
-import { claimPasswordProblem, formatUsd, sanitizeAmountInput } from "../../core";
+import { SENDER_NAME_MAX, claimPasswordProblem, formatUsd, sanitizeAmountInput } from "../../core";
 import { CAPS_SHORT, NAME_NOTE } from "../../lib/copy";
 import { sendsLeft, standingCopy } from "../../lib/standing";
 import type { NetId } from "../../lib/types";
@@ -250,7 +250,7 @@ export function SendForm({ draft, patch, formError, setFormError, onSend, onCanc
           label="From (optional)"
           placeholder="Your name"
           autoComplete="off"
-          maxLength={40}
+          maxLength={SENDER_NAME_MAX}
           value={from}
           describedBy={named ? "from-note" : undefined}
           onValue={(v) => patch({ from: v })}
