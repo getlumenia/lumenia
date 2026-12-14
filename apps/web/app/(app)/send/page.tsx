@@ -55,7 +55,9 @@ import {
   confirmedSentRecord,
   forgetSent,
   markSentConfirmed,
+  openPay,
   openSend,
+  pendingPayRecord,
   pendingSentRecord,
   readSentRecords,
   recallLink,
@@ -119,16 +121,24 @@ function sponsorUrl(): string {
 
 /**
  * A direct payment the sponsor accepted and never saw decided (its 202, or a reply that never came).
- * Everything the re-check needs travels here; the payment itself is already signed and may land.
+ * Everything the re-check needs travels here; the payment itself is already signed and may land. Its
+ * record is on disk as "submitted" (lib/sent-links.ts), written before the POST; `id` is that record's.
  */
 interface PayUncertain {
+  id: string;
   amount: string;
   toName: string;
-  toAddress: string;
-  /** the claimable balance this payment creates, if it lands (lib/send.ts SendUnconfirmedError) */
+  /** the claimable balance this payment creates, if it lands */
   balanceId: string;
   hashes: string[];
   signed: SignedFacts;
+  /** the request it answers, "" when it answers none */
+  nonce: string;
+}
+
+/** A direct payment's undecided screen, from its record; `hashes` when the answer named more than our own. */
+function undecidedPay(id: string, rec: SentRecord & { signed: SignedFacts }, hashes = [rec.signed.innerHash]): PayUncertain {
+  return { id, amount: rec.amount, toName: rec.toName ?? "", balanceId: rec.balanceId, hashes, signed: rec.signed, nonce: rec.nonce ?? "" };
 }
 
 /** The ledger-time margin lib/horizon.ts loadSubmitOutcome waits past a time bound, as a device-clock hint. */
@@ -593,18 +603,16 @@ export default function SendPage() {
           signer,
           amount: amt.toFixed(2),
           to: directTo,
+          /* BEFORE THE POST, as for a link: the record as "submitted", with what was signed. The
+             undecided screen lived in React alone, and a reload brought back the form with the same
+             amount and nothing to say that it may have been paid already. */
+          onPrepared: (p) => {
+            kept.id = sentIdOf(p.balanceId);
+            kept.record = pendingPayRecord(p, { amount: amt.toFixed(2), toName: request!.name, toAddress: directTo, nonce: request!.nonce, now: Date.now() });
+            saveSent(kept.id, kept.record);
+          },
         });
-        saveSent(result.balanceId.slice(-8), {
-          balanceId: result.balanceId,
-          hasLink: false, // no bearer link exists — the money is already the asker's to collect
-          amount: amt.toFixed(2),
-          from: "",
-          // The account that funded it: the balance's reclaim claimant, which /home must never close.
-          fromAddress: signer.publicKey(),
-          toName: request!.name,
-          toAddress: directTo,
-          at: new Date().toISOString(),
-        });
+        if (kept.record) saveSent(kept.id, confirmedSentRecord(kept.record));
         if (request!.nonce) void sendEvent("request_paid", request!.nonce); // no nonce = paying a contact, not a request
         setReady({ kind: "direct", balanceId: result.balanceId, toName: request!.name });
         return;
@@ -686,27 +694,19 @@ export default function SendPage() {
         });
         return; // deliberately skips setError: this is not an error screen
       }
+      /* The direct payment's own undecided outcome (lib/send.ts). It used to crash on the 202's
+         missing balance id and fall into "Your money hasn't moved. Try again.", and paying again
+         could make both payments land. Same treatment as a deposit: the truth, a re-check against
+         the ledger, and no second payment until the ledger has answered or the person insists. */
+      if (e instanceof SendUnconfirmedError && kept.record?.signed) {
+        setNotYet("");
+        setPayUncertain(undecidedPay(kept.id, { ...kept.record, signed: kept.record.signed }, submitHashes(e)));
+        return;
+      }
       /* Anything else after the record was written is a refusal before submission (a status and
          the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
          record goes, or /sent would list a link that holds nothing. */
       if (kept.record) forgetSent(kept.id);
-
-      /* The direct payment's own undecided outcome (lib/send.ts). It used to crash on the 202's
-         missing balance id and fall into "Your money hasn't moved. Try again.", and paying again
-         could make both payments land. Same treatment as a deposit: the truth, a re-check against
-         the ledger, and no way to pay again until the ledger has answered. */
-      if (e instanceof SendUnconfirmedError && e.signed && request?.to) {
-        setNotYet("");
-        setPayUncertain({
-          amount: amt.toFixed(2),
-          toName: request.name,
-          toAddress: request.to,
-          balanceId: e.balanceId,
-          hashes: submitHashes(e),
-          signed: e.signed,
-        });
-        return;
-      }
 
       // An outside wallet signed as somebody else: only its message says what to change.
       if (isWrongWalletAccount(e)) {
@@ -744,9 +744,18 @@ export default function SendPage() {
    * The open send's screen, from its record (lib/sent-links.ts openSend): the link is recalled from
    * the encrypted store and the escrow is asked once straight away. True when there is one. A
    * record another screen wrote (a pot from /group), or a link this device could not recall, is
-   * re-checked here all the same and handed to /sent/[id] once it lands.
+   * re-checked here all the same and handed to /sent/[id] once it lands. An undecided payment
+   * straight to somebody's account comes first: paying that again is what this screen offers.
    */
   async function restoreOpenSend(): Promise<boolean> {
+    const pay = openPay(readSentRecords(), Date.now());
+    if (pay) {
+      const p = undecidedPay(pay.id, pay.rec);
+      setNotYet("");
+      setPayUncertain(p);
+      void recheckPay(p);
+      return true;
+    }
     const open = openSend(readSentRecords(), Date.now());
     if (!open) return false;
     const link = open.rec.hasLink ? await recallLink(open.id) : null;
@@ -773,7 +782,7 @@ export default function SendPage() {
     setRechecking(true);
     setNotYet("");
     try {
-      const landed = await v2DepositLanded(u.linkHex, u.payer, { group: u.group });
+      const landed = await v2DepositLanded(u.linkHex, u.payer, { group: u.group }).catch(() => "unknown" as const);
       if (landed === true) {
         markSentConfirmed(u.id);
         if (!u.group && u.link) {
@@ -804,11 +813,45 @@ export default function SendPage() {
     }
   }
 
+  /* The ledger's answer for an undecided direct payment (lib/horizon.ts loadSubmitOutcome): landed,
+     and this becomes the ordinary "paid" screen with the record confirmed; can no longer land, and it
+     says so, drops the record and lets them pay again; anything else, and it stays here. */
+  async function recheckPay(p: PayUncertain) {
+    setRechecking(true);
+    setNotYet("");
+    try {
+      const outcome = await loadSubmitOutcome(
+        { hashes: p.hashes, source: p.signed.source, sequence: p.signed.sequence, maxTime: p.signed.maxTime },
+        activeNetwork(),
+      ).catch(() => "unknown" as const);
+      if (outcome === "landed") {
+        markSentConfirmed(p.id);
+        if (p.nonce) void sendEvent("request_paid", p.nonce);
+        setReady({ kind: "direct", balanceId: p.balanceId, toName: p.toName });
+        setPayUncertain(null);
+      } else if (outcome === "failed") {
+        // Applied and refused, or past the point any ledger could include it: nothing moved.
+        forgetSent(p.id);
+        setPayUncertain(null);
+        setError("That one didn't go through. Nothing left your account, so you can pay again.");
+      } else {
+        setNotYet(
+          outcome === "unknown"
+            ? "We couldn't check just now. Nothing has changed. Try again in a moment."
+            : `It hasn't arrived yet, and it can still get there. ${waitHint(p.signed.maxTime * 1000 + PAY_SETTLE_MARGIN_MS)}`,
+        );
+      }
+    } finally {
+      setRechecking(false);
+    }
+  }
+
   /** The person's explicit choice to start a new send while the open one is undecided; lifted for this visit only. */
   function startAnyway() {
     anyway.current = true;
     setNotYet("");
     setUncertain(null);
+    setPayUncertain(null);
   }
 
   /* Submitted, unconfirmed. The screen's whole job is to stop a second send: it states what is
@@ -856,50 +899,9 @@ export default function SendPage() {
     );
   }
 
-  /* A direct payment submitted and not confirmed. The ledger decides (lib/horizon.ts
-     loadSubmitOutcome): landed, and this becomes the ordinary "paid" screen; can no longer land,
-     and it says so and lets them pay again; anything else, and it stays here, with no path that
-     pays a second time. */
+  /* A direct payment submitted and not confirmed: the same screen, settled by its transaction
+     (recheckPay), and the same one way past it. */
   if (payUncertain) {
-    async function recheckPay() {
-      const p = payUncertain!;
-      setRechecking(true);
-      setNotYet("");
-      try {
-        const outcome = await loadSubmitOutcome(
-          { hashes: p.hashes, source: p.signed.source, sequence: p.signed.sequence, maxTime: p.signed.maxTime },
-          activeNetwork(),
-        );
-        if (outcome === "landed") {
-          saveSent(p.balanceId.slice(-8), {
-            balanceId: p.balanceId,
-            hasLink: false,
-            amount: p.amount,
-            from: "",
-            fromAddress: p.signed.source,
-            toName: p.toName,
-            toAddress: p.toAddress,
-            at: new Date().toISOString(),
-          });
-          if (request?.nonce) void sendEvent("request_paid", request.nonce);
-          setReady({ kind: "direct", balanceId: p.balanceId, toName: p.toName });
-          setPayUncertain(null);
-        } else if (outcome === "failed") {
-          // Applied and refused, or past the point any ledger could include it: nothing moved.
-          setPayUncertain(null);
-          setError("That one didn't go through. Nothing left your account, so you can pay again.");
-        } else {
-          setNotYet(
-            outcome === "unknown"
-              ? "We couldn't check just now. Nothing has changed. Try again in a moment."
-              : `It hasn't arrived yet, and it can still get there. ${waitHint(p.signed.maxTime * 1000 + PAY_SETTLE_MARGIN_MS)}`,
-          );
-        }
-      } finally {
-        setRechecking(false);
-      }
-    }
-
     return (
       <div className="flex flex-col gap-4 py-4">
         <h1 className="text-xl font-bold text-ink">We couldn&apos;t confirm this one</h1>
@@ -915,10 +917,20 @@ export default function SendPage() {
           </p>
           {notYet && <p className="mt-3 text-sm font-medium text-ink">{notYet}</p>}
           <div className="mt-4">
-            <PrimaryButton loading={rechecking} loadingLabel="Checking..." onClick={recheckPay}>
+            <PrimaryButton loading={rechecking} loadingLabel="Checking..." onClick={() => void recheckPay(payUncertain)}>
               Check again
             </PrimaryButton>
           </div>
+          <button
+            type="button"
+            onClick={startAnyway}
+            className="mt-4 text-sm text-ink-soft underline-offset-2 hover:underline"
+          >
+            Start a new one anyway
+          </button>
+          <p className="mt-1 text-xs text-ink-soft">
+            Only if you&apos;re sure. If this one did go through, paying again sends the money twice.
+          </p>
         </MoneyCard>
         <Link href="/activity" className="text-sm text-ink-soft underline-offset-2 hover:underline">
           See my activity

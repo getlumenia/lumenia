@@ -24,6 +24,8 @@ import { netKey } from "./scoped-store";
  * divider below for why a link's record is written before its deposit is posted.
  */
 import type { PreparedDeposit } from "./lumendrop";
+import type { PreparedPayment } from "./send";
+import type { SignedFacts } from "./unconfirmed";
 
 const DB_NAME = "lumenia-links";
 const DB_VERSION = 1;
@@ -174,6 +176,11 @@ export async function forgetAllLinks(): Promise<void> {
  * React state, and the Send pill, "See my activity" and a reload all came back to a blank form with
  * a second deposit of the same money one tap away. A record without a phase was written before the
  * distinction existed and is a confirmed one.
+ *
+ * A DIRECT PAY's record is written twice too, since 2026-12-15, for the same reason: its undecided
+ * state lived in React alone, so the back button or a second tap on the request link showed the form
+ * again, with the same amount, and paying it signed a second payment. What settles it is the
+ * transaction itself (lib/horizon.ts loadSubmitOutcome), so the record carries what was `signed`.
  */
 
 export type SentPhase = "submitted" | "confirmed";
@@ -214,6 +221,10 @@ export interface SentRecord {
   expiry?: number;
   /** The recipient needs a password (or the group's word) before the money moves. */
   locked?: boolean;
+  /** A direct pay, submitted only: what this device signed, so the ledger can be asked what became of it. */
+  signed?: SignedFacts;
+  /** A direct pay, submitted only: the request it answers, which counts as paid when the payment is found. */
+  nonce?: string;
 }
 
 /**
@@ -324,9 +335,30 @@ export function pendingSentRecord(
   };
 }
 
-/** The same record once the sponsor's 200, or the escrow, has said the money is there. */
+/** A direct pay's record, written in `payToAddress`'s hook: signed, about to be posted, not yet seen. */
+export function pendingPayRecord(
+  p: PreparedPayment,
+  ctx: { amount: string; toName: string; toAddress: string; nonce: string; now: number },
+): SentRecord {
+  return {
+    balanceId: p.balanceId,
+    hasLink: false, // there is no link: the money is the other person's to collect
+    amount: ctx.amount,
+    from: "",
+    // The account that funded it: the balance's take-back claimant, which /home must never close.
+    fromAddress: p.signed.source,
+    at: new Date(ctx.now).toISOString(),
+    toName: ctx.toName,
+    toAddress: ctx.toAddress,
+    phase: "submitted",
+    signed: p.signed,
+    ...(ctx.nonce ? { nonce: ctx.nonce } : {}),
+  };
+}
+
+/** The same record once the sponsor's 200, or the ledger, has said the money is there. */
 export function confirmedSentRecord(rec: SentRecord): SentRecord {
-  const { retrySafeAfter: _deadline, ...rest } = rec;
+  const { retrySafeAfter: _deadline, signed: _signed, nonce: _nonce, ...rest } = rec;
   return { ...rest, phase: "confirmed" };
 }
 
@@ -379,9 +411,22 @@ export const UNCONFIRMED_SEND_WINDOW_MS = 6 * 60 * 60_000;
  * state, so it holds across a navigation, a reload and a tab the Send pill opens fresh.
  */
 export function openSend(all: Record<string, SentRecord>, now: number): { id: string; rec: SentRecord } | null {
+  return newestOpen(all, now, (rec) => !rec.signed);
+}
+
+/**
+ * The same for a payment straight to somebody's account. Apart from the links, because what settles
+ * it is its transaction and not the escrow, and because only paying again is the danger: an undecided
+ * payment to a person is no reason to refuse a pot.
+ */
+export function openPay(all: Record<string, SentRecord>, now: number): { id: string; rec: SentRecord & { signed: SignedFacts } } | null {
+  return newestOpen(all, now, (rec) => Boolean(rec.signed)) as ReturnType<typeof openPay>;
+}
+
+function newestOpen(all: Record<string, SentRecord>, now: number, wanted: (rec: SentRecord) => boolean): { id: string; rec: SentRecord } | null {
   let open: { id: string; rec: SentRecord; at: number } | null = null;
   for (const [id, rec] of Object.entries(all)) {
-    if (!rec || rec.phase !== "submitted") continue;
+    if (!rec || rec.phase !== "submitted" || !wanted(rec)) continue;
     const at = Date.parse(rec.at);
     if (!Number.isFinite(at) || now - at >= UNCONFIRMED_SEND_WINDOW_MS) continue;
     if (!open || at > open.at) open = { id, rec, at };
