@@ -135,7 +135,7 @@ place:
 5. Replay ledger 6197553 and 6197546 through the monitor with the dry-run switch before
    2026-12-18 (they then leave the public RPC's window), and record the first real monitor alert.
 6. The mainnet canary, in the order of the kit README's "Enabling the mainnet canary": the two
-   accounts and their XLM and cent, pilot approval, **a pilot budget the canary cannot exhaust**
-   (`PILOT_MAX_TX` is 5 per wallet for life, about five days of canary runs; not changed here),
-   `CANARY_ACCOUNTS` on the mainnet Worker, one run by hand, then the timer. Seven consecutive days
+   accounts and their XLM and cent, pilot approval, `CANARY_ACCOUNTS` on the mainnet Worker (since
+   2026-12-14 an account listed there has six transactions a UTC day instead of five for life, so the
+   canary no longer runs out on its sixth day), one run by hand, then the timer. Seven consecutive days
    of its log lines become `canary-mainnet.md`.

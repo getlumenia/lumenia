@@ -40,7 +40,9 @@ forbidden-operation scan walks forward from it, up to 10 pages of 100 operations
 "scan is behind" when more remain (payments TO the sponsor are listed too, so incoming traffic can
 bury an operation). With no cursor (a first run, no store, or a key the store lost) it reads the
 account's newest 100 operations, and a forbidden operation there that is older than 24 hours pages
-without halting.
+without halting. The channel accounts are held to the same rule, ten a run. What the first run of
+new code would raise on a live network: `pnpm -C apps/sponsor watchdog-preflight --network mainnet`
+(read-only).
 
 ### The auto-halt
 
