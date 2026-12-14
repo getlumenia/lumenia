@@ -19,6 +19,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { BATCH_TRANSFER_CALL_GAS, newLinkKey, parseLinkOrKey, RECEIPT_CSV_COLUMNS } from "@lumenia/near";
 import { FakeChain, tempStore, testConfig } from "../../../packages/near/test/helpers";
+import { copy } from "./copy";
+import { DepositRefusedError } from "./deposit-refusal";
 import { buildAgentServer, depsFromEnv, NEAR_CLAIM_PATH, NEAR_UNCONFIGURED, nearSeamFromEnv, openNearRail, type AgentDeps } from "./agent-mcp";
 import { DepositUncertainError } from "./lumendrop";
 import { localSignerFromSeed } from "./signer";
@@ -36,6 +38,8 @@ const calls: { createLink: unknown[]; reclaim: unknown[] } = { createLink: [], r
 let unconfirmedReclaim = false;
 /** When set, the stub fails the way lumendrop fails AFTER the POST: the hook has run, then this is thrown. */
 let afterPrepared: (() => Error) | null = null;
+/** When set, the fake escrow call fails with this BEFORE onPrepared: refused while simulating, nothing signed. */
+let beforePrepared: (() => Error) | null = null;
 const LINK_HEX = "ab".repeat(32);
 const DEADLINE = 1_800_000_000_000;
 
@@ -69,6 +73,7 @@ const deps: AgentDeps = {
   networkLabel: "testnet (practice money)",
   createLink: async (o) => {
     calls.createLink.push(o);
+    if (beforePrepared) throw beforePrepared();
     // The private shape (lib/lumendrop.ts v2LinkUrl): no amount in the link, the name after the key.
     const link = `${o.webOrigin}/v2/c/${LINK_HEX}#SECRETFRAGMENT&s=${encodeURIComponent(o.from)}`;
     // As createV2Link does: the hook, with the link, before anything is posted.
@@ -169,6 +174,16 @@ async function main() {
     const capped = await client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
     ok("  ...a 400 too", capped.isError === true && /above the cap/.test(textOf(capped)));
     afterPrepared = null;
+
+    // The escrow's own limits (LumenDrop 0.4.0) refuse in the simulation, before the hook: the agent
+    // reads the sentence people read, not a contract error number.
+    beforePrepared = () => new DepositRefusedError("deposit", "HostError: Error(Contract, #17)\n\nEvent log (newest first): ...");
+    const overLimit = await client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
+    ok("over the escrow's limit for one link: a refusal in plain words, with no link and no contract error", overLimit.isError === true && textOf(overLimit).includes(copy.errors.linkLimit) && !/Contract|HostError|#17/.test(textOf(overLimit)) && overLimit.structuredContent === undefined, textOf(overLimit));
+    beforePrepared = () => new DepositRefusedError("deposit", "HostError: Error(Contract, #12)");
+    const odd = await client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
+    ok("  ...any other refusal keeps the error as it is, for whoever runs the agent", odd.isError === true && /Error\(Contract, #12\)/.test(textOf(odd)), textOf(odd));
+    beforePrepared = null;
   }
 
   console.log("\n[refuse] bad amounts never reach the escrow");
