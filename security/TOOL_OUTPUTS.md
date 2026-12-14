@@ -1,10 +1,12 @@
 # Tool outputs: LumenDrop 0.4.0
 
 Rows 1 to 13 were run on 2026-12-11 between 18:58 and 19:16 UTC, in `contracts/lumen-drop`,
-against the source this package is frozen at (see [README.md](README.md)); rows 14 and 15 name two
-checks that have not run on this version. Row 16 (is heapless code in the wasm?) was added on
-2026-12-12. Rows 17 to 21 were run on 2026-12-13 between 21:37 and 21:56 UTC, after one test was
-added to `src/test.rs`: they repeat the tests, the coverage, the mutation run and the clean build.
+against the source this package is frozen at (see [README.md](README.md)). Row 16 (is heapless code
+in the wasm?) was added on 2026-12-12. Rows 17 to 21 were run on 2026-12-13 between 21:37 and 21:56
+UTC, after one test was added to `src/test.rs`: they repeat the tests, the coverage, the mutation
+run and the clean build. Rows 14, 15 and 22 are the contract-security workflow, run by hand on the
+public Linux runner that night, from 23:14 to 23:28 UTC: the fuzzer and the scanner had not seen
+0.4.0 before.
 `src/lib.rs` and `Cargo.lock` are the same bytes in every run.
 
 The raw output of each run is in [`tool-outputs/`](tool-outputs/), with local paths redacted and
@@ -54,18 +56,20 @@ wasm: row 21 rebuilds the contract with the third file in the tree and gets the 
 | 12 | Is the missed mutant equivalent? (scratch copy, repository untouched) | **No.** A deterministic test kills it; the existing property test does not in practice. That test is in the repository since 2026-12-13 (rows 19 and 20) | [14](tool-outputs/14-surviving-mutant-check.txt) |
 | 13 | `cargo tree --target wasm32v1-none` for every flagged crate | only `heapless 0.8.0` reaches the wasm graph (through `stellar-strkey 0.0.16`) | [13](tool-outputs/13-cargo-tree-wasm-graph.txt) |
 | 16 | Is heapless or stellar-strkey code in the contract's wasm? (2026-12-12) | **No.** soroban-sdk 26.1.1 names stellar-strkey only under `cfg(not(target_family = "wasm"))`; nothing else in the wasm graph depends on it or on heapless; a build with full debug information names neither | [17](tool-outputs/17-heapless-not-in-wasm.txt) |
-| 14 | Fuzzing (`cargo fuzz run escrow_solvency`) | **not run for 0.4.0**: cargo-fuzz builds on Linux only and this machine is macOS. Last run: CI, 2026-12-07, on the 0.3.0 source | [16](tool-outputs/16-ci-weekly-contract-security-2026-12-07-v0.3.0.txt) |
-| 15 | OpenZeppelin `soroban-scanner` | **not run for 0.4.0** (not built on this machine). Last run: CI, 2026-12-07, on the 0.3.0 source | [16](tool-outputs/16-ci-weekly-contract-security-2026-12-07-v0.3.0.txt) |
+| 14 | Fuzzing, `cargo fuzz run escrow_solvency`, 600 s on Linux (CI run 49177441232, 2026-12-13) | **77,488 runs, no crash**, coverage 9,416, corpus 800 | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
+| 15 | OpenZeppelin `soroban-scanner` (the same CI run) | `errors: []`; the two findings 0.3.0 had, read as not applicable to this layout (below) | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
 | 17 | `cargo test` with the new test (2026-12-13) | exit 0; 64 tests: **62 passed, 0 failed, 2 ignored** (the same two), 6.03 s | [19](tool-outputs/19-cargo-test-2026-12-13.txt) |
 | 18 | Coverage with the new test, the commands of row 10 (2026-12-13) | `lib.rs` **95.26 % lines**, unchanged (232 lines, the same 11 missed); total 95.74 % lines | [20](tool-outputs/20-cargo-llvm-cov-2026-12-13.txt), [24](tool-outputs/24-cargo-llvm-cov-missing-lines-2026-12-13.txt) |
 | 19 | Does the new test catch the mutant row 11 missed? (2026-12-13, scratch copy, repository untouched) | **Yes.** It passes on the real code and fails on the mutant, which pays a fourth claim where `DropEmpty` is expected | [21](tool-outputs/21-leftover-test-against-the-mutant-2026-12-13.txt) |
 | 20 | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` with the new test (2026-12-13) | 127 mutants: **112 caught, 0 missed, 15 unviable, 0 timeouts**, 9 min (exit 0) | [22](tool-outputs/22-cargo-mutants-2026-12-13.txt), [23](tool-outputs/23-cargo-mutants-outcomes-2026-12-13.txt) |
 | 21 | The build of row 2, in a fresh, empty target directory, with the new test in the tree (2026-12-13) | exit 0; wasm sha256 `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`, 34,602 bytes: the hash of rows 1 and 2, so the test file is not an input to the wasm | [25](tool-outputs/25-clean-rebuild-wasm-2026-12-13.txt) |
 
-The 0.4.0 source was committed on 2026-12-13 (`2a5e0ba`), after these runs. CI's `contract-pin`
-job has built it since (see below); the weekly `contract-security` workflow, which carries the
-fuzzer and the scanner, has not seen it. Rows 14 and 15 therefore have no 0.4.0 result until its
-first run on the merged commit.
+| 22 | The mutation run and Scout on the public Linux runner (the same CI run, 2026-12-13) | Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 14 min, the result of row 20. Scout **could not run** (its detector library does not build, as in row 9) | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
+
+The 0.4.0 source was committed on 2026-12-13 (`2a5e0ba`), after rows 1 to 13. CI's `contract-pin`
+job has built it since (see below), and the `contract-security` workflow, which carries the fuzzer
+and the scanner, ran on the branch tip `186a9fc` that night (rows 14, 15 and 22). It is a weekly
+workflow of the default branch: its own schedule sees 0.4.0 from the merge on.
 
 ## Details
 
@@ -247,20 +251,28 @@ What stays open is the comment at `src/lib.rs:575-580`, which still calls the mu
 `lib.rs` is frozen at the pinned and proposed build, so the comment is corrected with the next
 contract version ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), P1-55, partly fixed).
 
-### Fuzzing and soroban-scanner (rows 14 and 15)
+### Fuzzing and soroban-scanner (rows 14, 15 and 22)
 
-Both run only in the weekly CI workflow (`.github/workflows/contract-security.yml`). The last run,
-on 2026-12-07 at commit `02ca480`, built the **0.3.0** source (raw 16):
+Both run only on Linux, in `.github/workflows/contract-security.yml`. Run 49177441232 was started
+by hand on 2026-12-13 at 23:14 UTC, on commit `186a9fc`, whose `src/lib.rs` and `src/test.rs` are
+the files this package is frozen at (raw 26):
 
-- Fuzzing, target `escrow_solvency`, 600 s: 96,952 runs, coverage 9,266, no crash.
-- soroban-scanner: `errors: []`, two findings. `contract-without-functions` on the `LumenDrop`
-  contract struct (its 29 functions live in `#[contractimpl]` blocks, as the build output in row 1
-  lists), and `file-without-no-std` on `src/test.rs` (a `#[cfg(test)]` host module under `lib.rs`'s
-  `#![no_std]`, `src/lib.rs:1` and `:1050-1051`). We read both as not applicable to this layout.
-- Mutation testing on 0.3.0: the table above.
+- **Fuzzing**, target `escrow_solvency`, 601 s: 77,488 runs, coverage 9,416, a corpus of 800 inputs,
+  no crash and no sanitizer report. The target was extended for 0.4.0 with the two returns anyone
+  may call (`fuzz/fuzz_targets/escrow_solvency.rs`), and this is the first run of that version. It
+  does not drive the limits, which the unit and property tests cover. Ten minutes on one input
+  format is a smoke test of the solvency invariant, not a proof of it.
+- **soroban-scanner:** `errors: []`, the same two findings as on 0.3.0. `contract-without-functions`
+  on the `LumenDrop` contract struct (its 29 functions live in `#[contractimpl]` blocks, as the
+  build output in row 1 lists), and `file-without-no-std` on `src/test.rs` and `src/rehearsal.rs`
+  (`#[cfg(test)]` host modules under `lib.rs`'s `#![no_std]`, `src/lib.rs:1` and `:1050-1053`). We
+  read both as not applicable to this layout.
+- **Mutation testing** gave the result of row 20 on a second platform.
+- **Scout** did not run: its detector library fails to build from the nightly it pins, as it has
+  since 2026-07-27 (P1-52). No findings were produced, which is not the same as finding none.
 
-The fuzz target was extended for 0.4.0 in the working tree (`fuzz/fuzz_targets/escrow_solvency.rs`);
-that version has not run anywhere yet.
+The weekly run before it, on 2026-12-07 at commit `02ca480`, built the **0.3.0** source (raw 16):
+96,952 fuzzing runs without a crash, and the same two scanner findings.
 
 ## What this page does not cover
 

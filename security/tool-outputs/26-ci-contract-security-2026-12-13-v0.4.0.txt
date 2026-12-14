@@ -1,0 +1,104 @@
+# Excerpts from the contract-security workflow (.github/workflows/contract-security.yml), run 49177441232, started by hand on
+# 2026-12-13 at 23:14:15 UTC on the branch sow3/engineering, commit 186a9fcd846e27ee15b7f8440537c054933b9de3.
+# That commit carries the LumenDrop 0.4.0 source this package is frozen at: src/lib.rs sha256 3ac0fea7..., src/test.rs sha256 692b5a1f....
+# https://github.com/getlumenia/lumenia/actions/runs/49177441232
+# Lines are copied verbatim from the job logs (timestamps kept, terminal colour codes removed).
+
+## Scout static analysis (job 151282122815): could not run
+2026-12-13T23:14:30.1508179Z ##[group]Run cargo scout-audit -o sarif --output-path scout.sarif || true
+2026-12-13T23:14:30.1746970Z [INFO] Validating CLI arguments...
+2026-12-13T23:14:32.6114057Z [INFO] Getting detector names...
+2026-12-13T23:14:34.7721434Z [INFO] Compiling detectors...
+2026-12-13T23:15:34.5065476Z [ERROR] Failed to build detectors:
+2026-12-13T23:15:34.5066686Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/rust)
+2026-12-13T23:15:34.5067632Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/rust)
+2026-12-13T23:15:34.5263935Z [INFO] Validating CLI arguments...
+2026-12-13T23:15:35.2610746Z [INFO] Getting detector names...
+2026-12-13T23:15:35.7193266Z [INFO] Compiling detectors...
+2026-12-13T23:15:51.3874526Z [ERROR] Failed to build detectors:
+2026-12-13T23:15:51.3875699Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-13T23:15:51.3876701Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-13T23:15:51.4064346Z [INFO] Validating CLI arguments...
+2026-12-13T23:15:52.1151501Z [INFO] Getting detector names...
+2026-12-13T23:15:52.4738489Z [INFO] Compiling detectors...
+2026-12-13T23:15:54.8611131Z [ERROR] Failed to build detectors:
+2026-12-13T23:15:54.8612315Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-13T23:15:54.8613288Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+(the job's own conclusion is success: the step records a Scout that cannot run instead of failing on it)
+
+## Fuzzing, escrow_solvency target, 600 s (job 151282122490)
+2026-12-13T23:14:34.0685104Z rustc 1.102.0-nightly (fb83c26bd 2026-12-12)
+2026-12-13T23:14:36.2597347Z ##[group]Run cargo fuzz run escrow_solvency --target x86_64-unknown-linux-gnu -- -max_total_time=600
+2026-12-13T23:17:43.0679987Z INFO: Running with entropic power schedule (0xFF, 100).
+2026-12-13T23:17:43.0680857Z INFO: Seed: 924738948
+2026-12-13T23:17:43.0795307Z INFO: Loaded 1 modules   (302165 inline 8-bit counters): 302165 [0x58f98526c880, 0x58f9852b64d5), 
+2026-12-13T23:17:43.0797054Z INFO: Loaded 1 PC tables (302165 PCs): 302165 [0x58f9852b64d8,0x58f985752a28), 
+2026-12-13T23:27:44.1028138Z #77488	DONE   cov: 9416 ft: 31671 corp: 800/28Kb lim: 74 exec/s: 128 rss: 540Mb
+2026-12-13T23:27:44.1048997Z Done 77488 runs in 601 second(s)
+(no crash, no sanitizer report; job conclusion: success)
+
+## Mutation testing (job 151282122868)
+2026-12-13T23:14:28.8871127Z ##[group]Run PROPTEST_CASES=16 cargo mutants -f src/lib.rs --timeout 120 -j 2 || true
+2026-12-13T23:14:29.0312449Z Found 127 mutants to test
+2026-12-13T23:28:04.3566995Z 127 mutants tested in 14m: 112 caught, 15 unviable
+
+## OpenZeppelin soroban-scanner JSON report (job 151282122833, artifact soroban-scanner-report)
+{
+  "errors": [],
+  "scanned": [
+    "contracts/lumen-drop/src/test.rs",
+    "contracts/lumen-drop/src/lib.rs",
+    "contracts/lumen-drop/src/rehearsal.rs"
+  ],
+  "detector_responses": {
+    "file-without-no-std": {
+      "findings": [
+        {
+          "instances": [
+            {
+              "path": "contracts/lumen-drop/src/rehearsal.rs",
+              "offset_start": 0,
+              "offset_end": 0,
+              "fixes": [],
+              "extra": {
+                "metavars": null
+              }
+            },
+            {
+              "path": "contracts/lumen-drop/src/test.rs",
+              "offset_start": 0,
+              "offset_end": 0,
+              "fixes": [],
+              "extra": {
+                "metavars": null
+              }
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "metadata": {}
+    },
+    "contract-without-functions": {
+      "findings": [
+        {
+          "instances": [
+            {
+              "path": "contracts/lumen-drop/src/lib.rs",
+              "offset_start": 15363,
+              "offset_end": 15396,
+              "fixes": [],
+              "extra": {
+                "metavars": {
+                  "CONTRACT_NAME": "LumenDrop"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "metadata": {}
+    }
+  }
+}
