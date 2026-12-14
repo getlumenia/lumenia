@@ -120,6 +120,8 @@ export function describeProblem(code: ErrorCode, message: string, net: NetId, ct
       return make("That's over the limit", copy.errors.linkLimit, "back", "Change the amount", true);
     case "escrow-limit":
       return make("There's no room for that right now", copy.errors.escrowLimit, "back", "Change the amount", true);
+    case "clock-wrong":
+      return make("Check this device's clock", copy.errors.clockWrong, "back", "Back", true);
     case "rate-limited":
       return make("Slow down a moment", "Too many tries in a minute. Wait a moment, then try again.", "back", "Back");
     case "offline":

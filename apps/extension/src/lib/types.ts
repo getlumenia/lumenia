@@ -173,6 +173,8 @@ export type ErrorCode =
   | "link-limit"
   /** all open links together would go over what the escrow holds: nothing was signed */
   | "escrow-limit"
+  /** this device's clock is fast or slow, so every closing time it counts is refused: nothing moved */
+  | "clock-wrong"
   | "rate-limited"
   | "halted"
   /** the network declined to queue it: nothing moved, try again shortly */

@@ -67,6 +67,7 @@ const ALL_CODES = {
   "over-cap": true,
   "link-limit": true,
   "escrow-limit": true,
+  "clock-wrong": true,
   "rate-limited": true,
   halted: true,
   "network-busy": true,
@@ -166,6 +167,8 @@ for (const net of ["testnet", "public"] as const) {
   check(`${net}: the limit on all open links is told apart from it`, all.body === copy.errors.escrowLimit && all.title !== one.title && all.label === "Change the amount", `${all.title} | ${all.body}`);
   check(`${net}: both say the money has not moved, and neither blames the balance`, [one, all].every((p) => /hasn't moved/.test(p.body) && !/balance|more than you have/i.test(p.body)));
 }
+const clock = describeProblem("clock-wrong", "deposit simulation failed: Error(Contract, #12)", "testnet");
+check("a wrong clock says to set it, in the website's words, and never to check the balance", clock.body === copy.errors.clockWrong && MESSAGES["clock-wrong"] === copy.errors.clockWrong && !/balance/i.test(`${clock.title} ${clock.body}`), clock.body);
 check("the worker's sentences for the two limits are the website's too", MESSAGES["link-limit"] === copy.errors.linkLimit && MESSAGES["escrow-limit"] === copy.errors.escrowLimit);
 
 /* ------------------------------ what a link's two screens say ------------------------------ */

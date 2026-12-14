@@ -334,6 +334,7 @@ async function main() {
     { name: "400 on testnet, the day's fee budget (raised before the sponsor signs anything)", err: relay(400, '{"error":"today\'s sponsor fee budget is spent; try again tomorrow"}'), code: "day-limit", phase: "failed", text: /tomorrow/ },
     { name: "400 on real money, the day's fee budget", cfg: MAIN, err: relay(400, '{"error":"today\'s sponsor fee budget is spent; try again tomorrow"}'), code: "day-limit", phase: "failed" },
     { name: "400 on testnet, a transaction past its own deadline (read before anything else)", err: relay(400, '{"error":"that transaction has expired; build and sign it again"}'), code: "sponsor-refused", phase: "failed", text: /took too long.*hasn't moved.*clock/ },
+    { name: "400 on testnet, one a clock days ahead made valid for days", err: relay(400, '{"error":"that transaction stays valid for too long; check this device\'s date and time, then build and sign it again"}'), code: "clock-wrong", phase: "failed", text: /clock is wrong.*hasn't moved.*automatic/ },
     { name: "400 on testnet, a transaction the named account did not sign", err: relay(400, '{"error":"that transaction is not signed by the account it names"}'), code: "sponsor-refused", phase: "failed", text: /Nothing moved/ },
     { name: "400 on testnet, the shared daily cap (a stated refusal, before the submit)", err: relay(400, '{"error":"canary cap: daily escrow cap of 50 USDC reached; try again tomorrow"}'), code: "sponsor-refused", phase: "failed", text: /limit for today is reached\. Nothing moved/ },
     { name: "400 on real money, the shared daily cap", cfg: MAIN, err: relay(400, '{"error":"canary cap: daily escrow cap of 50 USDC reached; try again tomorrow"}'), code: "sponsor-refused", phase: "failed", text: /limit for today is reached\. Nothing moved/ },
@@ -425,6 +426,7 @@ async function main() {
     ["the escrow's limit on one link (#17, LumenDrop 0.4.0)", new Error("deposit simulation failed: HostError: Error(Contract, #17)"), "link-limit"],
     ["the escrow's limit on all open links (#18)", new Error("deposit simulation failed: HostError: Error(Contract, #18)"), "escrow-limit"],
     ["the escrow is paused (#1000)", new Error("deposit simulation failed: HostError: Error(Contract, #1000)"), "halted"],
+    ["a closing time counted from a clock that is wrong (#12)", new Error("deposit simulation failed: HostError: Error(Contract, #12)"), "clock-wrong"],
     // The host prints the event log after the error, and the log repeats other contracts' errors.
     ["the limit, with another contract error further down the log", new Error("deposit simulation failed: HostError: Error(Contract, #17)\nEvent log:\n0: Error(Contract, #10)"), "link-limit"],
     ["a simulation that ran out of balance (#10)", new Error("deposit simulation failed: HostError: Error(Contract, #10)"), "not-enough-money"],
