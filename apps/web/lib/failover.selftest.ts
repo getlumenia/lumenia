@@ -1171,7 +1171,7 @@ async function main(): Promise<void> {
     [
       "lib/horizon.ts",
       [
-        /return failoverHorizon\(activeNetwork\(\)\.horizonUrl\);/,
+        /function server\(net: NetworkConfig = activeNetwork\(\)\): Horizon\.Server \{\s*return failoverHorizon\(net\.horizonUrl\);/,
         /fetchImpl = failoverFetch\b[\s\S]*fetchImpl = failoverFetch\b/,
         /failoverFetch\(input, init, \{ primaryOnly: true \}\)/,
         /fromPrimary\("\/ledgers\?order=desc&limit=1"\)[\s\S]*fromPrimary\(`\/accounts\//,
