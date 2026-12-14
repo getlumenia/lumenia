@@ -720,9 +720,29 @@ async function main() {
     awsKms.seen.length = 0;
     delete process.env.SPONSOR_ACCOUNT_ID;
     const bad = await worker.fetch(new Request("https://sponsor.test/health"), {});
-    const badBody = (await bad.json()) as { error?: string };
-    check("KMS mode WITHOUT SPONSOR_ACCOUNT_ID: /health is refused, naming the variable (testnet keeps the text)", bad.status >= 400 && /SPONSOR_ACCOUNT_ID/.test(String(badBody.error)), `${bad.status} ${JSON.stringify(badBody)}`);
+    const badBody = (await bad.json()) as { ok?: boolean; error?: string };
+    check("KMS mode WITHOUT SPONSOR_ACCOUNT_ID: /health is a 503 naming the variable (testnet keeps the text)", bad.status === 503 && badBody.ok === false && /SPONSOR_ACCOUNT_ID/.test(String(badBody.error)), `${bad.status} ${JSON.stringify(badBody)}`);
     check("and KMS was not asked anything for it", awsKms.seen.length === 0);
+    {
+      // The same Worker on mainnet: no variable name in the answer, the reason in the log, and a
+      // value route says it too instead of a bare "request failed".
+      process.env.STELLAR_NETWORK = "mainnet";
+      resetServiceCache();
+      const logged: string[] = [];
+      const realError = console.error;
+      console.error = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
+      const answers = [
+        await worker.fetch(new Request("https://sponsor.test/health"), {}),
+        await worker.fetch(new Request("https://sponsor.test/v2-claim", { method: "POST", body: "{}" }), {}),
+      ];
+      console.error = realError;
+      const said = await Promise.all(answers.map((r) => r.text()));
+      check(
+        "on mainnet /health and a value route are both a 503 that names no variable, and the log does",
+        answers.every((r) => r.status === 503) && said.every((t) => /not configured/.test(t) && !/SPONSOR_ACCOUNT_ID/.test(t)) && logged.some((l) => /SPONSOR_ACCOUNT_ID/.test(l)),
+        `${answers.map((r) => r.status).join("/")} ${said[0]}`,
+      );
+    }
     awsKms.restore();
     resetServiceCache();
     restoreKmsEnv();

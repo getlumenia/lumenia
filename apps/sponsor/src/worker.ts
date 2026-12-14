@@ -543,9 +543,20 @@ const handlers = {
       try {
         svc = await getServiceAsync();
       } catch (e) {
+        /* The read-only service is built from the configuration alone, so when that fails too the
+           configuration is what does not load, and no route can run: a 503 that says so, on /health
+           first of all. It was a 400 "request failed" on mainnet, the one page an operator opens. */
+        let readOnly: Service & { degraded: true };
+        try {
+          readOnly = degradedService();
+        } catch (c) {
+          const why = oneLogLine((c as Error).message, LOG_REASON_MAX);
+          console.error(`[service] the configuration does not load: ${why}`);
+          return json(503, { ok: false, error: process.env.STELLAR_NETWORK === "mainnet" ? "this service is not configured; its log says why" : `this service is not configured: ${why}` });
+        }
         if (VALUE_ROUTES.has(url) || GRANT_ROUTES.has(url)) throw e;
         console.error(`[service] the signer could not be built, read routes only: ${(e as Error).message}`);
-        svc = degradedService();
+        svc = readOnly;
       }
       const { config, signer, signerKind, faucet, server, channels } = svc;
 
