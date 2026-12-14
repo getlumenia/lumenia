@@ -1,0 +1,44 @@
+# The escrow's books (SOW 3 D3)
+
+Written by `pnpm -C apps/sponsor escrow-books --network <net> --write`: every movement of the escrow's USDC next to the escrow's own event for it, and each link's payments against what was paid into it. The watchdog keeps the same books every fifteen minutes (`apps/sponsor/src/lib/escrow-books.ts`).
+
+## testnet, 2026-12-14 14:45 UTC: PASS
+
+Escrow `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3`, ledgers 6126275 to 6247174 (about 7.0 days).
+
+| The escrow's event | Times | USDC |
+|---|---|---|
+| deposit (in) | 102 | 20.82 USDC |
+| newpool (in) | 19 | 3.33 USDC |
+| claim (out) | 80 | 18.02 USDC |
+| share (out) | 30 | 2.42 USDC |
+| reclaim (out) | 0 | 0 USDC |
+| repool (out) | 0 | 0 USDC |
+| returned (out) | 0 | 0 USDC |
+| pool_returned (out) | 0 | 0 USDC |
+
+- The USDC contract moved the escrow's balance 231 times: 24.15 USDC in, 20.44 USDC out.
+- Every movement has its event with the same amount, and every event its movement.
+- 102 links and 19 group links: none was paid more than it held; 32 still hold money.
+- Held at ledger 6247174: 15.81 USDC, so 12.1 USDC at ledger 6126274.
+- The Worker's books: last compared at ledger 6247173 on 15.81 USDC, nothing missing.
+
+## mainnet, 2026-12-14 14:45 UTC: PASS
+
+Escrow `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4`, ledgers 65872750 to 65993649 (about 7.0 days).
+
+| The escrow's event | Times | USDC |
+|---|---|---|
+| deposit (in) | 0 | 0 USDC |
+| newpool (in) | 0 | 0 USDC |
+| claim (out) | 0 | 0 USDC |
+| share (out) | 0 | 0 USDC |
+| reclaim (out) | 0 | 0 USDC |
+| repool (out) | 0 | 0 USDC |
+| returned (out) | 0 | 0 USDC |
+| pool_returned (out) | 0 | 0 USDC |
+
+- The USDC contract moved the escrow's balance 0 times: 0 USDC in, 0 USDC out.
+- Every movement has its event with the same amount, and every event its movement.
+- No link was made or paid in these ledgers.
+- Held at ledger 65993649: 1.5 USDC, so 1.5 USDC at ledger 65872749.
