@@ -46,6 +46,7 @@ import {
   type Horizon,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { KmsSponsorSigner, kmsErrorType, kmsSignerFromEnv, type KmsFetch } from "./lib/kms-signer.js";
 import { isSignerUnavailable } from "./lib/signer-health.js";
 import { loadConfig, makeConfig, resolveSponsorAccountId } from "./lib/config.js";
@@ -1305,47 +1306,45 @@ async function main() {
         return jsonResponse(200, { Signature: kmsKey.sign(Buffer.from(String(s.body?.Message), "base64")).toString("base64"), SigningAlgorithm: "ED25519_SHA_512" });
       }
       if (u.hostname === "kv.budget.test" && u.pathname === "/pipeline") {
-        const cmds = s.body as unknown as string[][];
-        return plainJson(
-          200,
-          cmds.map((cmd) => {
-            const [op, key, ...rest] = cmd as [string, string, ...string[]];
-            switch (op) {
-              case "GET":
-                return { result: kv.get(key) ?? null };
-              case "SET": {
-                if ((rest.includes("NX") && kv.has(key)) || (rest.includes("XX") && !kv.has(key))) return { result: null };
-                kv.set(key, String(rest[0]));
-                return { result: "OK" };
-              }
-              case "INCR":
-              case "INCRBY":
-              case "DECR": {
-                const delta = op === "INCR" ? 1n : op === "DECR" ? -1n : BigInt(rest[0]!);
-                const next = BigInt(kv.get(key) ?? "0") + delta;
-                kv.set(key, next.toString());
-                return { result: next.toString() };
-              }
-              case "EXPIRE":
-              case "PEXPIRE":
-                return { result: 1 };
-              case "DEL":
-                return { result: kv.delete(key) ? 1 : 0 };
-              case "ZADD":
-                // A relayed deposit listed for its return (lib/return-index.ts): one row, one subrequest.
-                st.listed++;
-                return { result: 1 };
-              case "EVAL": {
-                // `key` is the script here. The channel pool's one-round-trip lease takes on the 6th try.
-                if (key.includes("#KEYS")) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
-                if (key.includes("'del'")) st.leaseReleases++;
-                return { result: 1 };
-              }
-              default:
-                throw new TypeError(`budget store: unexpected command ${op}`);
+        const run = (cmd: string[]): Reply => {
+          const [op, key, ...rest] = cmd as [string, string, ...string[]];
+          switch (op) {
+            case "GET":
+              return { result: kv.get(key) ?? null };
+            case "SET": {
+              if ((rest.includes("NX") && kv.has(key)) || (rest.includes("XX") && !kv.has(key))) return { result: null };
+              kv.set(key, String(rest[0]));
+              return { result: "OK" };
             }
-          }),
-        );
+            case "INCR":
+            case "INCRBY":
+            case "DECR": {
+              const delta = op === "INCR" ? 1n : op === "DECR" ? -1n : BigInt(rest[0]!);
+              const next = BigInt(kv.get(key) ?? "0") + delta;
+              kv.set(key, next.toString());
+              return { result: next.toString() };
+            }
+            case "EXPIRE":
+            case "PEXPIRE":
+              return { result: 1 };
+            case "DEL":
+              return { result: kv.delete(key) ? 1 : 0 };
+            case "ZADD":
+              // A relayed deposit listed for its return (lib/return-index.ts): one row, one subrequest.
+              st.listed++;
+              return { result: 1 };
+            case "EVAL": {
+              // `key` is the script here. The channel pool's one-round-trip lease takes on the 6th try, and what it
+              // took goes back by a script whose one key is the channel's; the others are the service's own counts.
+              if (key.includes("#KEYS")) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
+              if (/^chan:/.test(rest[1]!)) st.leaseReleases++;
+              return answerEval(cmd.slice(1), { get: (k) => kv.get(k) ?? null, run });
+            }
+            default:
+              throw new TypeError(`budget store: unexpected command ${op}`);
+          }
+        };
+        return plainJson(200, (s.body as unknown as string[][]).map(run));
       }
       if (u.hostname === "rpc.budget.test") {
         const call = s.body as { method?: string; params?: Record<string, unknown> } | null;

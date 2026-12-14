@@ -22,6 +22,7 @@ import {
   type Transaction,
   xdr,
 } from "@stellar/stellar-sdk";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import * as capsModule from "./lib/caps.js";
 import {
   accountDayKey,
@@ -95,7 +96,7 @@ function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
   process.env.KV_REST_API_URL = FAKE_KV_URL;
   process.env.KV_REST_API_TOKEN = "t";
   const setAt = (key: string) => sets.get(key) ?? sets.set(key, new Set()).get(key)!;
-  const run = (cmd: string[]): { result: unknown } => {
+  const run = (cmd: string[]): Reply => {
     const [op, key, ...args] = cmd;
     switch (op) {
       case "EXPIRE":
@@ -125,18 +126,9 @@ function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
         store.set(key!, args[0]!);
         return { result: "OK" };
       }
-      case "EVAL": {
-        // The one script caps.ts sends: the fenced release of an onboarding slot (KEYS[1] marker,
-        // KEYS[2] and KEYS[3] the counters, ARGV[1] the releasing request's token).
-        const [, numKeys, ...rest] = cmd.slice(1);
-        const keys = rest.slice(0, Number(numKeys));
-        const argv = rest.slice(Number(numKeys));
-        if (!/redis\.call\('get', KEYS\[1\]\) == ARGV\[1\]/.test(key!) || keys.length !== 3) throw new Error("unexpected EVAL script");
-        if (store.get(keys[0]!) !== argv[0]) return { result: 0 };
-        store.delete(keys[0]!);
-        for (const k of keys.slice(1)) store.set(k, BigInt(store.get(k) ?? 0n) - 1n);
-        return { result: 1 };
-      }
+      case "EVAL":
+        // The fenced scripts, read as they are sent: the release of an onboarding slot, and a reservation's give-back.
+        return answerEval(cmd.slice(1), { get: (k) => (store.has(k) ? String(store.get(k)) : null), run });
       case "GET": {
         const v = store.get(key!);
         return { result: v == null ? null : String(v) };
@@ -272,7 +264,7 @@ async function main() {
     !(await checkCaps(usdc(1), { ...CAPS, failClosed: true })).ok,
   );
 
-  console.log("[5b] a store that accepts the request and never answers: the same split, decided within the store deadline");
+  console.log("[5b] a store that accepts the request and never answers: the same split, decided within the store's deadlines");
   installFakeKv({ hang: true });
   {
     // Node's AbortSignal.timeout timer does not hold the event loop open (a Worker request does).
@@ -293,8 +285,8 @@ async function main() {
     );
     check("the fee-day reading says unreadable rather than zero", fees.spentStroops === null && fees.used === null);
     check(
-      `all three were decided at the deadline (${STORE_TIMEOUT_MS} ms), not before and not at the platform's timeout`,
-      took >= STORE_TIMEOUT_MS - 100 && took < STORE_TIMEOUT_MS + 1_500,
+      `all three were decided after two deadlines at most (${STORE_TIMEOUT_MS} ms for the count, as long again to give it back), not at the platform's timeout`,
+      took >= STORE_TIMEOUT_MS - 100 && took < 2 * STORE_TIMEOUT_MS + 1_500,
       `${took} ms`,
     );
   }
@@ -1052,6 +1044,21 @@ async function main() {
   await a1.release!(); // A's first send failed on-chain
   check("release gives BOTH counters back", dayTotal() === usdc(25) && senderTotal(SENDER_A) === usdc(5));
   check("so A can send again inside their share", (await checkCaps(usdc(20), CAPS_S, NOW, SENDER_A)).ok && senderTotal(SENDER_A) === usdc(25));
+  // The store counts, and its answer is lost on the way back.
+  const before = [dayTotal(), senderTotal(SENDER_C)].join();
+  const loseAnswersTo = (op: string) => (cmds: string[][]) => {
+    if (cmds.some((c) => c[0] === op)) throw new Error("connection lost");
+  };
+  senderKv.hooks.afterPipeline = loseAnswersTo("INCRBY");
+  const lost = [await checkCaps(usdc(2), { ...CAPS_S, failClosed: true }, NOW, SENDER_C), await checkCaps(usdc(2), CAPS_S, NOW, SENDER_C)];
+  check("a lost answer refuses where the caps fail closed and allows where they fail open", !lost[0]!.ok && lost[1]!.ok, lost[0]!.reason);
+  check("and neither leaves its dollars in the day or in the sender's share", [dayTotal(), senderTotal(SENDER_C)].join() === before, `${[dayTotal(), senderTotal(SENDER_C)].join()}, was ${before}`);
+  senderKv.hooks.afterPipeline = undefined;
+  const c2 = await checkCaps(usdc(2), CAPS_S, NOW, SENDER_C);
+  senderKv.hooks.afterPipeline = loseAnswersTo("EVAL");
+  await c2.release!();
+  senderKv.hooks.afterPipeline = undefined;
+  check("a release whose answer is lost is made once, not twice", [dayTotal(), senderTotal(SENDER_C)].join() === before, `${[dayTotal(), senderTotal(SENDER_C)].join()}, was ${before}`);
   const cOver = await checkCaps(usdc(10), CAPS_S, NOW, SENDER_C);
   check("the day cap still binds a sender under their own limit (55 of 50)", !cOver.ok && /daily escrow cap/.test(cOver.reason ?? ""), cOver.reason);
   check("and that refusal gave both counters back too", dayTotal() === usdc(45) && senderTotal(SENDER_C) === 0n);

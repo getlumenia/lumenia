@@ -31,6 +31,7 @@ import {
   type FeeBumpTransaction,
 } from "@stellar/stellar-sdk";
 import { wranglerVar } from "./cli/deployment.js";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { FEE_BUDGET_REFUSAL, isPublicRefusal } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
 import { CLAIM_LOCK_SECONDS } from "./lib/claim-lock.js";
@@ -318,40 +319,47 @@ function installFakeKv() {
   /** The claim locks (lib/claim-lock.ts), each with the TTL it was given, and how many were taken. */
   const locks = new Map<string, { value: string; ttl: number }>();
   let locksTaken = 0;
+  /** What a reservation is given back by (lib/reservation.ts). */
+  const receipts = new Map<string, string>();
+  const run = (cmd: string[]): Reply => {
+    const [op, key = "", arg = ""] = cmd;
+    const lock = locks.get(key);
+    if (op === "EXPIRE") {
+      if (lock) lock.ttl = Number(arg);
+      return { result: 1 };
+    }
+    if (op === "ZADD") {
+      listed.push(cmd);
+      return { result: 1 };
+    }
+    // A lock is taken with NX, and the script that keeps its hash writes over it; a receipt is neither.
+    if (op === "SET" && cmd.includes("NX")) {
+      if (lock) return { result: null };
+      locksTaken++;
+      locks.set(key, { value: arg, ttl: Number(cmd[5]) });
+      return { result: "OK" };
+    }
+    if (op === "SET") {
+      if (lock) lock.value = arg;
+      else receipts.set(key, arg);
+      return { result: "OK" };
+    }
+    if (op === "GET") return { result: lock?.value ?? receipts.get(key) ?? null };
+    if (op === "DEL") return { result: locks.delete(key) || receipts.delete(key) ? 1 : 0 };
+    if (op === "EVAL") return answerEval(cmd.slice(1), { get: (k) => locks.get(k)?.value ?? receipts.get(k) ?? null, run });
+    if (op !== "INCRBY") throw new Error(`unexpected command ${op}`);
+    const delta = BigInt(arg);
+    const next = (store.get(key) ?? 0n) + delta;
+    store.set(key, next);
+    log.push({ key, delta });
+    return { result: next.toString() };
+  };
   process.env.KV_REST_API_URL = "https://fake-kv.test";
   process.env.KV_REST_API_TOKEN = "t";
   globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
     const u = String(url);
     if (u.endsWith("/pipeline")) {
-      const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
-      const results = cmds.map(([op, key, arg], i) => {
-        if (op === "EXPIRE") return { result: 1 };
-        if (op === "ZADD") {
-          listed.push(cmds[i]!);
-          return { result: 1 };
-        }
-        // SET <key> <value> NX EX <ttl>, GET, and EVAL <script> 1 <key> <held> [<next> <ttl>]: all the lock uses.
-        if (op === "SET") {
-          if (locks.has(key!)) return { result: null };
-          locksTaken++;
-          locks.set(key!, { value: arg!, ttl: Number(cmds[i]![5]) });
-          return { result: "OK" };
-        }
-        if (op === "GET") return { result: locks.get(key!)?.value ?? null };
-        if (op === "EVAL") {
-          const [name, held, next, ttl] = cmds[i]!.slice(3);
-          if (locks.get(name!)?.value !== held) return { result: 0 };
-          if (next === undefined) locks.delete(name!);
-          else locks.set(name!, { value: next, ttl: Number(ttl) });
-          return { result: 1 };
-        }
-        if (op !== "INCRBY") throw new Error(`unexpected command ${op}`);
-        const delta = BigInt(arg!);
-        const next = (store.get(key!) ?? 0n) + delta;
-        store.set(key!, next);
-        log.push({ key: key!, delta });
-        return { result: next.toString() };
-      });
+      const results = (JSON.parse(String(init?.body ?? "[]")) as string[][]).map(run);
       return { ok: true, status: 200, json: async () => results } as unknown as Response;
     }
     const got = u.match(/\/get\/(.+)$/);
@@ -375,6 +383,7 @@ function installFakeKv() {
       listed.length = 0;
       locks.clear();
       locksTaken = 0;
+      receipts.clear();
     },
     locks,
     locksTaken: () => locksTaken,

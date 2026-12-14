@@ -11,7 +11,7 @@
  *      `maxDayStroops`. Backed by the same Upstash store the rate-limiter uses.
  *
  * A THIRD bound sits inside the second: the rolling UTC-day total from ONE sender (their public
- * key) may not exceed `maxDaySenderStroops`. It is reserved in the same pipeline as the day
+ * key) may not exceed `maxDaySenderStroops`. It is reserved in the same request as the day
  * counter and released with it, so the two can never disagree. The day cap is the sponsor's
  * blast radius; the per-sender cap is a fairness bound inside it: a client looping on a bug, or
  * one wallet, cannot take the whole day's budget from everybody else before UTC midnight. It is
@@ -25,10 +25,11 @@
  * lock and no dollars at all. And a LAST one, `chargeSponsorFee`, bounds the XLM the sponsor bids
  * in fees across every value route in a day.
  *
- * The per-day counter uses a RESERVE-then-release pattern: the amount is added atomically
- * (INCRBY) and checked against the cap in one round trip, so concurrent requests cannot all
+ * The per-day counter uses a RESERVE-then-release pattern (lib/reservation.ts): the amount is added
+ * atomically and checked against the cap in one round trip, so concurrent requests cannot all
  * slip through a read-then-write gap. If the transaction later fails, the caller releases the
- * reservation, so a failed send does not permanently consume the day's budget.
+ * reservation, so a failed send does not permanently consume the day's budget, and neither does one
+ * whose answer from the store was lost.
  *
  * Store-unavailable behavior is a DELIBERATE choice, not an accident:
  *   - default (testnet): FAIL OPEN — a limiter outage must not take the product down, and the
@@ -47,6 +48,7 @@
  */
 import { StrKey } from "@stellar/stellar-sdk";
 import { ipBucket, kvConfigFromEnv } from "./rate-limit.js";
+import { reserve, type Reservation } from "./reservation.js";
 import { storeFetch } from "./store-fetch.js";
 
 /** 1 USDC = 1e7 stroops (Stellar's 7-decimal fixed point). */
@@ -254,7 +256,8 @@ type KvConn = { url: string; token: string };
 type KvReply = { result?: unknown; error?: string };
 
 /** 48h so a bucket outlives its day even with clock skew, then self-cleans. */
-const DAY_KEY_TTL_SECONDS = "172800";
+const DAY_KEY_SECONDS = 172_800;
+const DAY_KEY_TTL_SECONDS = String(DAY_KEY_SECONDS);
 
 /**
  * One `/pipeline` round trip: the commands in order, the replies in the same order. Bounded by the
@@ -311,7 +314,7 @@ async function addToDay(kv: KvConn, key: string, deltaStroops: bigint): Promise<
  * On `ok: false` nothing is reserved. On `ok: true` the caller MUST invoke `release()` if the
  * transaction ends up failing.
  *
- * With `senderPublicKey` given, the sender's own day total is reserved in the SAME pipeline as
+ * With `senderPublicKey` given, the sender's own day total is reserved in the SAME request as
  * the day counter and released with it. Without it, only the day counter moves (the exit and
  * payout routes are not senders).
  */
@@ -352,11 +355,13 @@ export async function checkCaps(
   }
 
   const sender = senderPublicKey?.trim() ?? "";
-  const keys = sender ? [dayKey(now), senderDayKey(now, sender)] : [dayKey(now)];
   const maxSender = caps.maxDaySenderStroops ?? caps.maxDayStroops;
-  let totals: bigint[];
+  let reserved: Reservation;
   try {
-    totals = await addToDays(kv, keys, amountStroops);
+    reserved = await reserve(kv, sender ? [dayKey(now), senderDayKey(now, sender)] : [dayKey(now)], amountStroops, {
+      store: "caps store",
+      keepSeconds: DAY_KEY_SECONDS,
+    });
   } catch (e) {
     if (caps.failClosed) {
       return { ok: false, reason: `daily cap counter unavailable (fail-closed): ${(e as Error).message}` };
@@ -365,10 +370,8 @@ export async function checkCaps(
     return { ok: true };
   }
   // Both counters go back together, so a refusal or a failed send leaves neither one spent.
-  const giveBack = async () => {
-    await addToDays(kv, keys, -amountStroops).catch(() => {});
-  };
-  const [dayTotal, senderTotal] = totals;
+  const { giveBack } = reserved;
+  const [dayTotal, senderTotal] = reserved.totals;
 
   // The sender's own share first: it is the tighter bound, and the sentence has to tell the
   // sender that THEY are at a limit (the day is still open to others), not that the day is spent.
