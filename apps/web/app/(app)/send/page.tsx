@@ -39,6 +39,7 @@ import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../l
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
 import { SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
+import { sendRefusalWords, sponsorReason } from "../../../lib/send-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
@@ -704,16 +705,16 @@ export default function SendPage() {
 
       /* The escrow's own answer to this amount, read before anything was signed: the most one link
          may hold, the most all of them may hold together, or its pause (LumenDrop 0.4.0). "Try
-         again" would be false for the first, so each says what can be done about it. */
-      const refused = depositRefusalWords(e);
+         again" would be false for the first, so each says what can be done about it. Then the
+         service's: a day's limit, a busy network, a pause (lib/send-refusal.ts). */
+      const refused = depositRefusalWords(e) ?? sendRefusalWords(e);
       if (refused) {
         setError(refused);
         return;
       }
 
       const msg = (e as Error).message ?? "";
-      const pilotReason = /403/.test(msg) ? msg.slice(msg.indexOf("{")) : "";
-      const reason = pilotReason.match(/"error"\s*:\s*"([^"]+)"/)?.[1];
+      const reason = /403/.test(msg) ? sponsorReason(e) : "";
       /* A refusal from the pilot gate is the one error with an answer, so it carries the answer.
          Without this the sponsor's "this wallet is not on the pilot allowlist yet" was a sentence
          and nothing else: a closed door with no handle, on the screen where somebody was trying to

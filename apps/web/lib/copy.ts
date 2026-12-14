@@ -305,6 +305,23 @@ export const copy = {
     collectUnconfirmed: "We asked for it and the network hasn't confirmed it yet. It shows in your balance when it does.",
   },
   /**
+   * A send Lumenia's own service refused before anything was submitted (lib/send-refusal.ts). "Try
+   * again" is said only where trying again can work, and "tomorrow" names the hour the day turns.
+   */
+  sendRefusals: {
+    offline: "We couldn't reach Lumenia. Your money hasn't moved. Check your connection and try again.",
+    tooMany: "Too many tries in a minute. Your money hasn't moved. Wait a moment, then try again.",
+    busy: "The network is busy right now. Your money hasn't moved. Try again in a moment.",
+    tooLate: "That took too long to reach us. Your money hasn't moved. Check that this device's clock is right, then try again.",
+    yourDay: (limit: string) => `That goes over your limit of ${limit} a day. Your money hasn't moved. Try a smaller amount, or try again tomorrow.`,
+    yourPayments: (n: number) => `You've made today's ${n} payments. Your money hasn't moved. Try again tomorrow.`,
+    ourDay: "Lumenia has reached today's limit on what it can cover. Your money hasn't moved. Try again tomorrow, after midnight UTC.",
+    tooSmall: "That amount is smaller than the smallest link we cover. Your money hasn't moved.",
+    shareTooSmall: (least: string) => `Each share has to be at least ${least}. Your money hasn't moved.`,
+    shares: (least: number, most: number) => `A group link can have ${least} to ${most} shares. Your money hasn't moved.`,
+    notNow: "We can't make links right now. Your money hasn't moved. Try again in a few minutes.",
+  },
+  /**
    * Feedback — the "report a problem" channel (FeedbackDialog → sponsor /feedback,
    * isolated store, contact optional). ADDITIVE-ONLY block: this file is in the
    * frozen claim route's import graph, so existing keys above never change.

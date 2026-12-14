@@ -120,6 +120,7 @@ jobs:
         run: |
           pnpm --filter @lumenia/web test:recovery
           pnpm --filter @lumenia/web test:claimpw
+          pnpm --filter @lumenia/web test:sendrefusal
           pnpm --filter @lumenia/web test:receive
           pnpm --filter @lumenia/web test:horizon
           pnpm --filter @lumenia/web test:claimerr
