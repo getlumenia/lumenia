@@ -19,3 +19,13 @@ What the run cannot see: the Worker's secrets and the store. The mail settings a
 accounts live in the store and read as empty here; the channel account above was found on the ledger.
 
 Run it again right before the deploy: the ledger moves, this file does not.
+
+On the day of the deploy there is one thing more to read: who is waiting for an answer. From this
+release on an approve or decline link names its network in its signature, so a link mailed before the
+deploy opens nothing after it. The people still waiting are listed by
+
+```bash
+STELLAR_NETWORK=mainnet pnpm -C apps/sponsor pilot list pending --store <the mainnet store's file>
+```
+
+and `pilot approve` or `pilot reject`, with the same two settings, answers them.
