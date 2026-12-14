@@ -17,6 +17,10 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
   (69 commands, 14:25 UTC). The branch was cut into small commits that day without changing a file; evidence written
   earlier, CI runs and Worker versions name the earlier commits, and
   [commit-map.md](commit-map.md) has both names.
+- **The findings still open that day** are closed on a second branch, `sow3/open-findings`, which merges after
+  the web's pull request #73. The same CI passed on it, started by hand (run 49357473721 on `d702806`), the
+  whole offline gate passed on the author's machine (74 commands), and its Worker and web ran against testnet
+  from that machine ([follow-up-rehearsal.md](follow-up-rehearsal.md)).
 - **The mainnet Worker has two faults that testnet no longer has**
   ([incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md)), until its next
   deploy. The new watchdog was run once against mainnet, read-only: it pages nothing and halts nothing
