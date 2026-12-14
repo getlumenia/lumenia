@@ -95,6 +95,7 @@
     "spike8:cctp-base-mint": "tsx src/spike8-cctp-base-mint.ts",
     "spike13": "tsx src/spike13-base-endpoint.ts",
     "spike14": "tsx src/spike14-closed-tab-mint.ts",
+    "spike15": "tsx src/spike15-closed-app-deposit.ts",
     "store-scripts": "tsx src/cli/store-scripts.ts"
   },
   "dependencies": {
