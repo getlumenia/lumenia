@@ -10,11 +10,12 @@
  * Every refusal below is raised before anything is submitted, so "your money hasn't moved" is true of
  * all of them. A sentence this module does not know answers null and the screen keeps its general
  * line. The escrow's own refusals, read before anything is signed, are lib/deposit-refusal.ts, and the
- * pilot's, a 403, are the standings (lib/pilot-access.ts): pilotLimitReached below tells the one that
- * means "this account has used what it was given" from "this account was never let in".
+ * pilot's, a 403, is pilotRefusal below: it comes with what the person can do about it.
  */
+import { shortAddress } from "./account-label";
 import { copy } from "./copy";
 import { formatUsd } from "./money";
+import { standingCopy } from "./pilot-access";
 
 /** The sponsor's own sentence in an error the send code raised ("/v2-deposit -> 400: {"error":"..."}"). */
 export function sponsorReason(e: unknown): string {
@@ -29,6 +30,22 @@ export function sponsorReason(e: unknown): string {
 export function pilotLimitReached(e: unknown): { limit: number | null } | null {
   const why = /pilot limit reached(?:: (\d{1,6}))?/i.exec(sponsorReason(e));
   return why ? { limit: why[1] ? Number(why[1]) : null } : null;
+}
+
+/**
+ * The pilot's refusal in words, and which offer belongs under it: more sends for an account that used
+ * what it was given, a look at where it stands for one that was never let in or was taken off. Null
+ * for any other error. `payer` is the account that signed: the Lumenia one, or an outside wallet's.
+ */
+export function pilotRefusal(e: unknown, payer: string, limit: number | null = null): { words: string; offer: "no-sends" | "not-approved" } | null {
+  const spent = pilotLimitReached(e);
+  if (spent) {
+    const w = standingCopy("no-sends", { short: shortAddress(payer), limit: spent.limit ?? limit });
+    return { words: `${w.title} ${w.line}`, offer: "no-sends" };
+  }
+  // Its list or its counter could not be read: that is a service's bad moment, and has its own words.
+  if (!/\bpilot\b/i.test(sponsorReason(e)) || sendRefusalWords(e)) return null;
+  return { words: copy.sendRefusals.inviteOnly(shortAddress(payer)), offer: "not-approved" };
 }
 
 const whole = (usd: string): string => formatUsd(usd).replace(/\.00$/, "");

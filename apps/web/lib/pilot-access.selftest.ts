@@ -558,8 +558,9 @@ function pagesAndWords(): void {
   }
   const send = code(source("app", "(app)", "send", "page.tsx"));
   for (const [name, src] of [["/send", send], ["/group", code(source("app", "(app)", "group", "page.tsx"))]]) {
-    ok(`${name}: 'pilot limit reached' becomes the no-sends words, with 'Ask for more sends'`, /pilotLimitReached\(e\)/.test(src) && /standingCopy\("no-sends"/.test(src) && /refusedByPilot === "no-sends"/.test(src) && src.includes("Ask for more sends"));
+    ok(`${name}: a spent pilot becomes the no-sends words, with 'Ask for more sends'`, /pilotRefusal\(e,/.test(src) && /refusedByPilot === "no-sends"/.test(src) && src.includes("Ask for more sends"));
   }
+  ok("/send: an outside wallet's refusal names that wallet, and offers nothing about the Lumenia account", /pilotRefusal\(e, external\?\.address \?\? account!\.address/.test(send) && /if \(pilot && !external\)/.test(send));
   ok("/send: 'Ask to join' only for a never-asked account", /pilotStanding === "none" \? \(\s*<Link href="\/pilot"[^>]*>\s*Ask to join\s*<\/Link>/.test(send) && !send.includes("Ask to join the pilot"));
   const activate = code(source("app", "(app)", "activate", "page.tsx"));
   ok("/activate: the pilot step is done for approved, no-sends and open", /const isApproved = standingAllowsRealMoney\(pilotStanding\)/.test(activate));

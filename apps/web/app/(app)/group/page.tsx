@@ -51,9 +51,7 @@ import {
 } from "../../../lib/link-facts";
 import { MIN_POOL_SLOTS, SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
-import { pilotLimitReached, sendRefusalWords } from "../../../lib/send-refusal";
-import { standingCopy } from "../../../lib/pilot-access";
-import { shortAddress } from "../../../lib/account-label";
+import { pilotRefusal, sendRefusalWords } from "../../../lib/send-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
@@ -459,16 +457,10 @@ export default function GroupPage() {
          this app's own code wrote for the person who hit it (the share count, the network), said as it
          is, or an answer of the service, which is machinery: that never reaches a money screen. */
       const msg = e instanceof Error ? e.message : "";
-      const limitReached = pilotLimitReached(e);
-      if (limitReached) {
-        const w = standingCopy("no-sends", { short: shortAddress(account!.address), limit: limitReached.limit });
-        setError(`${w.title} ${w.line}`);
-        setRefusedByPilot("no-sends");
-        return;
-      }
-      if (/(?:->|→) 403:/.test(msg) && !sendRefusalWords(e)) {
-        setError("Real money is invite-only for now, and this account can't send it yet. Your money hasn't moved.");
-        setRefusedByPilot("not-approved");
+      const pilot = pilotRefusal(e, account!.address);
+      if (pilot) {
+        setError(pilot.words);
+        setRefusedByPilot(pilot.offer);
         return;
       }
       const ours = msg && !/^\/|xdr|\d{3}:/i.test(msg) ? msg : null;

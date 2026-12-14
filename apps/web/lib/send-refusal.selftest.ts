@@ -7,8 +7,9 @@
  *
  * RUN: pnpm --filter @lumenia/web test:sendrefusal
  */
+import { shortAddress } from "./account-label";
 import { copy } from "./copy";
-import { pilotLimitReached, practiceMoneyWords, sendRefusalWords, sponsorReason } from "./send-refusal";
+import { pilotLimitReached, pilotRefusal, practiceMoneyWords, sendRefusalWords, sponsorReason } from "./send-refusal";
 
 let passed = 0;
 let failed = 0;
@@ -61,6 +62,17 @@ const spent = answer(403, "pilot limit reached: 5 transactions used");
 ok("an invited account that used its sends is told apart, with how many it had", pilotLimitReached(spent)?.limit === 5 && sendRefusalWords(spent) === null);
 ok("  ...a limit of the day too, and one that does not say its number", pilotLimitReached(answer(403, "pilot limit reached: 20 transactions used today"))?.limit === 20 && pilotLimitReached(answer(403, "pilot limit reached"))?.limit === null);
 ok("  ...and nobody else is", [answer(403, "this wallet is not on the pilot allowlist yet"), answer(403, "this wallet's pilot access was revoked"), answer(400, "each share is below the minimum"), new Error("pilot limit reached"), null].every((e) => pilotLimitReached(e) === null));
+
+// The pilot's refusal, in words and with the offer that goes with it.
+const PAYER = "GABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ234";
+const refused = (error: string, status = 403) => pilotRefusal(answer(status, error), PAYER, 7);
+ok("an account with no sends left is named, with the limit the answer gave, and may ask for more", refused("pilot limit reached: 5 transactions used")?.offer === "no-sends" && /GABC/.test(refused("pilot limit reached: 5 transactions used")!.words) && /all 5 of/.test(refused("pilot limit reached: 5 transactions used")!.words));
+ok("  ...or with the limit the app knows, when the answer gave none", /all 7 of/.test(refused("pilot limit reached")?.words ?? ""));
+for (const why of ["this wallet is not on the pilot allowlist yet", "this wallet's pilot access was revoked"]) {
+  ok(`"${why}" is said in our words, and the money is safe`, refused(why)?.offer === "not-approved" && refused(why)!.words === w.inviteOnly(shortAddress(PAYER)) && /Your money hasn't moved/.test(refused(why)!.words) && !/wallet|allowlist/i.test(refused(why)!.words));
+}
+ok("a pilot list nobody could read is no verdict on the account", refused("pilot allowlist unavailable (fail-closed)") === null && sendRefusalWords(answer(403, "pilot counter unavailable (fail-closed): no answer")) === w.notNow);
+ok("  ...and neither is any other refusal, or a 403 from in front of the service", [refused("sponsor temporarily halted", 503), pilotRefusal(new Error("/v2-deposit -> 403: <html>blocked</html>"), PAYER), pilotRefusal(null, PAYER)].every((r) => r === null));
 
 // Practice money that did not come: the sentences of lib/faucet-budget.ts, the halt, and everything else.
 const p = copy.practiceMoney;

@@ -322,6 +322,7 @@ export const copy = {
     shareTooSmall: (least: string) => `Each share has to be at least ${least}. Your money hasn't moved.`,
     shares: (least: number, most: number) => `A group link can have ${least} to ${most} shares. Your money hasn't moved.`,
     notNow: "We can't make links right now. Your money hasn't moved. Try again in a few minutes.",
+    inviteOnly: (account: string) => `Real money is invite-only for now, and this account (${account}) can't send it yet. Your money hasn't moved.`,
   },
   /** Practice money that did not come (lib/send-refusal.ts). Nobody's money was moving, so none of these says it is safe. */
   practiceMoney: {

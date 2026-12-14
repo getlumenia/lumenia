@@ -39,7 +39,7 @@ import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../l
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
 import { SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
-import { pilotLimitReached, practiceMoneyWords, sendRefusalWords, sponsorReason } from "../../../lib/send-refusal";
+import { pilotRefusal, practiceMoneyWords, sendRefusalWords } from "../../../lib/send-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
 import { getTestMoney } from "../../../lib/receive";
 import { isValidAddress } from "../../../lib/request";
@@ -652,11 +652,9 @@ export default function SendPage() {
       // Technical reasons (status codes, ledger result codes) must never reach a money surface
       // (vocabulary law); a rejected inner tx means nothing moved.
       //
-      // The 403s are the exception, and refusing them cost people real time. The sponsor's pilot
-      // gate answers in plain, already-human sentences — "pilot limit reached: 5 transactions
-      // used", "this wallet is not on the pilot allowlist yet" — and burying those under "try
-      // again" invited exactly the retry that can never work. A wall the user could act on read
-      // as a glitch.
+      // The pilot gate's 403s are the exception (lib/send-refusal.ts pilotRefusal): an account with no
+      // sends left, or one that was never let in, told only to "try again", goes on doing exactly
+      // what can never work. A wall the user could act on read as a glitch.
       /* Only the failure's class and the record id reach the console (lib/lumendrop.ts errorName):
          the uncertain error carries the whole claim URL, bearer key included. */
       console.warn("[send] failed:", errorName(e), kept.id || "-");
@@ -722,24 +720,17 @@ export default function SendPage() {
         return;
       }
 
-      const msg = (e as Error).message ?? "";
-      const reason = /403/.test(msg) ? sponsorReason(e) : "";
-      /* A refusal from the pilot gate is the one error with an answer, so it carries the answer.
-         Without this the sponsor's "this wallet is not on the pilot allowlist yet" was a sentence
-         and nothing else: a closed door with no handle, on the screen where somebody was trying to
-         send real money. "pilot limit reached" is the no-sends standing, said in its own words
-         (contract 5.1), and offers more sends rather than a join this account already has. */
-      const limitReached = pilotLimitReached(e);
-      if (limitReached) {
-        const w = standingCopy("no-sends", { short: shortAddress(account!.address), limit: limitReached.limit ?? pilotLimit });
-        setError(`${w.title} ${w.line}`);
-        setRefusedByPilot("no-sends");
-      } else {
-        setError(reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.` : copy.errors.moneySafe);
-        setRefusedByPilot(reason ? "not-approved" : null);
+      /* A refusal from the pilot gate is the one error with an answer, so it carries the answer:
+         without it, this was a closed door with no handle on the screen where somebody was trying
+         to send real money. The offers lead to /pilot, which is about the Lumenia account, so they
+         come only when that account was to pay; an outside wallet has "Use my Lumenia account
+         instead" above. What the screens show of the standing may be stale by now: ask again. */
+      const pilot = pilotRefusal(e, external?.address ?? account!.address, external ? null : pilotLimit);
+      setError(pilot?.words ?? copy.errors.moneySafe);
+      if (pilot && !external) {
+        setRefusedByPilot(pilot.offer);
+        recheckPilot();
       }
-      // The answer the screens show may be stale: ask again.
-      if (reason) recheckPilot();
     } finally {
       setBusy(false);
     }
