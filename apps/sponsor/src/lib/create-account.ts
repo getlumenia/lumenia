@@ -75,6 +75,29 @@ function assertValidRecipient(pub: string): void {
 }
 
 /**
+ * None of the service's own addresses may be a recipient. They are public, and for each of them
+ * our own signature on the sandwich is the recipient's half too, so a caller could submit the
+ * answer unchanged:
+ *  - the sponsor's account;
+ *  - the signing key's address, which joined it with the KMS split (SOW 2 D3 item h): the ledger
+ *    would gain an account whose only signer is the sponsor's key, a sponsor signer on a user
+ *    account, which this service never is;
+ *  - a channel's address, when that channel is the one leased: the sponsor would lock a
+ *    trustline's reserve on an account of its own.
+ * The Worker asks this before it reserves one of the day's new accounts, and the handler again.
+ */
+export function refuseOwnAddress(
+  recipient: string,
+  config: SponsorConfig,
+  signer: SponsorSigner,
+  channels?: Pick<ChannelManager, "publicKeys">,
+): void {
+  if ([config.sponsorAccountId, signer.publicKey(), ...(channels?.publicKeys() ?? [])].includes(recipient)) {
+    throw new Error("recipient must differ from the sponsor");
+  }
+}
+
+/**
  * Assemble the sandwich on a given SOURCE account (sponsor OR channel). The ops are
  * identical either way — only the tx source (and thus the sequence + fee account) and
  * the timebound differ. When the source is a channel, the CALLER must also sign with the
@@ -169,14 +192,7 @@ export async function createAccountHandler(
   channels?: ChannelManager,
 ): Promise<CreateAccountResult> {
   assertValidRecipient(input.recipientPublicKey);
-  /* Neither of the sponsor's own addresses may be a recipient. The account was always refused; the
-     signing key's address joined it with the KMS split (SOW 2 D3 item h). A sandwich for the KMS
-     address carries one signature, the KMS one, which is ALSO that address's master signature, so
-     the caller could submit it unchanged and the ledger would gain an account whose only signer is
-     the sponsor's key: a sponsor signer on a user account, which this service never is. */
-  if (input.recipientPublicKey === config.sponsorAccountId || input.recipientPublicKey === signer.publicKey()) {
-    throw new Error("recipient must differ from the sponsor");
-  }
+  refuseOwnAddress(input.recipientPublicKey, config, signer, channels);
 
   /* Decided ONCE, before either path builds anything: an existing account must not be handed a
      `createAccount` op (op_already_exists → the client sees a bare 400), and a missing one must

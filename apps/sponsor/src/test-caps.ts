@@ -56,10 +56,12 @@ import { createAccountHandler } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { payoutHandler } from "./lib/payout.js";
 import { sendLinkHandler } from "./lib/send.js";
+import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
 import { setLedgerRecheckMsForTests } from "./lib/stellar.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { sweepHandler } from "./lib/sweep.js";
+import worker from "./worker.js";
 
 let pass = 0,
   fail = 0;
@@ -1225,6 +1227,7 @@ async function main() {
   let leaseReleases = 0;
   const channels = {
     enabled: true,
+    publicKeys: () => [channel.publicKey()],
     lease: async () => ({ publicKey: channel.publicKey(), keypair: channel, release: async () => void leaseReleases++ }),
   } as unknown as ChannelManager;
   const chanKv = installFakeKv();
@@ -1426,6 +1429,32 @@ async function main() {
     installFakeKv();
     const asRecipient = await outcome(() => createAccountHandler(horizonFor([]), split, kmsSigner, { recipientPublicKey: kmsKey.publicKey() }));
     check("/create-account refuses the signing key's address as the recipient", /recipient must differ from the sponsor/.test(asRecipient), asRecipient);
+    // A leased channel signs as the source, so a sandwich for that channel would need nobody else.
+    leaseReleases = 0;
+    const asChannel = await outcome(() => createAccountHandler(horizonFor([]), config, stubSigner, { recipientPublicKey: channel.publicKey() }, channels));
+    check("and a channel's address, before any channel is leased", /recipient must differ from the sponsor/.test(asChannel) && leaseReleases === 0, asChannel);
+    {
+      const slotsKv = installFakeKv();
+      Object.assign(process.env, { SPONSOR_SECRET: sponsor.secret(), USDC_ISSUER: issuer.publicKey(), CHANNEL_SECRETS: channel.secret() });
+      resetServiceCache();
+      const res = await worker.fetch(
+        new Request("https://sponsor.test/create-account", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.17" },
+          body: JSON.stringify({ recipientPublicKey: channel.publicKey() }),
+        }),
+        {},
+      );
+      const said = String(((await res.json()) as { error?: unknown }).error);
+      check(
+        "through the Worker it is refused before one of the day's accounts is reserved",
+        res.status === 400 && /recipient must differ from the sponsor/.test(said) && ![...slotsKv.store.keys()].some((k) => k.includes(":accounts:")),
+        `${res.status} ${said}; ${[...slotsKv.store.keys()].join(", ") || "no key written"}`,
+      );
+      for (const name of ["SPONSOR_SECRET", "USDC_ISSUER", "CHANNEL_SECRETS"]) delete process.env[name];
+      resetServiceCache();
+      installFakeKv();
+    }
     const kmsSend = buildTx(kmsKey, [
       Operation.beginSponsoringFutureReserves({ sponsoredId: kmsKey.publicKey(), source: sponsor.publicKey() }),
       Operation.createClaimableBalance({

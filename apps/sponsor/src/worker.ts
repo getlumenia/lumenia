@@ -18,7 +18,7 @@ import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
 import { SharedReads } from "./lib/shared-read.js";
 import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge, mailEventAlerts } from "./lib/watchdog.js";
-import { createAccountHandler } from "./lib/create-account.js";
+import { createAccountHandler, refuseOwnAddress } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { payoutHandler } from "./lib/payout.js";
@@ -638,6 +638,7 @@ const handlers = {
            of it, so exhausting one connection cannot refuse everybody else's claim for the rest of
            the day. The caller is keyed from the same address the rate limiter just used. The route
            itself stays open by design. */
+        refuseOwnAddress(body.recipientPublicKey, config, signer, channels); // before one of the day's accounts is reserved
         const budget = await checkOnboardingBudget(onboardingBudgetFromEnv(), clientIp(request), Date.now(), body.recipientPublicKey);
         if (!budget.ok) throw new PublicRefusal(budget.reason!);
         try {
