@@ -800,6 +800,18 @@ async function main() {
   ok("  ...and says it keeps checking", "error" in acceptedOut && /keep checking/.test((acceptedOut.error as Error).message));
   ok("  ...and if the escrow then says settled, it reads Closed (claimed or taken back), never Reclaimed on the sponsor's word", L.onDropRead(acceptedRec, "settled", E + DAY).status === "closed");
 
+  // A 200 that names no transaction (an empty body, a proxy page) proves no more than the 202 above.
+  for (const [what, hash] of [
+    ["no hash at all", undefined],
+    ["something that is not a hash", "ok"],
+  ] as const) {
+    const bare = rrig(expired(), { reclaim: async () => ({ hash: hash as unknown as string, confirmed: true }) });
+    const bareId = [...bare.store.keys()][0]!;
+    const bareOut = await outcome(runReclaim(bare.deps, bareId));
+    const left = bare.store.get(bareId);
+    ok(`a 200 with ${what}: uncertain, and the link is not called taken back`, codeOf(bareOut) === "uncertain" && left?.status !== "reclaimed" && left?.reclaimOpenAt !== undefined, `${codeOf(bareOut)} status=${String(left?.status)}`);
+  }
+
   globalThis.fetch = realFetch;
 
   /* ------------------------------------------------------------------------------------------ */

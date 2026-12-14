@@ -92,8 +92,9 @@ export async function runReclaim(deps: ReclaimDeps, linkHex: string): Promise<Li
     }
     throw new ExtError("uncertain", "We asked for it back but couldn't confirm it. We keep checking; Links will show the result.");
   }
-  if (result.confirmed === false) {
-    // Accepted, not yet seen landing: open, never "reclaimed" on the sponsor's word alone.
+  if (result.confirmed === false || !/^[0-9a-f]{64}$/i.test(result.hash)) {
+    // Accepted and not yet seen landing, or an answer that names no transaction (the sponsor's 200
+    // always names it; an empty body or a proxy page does not): open, never "reclaimed" on that alone.
     await deps.put(onReclaimFailed(r, false, deps.now()));
     throw new ExtError("uncertain", "We asked for it back and the network hasn't confirmed it yet. We keep checking; Links will show the result.");
   }
