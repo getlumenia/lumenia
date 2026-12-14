@@ -25,7 +25,7 @@
   "apps/sponsor test:cctp-base-mint": 327,
   "apps/sponsor test:cctp-proof": 23,
   "apps/sponsor test:failover": 109,
-  "apps/sponsor test:canary": 102,
+  "apps/sponsor test:canary": 105,
   "apps/sponsor test:owner-watch": 104,
   "apps/sponsor test:heartbeat-workflow": 59,
   "apps/sponsor test:watchdog-offline": 762,

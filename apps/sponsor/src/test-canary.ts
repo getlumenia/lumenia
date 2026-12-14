@@ -28,7 +28,6 @@ import {
 import {
   CANARY_NETWORKS,
   CANARY_STROOPS,
-  UNDECIDED_DEPOSIT_STATUS,
   chooseDirection,
   canaryExitCode,
   describeResult,
@@ -64,7 +63,7 @@ interface FakeDrop {
   claimed: boolean;
 }
 
-type DepositMode = "ok" | "refuse403" | "undecided-landed" | "undecided-never" | "drop-connection";
+type DepositMode = "ok" | "refuse403" | "undecided-landed" | "undecided-never" | "drop-connection" | "page503-landed" | "busy503";
 type ClaimMode = "ok" | "never-lands" | "refuse";
 /** What the fake RPC says the escrow's claim_message is: the real bytes, other bytes, or no answer. */
 type MessageMode = "ok" | "differs" | "unreadable";
@@ -240,6 +239,7 @@ function deposit(w: World, body: { xdr: string; senderPublicKey: string }): Resp
   const expiry = scValToNative(args[3]!) as bigint;
   if (from !== body.senderPublicKey) return json(400, { error: "from is not the sender" });
   if (w.depositMode === "refuse403") return json(403, { error: "pilot: this wallet is not on the pilot allowlist" });
+  if (w.depositMode === "busy503") return json(503, { error: "the network is busy; try again shortly" });
   const hash = createHash("sha256").update(`fb|${tx.hash().toString("hex")}`).digest("hex");
   const apply = () => {
     w.usdc.set(from, (w.usdc.get(from) ?? 0n) - amount);
@@ -250,6 +250,7 @@ function deposit(w: World, body: { xdr: string; senderPublicKey: string }): Resp
   if (w.depositMode === "undecided-never") return json(202, { hash, confirmed: false });
   apply();
   if (w.depositMode === "undecided-landed") return json(202, { hash, confirmed: false });
+  if (w.depositMode === "page503-landed") return new Response("<html><title>Worker exceeded resource limits | Cloudflare</title></html>", { status: 503 });
   if (w.depositMode === "drop-connection") throw new TypeError("fetch failed: socket hang up");
   return json(200, { hash, confirmed: true });
 }
@@ -361,7 +362,9 @@ console.log("\n[1] A -> B: one cent funded by link and claimed through the publi
   const body = (text: string) => /export function claimMessageBytes\([^)]*\): Buffer \{[\s\S]*?\n\}/.exec(text)?.[0] ?? "";
   const mineSrc = readFileSync(new URL("./lib/claim-message.ts", import.meta.url), "utf8");
   check("the browser's claimMessageBytes and this copy are the same code", body(src).length > 200 && body(src) === body(mineSrc));
-  check("browser's undecided deposit statuses are the canary's", src.includes(`new Set([${[...UNDECIDED_DEPOSIT_STATUS].join(", ")}])`));
+  // From the first function to the end of the file: the header of each says where the other one is.
+  const rule = (path: string) => /export function isSponsorRefusal[\s\S]*/.exec(readFileSync(new URL(path, import.meta.url), "utf8"))?.[0] ?? "";
+  check("the browser's rule for an answer that decides nothing and this copy are the same code", rule("./lib/sponsor-answer.ts").length > 400 && rule("./lib/sponsor-answer.ts") === rule("../../web/lib/sponsor-answer.ts") && src.includes("return decidesNothing(status, text) || (ok && depositHashOf(text) === \"\");"));
   check("browser's default expiry is still 7 days", src.includes("7 * 24 * 3600"));
   check("browser's claim settle window is still 60 s + 20 s", src.includes("CLAIM_SETTLE = { timeboundMs: 60_000, marginMs: 20_000, stepMs: 2_000 }"));
 
@@ -402,6 +405,19 @@ console.log("\n[5] an undecided deposit (202) is settled by reading the escrow")
   w.depositMode = "drop-connection";
   const r = await runCanary(cfg, deps(w));
   check("a dropped connection after the sponsor submitted passes (the escrow says it landed)", r.outcome === "ok", describeResult(r));
+}
+{
+  const w = freshWorld();
+  w.depositMode = "page503-landed";
+  const r = await runCanary(cfg, deps(w));
+  check("a 503 page of the platform's over a deposit that landed passes: it is not the sponsor's refusal", r.outcome === "ok", describeResult(r));
+  check("...and the cent moved, its link never forgotten", w.usdc.get(B.publicKey()) === CANARY_STROOPS && w.state?.pending === null);
+}
+{
+  const w = freshWorld();
+  w.depositMode = "busy503";
+  const r = await runCanary(cfg, deps(w));
+  check("the sponsor's own 503 is a refusal: fails as deposit_refused, nothing moved, nothing pending", r.outcome === "failed" && r.failure === "deposit_refused" && w.usdc.get(A.publicKey()) === CANARY_STROOPS && w.state?.pending === null, r.error);
 }
 {
   const w = freshWorld();
