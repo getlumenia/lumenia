@@ -45,7 +45,7 @@ import {
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
-import { postedOnce } from "./lib/posted-once.js";
+import { postedBefore, postedOnce } from "./lib/posted-once.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
@@ -291,8 +291,17 @@ async function readCapped(request: Request): Promise<string> {
  */
 class BodyNotJson extends Error {}
 
+/** Each request's body, read once and kept for as long as the request is (`unlessPostedBefore` asks again). */
+const bodies = new WeakMap<Request, Promise<Record<string, unknown>>>();
+
 /** The body as an object. An empty body is an empty object: the route then names the field it needs. */
-async function readJson(request: Request): Promise<Record<string, unknown>> {
+function readJson(request: Request): Promise<Record<string, unknown>> {
+  let body = bodies.get(request);
+  if (!body) bodies.set(request, (body = parseJson(request)));
+  return body;
+}
+
+async function parseJson(request: Request): Promise<Record<string, unknown>> {
   const text = await readCapped(request);
   if (!text) return {};
   let body: unknown;
@@ -380,6 +389,29 @@ const GRANT_ROUTES = new Set(["/pilot-approve", "/pilot-reject"]);
 
 /** Anything larger than this is not one of our requests; reject before parsing (F8). */
 const MAX_BODY_BYTES = 16 * 1024;
+
+/** The routes whose body carries a transaction its own account has signed (`xdr`). */
+const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim"]);
+
+/** A transaction that is, or may be, on the network and was not seen decided: its hash is what settles it. */
+const answerUndecided = (hash?: string): Response => json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
+
+/**
+ * The last look at a refusal on one of those routes. A transaction that was posted here before is
+ * answered undecided, whatever the reason was for refusing the copy (lib/posted-once.ts says what a
+ * refusal would do). It stands behind the routes, not in them, so that it covers the halt, the limiter,
+ * the time window and a key that cannot sign, and the next reason somebody adds.
+ */
+async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
+  if (answer.status < 400 || request.method !== "POST" || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
+  try {
+    const { config } = serviceConfigFromEnv();
+    const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network);
+    return hash ? answerUndecided(hash) : answer;
+  } catch {
+    return answer; // a body that names no transaction, or a service without its settings
+  }
+}
 
 /**
  * /health's store readings (watchdog stamps, fee day, day counters), cached per isolate for a few
@@ -1777,10 +1809,7 @@ const handlers = {
        * reading is a second payment to an exchange. 202 says what is true: accepted, undecided,
        * here is the hash to settle it against the ledger. The web client already treats 202 and
        * the words "submit unconfirmed" as exactly that. */
-      if (isSubmitUnconfirmed(e)) {
-        const hash = (e as { hash?: string }).hash;
-        return json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
-      }
+      if (isSubmitUnconfirmed(e)) return answerUndecided((e as { hash?: string }).hash);
       /* The RPC declined to queue a relayed transaction (TRY_AGAIN_LATER): nothing is on the
        * network and the budget was given back. 503 with a public sentence, on every network: the
        * claim screen reads "shortly" as a short wait worth a retry, never as a failure. */
@@ -1996,7 +2025,8 @@ export default {
    * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    const work = withSubrequestMeter(() => handlers.fetch(request, env, ctx)).finally(() => flushLatencyAfter(ctx));
+    const answered = async () => unlessPostedBefore(request, await handlers.fetch(request, env, ctx));
+    const work = withSubrequestMeter(answered).finally(() => flushLatencyAfter(ctx));
     ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
     return work;
   },

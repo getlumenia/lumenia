@@ -14,6 +14,8 @@
  *     settings: nobody but the wallet can touch its places, not even while the store is dying.
  * [4] a COPY of a transaction the wallet did sign (lib/posted-once.ts): public once it is on the
  *     network, and it takes no second place, share of the day or signature, on either route.
+ * [5] the mark that tells a copy from a first post: whose it is, how long it stays, when it goes.
+ * [6] a late repeat, which a browser can send by itself: never a refusal, whatever the reason.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:client-signed
  */
@@ -295,17 +297,22 @@ function onMainnetPilot(extra: Record<string, string> = {}): void {
   resetHaltCache();
 }
 
-async function post(path: string, tx: Transaction): Promise<{ status: number; body: Record<string, unknown>; error: string }> {
+type Answer = { status: number; body: Record<string, unknown>; error: string };
+
+async function postBody(path: string, sent: string): Promise<Answer> {
   const res = await worker.fetch(
-    new Request(`https://sponsor.test${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" },
-      body: JSON.stringify({ xdr: tx.toXDR(), senderPublicKey: wallet.publicKey() }),
-    }),
+    new Request(`https://sponsor.test${path}`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" }, body: sent }),
     {},
   );
   const body = (await res.json()) as Record<string, unknown>;
   return { status: res.status, body, error: String(body.error) };
+}
+
+/** `tx` as each signed route is sent it, every field of every one of them, all naming `wallet`. */
+async function post(path: string, tx: Transaction): Promise<Answer> {
+  const me = wallet.publicKey();
+  const fields = { senderPublicKey: me, recipientPublicKey: me, balanceId: BALANCE_ID, throwawayPublicKey: me, homePublicKey: home, destination: exchange, amount: "1" };
+  return postBody(path, JSON.stringify({ xdr: tx.toXDR(), ...(path === "/sweep" ? { ...fields, balanceId: undefined } : fields) }));
 }
 
 async function pilotPlaces(): Promise<void> {
@@ -427,6 +434,79 @@ async function copies(): Promise<void> {
 
 }
 
+/** Every reason a signed route has for refusing, met by a transaction it already took. */
+async function lateRepeats(): Promise<void> {
+  console.log("[6] a browser's own repeat is never refused, however late it comes");
+  const quiet = { error: console.error, warn: console.warn };
+  console.error = console.warn = () => {};
+  let failing: string | null = null;
+  const { store } = installStore(() => failing);
+  onMainnetPilot();
+  await approvePilot(wallet.publicKey());
+  let sequence = 500;
+  const fresh = () => signed(build(merge(), { network: Networks.PUBLIC, sequence: String(sequence++) }), wallet);
+  const marked = () => {
+    const tx = fresh();
+    store.set(`posted:mainnet:${tx.hash().toString("hex")}`, "its first post");
+    return tx;
+  };
+  const signedRoutes = ["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim"];
+  const reasons: Array<{ when: string; settings: Record<string, string>; says: (a: Answer) => boolean }> = [
+    { when: "while the sponsor is halted", settings: { SPONSOR_HALT: "1" }, says: (a) => a.status === 503 && a.error === "sponsor temporarily halted" },
+    { when: "over the limiter", settings: { RATE_CAP: "0" }, says: (a) => a.status === 429 },
+    {
+      when: "while the key cannot sign",
+      settings: { KMS_KEY_ID: "a-key", KMS_REGION: "eu-central-1", AWS_ACCESS_KEY_ID: "id", AWS_SECRET_ACCESS_KEY: "secret", SPONSOR_ACCOUNT_ID: sponsor.publicKey() },
+      says: (a) => a.status === 503 && a.body.code === "signer-unavailable",
+    },
+    { when: "for its shape", settings: {}, says: (a) => a.status === 400 && a.error === "request failed" },
+  ];
+  try {
+    for (const { when, settings, says } of reasons) {
+      onMainnetPilot(settings);
+      const wrong: string[] = [];
+      for (const path of signedRoutes) {
+        const tx = marked();
+        const repeat = await post(path, tx);
+        if (!(repeat.status === 202 && repeat.error === "submit unconfirmed" && repeat.body.hash === tx.hash().toString("hex"))) wrong.push(`${path} repeat: ${repeat.status} ${repeat.error}`);
+        const first = await post(path, fresh());
+        if (!says(first)) wrong.push(`${path} first post: ${first.status} ${first.error}`);
+      }
+      check(`${when}: on all six routes a repeat is undecided, with its hash, and a first post is refused`, wrong.length === 0, wrong.join(" | "));
+      for (const name of Object.keys(settings)) delete process.env[name];
+    }
+
+    onMainnetPilot();
+    const late: string[] = [];
+    for (const path of ["/send-link", "/v2-deposit"]) {
+      const ops = path === "/send-link" ? sendOps : depositOps;
+      const old = () => signed(build(ops(), { network: Networks.PUBLIC, fee: path === "/send-link" ? undefined : "1000000", maxTime: now() - 30, sequence: String(sequence++) }), wallet);
+      const tx = old();
+      store.set(`posted:mainnet:${tx.hash().toString("hex")}`, "its first post");
+      const repeat = await post(path, tx);
+      if (repeat.status !== 202 || repeat.body.hash !== tx.hash().toString("hex")) late.push(`${path} repeat: ${repeat.status} ${repeat.error}`);
+      const first = await post(path, old());
+      if (first.status !== 400 || first.error !== TOO_LATE) late.push(`${path} first post: ${first.status} ${first.error}`);
+    }
+    check("after its time window: the same, and one that never came before is told it is too late", late.length === 0, late.join(" | "));
+
+    onMainnetPilot({ SPONSOR_HALT: "1" });
+    const junk = [await postBody("/send-link", "not json"), await postBody("/send-link", "{}"), await postBody("/send-link", JSON.stringify({ xdr: 7 })), await postBody("/v2-deposit", JSON.stringify({ xdr: "AAAA" }))];
+    check("a halted route still answers the halt to a body with no transaction in it", junk.every((a) => a.status === 503), junk.map((a) => a.status).join(","));
+    const tx = marked();
+    const elsewhere = await post("/create-account", tx);
+    check("a route that takes no signed transaction is refused as before", elsewhere.status === 503, String(elsewhere.status));
+    failing = "GET";
+    const blind = await post("/send-link", tx);
+    check("and with a store that does not say, the refusal stands", blind.status === 503 && blind.error === "sponsor temporarily halted", `${blind.status} ${blind.error}`);
+  } finally {
+    Object.assign(console, quiet);
+    delete process.env.SPONSOR_HALT;
+    resetServiceCache();
+    resetHaltCache();
+  }
+}
+
 /** The mark by itself, for the outcomes the routes above do not reach. */
 async function theMark(): Promise<void> {
   console.log("[5] the mark belongs to the post that left it");
@@ -515,6 +595,7 @@ async function main(): Promise<void> {
   await pilotPlaces();
   await copies();
   await theMark();
+  await lateRepeats();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }
