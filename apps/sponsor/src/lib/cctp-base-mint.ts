@@ -11,7 +11,7 @@
  *
  * WHO TRIGGERS IT. (1) GET /cctp-burn/status, which the claim screen polls: the first read that finds
  * the burn attested and not yet minted submits the mint and, within the request's subrequest budget,
- * watches it into a block. The route hands that work to ctx.waitUntil as well, so a
+ * watches it into a block. The Worker finishes what a request started (worker.ts, `fetch`), so a
  * screen that closes mid-request does not cancel an attempt between its locks and its send. (2) The
  * 15-minute return-sweep invocation (worker.ts): POST /cctp-burn lists every plain burn as soon as it
  * is sent (`notePlainBurn`), so one whose relay ended undecided is on the list too, and

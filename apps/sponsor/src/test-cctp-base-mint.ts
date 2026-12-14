@@ -2279,22 +2279,24 @@ section("13. the Worker routes and the cron");
     /const signerKey = await getServiceAsync\(\)\.then\(\s*\(svc\) => svc\.signer\.publicKey\(\),\s*\(\) => undefined,\s*\);[\s\S]{0,160}runBaseMintSweep\(config, signerKey \? \{ sponsorKeys: \[signerKey\] \} : \{\}\)/.test(src),
   );
   {
-    // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's.
+    // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's
+    // (test-cancelled-request.ts cuts the connection in the real runtime).
     bm.__resetBaseMintForTests();
     plainBurnOnChain(105);
     const held: Promise<unknown>[] = [];
     const sendsBefore = base.sends.length;
-    const res = await (worker.fetch as unknown as (r: Request, env: Record<string, unknown>, ctx: { waitUntil(p: Promise<unknown>): void }) => Promise<Response>)(
+    const asked = (worker.fetch as unknown as (r: Request, env: Record<string, unknown>, ctx: { waitUntil(p: Promise<unknown>): void }) => Promise<Response>)(
       new Request(`https://sponsor.test/cctp-burn/status?hash=${hashOf(105)}`),
       ENV,
       { waitUntil: (p) => void held.push(p) },
     );
+    const heldAtOnce = held.length;
+    const res = await asked;
     const body = (await res.json()) as Record<string, unknown>;
-    const handed = (await Promise.all(held)) as Array<Record<string, unknown> | undefined>;
     check(
-      "GET /cctp-burn/status hands the mint to ctx.waitUntil: the promise held there is the answer the route gives",
-      res.status === 200 && body.mintedBy === "worker" && base.sends.length === sendsBefore + 1 && handed.some((h) => h?.mintedBy === "worker" && h.mintTxHash === body.mintTxHash),
-      `held=${held.length} ${js(body).slice(0, 160)}`,
+      "GET /cctp-burn/status: the request's whole work is held by ctx.waitUntil before anything is awaited, and it is the work that mints",
+      heldAtOnce === 1 && res.status === 200 && body.mintedBy === "worker" && base.sends.length === sendsBefore + 1 && (await Promise.allSettled(held)).every((h) => h.status === "fulfilled"),
+      `held=${heldAtOnce} ${js(body).slice(0, 160)}`,
     );
   }
   {

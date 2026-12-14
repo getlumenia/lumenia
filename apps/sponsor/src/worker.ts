@@ -787,14 +787,10 @@ const handlers = {
             baseRpcUrl: baseRpcUrlFromEnv(config.network), // with the endpoints behind it: Base's own turns a Worker away (lib/failover.ts)
           });
           // An attested plain burn is minted here by the Worker when its minter key is set (unchanged otherwise).
-          // The mint is handed to waitUntil as well as awaited: a claim screen that closes mid-request
-          // would otherwise cancel it between its locks and its send, and leave both held until they expire.
           // The live signer's key is named so the mint can check whose signature the burn's fee bump carries.
           // (While the signer cannot be built this is the stand-in's "", which names nobody: the mint
           // then rests on the burn's hash, and a relayed burn is still minted during a signer outage.)
-          const answer = withWorkerMint(config, status, { sponsorKeys: [signer.publicKey()] });
-          ctx?.waitUntil?.(answer);
-          return json(200, await answer);
+          return json(200, await withWorkerMint(config, status, { sponsorKeys: [signer.publicKey()] }));
         }
         if (method === "GET" && url === "/cctp-burn/quote") {
           const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpst:" });
@@ -1902,11 +1898,20 @@ export default {
    * Every request runs under the subrequest meter (lib/subrequests.ts): each fetch it makes is
    * counted, and a relay stops polling while it still has room for what follows the poll, five
    * under the 50 a Worker invocation may make on the Free plan.
+   *
+   * And what a request started is finished whether or not its visitor stays. Cloudflare cancels the
+   * work of a request whose connection drops. Seen on the testnet Worker on 2026-12-14: a status read
+   * cut after a quarter of a second left an attested burn unminted on Base, and a sender who left two
+   * seconds into a deposit had a funded link that was on no return list. `waitUntil` carries the work
+   * on for up to 30 seconds after the visitor has gone
+   * (developers.cloudflare.com/workers/runtime-apis/context/). What has to hold even past that is
+   * written down when a transaction is sent, not when it is seen to land (`onSent`,
+   * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    const res = await withSubrequestMeter(() => handlers.fetch(request, env, ctx));
-    flushLatencyAfter(ctx);
-    return res;
+    const work = withSubrequestMeter(() => handlers.fetch(request, env, ctx)).finally(() => flushLatencyAfter(ctx));
+    ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
+    return work;
   },
   scheduled: handlers.scheduled,
 };
