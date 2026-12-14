@@ -23,7 +23,9 @@
  * this browser: that list lives only here (localStorage `lumenia.sent`, per network), and it is the
  * only way the website finds a link to take back. Removing the account leaves the list where it is,
  * so the way back to an unclaimed link is this account, on this browser. When there are links, the
- * sheet says so before anything is removed.
+ * sheet says so before anything is removed. An escrow that sends unclaimed links home (LumenDrop
+ * 0.4.0) needs neither: the money comes back to the account, wherever it is open. The sheet says that
+ * only when the escrow of every network this browser sent links on has said it does.
  *
  * THE LINKS THEMSELVES GO (lib/sent-links.ts forgetAllLinks). A link is cash to whoever opens it, and
  * leaving used to hand every unclaimed one to the next person who opened /sent here (review P1-5).
@@ -44,21 +46,32 @@ import { backupRecords, forgetAllBackupRecords, markBackedUp } from "../../lib/b
 import { checkMine } from "../../lib/recovery-client";
 import { disconnectTier, unconfirmedAccounts, type DisconnectTier } from "../../lib/leave-device";
 import { shortAddress } from "../../lib/account-label";
-import { loadTotalUsd } from "../../lib/on-demand";
+import { mainnetConfig, testnetConfig, type NetworkId } from "../../lib/network";
+import { escrowSendsLinksHome, loadTotalUsd } from "../../lib/on-demand";
 
 const CONFIRM_WORD = "REMOVE";
 
-/** Does this browser hold any money links sent from it (either network)? Blocked storage reads as no. */
-function sentLinksHere(): boolean {
-  for (const net of ["testnet", "public"]) {
+/** The networks this browser holds money links of, sent from it. Blocked storage reads as none. */
+function networksWithLinks(): NetworkId[] {
+  return (["testnet", "public"] as const).filter((net) => {
     try {
       const all = JSON.parse(localStorage.getItem(`lumenia.sent.${net}`) ?? "{}") as Record<string, { balanceId?: unknown }>;
-      if (Object.values(all).some((r) => typeof r?.balanceId === "string" && /^[0-9a-f]{64}$/i.test(r.balanceId))) return true;
+      return Object.values(all).some((r) => typeof r?.balanceId === "string" && /^[0-9a-f]{64}$/i.test(r.balanceId));
     } catch {
-      /* unreadable: nothing to warn about from here */
+      return false; // unreadable: nothing to warn about from here
     }
-  }
-  return false;
+  });
+}
+
+/** Does the escrow of EVERY one of these networks send what nobody claims home by itself? Anything but a "yes" is a no. */
+async function allSendLinksHome(nets: NetworkId[]): Promise<boolean> {
+  const answers = await Promise.all(
+    nets.map((id) => {
+      const net = id === "public" ? mainnetConfig() : testnetConfig();
+      return net ? escrowSendsLinksHome(net).catch(() => "unknown" as const) : ("unknown" as const);
+    }),
+  );
+  return answers.every((a) => a === "yes");
 }
 
 export function DisconnectButton() {
@@ -68,6 +81,8 @@ export function DisconnectButton() {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [hasLinks, setHasLinks] = useState(false);
+  /** What nobody claims comes back to this account by itself, on every network this browser sent links on. */
+  const [linksComeHome, setLinksComeHome] = useState(false);
   const [tier, setTier] = useState<DisconnectTier>("typed");
   const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
   const [claimMoney, setClaimMoney] = useState(false);
@@ -79,7 +94,9 @@ export function DisconnectButton() {
 
   /** Decide the tier from what is known now, then re-check the active account's backup. */
   async function arm(): Promise<void> {
-    setHasLinks(sentLinksHere());
+    const nets = networksWithLinks();
+    setHasLinks(nets.length > 0);
+    if (nets.length > 0) void allSendLinksHome(nets).then(setLinksComeHome);
     setArming(true);
     setChecking(true);
     try {
@@ -155,9 +172,10 @@ export function DisconnectButton() {
     <div className="mt-3 flex flex-col gap-2">
       {hasLinks && (
         <p className="text-sm text-ink-soft">
-          Links you sent from this browser can only be taken back from this browser. If any are still
-          unclaimed, bring this account back here, not on another phone, to take them back. This
-          browser will not show the links themselves again, so first copy any you still have to share.
+          {linksComeHome
+            ? "The list of links you sent stays on this browser. What nobody claims in time comes back to this account by itself, on whichever phone you open it."
+            : "Links you sent from this browser can only be taken back from this browser. If any are still unclaimed, bring this account back here, not on another phone, to take them back."}{" "}
+          This browser will not show the links themselves again, so first copy any you still have to share.
         </p>
       )}
       {tier === "one-tap" ? (
