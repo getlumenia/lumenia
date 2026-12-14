@@ -29,3 +29,7 @@ STELLAR_NETWORK=mainnet pnpm -C apps/sponsor pilot list pending --store <the mai
 ```
 
 and `pilot approve` or `pilot reject`, with the same two settings, answers them.
+
+The answer goes out by mail only when the shell also holds `RESEND_API_KEY` and `RESEND_FROM`, and for
+an approval `MAX_DROP_USDC=5`, the limit the mail names. Have them there the first time: an approval
+whose mail did not go can be sent again with `pilot notify`, but a second decline mails nobody.
