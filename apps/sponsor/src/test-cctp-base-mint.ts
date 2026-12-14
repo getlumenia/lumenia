@@ -1559,6 +1559,39 @@ section("10. the send, and what a later read does");
   const gatewayDown = await bm.mintOnBase(TESTNET, burn(173), deps());
   check("the send answered HTTP 503: that says nothing about the node, so it stays sent with its reservation", gatewayDown.kind === "submitted" && rec(n173)?.s === "sent" && kv.strings.get(DAY_MINTS) === "1", js(gatewayDown));
 
+  {
+    // What https://sepolia.base.org really answered on 2026-12-14 (reth/v2.5.2, base/v1.5.6), one
+    // transaction per refusal (spike13-base-endpoint.ts). Every other text in this file is ours.
+    const said = (error: Record<string, unknown>): string => JSON.stringify({ jsonrpc: "2.0", id: 1, error });
+    const node = (message: string): string => said({ code: -32000, message });
+    const recorded: Array<[what: string, status: number, body: string, verdict: string, heard: boolean]> = [
+      ["a used EVM nonce", 200, node("nonce too low: next nonce 15, tx nonce 14"), "taken", true],
+      ["a key with no ETH", 200, node("insufficient funds for gas * price + value: have 0 want 311230836000"), "rejected", true],
+      ["a gas limit under 21,000", 200, node("intrinsic gas too low"), "rejected", true],
+      ["a gas limit above a block's", 200, node("exceeds block gas limit"), "rejected", true],
+      ["another chain's id", 200, node("invalid chain ID"), "rejected", true],
+      ["130 KB of data", 200, node("oversized data: transaction size 131316, limit 131072"), "rejected", true],
+      ["the same bytes again", 200, node("already known"), "accepted", true],
+      ["another transaction for a waiting nonce at the same price", 200, node("replacement transaction underpriced"), "rejected", true],
+      ["a price under the base fee", 200, node("transaction underpriced"), "rejected", true],
+      ["the rate limit, whose body is not shaped like a JSON-RPC answer", 429, JSON.stringify({ code: -32007, message: "25/second request limit reached" }), "rejected", false],
+      ["a method the endpoint does not serve", 401, said({ code: -32611, message: "rejected due to request filter settings" }), "rejected", false],
+      ["a body it cannot read", 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32601, message: "failed to parse request" } }), "rejected", false],
+    ];
+    const through = globalThis.fetch;
+    const wrong: string[] = [];
+    try {
+      for (const [what, status, body, verdict, heard] of recorded) {
+        globalThis.fetch = (async () => new Response(body, { status, headers: { "content-type": "application/json" } })) as typeof fetch;
+        const got = await bm.broadcast("https://base.invalid", "0x02");
+        if (got.verdict !== verdict || got.heard !== heard) wrong.push(`${what}: ${got.verdict}/${got.heard}`);
+      }
+    } finally {
+      globalThis.fetch = through;
+    }
+    check(`the ${recorded.length} refusals a real Base Sepolia endpoint gave are read as what they were`, wrong.length === 0, wrong.join("; "));
+  }
+
   world();
   base.stringIds = true;
   const textIds = await bm.mintOnBase(TESTNET, burn(164), deps());

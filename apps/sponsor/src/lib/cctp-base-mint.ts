@@ -562,8 +562,8 @@ function turnedAwayVerdict(e: BaseRpcUnavailable): SendVerdict {
   return verdict === "accepted" || verdict === "taken" ? verdict : "rejected";
 }
 
-/** One eth_sendRawTransaction and what came of it. Never throws. */
-async function broadcast(rpcUrl: string, raw: Hex): Promise<Broadcast> {
+/** One eth_sendRawTransaction and what came of it. Never throws. Exported for the endpoint probe (spike13-base-endpoint.ts). */
+export async function broadcast(rpcUrl: string, raw: Hex): Promise<Broadcast> {
   try {
     const [a] = await baseRpc(rpcUrl, [{ method: "eth_sendRawTransaction", params: [raw] }]);
     return { verdict: sendVerdict(a), heard: true, detail: a?.ok ? "" : firstLine(a?.message ?? "no answer") };
