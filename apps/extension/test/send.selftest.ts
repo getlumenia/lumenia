@@ -732,7 +732,7 @@ async function main() {
 
   await fresh();
   const first = await pilot.pilotStatus(PUB, { now: T0 });
-  ok("the first ask goes to the MAINNET sponsor's /pilot-status with the public key, as a plain GET", asks.length === 1 && asks[0]!.url === `${MAIN_URL}/pilot-status?pubkey=${encodeURIComponent(PUB)}` && asks[0]!.init === undefined, asks[0]?.url);
+  ok("the first ask goes to the MAINNET sponsor's /pilot-status with the public key, as a plain GET", asks.length === 1 && asks[0]!.url === `${MAIN_URL}/pilot-status?pubkey=${encodeURIComponent(PUB)}` && same(Object.keys(asks[0]!.init ?? {}), ["signal"]), asks[0]?.url); // the signal is this browser's own time limit
   ok("  ...the answer is read field by field and stamped", same(first, { pilot: true, approved: true, state: "approved", used: 2, limit: 5, revoked: false, at: T0 }));
   ok("  ...and kept in the session under the account's own key", same(await fake.session.get(storage.K.pilot(PUB)), first) && same(await pilot.cachedPilot(PUB), first));
   await pilot.pilotStatus(PUB, { now: T0 + 59_999 });

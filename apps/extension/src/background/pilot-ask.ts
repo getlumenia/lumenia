@@ -14,6 +14,7 @@
  * already use real money.
  */
 import { mainnetConfig, type Signer } from "../core";
+import { askServer } from "../lib/ask-server";
 import { ExtError, MESSAGES, fail } from "../lib/errors";
 import { emailId } from "../lib/identity";
 import { ownerProof } from "../lib/proof";
@@ -69,16 +70,11 @@ export async function pilotRequestCode(email: string): Promise<{ codeSentAt: num
   const { pubkey } = await ready();
   await refuseWhenNothingToAsk(pubkey);
   if (!validEmail(email)) throw fail("bad-email");
-  let res: Response;
-  try {
-    res = await fetch(`${pilotHost()}/recovery-otp`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: email.trim(), purpose: "pilot" }),
-    });
-  } catch {
-    throw fail("offline");
-  }
+  const res = await askServer(`${pilotHost()}/recovery-otp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: email.trim(), purpose: "pilot" }),
+  });
   if (res.ok) return { codeSentAt: Date.now() };
   const b = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
   if (res.status === 429) {
@@ -102,16 +98,11 @@ export async function pilotRequest(email: string, code?: string): Promise<AskRes
   }
   const address = email.trim();
   const owner = await ownerProof(signer, "pilot", await emailId(address), "mainnet");
-  let res: Response;
-  try {
-    res = await fetch(`${pilotHost()}/pilot-request`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pubkey, email: address, owner, ...(c ? { code: c } : {}), src: "ext" }),
-    });
-  } catch {
-    throw fail("offline");
-  }
+  const res = await askServer(`${pilotHost()}/pilot-request`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pubkey, email: address, owner, ...(c ? { code: c } : {}), src: "ext" }),
+  });
   const b = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   const reason = b && typeof b.error === "string" ? b.error : "";
   if (!res.ok) {

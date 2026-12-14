@@ -15,6 +15,7 @@
  * 404 from a route it does not have reads as unknown, never as "no".
  */
 import { testnetConfig, type RecoveryBox, type Signer } from "../core";
+import { askServer } from "./ask-server";
 import { ExtError, fail } from "./errors";
 import { emailId } from "./identity";
 import { ownerProof } from "./proof";
@@ -48,7 +49,7 @@ function host(): string {
 }
 
 async function post(path: string, body: unknown): Promise<Response> {
-  return fetch(`${host()}${path}`, {
+  return askServer(`${host()}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),

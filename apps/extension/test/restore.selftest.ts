@@ -165,7 +165,8 @@ async function main() {
   ok("  ...id is SHA-256 of the trimmed, lower-cased email, in hex", f1?.body.id === BOX_ID && /^[0-9a-f]{64}$/.test(String(f1?.body.id)), String(f1?.body.id).slice(0, 12));
   ok("  ...code is the six digits with the space gone", f1?.body.code === CODE);
   ok("  ...the request holds no email, no password and no key material", !/ayse|example/i.test(f1?.raw ?? "") && !(f1?.raw ?? "").includes(PASSWORD));
-  ok("  ...and nothing else rides on the request: only the content-type header, no credentials, no mode", same(Object.keys(f1?.init ?? {}).sort(), ["body", "headers", "method"]) && same(Object.keys(f1?.headers ?? {}), ["content-type"]));
+  // The signal is this browser's own time limit (lib/ask-server.ts); it is never sent.
+  ok("  ...and nothing else rides on the request: only the content-type header, no credentials, no mode", same(Object.keys(f1?.init ?? {}).sort(), ["body", "headers", "method", "signal"]) && same(Object.keys(f1?.headers ?? {}), ["content-type"]));
   await outcome(submitCode(deps, "AYSE@EXAMPLE.COM", CODE));
   ok("  ...another spelling of the same address (upper case) asks for the very same box id", calls[1]?.body.id === BOX_ID);
   ok("fetching the box saves nothing and opens nothing", saves.length === 0 && lastUnwrapped === null);
