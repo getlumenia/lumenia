@@ -314,7 +314,9 @@ The three-step testnet path is under [Demo](#demo). The gate:
 ```bash
 pnpm install
 
-# The offline gate: no network, no keys. The list CI runs is .github/workflows/ci.yml; counts at c961c69, 2026-10-10.
+# The offline gate: no network, no keys. The list CI runs is .github/workflows/ci.yml, and the number of
+# checks each suite must have today is ops/test-counts.json: `node ops/counted.mjs --all` runs them all
+# against it (the Rust ones too). The counts below are those of c961c69, 2026-10-10.
 pnpm test:antidrain                                  # 82    anti-drain validator (claim, send, payout, sweep, sequence, golden policy, muxed, the account and signer split, the log redaction)
 pnpm --filter @lumenia/sponsor test:kms              # 153   external Ed25519 signer path, byte parity, the account and signer split, add-signer, subrequests per signing route
 pnpm --filter @lumenia/sponsor test:caps             # 274   per-drop, per-day and per-sender caps, the onboarding and fee budgets
