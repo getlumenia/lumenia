@@ -1,24 +1,27 @@
 /**
- * ONE COUNT A DAY, FOR A FEW NAMES AT ONCE.
+ * ONE COUNT A DAY, FOR ONE OR TWO LIMITS AT ONCE.
  *
  * Several budgets of this service count THINGS in one UTC day, not dollars: sponsored balances
- * (lib/send-budget.ts), practice money (lib/faucet-budget.ts), and how many exits one account may
- * ask the sponsor to pay for (lib/exit-budget.ts). They all count the same way, so the counting is
- * here and each budget says only what it counts, how many, and how a refusal reads.
+ * (lib/send-budget.ts), practice money (lib/faucet-budget.ts), new contacts (lib/waitlist.ts), and how
+ * many exits one account may ask the sponsor to pay for (lib/exit-budget.ts). They all count the same
+ * way, so the counting is here and each budget says only what it counts, how many, and how a refusal
+ * reads.
  *
- * Every limit of one call moves by one in ONE pipeline (INCR and its EXPIRE, as the limiter and the
- * pilot slots move theirs) and is checked on the new total, so two requests cannot both pass a
- * read-then-write gap. The first limit that is over gives all of them back and answers its own
- * sentence. `release` gives them back later, for something that turned out not to have happened.
+ * Every limit of one call moves by one in one request (lib/reservation.ts) and is checked on the new
+ * total, so two requests cannot both pass a read-then-write gap. The first limit that is over gives all
+ * of them back and answers its own sentence. `release` gives them back later, for something that turned
+ * out not to have happened. A count whose answer was lost keeps no place either.
  *
- * A limit with a `name` counts THINGS, not requests: the day keeps a set of names, and asking again
- * for one that is already in it adds nothing.
+ * With a `name` a call counts a THING, not itself: the day keeps a set of names, and asking again for
+ * one that is already in it adds nothing. One whose answer was lost may stay in the set, where it counts
+ * its own thing once.
  *
  * A store that cannot be read: a budget that fails CLOSED refuses, and one that fails OPEN counts in
  * this isolate instead, so its bound gets weaker and never disappears.
  */
 import { kvConfigFromEnv } from "./rate-limit.js";
-import { storeFetch } from "./store-fetch.js";
+import { reserve } from "./reservation.js";
+import { storeCommands, takeBackInStore, type StoreConn } from "./store-command.js";
 
 export interface DayLimit {
   key: string;
@@ -26,9 +29,9 @@ export interface DayLimit {
   max: number;
   /** What the caller is told when this limit is the one that is over. */
   refusal: string;
-  /** Which thing is counted, when the same one can be asked for twice. Without it every call counts. */
-  name?: string;
 }
+/** What a call counts against: what one request can move together. */
+export type DayLimits = [DayLimit] | [DayLimit, DayLimit];
 
 export interface DayCountVerdict {
   ok: boolean;
@@ -42,11 +45,14 @@ export interface DayCountOptions {
   counter: string;
   /** Set for a budget that fails closed: what then does not happen ("no sponsored send is made"). */
   failClosed?: string;
+  /** Which thing is counted, when the same one can be asked for twice. Without it every call counts. */
+  name?: string;
   now?: number;
 }
 
 /** 48h so a bucket outlives its day even with clock skew, then self-cleans (as lib/caps.ts). */
-const DAY_KEY_TTL_SECONDS = "172800";
+const DAY_KEY_SECONDS = 172_800;
+const STORE = "day count store";
 
 function utcDay(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
@@ -57,46 +63,35 @@ export function dayCountKey(what: string, now: number, who?: string, network = p
   return `${what}:${network}:day:${utcDay(now)}${who ? `:${who}` : ""}`;
 }
 
-type KvConn = { url: string; token: string };
-type KvReply = { result?: unknown; error?: string };
-
-/** One limit after a move: the day's total, and whether this call is what added to it. */
-interface Moved {
-  total: number;
-  added: boolean;
+/** One call, counted: what each limit stands at now, and how to undo it. Undoing twice undoes once. */
+interface Counted {
+  totals: number[];
+  giveBack: () => Promise<void>;
 }
 
-/** A plain limit moves a number by one; a named one enters the day's set, or leaves it. */
-function commandsFor({ key, name }: DayLimit, delta: 1 | -1): string[][] {
-  const expire = ["EXPIRE", key, DAY_KEY_TTL_SECONDS];
-  if (name === undefined) return [[delta > 0 ? "INCR" : "DECR", key], expire];
-  return [[delta > 0 ? "SADD" : "SREM", key, name], expire, ["SCARD", key]];
+const keysOf = (limits: DayLimits) => limits.map((l) => l.key) as [string] | [string, string];
+
+async function countInStore(kv: StoreConn, keys: [string] | [string, string], name: string | undefined): Promise<Counted> {
+  if (name !== undefined) return nameInStore(kv, keys, name);
+  const { totals, giveBack } = await reserve(kv, keys, 1n, { store: STORE, keepSeconds: DAY_KEY_SECONDS });
+  return { totals: totals.map(Number), giveBack };
 }
 
-/** An answer that is not a count must never read as "under the limit". */
-function countIn(reply: KvReply | undefined, counter: string): number {
-  const n = Number(reply?.result ?? Number.NaN);
-  if (!reply || reply.error || !Number.isFinite(n)) throw new Error(`${counter}: the store answered ${reply?.error ?? "no count"}`);
-  return n;
-}
-
-/** Move every limit by one in one pipeline through `storeFetch` and its deadline, in order. */
-async function moveInStore(kv: KvConn, limits: DayLimit[], delta: 1 | -1, counter: string): Promise<Moved[]> {
-  if (limits.length === 0) return [];
-  const commands = limits.map((limit) => commandsFor(limit, delta));
-  const res = await storeFetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify(commands.flat()),
-  });
-  if (!res.ok) throw new Error(`${counter}: the store returned ${res.status}`);
-  const replies = (await res.json()) as KvReply[];
-  let next = 0;
-  return limits.map(({ name }, i) => {
-    const mine = replies.slice(next, (next += commands[i]!.length));
-    const first = countIn(mine[0], counter);
-    return name === undefined ? { total: first, added: true } : { total: countIn(mine[2], counter), added: first === 1 };
-  });
+/** A set of names instead of a number: adding or removing one twice is adding or removing it once. */
+async function nameInStore(kv: StoreConn, keys: string[], name: string): Promise<Counted> {
+  const answers = await storeCommands(kv, keys.flatMap((key) => [["SADD", key, name], ["EXPIRE", key, DAY_KEY_SECONDS], ["SCARD", key]]), STORE);
+  // An answer that is not a count must never read as "under the limit".
+  const count = (i: number): number => {
+    const n = Number(answers[i] ?? Number.NaN);
+    if (!Number.isInteger(n)) throw new Error(`${STORE} error: the store answered without a count`);
+    return n;
+  };
+  // Only what this call added is ever given back: a name that was there before belongs to the call that added it.
+  const added = keys.filter((_, i) => count(i * 3) === 1);
+  return {
+    totals: keys.map((_, i) => count(i * 3 + 2)),
+    giveBack: async () => void (await Promise.all(added.splice(0).map((key) => takeBackInStore(kv, ["SREM", key, name], STORE)))),
+  };
 }
 
 /* The per-isolate counts: the fallback where a budget is not meant to fail closed. */
@@ -104,52 +99,49 @@ let localDay = "";
 const local = new Map<string, number>();
 const localNames = new Set<string>();
 
-function forgetIsolateCounts(): void {
+function startIsolateDay(day: string): void {
+  localDay = day;
   local.clear();
   localNames.clear();
 }
 
-function moveInIsolate(limits: DayLimit[], delta: 1 | -1, day: string): Moved[] {
-  if (day !== localDay) {
-    localDay = day;
-    forgetIsolateCounts();
-  }
-  return limits.map(({ key, name }) => {
-    const entry = name === undefined ? undefined : `${key} ${name}`;
-    const added = delta < 0 || entry === undefined || !localNames.has(entry);
-    const total = (local.get(key) ?? 0) + (added ? delta : 0);
-    local.set(key, total);
-    if (entry !== undefined && delta > 0) localNames.add(entry);
-    if (entry !== undefined && delta < 0) localNames.delete(entry);
-    return { total, added };
-  });
-}
-
 /** Tests only: forget the per-isolate counts. */
 export function __resetDayCountsForTests(): void {
-  localDay = "";
-  forgetIsolateCounts();
+  startIsolateDay("");
+}
+
+function countInIsolate(keys: string[], name: string | undefined, day: string): Counted {
+  if (day !== localDay) startIsolateDay(day);
+  const entry = (key: string) => `${key} ${name}`;
+  const added = keys.filter((key) => name === undefined || !localNames.has(entry(key)));
+  for (const key of added) {
+    local.set(key, (local.get(key) ?? 0) + 1);
+    if (name !== undefined) localNames.add(entry(key));
+  }
+  return {
+    totals: keys.map((key) => local.get(key) ?? 0),
+    giveBack: async () => {
+      // A day that is over has been forgotten, and with it what this call added.
+      for (const key of day === localDay ? added.splice(0) : []) {
+        local.set(key, local.get(key)! - 1);
+        localNames.delete(entry(key));
+      }
+    },
+  };
 }
 
 /** Count one thing against every limit today. On `ok: false` nothing stays counted. */
-export async function countToday(limits: DayLimit[], opts: DayCountOptions): Promise<DayCountVerdict> {
-  const day = utcDay(opts.now ?? Date.now());
+export async function countToday(limits: DayLimits, opts: DayCountOptions): Promise<DayCountVerdict> {
   const kv = kvConfigFromEnv();
-  // Only what this call added is ever given back: a name that was there before belongs to the call that added it.
-  const addedBy = (moved: Moved[]) => limits.filter((_, i) => moved[i]!.added);
-  const inIsolate = () => {
-    const moved = moveInIsolate(limits, 1, day);
-    return { moved, giveBack: async () => void moveInIsolate(addedBy(moved), -1, day) };
-  };
+  const inIsolate = () => countInIsolate(keysOf(limits), opts.name, utcDay(opts.now ?? Date.now()));
 
-  let counted: { moved: Moved[]; giveBack: () => Promise<void> };
+  let counted: Counted;
   if (!kv) {
     if (opts.failClosed) return { ok: false, reason: `${opts.counter} is not configured, so ${opts.failClosed} (fail-closed)` };
     counted = inIsolate();
   } else {
     try {
-      const moved = await moveInStore(kv, limits, 1, opts.counter);
-      counted = { moved, giveBack: async () => void (await moveInStore(kv, addedBy(moved), -1, opts.counter).catch(() => {})) };
+      counted = await countInStore(kv, keysOf(limits), opts.name);
     } catch (e) {
       if (opts.failClosed) return { ok: false, reason: `${opts.counter} is unavailable, so ${opts.failClosed} (fail-closed): ${(e as Error).message}` };
       console.warn(`[day-count] ${opts.counter} is unavailable, counting in this isolate: ${(e as Error).message}`);
@@ -157,7 +149,7 @@ export async function countToday(limits: DayLimit[], opts: DayCountOptions): Pro
     }
   }
 
-  const over = limits.find((l, i) => counted.moved[i]!.total > l.max);
+  const over = limits.find((l, i) => counted.totals[i]! > l.max);
   if (over) {
     await counted.giveBack();
     return { ok: false, reason: over.refusal };

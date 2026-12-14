@@ -8,7 +8,7 @@
  * claimant shape is pinned beside this (lib/anti-drain.ts, SEND_RECLAIM_AFTER_MAX_SECONDS), so a
  * balance can always be released by somebody other than the sender; this budget bounds how much of
  * the float can be waiting on that at once. Two counters, as the onboarding budget keeps them: the
- * day's total and the sender's share of it, moved together in one pipeline and given back together.
+ * day's total and the sender's share of it, moved together in one request and given back together.
  *
  * It fails CLOSED where the escrow caps do (CAPS_FAIL_CLOSED=1, which every mainnet deployment sets,
  * and mainnet regardless): a counter that cannot be read refuses the send. A send is value IN, and a

@@ -31,11 +31,11 @@
   "apps/sponsor test:watchdog-offline": 762,
   "apps/sponsor test:shared-read": 23,
   "apps/sponsor test:cancelled-request": 30,
-  "apps/sponsor fake-kv --selftest --quiet": 80,
+  "apps/sponsor fake-kv --selftest --quiet": 86,
   "apps/sponsor test:near-relay": 263,
   "apps/web test:recovery": 142,
   "apps/web test:claimpw": 13,
-  "apps/web test:sendrefusal": 38,
+  "apps/web test:sendrefusal": 39,
   "apps/web test:receive": 36,
   "apps/web test:horizon": 112,
   "apps/web test:claimerr": 97,
@@ -74,5 +74,5 @@
   "apps/agent-market test": 70,
   "contracts/lumen-drop-near/contract test": 97,
   "apps/web test:linkcheck": 102,
-  "apps/sponsor test:reservation": 23
+  "apps/sponsor test:reservation": 32
 }

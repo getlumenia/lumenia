@@ -28,12 +28,11 @@ export async function countExit(account: string, tx: Transaction, now = Date.now
     [
       {
         key: dayCountKey("exits", now, account),
-        name: tx.hash().toString("hex"),
         max: MAX_DAY_EXITS_PER_ACCOUNT,
         refusal: `this account has used today's ${MAX_DAY_EXITS_PER_ACCOUNT} free transactions; try again tomorrow`,
       },
     ],
-    { counter: "the day's exit counter", now },
+    { counter: "the day's exit counter", name: tx.hash().toString("hex"), now },
   );
   if (!verdict.ok) throw new PublicRefusal(verdict.reason!);
 }
