@@ -26,6 +26,13 @@
  *       funded the send, never on the name typed, and nothing is closed while an older record's
  *       funding account is still unknown (lib/sent-links.ts sentFrom, lib/sent-senders.ts)
  *
+ *   [m] 2026-12-14: a claim that landed while no home could be opened. /home names the money, opens
+ *       the missing home and lets its own gathering move the money in (lib/claimed-money.ts)
+ *   [n] 2026-12-14: an account whose opening was refused before anything was sent leaves no record
+ *       behind; once the opening transaction is out, its key stays (lib/new-account.ts)
+ *   [o] 2026-12-14: "Leave this device" takes every sent link with it and leaves the keyless list
+ *       (P1-5), and a link this browser could not keep is never counted as kept (P2-1, lib/sent-links.ts)
+ *
  * RUN: pnpm --filter @lumenia/web test:claimhome   (offline, no keys, no network)
  */
 import { readFileSync } from "node:fs";
@@ -220,6 +227,9 @@ function installFakeIndexedDB(): void {
       });
       return req;
     },
+    deleteDatabase(name: string) {
+      return request(() => void dbs.delete(name));
+    },
   };
 }
 
@@ -321,9 +331,180 @@ async function accountsOnOneDevice(): Promise<void> {
   await latchNeedsKey(ks);
   await inAppBrowser();
   await secretsDropped(ks);
+  await claimedWithNoHome(ks);
+  await refusedOpening(ks);
+  await linksOnThisDevice();
 }
 
 type Keystore = typeof import("./keystore");
+
+/** [n] "Get started" on a phone whose account the sponsor would not open, then a second try. */
+async function refusedOpening(ks: Keystore): Promise<void> {
+  console.log("\n[n] an account that could not be opened");
+  const { createUserAccount } = await import("./new-account");
+  const sponsorUrl = "https://sponsor.invalid";
+  const refused = new Error("/create-account → 400: new accounts from this connection are paused for today");
+  const lost = new Error("Network Error");
+
+  await ks.clearKeystore();
+  const first = await throwsWith(() => createUserAccount({ sponsorUrl, open: async () => Promise.reject(refused) }));
+  ok("refused before anything was sent: the caller hears why, and no record and no home are left", first === refused && (await ks.listAccounts()).length === 0 && (await ks.getHome()) === null);
+
+  const opened = await createUserAccount({
+    sponsorUrl,
+    open: async ({ signer, onSubmitting }) => {
+      ok("the key is on the device before the opening transaction is sent", await ks.hasAccountKey(signer.publicKey()));
+      onSubmitting?.();
+      return { hash: "ab".repeat(32) };
+    },
+  });
+  const one = await ks.listAccounts();
+  ok("the next try leaves ONE account, and it is the home", one.length === 1 && one[0]!.pubkey === opened.address && (await ks.getHome())?.pubkey === opened.address);
+
+  const second = await throwsWith(() => createUserAccount({ sponsorUrl, open: async () => Promise.reject(refused) }));
+  ok("a refused second account leaves the one in use exactly as it was", second === refused && (await ks.listAccounts()).length === 1 && (await ks.getHome())?.pubkey === opened.address);
+
+  await ks.clearKeystore();
+  let sentFor = "";
+  const third = await throwsWith(() =>
+    createUserAccount({
+      sponsorUrl,
+      open: async ({ signer, onSubmitting }) => {
+        sentFor = signer.publicKey();
+        onSubmitting?.();
+        throw lost;
+      },
+    }),
+  );
+  const held = await ks.listAccounts();
+  ok("an answer lost AFTER it was sent keeps the key: that account may be on the ledger", third === lost && held.length === 1 && held[0]!.pubkey === sentFor && (await ks.getHome())?.pubkey === sentFor);
+
+  /* The only key of an account nobody has backed up yet lives in this storage. */
+  const asked: string[] = [];
+  const browser = (userAgent: string, kept: boolean, answer: () => Promise<boolean> = async () => true) => ({
+    userAgent,
+    storage: { persisted: async () => (asked.push("persisted"), kept), persist: async () => (asked.push("persist"), answer()) },
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const CHROME = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36";
+  ks.askToKeepStorage(browser(CHROME, false));
+  await settle();
+  ok("the browser is asked to keep the storage a key was saved in", asked.join(" ") === "persisted persist", asked.join(" "));
+  asked.length = 0;
+  ks.askToKeepStorage(browser(CHROME, true));
+  await settle();
+  ok("...once: storage it already keeps is not asked for again", asked.join(" ") === "persisted", asked.join(" "));
+  asked.length = 0;
+  ks.askToKeepStorage(browser("Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0", false));
+  await settle();
+  ok("not in Firefox, which would put a permission question over a claim", asked.length === 0);
+  ks.askToKeepStorage(browser(CHROME, false, async () => Promise.reject(new Error("no"))));
+  ks.askToKeepStorage({ userAgent: CHROME });
+  ks.askToKeepStorage(undefined);
+  await settle();
+  ok("a refusal, or a browser without the call, changes nothing and throws nowhere", true);
+  const store = source("lib", "keystore.ts");
+  ok("both ways of saving a key ask", (store.match(/^  askToKeepStorage\(\);$/gm) ?? []).length === 2);
+
+  const sponsor = source("lib", "sponsor.ts");
+  ok("prepareAccount says so just before it sends, after its checks and the signature",
+    /await signer\.sign\(sandwich\);\s*onSubmitting\?\.\(\);\s*const \{ hash \} = await submitOrConfirm\(server, sandwich, net\);/.test(sponsor));
+  const shell = source("components", "brand", "AppShell.tsx");
+  ok("the app shell opens an account that is not there on practice money too",
+    /function KeepAccountReceivable\(\) \{[\s\S]{0,160}if \(!account\) return;\s*\/\/[^\n]*\n\s*void ensureCanReceive\(account\.address,/.test(shell));
+}
+
+/**
+ * [m] The whole story on the REAL keystore: the claim settles with no home, the next visit of /home
+ * opens one, and what its gathering loop then selects is the link's account and nothing else.
+ */
+async function claimedWithNoHome(ks: Keystore): Promise<void> {
+  console.log("\n[m] money claimed while no home account could be opened");
+  const { openHomeForClaimedMoney, readClaimedMoney } = await import("./claimed-money");
+  const refusal = new Error('/create-account → 400: {"error":"new accounts from this connection are paused for today - its limit of 120 is reached; try again tomorrow"}');
+
+  await ks.clearKeystore();
+  const link = Keypair.random();
+  let refuse = true;
+  const asked: string[] = [];
+  const fresh: Keypair[] = [];
+  const deps: SettleDeps = {
+    getHome: ks.getHome,
+    saveAccount: (pubkey, seed, kind) => ks.savePhase1(pubkey, seed, kind),
+    removeAccount: (pubkey) => ks.removeAccount(pubkey),
+    openAccount: async (seed) => {
+      asked.push(Keypair.fromRawEd25519Seed(Buffer.from(seed)).publicKey());
+      await new Promise((r) => setTimeout(r, 1));
+      if (refuse) throw refusal;
+    },
+    balanceOf: async () => "0.5000000",
+    sweep: async () => undefined,
+    newKeypair: () => {
+      const k = Keypair.random();
+      fresh.push(k);
+      return k;
+    },
+    sleep: async () => undefined,
+  };
+
+  const out = await settleLinkAccount(link, deps);
+  const kept = await ks.listAccounts();
+  ok("the claim settles with no home: the link's account is kept, and the device has no home", out === "no-home" && (await ks.getHome()) === null && kept.length === 1 && kept[0]!.pubkey === link.publicKey() && kept[0]!.kind === "throwaway", out);
+
+  const reads: string[][] = [];
+  const total = (usd: string) => async (addresses: string[]) => {
+    reads.push(addresses);
+    return { usd };
+  };
+  ok("/home's read names the money in it", (await readClaimedMoney([link.publicKey()], total("0.5000000"))) === "0.5000000" && reads[0]?.[0] === link.publicKey());
+  ok("  ...an emptied account is no money", (await readClaimedMoney([link.publicKey()], total("0.0000000"))) === null);
+  ok("  ...no kept account is no money, and no read", (await readClaimedMoney([], total("9"))) === null && reads.length === 2);
+  const unread = await throwsWith(() => readClaimedMoney([link.publicKey()], async () => {
+    throw new Error("horizon 503");
+  }));
+  ok("  ...and a ledger that could not be read throws, so it is never shown as no money", unread?.message === "horizon 503");
+
+  const first = await openHomeForClaimedMoney(deps);
+  ok("a refused try says which refusal it was (the day's limit), and keeps nothing", !first.opened && first.why.kind === "day-limit" && (await ks.getHome()) === null && (await ks.listAccounts()).length === 1, JSON.stringify(first));
+
+  refuse = false;
+  const before = asked.length;
+  const [a, b] = await Promise.all([openHomeForClaimedMoney(deps), openHomeForClaimedMoney(deps)]);
+  const home = await ks.getHome();
+  ok("the next try opens it, and two at once open ONE account", a.opened && b.opened && asked.length === before + 1);
+  ok("  ...from a key made here, never the link's, kept as a user account and the home", home !== null && home.kind === "user" && home.pubkey === fresh.at(-1)!.publicKey() && home.pubkey !== link.publicKey());
+  const gathered = (await ks.listAccounts()).filter((x) => x.pubkey !== home?.pubkey && x.kind !== "user");
+  ok("  ...so /home's gathering now selects the link's account, and only it", gathered.length === 1 && gathered[0]!.pubkey === link.publicKey());
+  const held = Keypair.fromRawEd25519Seed(Buffer.from(await ks.unlockPhase1(link.publicKey()))).publicKey();
+  ok("  ...whose key is still on this device", held === link.publicKey());
+  const after = asked.length;
+  ok("with a home there is nothing to open", (await openHomeForClaimedMoney(deps)).opened && asked.length === after);
+
+  /* A claim still settling and /home at the same moment: both open an account, one becomes the home,
+     and the claim's money moves into THAT one. */
+  await ks.clearKeystore();
+  let sweptInto = "";
+  let letGo: () => void = () => undefined;
+  const held2 = new Promise<void>((r) => (letGo = r));
+  const slowClaim = settleLinkAccount(link, {
+    ...deps,
+    openAccount: () => held2,
+    sweep: async (_seed, homePublicKey) => {
+      sweptInto = homePublicKey;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  await openHomeForClaimedMoney(deps);
+  const winner = (await ks.getHome())?.pubkey;
+  letGo();
+  const late = await slowClaim;
+  ok("a claim that was still settling moves its money into the home /home opened, not a second one", late === "moved-home" && winner !== undefined && sweptInto === winner && (await ks.getHome())?.pubkey === winner, late);
+  ok("  ...and leaves one user account on the device", (await ks.listAccounts()).filter((x) => x.kind === "user").length === 1);
+
+  const page = source("app", "(app)", "home", "page.tsx");
+  ok("/home shows the empty screen only when no link's account is kept (or on real money), else the money",
+    /const kept = accounts\.filter\(\(a\) => a\.kind !== "user"\)\.map\(\(a\) => a\.address\);\s*if \(kept\.length === 0 \|\| activeNetwork\(\)\.isMainnet\) return empty;\s*return <ClaimedMoney addresses=\{kept\}>\{empty\}<\/ClaimedMoney>;/.test(page));
+}
 
 /** A minimal localStorage for the latch tests: the calls lib/lumendrop.ts makes, over a Map. */
 function installFakeLocalStorage(): Map<string, string> {
@@ -429,7 +610,7 @@ async function latchNeedsKey(ks: Keystore): Promise<void> {
   ok("  ...and the same when the link could not be read", JSON.stringify(ld.resumeDecision({ latch, payoutUsd: "0", claimable: null, held: false })) === JSON.stringify({ say: "unheld", landed: null }));
   ok("an empty old account and a link that can still pay: a FRESH claim, said honestly", JSON.stringify(ld.resumeDecision({ latch, payoutUsd: "0", claimable: true, held: false })) === JSON.stringify({ say: "unheld", landed: false }));
   ok("an empty old account and a link that cannot pay: missed, as before", ld.resumeDecision({ latch, payoutUsd: "0", claimable: false, held: false }).say === "missed");
-  ok("with the key held (or `held` left out) every old answer stands", ld.resumeDecision({ latch, payoutUsd: "0", claimable: true, held: true }).say === "resume" && ld.resumeDecision({ latch, payoutUsd: "0", claimable: true }).say === "resume" && ld.resumeDecision({ latch, payoutUsd: "0.5000000", claimable: null }).say === "taken" && ld.resumeDecision({ latch, payoutUsd: null, claimable: null }).say === "unsure");
+  ok("with the key held (or `held` left out) every old answer stands", ld.resumeDecision({ latch, payoutUsd: "0", claimable: true, held: true }).say === "resume" && ld.resumeDecision({ latch, payoutUsd: "0", claimable: true }).say === "resume" && ld.resumeDecision({ latch: taken, payoutUsd: "0", claimable: true }).say === "taken" && ld.resumeDecision({ latch, payoutUsd: null, claimable: null }).say === "unsure");
   ok("no latch says nothing, key or no key", ld.resumeDecision({ latch: null, payoutUsd: "0", claimable: true, held: false }).say === "nothing");
 
   console.log("  the keystore's answer (hasAccountKey, keystoreReady):");
@@ -734,6 +915,55 @@ async function secretsDropped(ks: Keystore): Promise<void> {
     ok("both link creators hand the signer's own account to onPrepared as the sender",
       (drop.match(/await opts\.onPrepared\?\.\(\{\s*link: url,\s*linkHex,\s*sender,/g) ?? []).length === 2 && (drop.match(/const sender = opts\.signer\.publicKey\(\);/g) ?? []).length >= 2);
   }
+}
+
+/* [o] Review P1-5 and P2-1, over the REAL link store (lib/sent-links.ts) and the in-memory IndexedDB.
+   A sent link is cash to whoever opens it: leaving the device used to leave every one of them for the
+   next person, and a link the browser refused to keep used to be recorded, and migrated, as kept. */
+async function linksOnThisDevice(): Promise<void> {
+  console.log("\n[o] the links a device keeps: gone when it is left, and never called kept when they are not");
+  const store = installFakeLocalStorage();
+  const { rememberLink, recallLink, forgetAllLinks, migrateLegacySentLinks, pendingSentRecord } = await import("./sent-links");
+  const KEY = netKey("lumenia.sent");
+  const URL_A = "https://getlumenia.com/v2/c/aa#SAAA";
+  const URL_B = "https://getlumenia.com/v2/c/bb#SBBB";
+  ok("a link the browser kept answers true, and comes back word for word", (await rememberLink("aaaaaaaa", URL_A)) === true && (await recallLink("aaaaaaaa")) === URL_A);
+  await rememberLink("bbbbbbbb", URL_B);
+  store.set(KEY, JSON.stringify({ aaaaaaaa: { balanceId: "aa".repeat(32), hasLink: true, amount: "1", from: "", at: "" } }));
+  await forgetAllLinks();
+  ok("after Leave this device no link can be recalled", (await recallLink("aaaaaaaa")) === null && (await recallLink("bbbbbbbb")) === null);
+  ok("  ...and the list that finds money to take back is still there", JSON.parse(store.get(KEY) ?? "{}").aaaaaaaa?.balanceId === "aa".repeat(32));
+  ok("  ...and the store works again for the next account", (await rememberLink("cccccccc", URL_A)) === true && (await recallLink("cccccccc")) === URL_A);
+
+  const legacy = { dddddddd: { balanceId: "dd".repeat(32), link: URL_A, amount: "1", from: "", at: "" }, eeeeeeee: { balanceId: "ee".repeat(32), link: "", amount: "2", from: "", at: "" } };
+  const g = globalThis as unknown as { indexedDB: unknown };
+  const real = g.indexedDB;
+  g.indexedDB = {
+    open() {
+      throw new Error("InvalidStateError: blocked");
+    },
+  };
+  ok("a browser that refuses the store answers false, and throws nothing", (await rememberLink("ffffffff", URL_B)) === false);
+  store.set(KEY, JSON.stringify(legacy));
+  await migrateLegacySentLinks();
+  const refused = JSON.parse(store.get(KEY) ?? "{}");
+  ok("the move out of plain text keeps a link it could not store: it is the only copy there is", refused.dddddddd?.link === URL_A);
+  ok("  ...and still marks a payment that never had a link", !("link" in refused.eeeeeeee) && refused.eeeeeeee.hasLink === false);
+  g.indexedDB = real;
+  await migrateLegacySentLinks();
+  const moved = JSON.parse(store.get(KEY) ?? "{}");
+  ok("the next visit moves it: encrypted, recallable, and out of plain text", !("link" in moved.dddddddd) && moved.dddddddd.hasLink === true && (await recallLink("dddddddd")) === URL_A);
+
+  const prepared = { link: URL_A, linkHex: "ab".repeat(32), sender: "G", retrySafeAfter: 1, innerHash: "", expiry: 1, group: false, amount: "1" } as Parameters<typeof pendingSentRecord>[0];
+  ok("a record says whether its link was kept", pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: false }).hasLink === false && pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: true }).hasLink === true);
+
+  const leave = source("components", "brand", "DisconnectButton.tsx");
+  const iClear = leave.indexOf("await clearKeystore();");
+  ok("Leave this device drops the links right after the keystore, before the page is left", iClear > 0 && leave.indexOf("await forgetAllLinks();") > iClear && leave.indexOf("await forgetAllLinks();") < leave.indexOf('window.location.href = "/"'));
+  ok("  ...and says so before anything is removed", /will not show the links themselves again, so first copy any you still have to share/.test(leave.replace(/\s+/g, " ")));
+  const card = source("components", "brand", "LinkReadyCard.tsx");
+  const senders = [source("app", "(app)", "send", "page.tsx"), source("app", "(app)", "group", "page.tsx")];
+  ok("both link creators hand the answer to the record and to the card, and the card says it", senders.every((p) => /kept\.stored = await rememberLink\(/.test(p) && /stored: kept\.stored/.test(p) && /onlyHere: !kept\.stored/.test(p) && /onlyHere=\{ready\.onlyHere\}/.test(p)) && /so it shows only here/.test(card));
 }
 
 void main().then(

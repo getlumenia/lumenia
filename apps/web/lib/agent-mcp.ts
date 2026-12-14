@@ -99,7 +99,11 @@ export interface AgentDeps {
     /** awaited after signing and before the POST, with the link; see lib/lumendrop.ts createV2Link */
     onPrepared?: (p: PreparedDeposit) => void | Promise<void>;
   }) => Promise<V2Link>;
-  listReclaimable: (sender: string) => Promise<ReclaimableV2[]>;
+  /**
+   * Which of the named links the sender can take back now, and which the escrow could not be asked
+   * about. The ids are the caller's to name: this process has no browser storage to find them in.
+   */
+  listReclaimable: (sender: string, linkHexes: string[]) => Promise<{ rows: ReclaimableV2[]; unread: string[] }>;
   /** `confirmed: false` is the relay's 202: the take-back was accepted and not yet seen landing. */
   reclaim: (o: { signer: Signer; linkHex: string; sponsorUrl: string }) => Promise<{ hash: string; confirmed?: boolean }>;
   usdcBalance: (address: string) => Promise<string | null>;
@@ -147,7 +151,11 @@ export function depsFromEnv(): AgentDeps {
     webOrigin: webOriginFromEnv(process.env),
     networkLabel: net.isMainnet ? "mainnet (real money, capped pilot)" : "testnet (practice money)",
     createLink: createV2Link,
-    listReclaimable: loadReclaimableV2,
+    listReclaimable: async (sender, linkHexes) => {
+      const unread: string[] = [];
+      const rows = await loadReclaimableV2(sender, { links: linkHexes, onUnread: (linkHex) => unread.push(linkHex) });
+      return { rows, unread };
+    },
     reclaim: reclaimV2,
     usdcBalance: async (address) => (await loadBalance(address))?.usd ?? null,
     sponsorHealth: async () => {
@@ -237,6 +245,10 @@ export function nearClaimStore(base: NearStore, webOrigin: string): NearStore {
 export function buildAgentServer(deps: AgentDeps): McpServer {
   const server = new McpServer({ name: "lumenia", version: "0.2.0" });
   const address = deps.signer.publicKey();
+  /* The ids of the links made here, in this process's memory and nowhere else: list_reclaimable used
+     to look for them in a browser's storage, found none in Node, and told every agent there was
+     nothing to take back. Ids only; a link's key never enters this set. */
+  const made = new Set<string>();
 
   server.registerTool(
     "create_payment_link",
@@ -277,13 +289,17 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
           expiry,
           onPrepared: (p) => {
             kept.prepared = { link: p.link, linkHex: p.linkHex, retrySafeAfter: p.retrySafeAfter };
+            made.add(p.linkHex);
           },
         });
       } catch (e) {
         const p = kept.prepared;
         /* Nothing kept: the failure came before anything was signed, so nothing moved. A stated
            refusal after it (a status and the sponsor's words) never reached the ledger either. */
-        if (!p || refusedBySponsor(e)) return refuse(depositRefusalWords(e) ?? (e instanceof Error ? e.message : String(e)));
+        if (!p || refusedBySponsor(e)) {
+          if (p) made.delete(p.linkHex);
+          return refuse(depositRefusalWords(e) ?? (e instanceof Error ? e.message : String(e)));
+        }
         /* Anything else after the POST is undecided: the relay's 202 settled as "not yet", an escrow
            that could not be read, or one read empty at the bare deadline by this machine's clock.
            The link goes back with confirmed:false. A second create_payment_link for the same payment
@@ -325,13 +341,21 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
     "list_reclaimable",
     {
       title: "List links whose reclaim window has opened",
-      description: "Links this agent funded that were not claimed before their expiry. Each can be taken back with reclaim_link.",
-      inputSchema: {},
+      description:
+        "Links this agent funded that were not claimed before their expiry. Each can be taken back with reclaim_link. " +
+        "This server remembers only the links it made since it started: name the ids of earlier ones in linkHexes.",
+      inputSchema: {
+        linkHexes: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(50).optional().describe("Ids (linkHex) of links made before this server started, to ask about as well"),
+      },
     },
-    async () => {
-      const rows = await deps.listReclaimable(address);
-      const text = rows.length === 0 ? "Nothing to take back." : rows.map((r) => `${r.linkHex}: ${r.usd} USDC, window opened ${new Date(r.expiry * 1000).toISOString()}`).join("\n");
-      return { content: [{ type: "text", text }], structuredContent: { reclaimable: rows } };
+    async ({ linkHexes }) => {
+      const asked = [...new Set([...made, ...(linkHexes ?? [])])];
+      const { rows, unread } = asked.length === 0 ? { rows: [], unread: [] } : await deps.listReclaimable(address, asked);
+      const lines = rows.map((r) => `${r.linkHex}: ${r.usd} USDC, window opened ${new Date(r.expiry * 1000).toISOString()}`);
+      if (unread.length > 0) lines.push(`The escrow could not be asked about ${unread.join(", ")}: that says nothing about the money, so ask again in a minute.`);
+      else if (rows.length === 0) lines.push(asked.length === 0 ? "No link to ask about." : `Nothing to take back among the ${asked.length} link${asked.length === 1 ? "" : "s"} asked about.`);
+      lines.push("This server remembers only the links it made since it started; for an earlier one, name its linkHex here or call reclaim_link with it.");
+      return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: { reclaimable: rows, unread, asked: asked.length } };
     },
   );
 

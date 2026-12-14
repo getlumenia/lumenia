@@ -92,7 +92,8 @@ export function fastMaxFee(units: bigint): bigint {
 }
 
 export interface BurnProgress {
-  (step: "approving" | "approved" | "burning" | "burned", hash?: Hex): void;
+  /** "sent": the burn has a hash and is on its way into a block. From here on nothing may burn again. */
+  (step: "approving" | "approved" | "burning" | "sent" | "burned", hash?: Hex): void;
 }
 
 /**
@@ -150,10 +151,67 @@ export async function burnToStellar(opts: {
     args: [units, STELLAR_DOMAIN, forwarder32, BASE_SEPOLIA_USDC, forwarder32, maxFee, finality, hookData],
   });
   const burn = await wallet.writeContract({ ...request, chain: wallet.chain });
+  opts.onProgress?.("sent", burn);
   const rc = await publicClient.waitForTransactionReceipt({ hash: burn });
-  if (rc.status !== "success") throw new Error("the burn was reverted on Base");
+  if (rc.status !== "success") throw new BurnRevertedError();
   opts.onProgress?.("burned", burn);
   return burn;
+}
+
+/** The burn reached a block and did nothing there: no USDC left the wallet, and it can be started again. */
+export class BurnRevertedError extends Error {
+  constructor() {
+    super("the burn was reverted on Base");
+    this.name = "BurnRevertedError";
+  }
+}
+
+/* ----------------------- a burn this device has not seen arrive yet -----------------------
+ * A burn cannot be undone, and its hash is the only thing the mint on Stellar needs. It used to live
+ * in React state alone, so a reload between the two left money in flight with nothing on the device
+ * that could ask for it (review P1-34). One per account, kept from the moment the burn has a hash
+ * until the mint is seen.
+ */
+export interface KeptBurn {
+  hash: Hex;
+  /** ISO time the burn was sent. */
+  at: string;
+}
+
+type KeepStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const keptBurnKey = (account: string): string => `lumenia.cctp.burn.${account}`;
+const browserStore = (): KeepStore | null => {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null; // blocked storage throws on the property itself in some browsers
+  }
+};
+
+export function keepBurn(account: string, hash: Hex, store: KeepStore | null = browserStore()): void {
+  try {
+    store?.setItem(keptBurnKey(account), JSON.stringify({ hash, at: new Date().toISOString() } satisfies KeptBurn));
+  } catch {
+    /* blocked or full: the page still holds it for as long as it stays open */
+  }
+}
+
+export function keptBurn(account: string, store: KeepStore | null = browserStore()): KeptBurn | null {
+  try {
+    const raw = store?.getItem(keptBurnKey(account));
+    const kept = raw ? (JSON.parse(raw) as Partial<KeptBurn>) : null;
+    return kept && typeof kept.hash === "string" && /^0x[0-9a-f]{64}$/i.test(kept.hash) ? { hash: kept.hash, at: String(kept.at ?? "") } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function forgetBurn(account: string, store: KeepStore | null = browserStore()): void {
+  try {
+    store?.removeItem(keptBurnKey(account));
+  } catch {
+    /* nothing to clear */
+  }
 }
 
 export type RelayState =

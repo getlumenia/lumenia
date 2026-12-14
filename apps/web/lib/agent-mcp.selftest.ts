@@ -33,7 +33,11 @@ function ok(name: string, cond: boolean, detail = "") {
 }
 
 const kp = Keypair.random();
-const calls: { createLink: unknown[]; reclaim: unknown[] } = { createLink: [], reclaim: [] };
+const calls: { createLink: unknown[]; reclaim: unknown[]; list: string[][] } = { createLink: [], reclaim: [], list: [] };
+/** What the stubbed escrow answers about the links it is asked about. */
+const OLD_LINK = "cd".repeat(32);
+let dueLinks: string[] = [];
+let unreadLinks: string[] = [];
 /** When true, the stub answers a take-back the way /v2-reclaim's 202 reaches reclaimV2. */
 let unconfirmedReclaim = false;
 /** When set, the stub fails the way lumendrop fails AFTER the POST: the hook has run, then this is thrown. */
@@ -81,7 +85,13 @@ const deps: AgentDeps = {
     if (afterPrepared) throw afterPrepared();
     return { link, linkHex: LINK_HEX, hash: "deadbeef" };
   },
-  listReclaimable: async () => [{ linkHex: "cd".repeat(32), usd: "2.00", expiry: 1_700_000_000 }],
+  listReclaimable: async (_sender, linkHexes) => {
+    calls.list.push(linkHexes);
+    return {
+      rows: linkHexes.filter((l) => dueLinks.includes(l)).map((linkHex) => ({ linkHex, usd: "2.00", expiry: 1_700_000_000 })),
+      unread: linkHexes.filter((l) => unreadLinks.includes(l)),
+    };
+  },
   reclaim: async (o) => {
     calls.reclaim.push(o);
     return unconfirmedReclaim ? { hash: "feedface", confirmed: false } : { hash: "feedface", confirmed: true };
@@ -200,9 +210,52 @@ async function main() {
 
   console.log("\n[reclaim] the window list and the take-back");
   {
-    const list = await client.callTool({ name: "list_reclaimable", arguments: {} });
-    const rows = (list.structuredContent as { reclaimable: { linkHex: string }[] }).reclaimable;
-    ok("expired, unclaimed links are listed", rows.length === 1 && rows[0]!.linkHex === "cd".repeat(32));
+    /* The link made further up is the one asked about: nobody had to name it. The refused ones that
+       ran the hook first (the pilot list, the cap) share its id in this stub and take it off the
+       list again, so it is made once more here. */
+    await client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
+    const listed = async (args: Record<string, unknown> = {}) => {
+      const r = await client.callTool({ name: "list_reclaimable", arguments: args });
+      return { text: textOf(r), sc: r.structuredContent as { reclaimable: { linkHex: string }[]; unread: string[]; asked: number }, error: r.isError === true };
+    };
+    const early = await listed();
+    ok("the escrow is asked about the link this server made, with nobody naming it", JSON.stringify(calls.list.at(-1)) === JSON.stringify([LINK_HEX]) && early.sc.asked === 1);
+    ok("  ...one still inside its time is nothing to take back, said of the links that were asked about", early.sc.reclaimable.length === 0 && /Nothing to take back among the 1 link asked about/.test(early.text), early.text);
+    ok("  ...and the answer says what this server does not remember", /only the links it made since it started/.test(early.text) && /reclaim_link/.test(early.text));
+    dueLinks = [LINK_HEX, OLD_LINK];
+    const due = await listed();
+    ok("expired, unclaimed links are listed", due.sc.reclaimable.length === 1 && due.sc.reclaimable[0]!.linkHex === LINK_HEX && due.text.includes(`${LINK_HEX}: 2.00 USDC`), due.text);
+    ok("  ...and no link key is in the list", !due.text.includes("SECRETFRAGMENT") && !JSON.stringify(due.sc).includes("SECRETFRAGMENT"));
+    const older = await listed({ linkHexes: [OLD_LINK, LINK_HEX] });
+    ok("a link from before this server started is asked about when it is named, each id once", JSON.stringify(calls.list.at(-1)) === JSON.stringify([LINK_HEX, OLD_LINK]) && older.sc.reclaimable.length === 2);
+    dueLinks = [];
+    unreadLinks = [LINK_HEX];
+    const blind = await listed();
+    ok("an escrow that could not be asked is said as that, never as nothing to take back", blind.sc.unread.length === 1 && /could not be asked/.test(blind.text) && !/Nothing to take back/.test(blind.text), blind.text);
+    unreadLinks = [];
+    const badId = await listed({ linkHexes: ["nope"] });
+    ok("a malformed id is refused by the schema", badId.error);
+    {
+      // A server that has made nothing, or only links that were refused, has nothing to ask about.
+      const [c2, s2] = InMemoryTransport.createLinkedPair();
+      await buildAgentServer(deps).connect(s2);
+      const fresh = new Client({ name: "selftest-fresh", version: "0" });
+      await fresh.connect(c2);
+      const asks = calls.list.length;
+      const none = await fresh.callTool({ name: "list_reclaimable", arguments: {} });
+      ok("a server that made no link asks nothing and does not say there is nothing to take back", calls.list.length === asks && /No link to ask about/.test(textOf(none)) && !/Nothing to take back/.test(textOf(none)), textOf(none));
+      afterPrepared = () => new Error('/v2-deposit -> 403: {"error":"this wallet is not on the pilot allowlist yet"}');
+      await fresh.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
+      afterPrepared = null;
+      await fresh.callTool({ name: "list_reclaimable", arguments: {} });
+      ok("  ...and a link the sponsor refused is not kept", calls.list.length === asks);
+      afterPrepared = () => new DepositUncertainError(LINK_HEX, "https://getlumenia.com/v2/c/x#y", DEADLINE);
+      await fresh.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
+      afterPrepared = null;
+      await fresh.callTool({ name: "list_reclaimable", arguments: {} });
+      ok("  ...while one whose deposit is still undecided is", JSON.stringify(calls.list.at(-1)) === JSON.stringify([LINK_HEX]));
+      await fresh.close();
+    }
     const r = await client.callTool({ name: "reclaim_link", arguments: { linkHex: "cd".repeat(32) } });
     ok("reclaim returns the hash", (r.structuredContent as { hash: string }).hash === "feedface");
     ok("...for that drop, signed by the agent's key, through the sponsor", (calls.reclaim[0] as { linkHex: string; sponsorUrl: string; signer: { publicKey(): string } }).linkHex === "cd".repeat(32) && (calls.reclaim[0] as { signer: { publicKey(): string } }).signer.publicKey() === kp.publicKey());

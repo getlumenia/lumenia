@@ -36,6 +36,7 @@ import {
   emptyBox,
   putCopy,
   findCopy,
+  prfToAliasProof,
   prfToBoxId,
 } from "./recovery";
 import { DEFAULT_ARGON } from "./argon";
@@ -150,6 +151,16 @@ async function main() {
       "FROZEN VECTOR — the wire format has not drifted",
       idA === "14f8b0e801e85063ca99b95806f9803f1ab1ffde4a91baf8c22616e8c6d73e44",
     );
+
+    /* The alias proof is the same kind of permanent wire format (lib/recovery.ts): a drift locks
+       every owner out of updating their own backup. Both vectors were computed a second way, with
+       Node's hkdfSync and with HMAC-SHA256 by hand, before they were frozen here. */
+    const proofA = await prfToAliasProof(prfA);
+    ok(
+      "FROZEN VECTOR: the alias proof's label, salt and length have not drifted",
+      proofA === "797e181cb552c23b7574cf884530d86abccc31a395de49a8bcf0507d9a9384b4",
+    );
+    ok("the proof is not the id, so knowing an alias does not give its proof", proofA !== idA);
 
     // Independence: the id must not be usable as the wrap key. If HKDF's info label or salt were
     // ever made to collide, this would start passing and the id would be leaking key material.

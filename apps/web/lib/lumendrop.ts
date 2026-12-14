@@ -1579,12 +1579,14 @@ export async function loadDrop(
 export type ResumeDecision =
   /** no latch: an ordinary first claim, say nothing */
   | { say: "nothing" }
-  /** we looked, and the money is in the account this device already holds */
-  | { say: "taken"; usd: string }
-  /** we looked, the account is empty, and the link can still pay: one resume, same payout */
+  /** a confirmed hash, or the escrow's own "this address already has one", said so */
+  | { say: "taken" }
+  /** we asked and never saw the answer, and the link can still pay: one resume, same payout */
   | { say: "resume" }
-  /** we looked, the account is empty, and the link cannot pay any more */
+  /** we never saw the answer, the link cannot pay any more, and the account it would have paid is empty */
   | { say: "missed" }
+  /** the same, and that account holds money: this link's or another's, which nothing here can tell */
+  | { say: "over" }
   /** we could not look. Offer the claim, promise nothing */
   | { say: "unsure" }
   /**
@@ -1613,10 +1615,15 @@ export function resumeDecision(input: {
     if (input.claimable === null) return { say: "unheld", landed: null };
     return input.claimable ? { say: "unheld", landed: false } : { say: "missed" };
   }
-  if (input.payoutUsd === null) return { say: "unsure" };
-  if (usdcStroops(input.payoutUsd) > 0n) return { say: "taken", usd: input.payoutUsd };
-  if (input.claimable === null) return { say: "unsure" };
-  return input.claimable ? { say: "resume" } : { say: "missed" };
+  /* A fact about this device, whatever the account holds today: a share swept on to the main account
+     used to read as missed, and to be offered again (review P1-2). */
+  if (input.latch.state === "taken") return { say: "taken" };
+  if (input.payoutUsd === null || input.claimable === null) return { say: "unsure" };
+  /* While the link can still pay, money in the account proves nothing: the first account a phone makes
+     becomes its home, and every later link's money ends up in it. "You already took your share" off
+     that balance took the button away from somebody whose share was still there (review P1-1). */
+  if (input.claimable) return { say: "resume" };
+  return usdcStroops(input.payoutUsd) > 0n ? { say: "over" } : { say: "missed" };
 }
 
 /**
@@ -1632,11 +1639,13 @@ export async function readClaimProgress(
   if (!latch) return { decision: { say: "nothing" }, latch: null };
   const net = opts?.net ?? defaultNet();
   const held = opts?.hasKeyFor ? await opts.hasKeyFor(latch.payout) : true;
+  // Nothing on the ledger can change what a confirmed claim licenses saying, so nothing is read.
+  if (latch.state === "taken") return { decision: resumeDecision({ latch, payoutUsd: null, claimable: null, held }), latch };
   const payoutUsd = await loadPayoutUsd(latch.payout, net);
-  /* Only asked when the account came back empty - if the money is there, nothing about the link can
-     change what this device may say, and the extra simulation would just slow the screen down. */
+  /* Not asked when an account this device no longer holds has money in it: whatever the link says,
+     no claim is offered then. */
   let claimable: boolean | null = null;
-  if (payoutUsd !== null && usdcStroops(payoutUsd) === 0n) {
+  if (payoutUsd !== null && (held || usdcStroops(payoutUsd) === 0n)) {
     try {
       const server = failoverRpc(net.rpcUrl);
       const probe = await readClaimState(server, linkHex, opts?.group ?? (latch.link === "group"), net);
@@ -1646,8 +1655,7 @@ export async function readClaimProgress(
     }
   }
   const decision = resumeDecision({ latch, payoutUsd, claimable, held });
-  const landed = decision.say === "taken" || (decision.say === "unheld" && decision.landed === true);
-  if (landed && latch.state !== "taken") {
+  if (decision.say === "unheld" && decision.landed === true) {
     writeClaimLatch(linkHex, { ...latch, state: "taken" });
   }
   return { decision, latch };
@@ -1960,12 +1968,23 @@ async function resolveDropContract(
  * this device's own network scope (`netKey`). Where there is no localStorage (a service worker) the
  * answer is an empty list, and a `net` other than this device's would pair its records with the
  * wrong escrow, so do not pass one here.
+ *
+ * `links` names one-to-one links instead, for a caller that keeps its own list and has no browser
+ * storage (the agent server): those are asked about, storage is not read, and a link another account
+ * funded is left out, because an id can be anybody's. `onUnread` is told each link the escrow could
+ * not be asked about, so that caller never has to report it as nothing to take back.
  */
-export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkConfig }): Promise<ReclaimableV2[]> {
+export async function loadReclaimableV2(
+  sender: string,
+  opts?: { net?: NetworkConfig; links?: string[]; onUnread?: (linkHex: string) => void },
+): Promise<ReclaimableV2[]> {
   const net = opts?.net ?? defaultNet();
+  const named = opts?.links;
   let records: Record<string, { balanceId?: string; slots?: number }>;
   try {
-    records = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof records;
+    records = named
+      ? Object.fromEntries(named.map((linkHex) => [linkHex, { balanceId: linkHex }]))
+      : (JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof records);
   } catch {
     return [];
   }
@@ -2003,11 +2022,13 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
           return null;
         }
         const drop = await readDrop(server, linkHex, net, sender);
+        if (named && drop && drop.sender !== sender) return null;
         if (drop && !drop.claimed && nowSec >= drop.expiry && drop.amount > 0n) {
           return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry, contract: drop.contract };
         }
       } catch {
         /* unreadable / archived ⇒ skip (it isn't reclaimable right now) */
+        opts?.onUnread?.(linkHex);
       }
       return null;
     }),

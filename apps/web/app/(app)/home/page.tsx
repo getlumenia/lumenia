@@ -36,6 +36,7 @@ import { RecoveryFlow } from "../../../components/brand/RecoveryFlow";
 import { indicativeRate, getLiveRate } from "../../../lib/rate";
 import { formatUsd } from "../../../lib/money";
 import { BalanceHeader } from "../../../components/brand/BalanceHeader";
+import { ClaimedMoney } from "../../../components/brand/ClaimedMoney";
 import { balanceHeadline } from "../../../lib/balance-headline";
 import { Mascot } from "../../../components/brand/Mascot";
 import { ActivityRow } from "../../../components/brand/ActivityRow";
@@ -291,7 +292,7 @@ export default function HomePage() {
   // can also do from here: ask for some. It used to offer four links; a first-timer who deep-linked
   // here needs one path into the product, not a menu.
   if (!account) {
-    return (
+    const empty = (
       <div className="flex flex-col items-center gap-3 py-12 text-center">
         <Mascot pose="wave" size="md" />
         <h1 className="text-xl font-bold text-ink">No money here yet</h1>
@@ -309,6 +310,12 @@ export default function HomePage() {
         </Link>
       </div>
     );
+    /* A practice claim can land while no account could be opened for it: the money is then in an
+       account this device keeps for the link, and there is no home to gather it into. Saying "No
+       money here yet" to that person is false (lib/claimed-money.ts). */
+    const kept = accounts.filter((a) => a.kind !== "user").map((a) => a.address);
+    if (kept.length === 0 || activeNetwork().isMainnet) return empty;
+    return <ClaimedMoney addresses={kept}>{empty}</ClaimedMoney>;
   }
 
   async function collect(balanceId: string) {

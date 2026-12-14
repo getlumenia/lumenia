@@ -19,6 +19,7 @@
 import {
   claimableAmountFrom,
   isUsdcMovement,
+  loadBalanceClaimer,
   loadClaimableAmount,
   loadSubmitOutcome,
   mergeActivity,
@@ -500,6 +501,31 @@ async function main() {
       seen[0]?.endsWith("/claimable_balances/..%2Faccounts%2Fx%3Fy") === true,
       seen[0],
     );
+  }
+
+  console.log("\n[claimer] who emptied a balance that is gone: the history's answer, never a guess");
+  {
+    const SENDER = "GDZCSNRRGSIOE3BNUPVFCOOLNAWMD2LKDSNXRQY5U5NRBSMVDFZOZ6IL";
+    const made = { type: "create_claimable_balance", source_account: SENDER, transaction_successful: true };
+    const took = (claimant: string | undefined, extra: Record<string, unknown> = {}) => ({ type: "claim_claimable_balance", claimant, source_account: claimant ?? BEARER, transaction_successful: true, ...extra });
+    const page = (records: unknown[]) => ({ _embedded: { records } });
+    const ask = (status: number, body: unknown, seen?: string[]) => loadBalanceClaimer(BALANCE_ID, NET, { fetchImpl: fakeFetch(status, body, seen) });
+    const seen: string[] = [];
+    const used = await ask(200, page([took(BEARER), made]), seen);
+    ok("the link's own account took it: the link was used", used.state === "claimed" && used.by === BEARER);
+    ok("it asks the balance's own history, newest first, on the network it is given", seen[0] === `${NET.horizonUrl.replace(/\/$/, "")}/claimable_balances/${BALANCE_ID}/operations?order=desc&limit=10`, seen[0]);
+    const back = await ask(200, page([took(SENDER), made]));
+    ok("the sender took it: named as the sender's account", back.state === "claimed" && back.by === SENDER);
+    const noClaimant = await ask(200, page([took(undefined), made]));
+    ok("a claim record without the claimant field is read by its source", noClaimant.state === "claimed" && noClaimant.by === BEARER);
+    ok("only its creation in the history: nobody has taken it", (await ask(200, page([made]))).state === "waiting");
+    ok("a claim that FAILED took nothing", (await ask(200, page([took(BEARER, { transaction_successful: false }), made]))).state === "waiting");
+    ok("an empty history is unknown, not 'nobody took it'", (await ask(200, page([]))).state === "unknown");
+    ok("a history that names neither is unknown", (await ask(200, page([{ type: "payment" }]))).state === "unknown");
+    for (const status of [404, 429, 500]) ok(`${status} is unknown`, (await ask(status, {})).state === "unknown");
+    ok("a body of another shape is unknown", (await ask(200, { hello: 1 })).state === "unknown" && (await ask(200, "<html>oops</html>")).state === "unknown");
+    const unasked: string[] = [];
+    ok("no balance id is unknown, and nothing is asked", (await loadBalanceClaimer("", NET, { fetchImpl: fakeFetch(200, {}, unasked) })).state === "unknown" && unasked.length === 0);
   }
 
   await submitOutcomes();

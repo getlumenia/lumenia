@@ -55,6 +55,7 @@ export function LinkReadyCard({
   footnote,
   beacon = true,
   expiry,
+  onlyHere = false,
 }: {
   link: string;
   balanceId: string;
@@ -78,6 +79,8 @@ export function LinkReadyCard({
   beacon?: boolean;
   /** Unix seconds the link stops paying out. Named only where the escrow sends unclaimed links home. */
   expiry?: number;
+  /** This browser could not keep a copy of the link (lib/sent-links.ts rememberLink): say so. */
+  onlyHere?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [fellBack, setFellBack] = useState(false);
@@ -147,6 +150,12 @@ export function LinkReadyCard({
       >
         {link}
       </p>
+      {onlyHere ? (
+        <p className="text-xs text-danger">
+          This browser couldn&apos;t keep a copy of this link, so it shows only here. Copy or share it
+          before you leave this page.
+        </p>
+      ) : null}
 
       {showQr ? (
         <div className="flex flex-col items-center gap-2">

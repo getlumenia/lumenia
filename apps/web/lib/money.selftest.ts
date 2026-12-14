@@ -125,6 +125,15 @@ async function main() {
   const shown = sanitizeAmountInput("1,50");
   ok(`the field shows ${shown} and the app would send ${Number.parseFloat(shown).toFixed(2)}`, Number.parseFloat(shown).toFixed(2) === "1.50");
 
+  // --- less than a cent ---------------------------------------------------------------------------
+  // The pilot's median payment was $0.002, and every screen called it "$0.00" (review P1-24).
+  console.log("\n[8] money under a cent is shown, not rounded away");
+  ok('0.002 reads "$0.002"', formatUsd("0.0020000") === "$0.002");
+  ok('the smallest amount the ledger keeps reads "$0.0000001"', formatUsd("0.0000001") === "$0.0000001");
+  ok('a debit under a cent keeps its sign and its digits', formatUsd(-0.002) === "$-0.002");
+  ok('a cent and everything above it reads as before', formatUsd("0.01") === "$0.01" && formatUsd("0.5") === "$0.50" && formatUsd("1234.5") === "$1,234.50");
+  ok('nothing is still "$0.00"', formatUsd("0.0000000") === "$0.00" && formatUsd(0) === "$0.00");
+
   console.log(`\n${failed === 0 ? "✅" : "❌"} MONEY SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);
 }

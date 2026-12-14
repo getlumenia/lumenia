@@ -70,8 +70,6 @@ export const copy = {
     /* Failure messages that tell the truth per case. The generic `error` above stays as the
      * fallback for a cause we could not identify — "try again" is safe advice only when we
      * genuinely do not know. See lib/claim-error.ts for why this list exists. */
-    errAlreadyTitle: "You already have this money",
-    errAlreadyBody: "This link was claimed — it's in your account already. Nothing more to do here.",
     errBusyBody: "A lot of people are claiming right now. Wait a moment and tap again.",
     /* Three waits, three sentences (lib/claim-error.ts): they used to share "a short while", which
        was false for two of them. The operator's pause is open-ended; a day limit ends at midnight
@@ -142,8 +140,10 @@ export const copy = {
     copyPageLink: "Copy this page's link",
     tryDemo: "Try it out first",
     invalid: "This request link is incomplete. Ask them to send it again.",
-    // Double payment is possible by design (no server state) — say so once, honestly.
-    doublePayNote: (name: string) => `If someone else may have paid this already, check with ${name} first.`,
+    // A request link is a name and an amount in an address: nobody signs it and no server keeps it. So
+    // anyone can write a name on one, and two people can pay the same one. Said once, before the tap.
+    checkFirstNote: (name: string) =>
+      `Anyone can put a name on a request link, and the same one can be paid twice. If you weren't expecting it, check with ${name} first.`,
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
@@ -155,6 +155,17 @@ export const copy = {
       `${name} will find it waiting the next time they open Lumenia. ${LINK_COPY.directTakeBack}`,
     sendBackTitle: (name: string) => `Now send this link back to ${name}`,
     sendBackWaText: (link: string) => `Here's the money you asked for 💸 Tap to receive it: ${link}`,
+  },
+  /**
+   * /home on a device that holds claimed money and has no account yet to hold it in
+   * (components/brand/ClaimedMoney.tsx). Says where the money is before it says what is missing.
+   */
+  claimedMoney: {
+    opening: "It's here. We're setting up your account, which takes a few seconds.",
+    refused: "It's safe on this phone. We couldn't set up your account just now, so you can't send it yet.",
+    dayLimit:
+      "It's safe on this phone. We've reached today's limit on new accounts, so yours isn't set up yet. Please come back tomorrow: the limit resets at midnight UTC.",
+    retry: "Try again",
   },
   /** /home — money waiting to be collected (a paid request, or any direct transfer). */
   waiting: {

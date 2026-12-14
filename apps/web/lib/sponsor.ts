@@ -149,11 +149,14 @@ export async function prepareAccount({
   sponsorUrl,
   signer,
   net: netOverride,
+  onSubmitting,
 }: {
   sponsorUrl: string;
   signer: Signer;
   /** The network to open the account on; omitted, the one this device is on (the browser extension passes its own). */
   net?: NetworkConfig;
+  /** Called once, just before the opening transaction leaves this device. An error thrown earlier means there is no account. */
+  onSubmitting?: () => void;
 }): Promise<{ hash: string }> {
   const net = netOverride ?? activeNetwork();
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
@@ -176,6 +179,7 @@ export async function prepareAccount({
     assertSponsoredOnboarding(sandwich, signer.publicKey(), net.id);
   }
   await signer.sign(sandwich);
+  onSubmitting?.();
   const { hash } = await submitOrConfirm(server, sandwich, net);
   return { hash };
 }

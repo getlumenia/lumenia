@@ -344,6 +344,53 @@ export async function loadClaimableAmount(
 }
 
 /**
+ * Who emptied a claim link's balance, for a balance the ledger no longer holds:
+ *
+ *   "claimed"    the ledger's history names the account that took it: the link's own account when the
+ *                link was used, the sender's when the sender took the money back
+ *   "waiting"    the history answered and nobody has taken it
+ *   "unknown"    we could not finish asking, or the answer did not read
+ *
+ * The balance's own record is gone the moment it is claimed (a 404), and that 404 used to be read as
+ * "you already have this money" whoever had taken it (review P1-27). Its history stays. A list of
+ * history is the PRIMARY's alone to answer (lib/failover.ts rule 8), which failoverFetch knows by the
+ * path. `fetchImpl` exists for the self-test.
+ */
+export type BalanceClaimer = { state: "claimed"; by: string } | { state: "waiting" } | { state: "unknown" };
+
+export async function loadBalanceClaimer(
+  balanceId: string,
+  net: Pick<NetworkConfig, "horizonUrl">,
+  opts: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<BalanceClaimer> {
+  const { timeoutMs = 10_000, fetchImpl = failoverFetch } = opts;
+  if (!balanceId) return { state: "unknown" };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(
+      `${net.horizonUrl.replace(/\/$/, "")}/claimable_balances/${encodeURIComponent(balanceId)}/operations?order=desc&limit=10`,
+      { signal: abort.signal, headers: { accept: "application/json" } },
+    );
+    if (!res.ok) return { state: "unknown" };
+    const body = (await res.json()) as { _embedded?: { records?: unknown } };
+    const records = body?._embedded?.records;
+    // An empty history is not "nobody took it": a balance that was ever made has at least its creation.
+    if (!Array.isArray(records) || records.length === 0) return { state: "unknown" };
+    for (const r of records as { type?: unknown; claimant?: unknown; source_account?: unknown; transaction_successful?: unknown }[]) {
+      if (r?.type !== "claim_claimable_balance" || r.transaction_successful === false) continue;
+      const by = typeof r.claimant === "string" ? r.claimant : r.source_account;
+      return typeof by === "string" && by ? { state: "claimed", by } : { state: "unknown" };
+    }
+    return records.some((r) => (r as { type?: unknown })?.type === "create_claimable_balance") ? { state: "waiting" } : { state: "unknown" };
+  } catch {
+    return { state: "unknown" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * What the ledger did with a transaction the sponsor accepted and stopped watching (its 202,
  * lib/unconfirmed.ts):
  *

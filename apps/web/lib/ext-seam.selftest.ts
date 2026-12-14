@@ -1120,6 +1120,22 @@ async function main() {
       Reflect.deleteProperty(globalThis, "localStorage");
     }
     ok("  ...and with no localStorage at all (a service worker) it is an empty list, never a throw", (await lumendrop.loadReclaimableV2(kp.publicKey(), { net: EXT_NET })).length === 0);
+    /* The agent server is Node: it has no storage and names its links itself. */
+    const minutesAgo = () => BigInt(Math.floor(Date.now() / 1000) - 60);
+    const unread: string[] = [];
+    const byName = () => lumendrop.loadReclaimableV2(kp.publicKey(), { net: EXT_NET, links: [LINK], onUnread: (l) => unread.push(l) });
+    reset();
+    viewAnswer = "held";
+    viewRecord = drop({ expiry: minutesAgo(), sender: kp.publicKey() });
+    const mine = await byName();
+    ok("  ...a caller with no storage names its links, and an expired one it funded is listed", mine.length === 1 && mine[0]!.linkHex === LINK && mine[0]!.usd === "2.5000000" && unread.length === 0, JSON.stringify(mine));
+    reset();
+    viewAnswer = "held";
+    viewRecord = drop({ expiry: minutesAgo(), sender: Keypair.random().publicKey() });
+    ok("  ...one that another account funded is not", (await byName()).length === 0 && unread.length === 0);
+    reset();
+    viewAnswer = "unreadable";
+    ok("  ...and one the escrow could not be asked about is told apart from nothing to take back", (await byName()).length === 0 && JSON.stringify(unread) === JSON.stringify([LINK]), JSON.stringify(unread));
 
     /* ---------------------------------------- [e3] ---------------------------------------- */
     console.log("\n[e3] an answer that decides nothing is settled by the escrow, never read as 'nothing moved'");

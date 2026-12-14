@@ -135,7 +135,8 @@ interface RequestCtx {
 }
 
 type Ready =
-  | { kind: "link"; link: string; balanceId: string; locked: boolean; seeded: boolean; expiry?: number }
+  /** `onlyHere`: this browser could not keep the link, so this screen is the only place it shows. */
+  | { kind: "link"; link: string; balanceId: string; locked: boolean; seeded: boolean; expiry?: number; onlyHere?: boolean }
   | { kind: "direct"; balanceId: string; toName: string };
 
 /** First name, capped — the submit button is nowrap and must survive 40-char names. */
@@ -191,6 +192,8 @@ export default function SendPage() {
     safeAt: number;
     /** carried so a drop that turns up later is still described as the one that was made. */
     locked: boolean;
+    /** This browser could not keep the link (see `Ready`). */
+    onlyHere?: boolean;
   } | null>(null);
   const [rechecking, setRechecking] = useState(false);
   // Whether this network's escrow sends unclaimed links home (LumenDrop 0.4.0): it decides which
@@ -522,7 +525,7 @@ export default function SendPage() {
     /* What the deposit wrote before its POST, for the catch below: a failure after this ran is
        judged differently from one before it. An object rather than a let, because the hook assigns
        it inside a closure and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null } = { id: "", record: null };
+    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
     try {
       let signer: Signer;
       if (external) {
@@ -605,8 +608,8 @@ export default function SendPage() {
            lost with the tab, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
           kept.id = sentIdOf(p.linkHex);
-          await rememberLink(kept.id, p.link);
-          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now() });
+          kept.stored = await rememberLink(kept.id, p.link);
+          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored });
           saveSent(kept.id, kept.record);
         },
       });
@@ -627,6 +630,7 @@ export default function SendPage() {
         locked: Boolean(lockWith),
         seeded,
         expiry: kept.record?.expiry,
+        onlyHere: !kept.stored,
       });
     } catch (e) {
       // Technical reasons (status codes, ledger result codes) must never reach a money surface
@@ -660,6 +664,7 @@ export default function SendPage() {
           amount: amt.toFixed(2),
           safeAt: retrySafeAt(e),
           locked: Boolean(lockWith),
+          onlyHere: !kept.stored,
         });
         return; // deliberately skips setError: this is not an error screen
       }
@@ -755,7 +760,7 @@ export default function SendPage() {
       if (landed === true) {
         markSentConfirmed(u.id);
         if (!u.group && u.link) {
-          setReady({ kind: "link", link: u.link, balanceId: u.linkHex, locked: u.locked, seeded });
+          setReady({ kind: "link", link: u.link, balanceId: u.linkHex, locked: u.locked, seeded, onlyHere: u.onlyHere });
           setUncertain(null);
         } else {
           // A pot, or a link this device could not recall: /sent/[id] draws both from the record.
@@ -932,6 +937,7 @@ export default function SendPage() {
           account={account?.address}
           seeded={ready.seeded}
           expiry={ready.expiry}
+          onlyHere={ready.onlyHere}
         />
       </div>
     );

@@ -18,6 +18,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Footer } from "../../../components/site/sections/Footer";
 import { Mascot } from "../../../components/brand/Mascot";
+import { baseLandingEnabled } from "../../../lib/base-landing";
 import { REAL_MONEY_WARNING, pilotCaps } from "../../../lib/real-money";
 import { CANARY_LATE_S } from "../../../lib/safety/canary";
 import { endpointsFor } from "../../../lib/failover";
@@ -1218,6 +1219,27 @@ interface Incident {
 /** Real, dated, each with its public write-up in the repository. Newest first. */
 const INCIDENTS: Incident[] = [
   {
+    date: "14 Dec 2026",
+    title: "A visitor who closed the tab could stop the fee service for the visitors after them",
+    body:
+      "On the practice network the service refused every request from one place for at least 19 minutes. A visitor had left while it was reading its halt switch, and every later request waited for an answer that could no longer come. No money was at risk: the service refused, and signed nothing. Later that morning a second fault of the same kind was found: what a visitor had asked for could stop half done when they left. Both were fixed that day on the practice service. The real-money service gets the fixes with its next deploy; which build it runs is shown live above.",
+    links: [{ label: "Write-up", href: onMain("evidence/sow3/incident-2026-12-14-cancelled-request.md") }],
+  },
+  {
+    date: "14 Dec 2026",
+    title: "The app could say \"No money here yet\" after a claim that had worked",
+    body:
+      "When a claim landed while no new account could be opened (the practice network opens a limited number a day for one connection), the claim screen said the money had arrived and the home screen then showed none. The money was on the ledger the whole time, in the link's own account. Our browser tests found it. The home screen now shows that money, and moves it into an account as soon as one can be opened.",
+    links: [{ label: "Write-up", href: `${onMain("CHANGELOG.md")}#sow-3-the-money-screens-after-our-own-reviews-2026-12-14` }],
+  },
+  {
+    date: "11 Dec 2026",
+    title: "One of two alerts about a proposed change was never sent",
+    body:
+      "In a rehearsal on the practice network the owner proposed two changes to the escrow within twenty minutes. The watchdog counted its alerts by title and stayed quiet for six hours after each, so only the first was mailed. Since that evening every such event is mailed once, whatever came before it. The real-money service gets the fix with its next deploy.",
+    links: [{ label: "Write-up", href: `${onMain("evidence/sow3/watchdog-pages.md")}#the-page-that-was-lost-and-the-fix` }],
+  },
+  {
     date: "18 Nov 2026",
     title: "Near miss: a network upgrade our code could not read",
     body:
@@ -1288,6 +1310,15 @@ const INCIDENTS: Incident[] = [
   },
 ];
 
+/** Where a claim may land on Base today, in words. The switch is lib/base-landing.ts's own. */
+function baseLandingWords(): string {
+  const real = baseLandingEnabled({ isMainnet: true });
+  const practice = baseLandingEnabled({ isMainnet: false });
+  if (real && practice) return "practice and real money";
+  if (real) return "real money only";
+  return practice ? "practice money only for now" : "switched off today";
+}
+
 function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<NetworkSafety | null> }) {
   const issuer =
     reads.find((r) => r?.net.mainnet && r.issuer.ok)?.issuer ?? reads.find((r) => r?.issuer.ok)?.issuer ?? null;
@@ -1340,6 +1371,10 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             money can always leave the escrow.
           </li>
           <li>
+            <strong>Money sent to an address on Base cannot be called back.</strong> A person who claims a link may choose to
+            receive it there ({baseLandingWords()}). The screen checks the shape of the address, not whose it is.
+          </li>
+          <li>
             <strong>If the watchdog itself stops,</strong> a separate check on GitHub notices after about three hours without a
             complete run. GitHub runs that check only a few times a day, so the gap can be longer.
           </li>
@@ -1384,9 +1419,16 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             The &quot;Frozen&quot; value in each limits line above shows whether that is the case.
           </li>
           <li>
-            <strong>Circle&apos;s cross-chain transfer service (CCTP)</strong> carries USDC from Base to Stellar for adding money
-            from Base, on the practice network only for now. <em>If it stops:</em> that one way in stops, and money already sent from Base waits at Circle until the
+            <strong>Circle&apos;s cross-chain transfer service (CCTP)</strong> carries USDC between Base and Stellar: in, for
+            adding money from Base (practice money only for now), and out, for a claim that lands at an address on Base (
+            {baseLandingWords()}). <em>If it stops:</em> both ways stop, and money already on its way waits at Circle until the
             service is back. Links and claims on Stellar are not affected.
+          </li>
+          <li>
+            <strong>Base</strong> is where such a claim lands. The last step there is sent by Circle, or by the fee service,
+            which tries again every fifteen minutes. <em>If Base or its servers do not answer:</em> the money waits. Anyone can
+            send that last step with Circle&apos;s public record of the transfer, and the money can only go to the address the
+            person chose.
           </li>
           <li>
             <strong>Cloudflare Workers</strong> runs the fee service. <em>If it is down:</em> new links cannot be made and claims

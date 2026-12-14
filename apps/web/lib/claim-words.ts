@@ -133,3 +133,26 @@ export function settledCopy(answer: SettledAnswer, name: string | null): Settled
       };
   }
 }
+
+/**
+ * What the OLDER one-to-one claim page says when its balance is gone (app/c/[id]). Unlike the escrow,
+ * the ledger's history names who emptied it, so this can say which of the two happened: the link was
+ * used, or the sender took the money back. `by` null: we could not read who, and both are named.
+ */
+export function goneCopy(by: string | null, linkAccount: string | null, name: string | null): SettledScreen {
+  if (by !== null && linkAccount !== null && by !== linkAccount) {
+    return {
+      title: "This money went back",
+      body: `${senderFirst(name)} took it back, so there is nothing left on this link. Ask them to send it again.`,
+      home: false,
+    };
+  }
+  return {
+    title: "This link has already been used",
+    body:
+      by !== null && linkAccount !== null
+        ? "The money on it was claimed. If you claimed it on this phone, it's in your account."
+        : `This money is no longer waiting here. It was claimed, or ${senderIn(name)} took it back. If you claimed it on this phone, it's in your account.`,
+    home: true,
+  };
+}
