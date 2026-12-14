@@ -97,13 +97,16 @@
  * that refuses them in its own words frees the burn for a fresh attempt (an endpoint that only turns
  * that request away does not: an earlier copy may be out there).
  *
+ * WHO NOTICES. The watchdog (lib/watchdog.ts `checkBaseMinter`, every 15 minutes while the key is set)
+ * reads `readMinter`: it pages a balance under what CCTP_BASE_MIN_FUNDED_MINTS mints can cost, and a
+ * burn the sweep found on the ledger that nobody has minted an hour after it was listed. The sweep
+ * keeps those burns in a set of their own (`owed`), because the list it works through also holds
+ * hashes that never became a burn.
+ *
  * Not built:
  *   - replacing a mint stuck under a base fee that rose past its maxFeePerGas (twice the base fee it
  *     was signed at plus the tip, capped at the ceiling): it waits for the fee to fall, and every
  *     later mint that an endpoint queues behind it waits with it;
- *   - a page for a transaction that stays unmined or for a low minter balance: /health and the
- *     watchdog do not know the minter (the quote's `workerMints` turns false instead, and the screen
- *     stops offering the plain burn);
  *   - a second look at the chain for a "minted" or "reverted" record: it is final for the week it is
  *     kept, so a mint a reorg dropped, or a receipt the endpoint made up, is not noticed here (anyone
  *     can still submit the mint with the message and attestation the status answer carries);
@@ -397,7 +400,7 @@ export function baseMintKeys(
   network: string,
   now: number,
   nonce = "",
-): { mints: string; wei: string; sender: string; pending: string; cursor: string; record: string; notNow: string; again: string } {
+): { mints: string; wei: string; sender: string; pending: string; cursor: string; owed: string; record: string; notNow: string; again: string } {
   const day = `cctpmint:${network}:day:${utcDay(now)}`;
   const n = nonce.replace(/^0x/, "").toLowerCase();
   return {
@@ -406,6 +409,7 @@ export function baseMintKeys(
     sender: `cctpmint:${network}:sender`,
     pending: `cctpmint:${network}:pending`,
     cursor: `cctpmint:${network}:pending:cursor`,
+    owed: `cctpmint:${network}:owed`,
     record: `cctpmint:${network}:nonce:${n}`,
     notNow: `cctpmint:${network}:notnow:${n}`,
     again: `cctpmint:${network}:again:${n}`,
@@ -1539,41 +1543,95 @@ export function workerMintsAvailable(config: SponsorConfig, deps: { cfg?: BaseMi
   );
 }
 
-/** Null when a mint could be made right now, else why not, in words for the log. */
+/** Null when a mint is offered right now, else why not, in words for the log. */
 async function whyNotAvailable(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<string | null> {
-  const kv = kvConfigFromEnv();
-  if (!kv) return "no store is configured";
-  if (await isHalted()) return "the sponsor is halted";
+  if (await isHalted()) return HALTED;
+  return (await readMinter(config, cfg, address, now)).why;
+}
+
+const HALTED = "the sponsor is halted";
+
+/** A burn the sweep found on the ledger, listed at `at` (milliseconds), that nobody has minted on Base yet. */
+export interface OwedMint {
+  hash: string;
+  at: number;
+}
+
+/** What one store request and one Base request say about the minter. */
+export interface MinterReading {
+  /** Null when the quote would offer a mint right now, else why not. */
+  why: string | null;
+  /** What the minter holds on Base, in wei; null when Base did not say (`unread`). */
+  balance: bigint | null;
+  /** Why the balance is not known. `busy`: asking again later can help (an endpoint on another chain is not busy). */
+  unread: { why: string; busy: boolean } | null;
+  /** The least it is offered at: CCTP_BASE_MIN_FUNDED_MINTS mints at the gas ceiling. */
+  needed: bigint;
+  /** The burns still owed an hour after they were listed, oldest first, OWED_READ_MAX at most. */
+  owed: OwedMint[];
+}
+
+/** A burn is attested in seconds and the sweep runs every 15 minutes: one still unminted after this long is stuck. */
+export const OWED_AFTER_MS = 3_600_000;
+/** How long the set of owed burns is kept: past it the Stellar RPC no longer knows the burn either. */
+const OWED_TTL_S = 7 * 86_400;
+/** More than this many owed burns are one incident: the reading names the first ones. */
+export const OWED_READ_MAX = 20;
+
+/**
+ * What the minter holds, whether it could mint right now, and the burns still owed. A halt and a Base
+ * that does not answer are two of the reasons it could not: the burns are named through both, because
+ * that is when they wait. Throws only when the store does not answer.
+ */
+export async function readMinter(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<MinterReading> {
   const one = perMintMaxWei(cfg);
+  const needed = one * BigInt(cfg.minFundedMints);
+  const kv = kvConfigFromEnv();
+  if (!kv) return { why: "no store is configured", balance: null, unread: { why: "Base was not asked: no store is configured", busy: false }, needed, owed: [] };
   const keys = baseMintKeys(config.network, now);
-  const [store, chain] = await Promise.all([
-    kvRun(kv, [["MGET", keys.mints, keys.wei], ...haltReads(config.network)]),
+  const [store, base] = await Promise.all([
+    kvRun(kv, [
+      ["MGET", keys.mints, keys.wei],
+      ...haltReads(config.network),
+      ["ZRANGEBYSCORE", keys.owed, String(now - OWED_TTL_S * 1_000), String(now - OWED_AFTER_MS), "WITHSCORES", "LIMIT", "0", String(OWED_READ_MAX)],
+    ]),
     baseRpc(cfg.rpcUrl, [
       { method: "eth_chainId", params: [] },
       { method: "eth_getBalance", params: [address, "latest"] },
       { method: "eth_getBlockByNumber", params: ["latest", false] },
       { method: "eth_maxPriorityFeePerGas", params: [] },
       { method: "eth_call", params: [l1BoundCall(TYPICAL_MINT_SIZE), "latest"] },
-    ]),
+    ]).catch((e) => withoutUrls(firstLine((e as Error).message))),
   ]);
-  if (haltIsSet(store.slice(1))) return "the sponsor is halted";
-  const counts = store[0]?.result;
-  if (!Array.isArray(counts)) return "the day's counters could not be read";
-  const mints = BigInt(String(counts[0] ?? "0") || "0");
-  const wei = BigInt(String(counts[1] ?? "0") || "0");
-  if (mints >= BigInt(cfg.maxDayMints) || wei + one > cfg.maxDayWei) return `today's limit is spent (${mints} mints, ${wei} wei)`;
+  if (store[3]?.error) throw new Error("the mint store refused the list of owed burns");
+  const owed: OwedMint[] = listedBurns(store[3]?.result);
+  const chain = typeof base === "string" ? [] : base;
   const chainId = chain[0]?.ok ? big(chain[0].result) : null;
   const balance = chain[1]?.ok ? big(chain[1].result) : null;
+  const pinned = BigInt(cfg.pins.base.chainId);
+  const unread = ((): MinterReading["unread"] => {
+    if (typeof base === "string") return { why: base, busy: true };
+    if (chainId !== null && chainId !== pinned) return { why: `the Base endpoint is on chain ${chainId}, not ${pinned}`, busy: false };
+    return chainId === null || balance === null ? { why: "Base answered only part of the batch", busy: true } : null;
+  })();
   const baseFee = baseFeeOf(chain[2]);
   const tipRead = chain[3]?.ok ? big(chain[3].result) : null;
-  if (chainId === null || balance === null || baseFee === null || tipRead === null) return "Base answered only part of the batch";
-  if (chainId !== BigInt(cfg.pins.base.chainId)) return `the Base endpoint is on chain ${chainId}, not ${cfg.pins.base.chainId}`;
-  const needed = one * BigInt(cfg.minFundedMints);
-  if (balance < needed) return `the minter ${address} holds ${balance} wei and ${needed} is the least it is offered at: top it up`;
-  if (tipUnderCeiling(baseFee, tipRead, cfg) === null) return `gas on Base (base fee ${baseFee}, tip ${tipRead}) is above the ceiling of ${cfg.maxGasPriceWei} wei`;
   // An oracle that does not answer is assumed at the fallback, as a mint assumes it.
   const l1 = chain[4]?.ok ? big(chain[4].result) : null;
-  return l1 === null || l1 <= MINT_L1_FEE_MAX_WEI ? null : `the L1 data fee on Base (${l1} wei) is above the ceiling`;
+  const counts = store[0]?.result;
+  const why = ((): string | null => {
+    if (process.env.SPONSOR_HALT === "1" || haltIsSet(store.slice(1, 3))) return HALTED;
+    if (!Array.isArray(counts)) return "the day's counters could not be read";
+    const mints = BigInt(String(counts[0] ?? "0") || "0");
+    const wei = BigInt(String(counts[1] ?? "0") || "0");
+    if (mints >= BigInt(cfg.maxDayMints) || wei + one > cfg.maxDayWei) return `today's limit is spent (${mints} mints, ${wei} wei)`;
+    if (unread) return unread.why;
+    if (balance === null || baseFee === null || tipRead === null) return "Base answered only part of the batch";
+    if (balance < needed) return `the minter ${address} holds ${balance} wei and ${needed} is the least it is offered at: top it up`;
+    if (tipUnderCeiling(baseFee, tipRead, cfg) === null) return `gas on Base (base fee ${baseFee}, tip ${tipRead}) is above the ceiling of ${cfg.maxGasPriceWei} wei`;
+    return l1 === null || l1 <= MINT_L1_FEE_MAX_WEI ? null : `the L1 data fee on Base (${l1} wei) is above the ceiling`;
+  })();
+  return { why, balance: unread ? null : balance, unread, needed, owed };
 }
 
 /* ------------------------------------------ the sweep ---------------------------------------- */
@@ -1640,7 +1698,12 @@ function afterCursor(e: Listed, cursor: unknown): boolean {
   return Number.isFinite(c) && (e.at > c || (e.at === c && e.hash > hash));
 }
 
-/** One listed burn: read where it is, mint it if it is the Worker's to mint, and say whether the list is done with it. */
+/**
+ * One listed burn: read where it is, mint it if it is the Worker's to mint, and say what the lists do
+ * with it: "done" (minted, failed, Circle's to mint, or never a burn), "owed" (on the ledger, no mint
+ * yet), "given up" (the same, and the Worker will not try again: its mint reverted, or it declined) or
+ * "unknown" (not read, or nothing knows it yet).
+ */
 async function sweepOne(
   config: SponsorConfig,
   cfg: BaseMintConfig,
@@ -1648,26 +1711,21 @@ async function sweepOne(
   age: number,
   deps: BaseMintDeps & { irisUrl?: string },
   report: BaseMintSweepReport,
-): Promise<boolean> {
+): Promise<"done" | "owed" | "given up" | "unknown"> {
   let st: CctpBurnStatus;
   try {
     st = await readCctpBurnStatus(config.network, e.hash, { stellarRpc: deps.stellarRpc ?? null, baseRpcUrl: cfg.rpcUrl, irisUrl: deps.irisUrl });
   } catch {
-    return false;
+    return "unknown";
   }
   report.looked++;
   const out = await withWorkerMint(config, st, { ...deps, cfg });
   // A burn the Worker minted on an earlier read comes back "minted" too: counted only when this run found it attested.
   if (st.state === "attested" && out.workerMint?.state === "minted") report.minted++;
   if (out.workerMint?.state === "submitted") report.submitted++;
-  return (
-    out.state === "minted" ||
-    out.state === "burn-failed" ||
-    out.forwarded === true ||
-    out.workerMint?.state === "declined" ||
-    out.workerMint?.state === "reverted" ||
-    (out.state === "not-found" && age > SWEEP_NOT_FOUND_MS)
-  );
+  if (out.state === "minted" || out.state === "burn-failed" || out.forwarded === true) return "done";
+  if (out.state === "not-found") return age > SWEEP_NOT_FOUND_MS ? "done" : "unknown";
+  return out.workerMint?.state === "declined" || out.workerMint?.state === "reverted" ? "given up" : "owed";
 }
 
 /**
@@ -1695,6 +1753,8 @@ export async function runBaseMintSweep(config: SponsorConfig, deps: BaseMintDeps
     ]);
     if (haltIsSet(halt)) return { ...report, skipped: "the sponsor is halted" };
     const forget: string[] = [];
+    const done: string[] = [];
+    const owed: string[] = [];
     const live: Listed[] = [];
     for (const e of listedBurns(listRow?.result)) {
       // Malformed or too old: forgotten without a look.
@@ -1724,10 +1784,16 @@ export async function runBaseMintSweep(config: SponsorConfig, deps: BaseMintDeps
         break;
       }
       last = e;
-      if (await sweepOne(config, cfg, e, now() - e.at, counted, report)) forget.push(e.hash);
+      const verdict = await sweepOne(config, cfg, e, now() - e.at, counted, report);
+      if (verdict === "done") done.push(e.hash);
+      if (verdict === "done" || verdict === "given up") forget.push(e.hash);
+      if (verdict === "owed" || verdict === "given up") owed.push(String(e.at), e.hash);
     }
     const writes: string[][] = [];
     if (forget.length > 0) writes.push(["ZREM", keys.pending, ...forget]);
+    // What the watchdog reads. A burn forgotten for its age stays owed here: nobody minted it.
+    if (done.length > 0) writes.push(["ZREM", keys.owed, ...done]);
+    if (owed.length > 0) writes.push(["ZADD", keys.owed, "NX", ...owed], ["EXPIRE", keys.owed, String(OWED_TTL_S)]);
     if (last) writes.push(["SET", keys.cursor, `${last.at}:${last.hash}`, "EX", String(SWEEP_CURSOR_TTL_S)]);
     if (writes.length > 0) await kvRun(kv, writes);
     report.forgotten = forget.length;
