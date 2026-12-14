@@ -38,6 +38,9 @@ export type SavedContact = { ok: true; added: boolean } | { ok: false; reason: s
  * Put an address on a list. The caller uses `added` to decide whether anyone needs telling: a set
  * makes a repeat sign-up a no-op, and a repeat should not become a repeat notification. An address
  * the store did not take is never answered as kept (it used to be, with only a log line left).
+ *
+ * The address goes in first and comes out again when there was no room for it, so somebody who is
+ * already on a full list is told they are on it, and two people cannot both take the last place.
  */
 export async function saveContact(list: string, email: string): Promise<SavedContact> {
   if (!LISTS.has(list)) throw new Error("unknown list");
@@ -51,13 +54,16 @@ export async function saveContact(list: string, email: string): Promise<SavedCon
     return { ok: true, added: true };
   }
   const key = `lumenia:${list}`;
+  const ask = (...command: (string | number)[]) => storeCommand(kv, command, "contact store");
   try {
-    if (Number(await storeCommand(kv, ["SCARD", key], "contact store")) >= MAX_PER_LIST) {
+    // SADD answers 1 for a new member, 0 for one that was already there.
+    if (Number(await ask("SADD", key, clean)) !== 1) return { ok: true, added: false };
+    if (Number(await ask("SCARD", key)) > MAX_PER_LIST) {
+      await ask("SREM", key, clean);
       console.error(`[contact:${list}] the list is full at ${MAX_PER_LIST} addresses: nothing was added`);
       return { ok: false, reason: "This list is full right now." };
     }
-    // SADD answers 1 for a new member, 0 for one that was already there.
-    return { ok: true, added: Number(await storeCommand(kv, ["SADD", key, clean], "contact store")) === 1 };
+    return { ok: true, added: true };
   } catch (e) {
     console.error(`[contact:${list}] ${e instanceof Error ? e.message : String(e)}`);
     return { ok: false, reason: "This could not be saved. Try again in a minute." };

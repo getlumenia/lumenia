@@ -175,6 +175,8 @@ function installFakeKv(
           sets.set(k!, set.add(arg!));
           return { result: added };
         }
+        case "SREM":
+          return { result: sets.get(k!)?.delete(arg!) ? 1 : 0 };
         case "SCARD":
           return { result: sets.get(k!)?.size ?? 0 };
         case "SMEMBERS":
@@ -1574,9 +1576,11 @@ async function ownerCliChecks(): Promise<void> {
   const full = await post("/waitlist", { list: "cashout", email: "one-more@example.test" }, "203.0.113.90");
   check(
     "a full list takes nobody else, and says so with a 503",
-    full.status === 503 && full.json.error === "This list is full right now." && sets.get("lumenia:cashout")!.size === MAX_PER_LIST,
+    full.status === 503 && full.json.error === "This list is full right now." && sets.get("lumenia:cashout")!.size === MAX_PER_LIST && !sets.get("lumenia:cashout")!.has("one-more@example.test"),
     JSON.stringify(full),
   );
+  const already = await post("/waitlist", { list: "cashout", email: "42@example.test" }, "203.0.113.90");
+  check("somebody who is on the full list is told so, not turned away", already.status === 200, JSON.stringify(already));
   const other = await post("/waitlist", { list: "waitlist", email: "new@example.test" }, "203.0.113.91");
   check("...while the other lists go on", other.status === 200, String(other.status));
   const st = pilotStatusLines("mainnet", R, await pilotStatus(R), await getPilotSrc(R));
