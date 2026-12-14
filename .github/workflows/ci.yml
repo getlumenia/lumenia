@@ -75,7 +75,7 @@ jobs:
       # Every offline sponsor suite runs here, not just anti-drain — the recovery selftest
       # crash of 2026-08 stayed invisible for days precisely because CI only ran one suite.
       # Network-dependent suites (test:integration, test:watchdog, test:concurrency*) stay out.
-      - name: Sponsor offline suites (kms + caps + channels + events + cctp + pilot + recovery-store + identity + identity-routes + soroban-relay + v2-return + build-attestation + expiry-keeper + halt-drill + protocol-tripwire + sign-latency + signer-health + deploy-check + owner-watch + heartbeat-workflow + watchdog-offline + shared-read)
+      - name: Sponsor offline suites (kms + caps + channels + events + cctp + pilot + recovery-store + identity + identity-routes + soroban-relay + v2-return + return-proof + build-attestation + expiry-keeper + halt-drill + protocol-tripwire + sign-latency + signer-health + deploy-check + owner-watch + heartbeat-workflow + watchdog-offline + shared-read)
         # The identity suites run against the in-memory store fallback: no KV_REST_API_* exists in
         # CI, so they cannot reach, let alone write to, the production registry.
         run: |
@@ -90,6 +90,7 @@ jobs:
           pnpm --filter @lumenia/sponsor test:identity-routes
           pnpm --filter @lumenia/sponsor test:soroban-relay
           pnpm -C apps/sponsor run test:v2-return
+          pnpm --filter @lumenia/sponsor test:return-proof
           pnpm --filter @lumenia/sponsor test:build-attestation
           pnpm --filter @lumenia/sponsor test:expiry-keeper
           pnpm --filter @lumenia/sponsor test:halt-drill
