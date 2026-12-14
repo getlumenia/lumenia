@@ -447,6 +447,10 @@ async function main() {
   }
   ok("the claim screen keeps the record from onSigned, and drops it only when nothing was burned",
     /onSigned: \(signed\) => writeRecord\(\{ \.\.\.transfer, signed, at: Date\.now\(\) \}, account\)/.test(screen) && /catch \(e\) \{\s*\/\/ Thrown only when nothing was burned[^\n]*\n\s*writeRecord\(null, account\);/.test(screen));
+  const claimScreen = readFileSync(resolve(here, "../app/v2/c/[linkHex]/V2ClaimButton.tsx"), "utf8");
+  ok("the claim page shows a transfer already under way on every screen but the finished claim's, which has it itself",
+    /if \(latch && landingStarted\(latch\.payout\)\) setSentOn\(latch\.payout\);/.test(claimScreen) && /\{sentOn && net && state !== "done" && <BaseLanding account=\{sentOn\}/.test(claimScreen));
+
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} BASE LANDING SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);
 }

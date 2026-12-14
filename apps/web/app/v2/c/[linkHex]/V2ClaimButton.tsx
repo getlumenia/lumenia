@@ -51,7 +51,7 @@ import { copy } from "../../../../lib/copy";
 import { formatUsd } from "../../../../lib/money";
 import { getHome, hasAccountKey, keystoreReady, savePhase1 } from "../../../../lib/keystore";
 import { isStorageBlocked, keepClaimKey } from "../../../../lib/claim-key";
-import BaseLanding from "../../../../components/claim/BaseLanding";
+import BaseLanding, { landingStarted } from "../../../../components/claim/BaseLanding";
 import {
   androidIntentHref,
   detectInAppBrowser,
@@ -121,6 +121,8 @@ export default function V2ClaimButton({
   /* The account this claim creates, captured the instant the relayer reports it. A ref, not state:
      it is read inside the same async function that sets it, and a re-render would be pointless. */
   const claimedAccount = useRef<string | null>(null);
+  /** The account this phone claimed into and has already sent on to Base: how that went is shown under any screen. */
+  const [sentOn, setSentOn] = useState<string | null>(null);
   const [hash, setHash] = useState("");
   const [noKey, setNoKey] = useState(false);
   /** The escrow's settled answer about this drop, and which escrow gave it. Null until one does. */
@@ -204,7 +206,9 @@ export default function V2ClaimButton({
     const hinted = carried.slots ?? slots;
     /* A latch written by an earlier attempt records which escrow answered, so a link that arrived
        with no hint at all is still known to be a pool on the phone that already asked about it. */
-    isGroup.current = hinted !== null || readClaimLatch(linkHex)?.link === "group";
+    const latch = readClaimLatch(linkHex);
+    isGroup.current = hinted !== null || latch?.link === "group";
+    if (latch && landingStarted(latch.payout)) setSentOn(latch.payout);
     /* The name: the fragment's (a private link), else the query's (believed only on a legacy or a
        rich link, see readClaimQuery), else none. The query's `a` is never read for anything.
        Skipped on a second run that finds the fragment already stripped (StrictMode in development),
@@ -685,6 +689,7 @@ export default function V2ClaimButton({
     <>
       {header}
       {action}
+      {sentOn && net && state !== "done" && <BaseLanding account={sentOn} net={net} sponsorUrl={net.isMainnet ? net.sponsorUrl : SPONSOR_URL} />}
     </>
   );
 

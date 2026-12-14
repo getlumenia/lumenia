@@ -55,7 +55,7 @@
   "apps/web test:claimhome": 206,
   "apps/web test:pilotaccess": 231,
   "apps/web test:linkreturn": 90,
-  "apps/web test:base-landing": 100,
+  "apps/web test:base-landing": 101,
   "apps/web test:safety": 181,
   "apps/web test:failover": 124,
   "apps/web test:near": 303,
