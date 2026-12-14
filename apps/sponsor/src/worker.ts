@@ -14,6 +14,7 @@
  */
 import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
 import { ChannelManager } from "./lib/channels.js";
+import { signerFromSecret } from "./lib/signer.js";
 import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
 import { SharedReads } from "./lib/shared-read.js";
@@ -55,6 +56,7 @@ import { withSubrequestMeter } from "./lib/subrequests.js";
 import { returnBudgetFromEnv, returnRouteHandler } from "./lib/v2-return.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
+import { sweepDemoLinks } from "./lib/demo-sweep.js";
 import { takeDemoLink, refillDemoPool } from "./lib/demo-pool.js";
 import { saveContact } from "./lib/waitlist.js";
 import { saveFeedback } from "./lib/feedback.js";
@@ -1780,7 +1782,11 @@ const handlers = {
     const fired = event as { cron?: unknown; scheduledTime?: unknown } | null;
     const job = scheduledJob(fired?.cron, fired?.scheduledTime);
     if (job === "near-practice-sweep") {
-      const sweep = runPracticeSweep();
+      // Testnet's two jobs about practice money: old demo links first (about four requests), then NEAR's.
+      const sweep = withSubrequestMeter(async () => {
+        await runDemoSweep();
+        await runPracticeSweep();
+      });
       ctx.waitUntil(sweep);
       await sweep;
       return;
@@ -1841,6 +1847,22 @@ async function runReturnSweep(): Promise<void> {
     );
   } catch (e) {
     console.error(`[return-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * One run of the demo-link sweep (lib/demo-sweep.ts): practice money in links nobody claimed goes
+ * back to the practice account. Testnet only, with the faucet's key, and not while the sponsor is
+ * halted. Never throws.
+ */
+async function runDemoSweep(): Promise<void> {
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (config.network !== "testnet" || !config.faucetSecret || (await isHalted())) return;
+    const run = await sweepDemoLinks(horizon(config), config, signerFromSecret(config.faucetSecret));
+    console.log(`[demo-sweep] looked at ${run.looked}: ${run.taken} taken back${run.hash ? ` in ${run.hash}` : ""}`);
+  } catch (e) {
+    console.error(`[demo-sweep] ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

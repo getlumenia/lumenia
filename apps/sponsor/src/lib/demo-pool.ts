@@ -18,7 +18,7 @@
  * Nothing here is anyone's money. Two guards keep it that way:
  *   - the pool refuses to operate on anything but testnet;
  *   - entries expire well before the faucet's own reclaim window, so a forgotten link cannot sit in
- *     the store indefinitely.
+ *     the store indefinitely, and the practice money in it goes back to the faucet (lib/demo-sweep.ts).
  * This machinery must never be pointed at the real send path.
  */
 import { kvConfigFromEnv } from "./rate-limit.js";

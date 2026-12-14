@@ -1,13 +1,15 @@
 /**
- * Practice money (testnet), offline: the faucet's day budget, and two transactions of one account
- * that collided.
+ * Practice money (testnet), offline: the faucet's day budget, two transactions of one account that
+ * collided, and old demo links going back to the account that made them.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:practice-money
  */
-import { Account, Keypair, type Horizon, type Transaction } from "@stellar/stellar-sdk";
+import { Account, Asset, Keypair, Networks, TransactionBuilder, type Horizon, type Transaction } from "@stellar/stellar-sdk";
 import { isPublicRefusal } from "./lib/caps.js";
 import { makeConfig } from "./lib/config.js";
 import { __resetDayCountsForTests } from "./lib/day-count.js";
+import { demoLinkHandler } from "./lib/demo-link.js";
+import { DEMO_SWEEP_BATCH, DEMO_SWEEP_GRACE_SECONDS, oldDemoLinks, sweepDemoLinks, type DemoBalance } from "./lib/demo-sweep.js";
 import { DEFAULT_FAUCET_PER_ACCOUNT } from "./lib/faucet-budget.js";
 import { FAUCET_AMOUNT, faucetHandler } from "./lib/faucet.js";
 import { PRACTICE_TX_TRIES } from "./lib/practice-tx.js";
@@ -30,16 +32,21 @@ const practiceKey = Keypair.random();
 const practice = signerFromSecret(practiceKey.secret());
 const issuer = Keypair.random().publicKey();
 const config = makeConfig({ network: "testnet", sponsorSecret: Keypair.random().secret(), usdcIssuer: issuer });
+const usdc = new Asset("USDC", issuer);
 const line = { asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: issuer, balance: "100" };
 
 type Answer = "ok" | "bad_seq" | "timeout" | "underfunded";
 
-/** Horizon as these jobs see it: one sequence number, and an answer per submission. */
-function ledger(answers: Answer[]) {
+/** Horizon as these three jobs see it: one sequence number, and an answer per submission. */
+function ledger(answers: Answer[], balances: DemoBalance[] = []) {
   const sent: Transaction[] = [];
   let sequence = 100;
   const server = {
     loadAccount: async (pub: string) => Object.assign(new Account(pub, String(sequence)), { balances: [line, { asset_type: "native", balance: "50" }] }),
+    claimableBalances: () => {
+      const q = { claimant: () => q, order: () => q, limit: () => q, call: async () => ({ records: balances }) };
+      return q;
+    },
     submitTransaction: async (tx: Transaction) => {
       sent.push(tx);
       const answer = answers[sent.length - 1] ?? "ok";
@@ -111,6 +118,51 @@ async function main(): Promise<void> {
     await thrown(faucetHandler(ledger(["timeout"]).server, config, practice, { recipientPublicKey: unsure, caller: "198.51.100.1" }));
     check("a tap nobody ruled on stays counted: it may still land", isPublicRefusal(await thrown(tap(unsure, "198.51.100.1"))));
     delete process.env.MAX_DAY_FAUCET_PER_ACCOUNT;
+  }
+
+  console.log("\n--- old demo links go back to the practice account ---");
+  {
+    const now = 1_790_000_000;
+    const self = practiceKey.publicKey();
+    const id = (n: number) => `00000000${n.toString(16).padStart(64, "0")}`;
+    const balance = (n: number, from: number, over: Partial<DemoBalance> = {}): DemoBalance => ({
+      id: id(n),
+      asset: `USDC:${issuer}`,
+      sponsor: self,
+      claimants: [
+        { destination: Keypair.random().publicKey(), predicate: {} },
+        { destination: self, predicate: { not: { abs_before_epoch: String(from) } } },
+      ],
+      ...over,
+    });
+    const old = now - DEMO_SWEEP_GRACE_SECONDS;
+    const trusted = new Set([`USDC:${issuer}`]);
+    const pick = (b: DemoBalance[]) => oldDemoLinks(b, self, trusted, now);
+    check("a link an hour past the moment it may be taken back is taken", pick([balance(1, old)]).join() === id(1));
+    check("one second younger is left: somebody may be reading the page", pick([balance(1, old + 1)]).length === 0);
+    check("a balance somebody else made is never pulled in", pick([balance(1, old, { sponsor: Keypair.random().publicKey() })]).length === 0);
+    check("nor one in an asset the practice account does not trust: it would fail the rest", pick([balance(1, old, { asset: `USDC:${Keypair.random().publicKey()}` })]).length === 0);
+    check("nor one without a readable time", pick([balance(1, old, { claimants: [{ destination: self, predicate: {} }] })]).length === 0);
+    check(`at most ${DEMO_SWEEP_BATCH} in one run, the oldest first`, pick(Array.from({ length: 80 }, (_, i) => balance(i, old))).length === DEMO_SWEEP_BATCH && pick([balance(5, old), balance(6, old)])[0] === id(5));
+
+    const l = ledger([], [balance(1, old), balance(2, now), balance(3, old)]);
+    const run = await sweepDemoLinks(l.server, config, practice, now * 1000);
+    const ops = l.sent[0]?.operations as { type: string; balanceId?: string }[];
+    check("one run takes them back in one transaction", run.looked === 3 && run.taken === 2 && l.sent.length === 1 && ops.length === 2 && ops.every((o) => o.type === "claimClaimableBalance"));
+    check("naming exactly the old ones", ops.map((o) => o.balanceId).join() === [id(1), id(3)].join());
+    check("from the practice account, with its own signature", l.sent[0]!.source === self && practiceKey.verify(l.sent[0]!.hash(), l.sent[0]!.signatures[0]!.signature()));
+    const young = ledger([], [balance(1, now)]);
+    check("nothing old: nothing is sent", (await sweepDemoLinks(young.server, config, practice, now * 1000)).taken === 0 && young.sent.length === 0);
+
+    // A fresh demo link is exactly what the sweep looks for later: the two modules must stay in step.
+    const minted = ledger([]);
+    await thrown(demoLinkHandler(minted.server, config, practice));
+    const made = minted.sent[0]!.operations[0] as { type: string; claimants?: { destination: string; predicate: { switch(): { name: string } } }[]; asset?: Asset };
+    check(
+      "a new demo link names the practice account as its second claimant, in the same asset",
+      made.type === "createClaimableBalance" && made.claimants?.[1]?.destination === self && made.claimants[1]!.predicate.switch().name === "claimPredicateNot" && made.asset!.equals(usdc),
+    );
+    check("and every transaction here parses back to what was signed", TransactionBuilder.fromXDR(minted.sent[0]!.toXDR(), Networks.TESTNET).hash().equals(minted.sent[0]!.hash()));
   }
 
   console.log(failed === 0 ? `\n ✅ PRACTICE MONEY TESTS PASS (${passed}/${passed + failed})` : `\n ❌ PRACTICE MONEY TESTS FAIL (${failed} failed)`);
