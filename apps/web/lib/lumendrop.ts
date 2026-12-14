@@ -1968,12 +1968,23 @@ async function resolveDropContract(
  * this device's own network scope (`netKey`). Where there is no localStorage (a service worker) the
  * answer is an empty list, and a `net` other than this device's would pair its records with the
  * wrong escrow, so do not pass one here.
+ *
+ * `links` names one-to-one links instead, for a caller that keeps its own list and has no browser
+ * storage (the agent server): those are asked about, storage is not read, and a link another account
+ * funded is left out, because an id can be anybody's. `onUnread` is told each link the escrow could
+ * not be asked about, so that caller never has to report it as nothing to take back.
  */
-export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkConfig }): Promise<ReclaimableV2[]> {
+export async function loadReclaimableV2(
+  sender: string,
+  opts?: { net?: NetworkConfig; links?: string[]; onUnread?: (linkHex: string) => void },
+): Promise<ReclaimableV2[]> {
   const net = opts?.net ?? defaultNet();
+  const named = opts?.links;
   let records: Record<string, { balanceId?: string; slots?: number }>;
   try {
-    records = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof records;
+    records = named
+      ? Object.fromEntries(named.map((linkHex) => [linkHex, { balanceId: linkHex }]))
+      : (JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof records);
   } catch {
     return [];
   }
@@ -2011,11 +2022,13 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
           return null;
         }
         const drop = await readDrop(server, linkHex, net, sender);
+        if (named && drop && drop.sender !== sender) return null;
         if (drop && !drop.claimed && nowSec >= drop.expiry && drop.amount > 0n) {
           return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry, contract: drop.contract };
         }
       } catch {
         /* unreadable / archived ⇒ skip (it isn't reclaimable right now) */
+        opts?.onUnread?.(linkHex);
       }
       return null;
     }),
