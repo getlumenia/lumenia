@@ -25,6 +25,7 @@
  */
 import { StrKey } from "@stellar/stellar-sdk";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { storeCommand } from "./store-command.js";
 import { validateBox, type RecoveryBox } from "./recovery-store.js";
 import { handleOf, verifyHandleProof, type ProofInput } from "./handles.js";
 
@@ -66,12 +67,7 @@ function memGet(key: string): string | null {
 async function kvGet(key: string): Promise<string | null> {
   const kv = kvConfigFromEnv();
   if (!kv) return memGet(key);
-  const res = await fetch(`${kv.url}/get/${encodeURIComponent(key)}`, {
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
-  const data = (await res.json()) as { result?: string | null };
-  return data.result ?? null;
+  return (await storeCommand(kv, ["GET", key], "identity store")) as string | null;
 }
 
 async function kvSet(key: string, value: string, ttlSec?: number): Promise<void> {
@@ -81,13 +77,7 @@ async function kvSet(key: string, value: string, ttlSec?: number): Promise<void>
     mem.set(key, { value, exp: ttlSec ? Date.now() + ttlSec * 1000 : undefined });
     return;
   }
-  const cmd = ["SET", key, value, ...(ttlSec ? ["EX", String(ttlSec)] : [])];
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([cmd]),
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
+  await storeCommand(kv, ["SET", key, value, ...(ttlSec ? ["EX", ttlSec] : [])], "identity store");
 }
 
 async function kvDel(key: string): Promise<void> {
@@ -96,12 +86,7 @@ async function kvDel(key: string): Promise<void> {
     mem.delete(key);
     return;
   }
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([["DEL", key]]),
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
+  await storeCommand(kv, ["DEL", key], "identity store");
 }
 
 /**
@@ -115,15 +100,7 @@ async function kvTake(key: string): Promise<string | null> {
     mem.delete(key);
     return value;
   }
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([["GETDEL", key]]),
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
-  const [first] = (await res.json()) as Array<{ result?: string | null; error?: string }>;
-  if (first?.error) throw new Error(`identity store error: ${first.error}`);
-  return first?.result ?? null;
+  return (await storeCommand(kv, ["GETDEL", key], "identity store")) as string | null;
 }
 
 /** Test seam: drop the in-memory fallback between cases. No effect when KV is configured. */

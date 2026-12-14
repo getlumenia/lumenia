@@ -348,6 +348,28 @@ async function main(): Promise<void> {
     ok("one start comes back once, even when the browser is sent twice", landed.filter((r) => r.ok).length === 1);
   });
 
+  console.log("\n[12c] a store that could not run a write never reads as saved");
+  {
+    const realFetch = globalThis.fetch;
+    process.env.KV_REST_API_URL = "https://fake-kv.test";
+    process.env.KV_REST_API_TOKEN = "t";
+    let answer: (command: string[]) => unknown = () => ({ result: null });
+    // Upstash as it answers a command it refused: HTTP 200, and the error beside the result.
+    globalThis.fetch = (async (_u: string | URL | Request, init?: { body?: string }) =>
+      Response.json((JSON.parse(String(init?.body)) as string[][]).map(answer))) as typeof fetch;
+    const refuses = async (work: () => Promise<unknown>): Promise<boolean> => work().then(() => false, (e: unknown) => /ERR max daily request limit exceeded/.test((e as Error).message));
+    const full = { error: "ERR max daily request limit exceeded" };
+    answer = (c) => (c[0] === "SET" ? full : { result: null });
+    ok("claiming a name fails when the store refused the write", await refuses(() => claimHandle(proofFor(alice, "claim", "storetest"))));
+    const passkey = { provider: "passkey" as const, id: hex("d") };
+    ok("so does connecting a way back in", await refuses(() => attachIdentity(passkey, alice.publicKey(), NET, BOX, undefined, accountProof(alice))));
+    answer = () => full;
+    ok("and a read the store refused is an error, not 'nobody has that name'", await refuses(() => lookupHandle("storetest")));
+    globalThis.fetch = realFetch;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+  }
+
   /* The account asking to join real money signs `pilot` over the hash of its email (worker.ts
      /pilot-request). Pinned to the shared contract's golden vector, which the web and the extension
      pin too: a drift here refuses every ask without failing loudly. */
