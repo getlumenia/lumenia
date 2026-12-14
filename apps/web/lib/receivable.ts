@@ -19,7 +19,7 @@
  * Horizon on every screen.
  */
 import { activeNetwork, USDC_ISSUER } from "./network";
-import { prepareAccount } from "./sponsor";
+import { prepareAccount } from "./on-demand";
 import type { Signer } from "./signer";
 
 /** ready = it can hold dollars · locked = only the password is in the way · error = say so. */

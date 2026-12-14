@@ -29,7 +29,7 @@ import { useWallet } from "../../../lib/wallet";
 import { Mascot } from "../../../components/brand/Mascot";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
-import { loadBalance } from "../../../lib/horizon";
+import { loadBalance } from "../../../lib/on-demand";
 import { MAINNET_CONFIGURED } from "../../../lib/network";
 import { backupBlocksRealMoney, standingAllowsRealMoney, standingCopy } from "../../../lib/pilot-access";
 import { hasBackup } from "../../../lib/backup-record";

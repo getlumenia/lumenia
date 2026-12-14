@@ -25,7 +25,7 @@
  * so the way back to an unclaimed link is this account, on this browser. When there are links, the
  * sheet says so before anything is removed.
  *
- * WHAT ELSE GOES: the claim screen's attempted latches (lib/lumendrop.ts forgetAttemptedClaims). A
+ * WHAT ELSE GOES: the claim screen's attempted latches (lib/claim-latch.ts forgetAttemptedClaims). A
  * latch names the account a claim was asked into; with the keystore gone that account's key is gone
  * too, and the one thing a stale attempted latch could still do is resume a claim into it (review
  * P0-8). The latches that record money LANDING stay, so a reopened link says where it went rather
@@ -33,13 +33,13 @@
  */
 import { useState } from "react";
 import { clearKeystore } from "../../lib/keystore";
-import { forgetAttemptedClaims } from "../../lib/lumendrop";
+import { forgetAttemptedClaims } from "../../lib/claim-latch";
 import { useWallet } from "../../lib/wallet";
 import { backupRecords, forgetAllBackupRecords, markBackedUp } from "../../lib/backup-record";
 import { checkMine } from "../../lib/recovery-client";
 import { disconnectTier, unconfirmedAccounts, type DisconnectTier } from "../../lib/leave-device";
 import { shortAddress } from "../../lib/account-label";
-import { loadTotalUsd } from "../../lib/horizon";
+import { loadTotalUsd } from "../../lib/on-demand";
 
 const CONFIRM_WORD = "REMOVE";
 

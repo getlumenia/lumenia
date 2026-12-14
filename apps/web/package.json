@@ -18,6 +18,7 @@
     "test:group": "tsx lib/lumendrop.selftest.ts",
     "test:swap": "tsx lib/swap.selftest.ts",
     "test:money": "tsx lib/money.selftest.ts",
+    "test:weight": "tsx lib/app-weight.selftest.ts",
     "test:cctp-web": "tsx lib/cctp.selftest.ts",
     "test:cctp-live": "tsx lib/cctp.livetest.ts",
     "test:walletkit": "tsx lib/wallets-kit.selftest.ts",

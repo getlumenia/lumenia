@@ -27,7 +27,8 @@ import type { Signer } from "./signer";
 import { activeNetwork } from "./network";
 import { claimFragment } from "./link-fragment";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
-import { UnconfirmedSubmitError, isUnconfirmedSubmit, signedFacts, throwIfUnconfirmed, type SignedFacts } from "./unconfirmed";
+import { SendUnconfirmedError, UnconfirmedSubmitError, isUnconfirmedSubmit, signedFacts, throwIfUnconfirmed, type SignedFacts } from "./unconfirmed";
+export { SendUnconfirmedError };
 
 const RECLAIM_AFTER_SECONDS = (7 * 24 * 60 * 60).toString(); // money comes back after 7 days
 
@@ -44,26 +45,6 @@ export interface SendResult {
   link: string;
   balanceId: string;
   hash: string;
-}
-
-/**
- * A payment the sponsor accepted and never saw decided (its 202), or whose reply never came back.
- *
- * The send used to read the 202 as a success: its body carries no balance id, so the screen crashed
- * on it and said "Your money hasn't moved. Try again", and a person who did that could pay twice.
- * The claimable balance this payment creates has an id fixed by the transaction itself (its source
- * account, sequence number and operation index), so it is computed before the POST and travels on
- * the error: if the payment lands, the screen can still name it.
- */
-export class SendUnconfirmedError extends UnconfirmedSubmitError {
-  constructor(
-    base: UnconfirmedSubmitError,
-    /** the id of the claimable balance this payment creates, if it lands */
-    readonly balanceId: string,
-  ) {
-    super(base.route, base.hash, base.signed);
-    this.name = "SendUnconfirmedError";
-  }
 }
 
 async function postJson(url: string, body: unknown, signed?: SignedFacts): Promise<Record<string, unknown>> {

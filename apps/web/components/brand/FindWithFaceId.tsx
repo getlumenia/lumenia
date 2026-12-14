@@ -31,7 +31,7 @@ import { useWallet } from "../../lib/wallet";
 import { isPlatformAuthenticatorAvailable } from "../../lib/passkey-prf";
 import { passwordStrength } from "../../lib/password-strength";
 import { shortAddress } from "../../lib/account-label";
-import { boxOpensTo } from "../../lib/account-add";
+import { boxOpensTo } from "../../lib/on-demand";
 import { lockPasswordPlan, OLD_BACKUP_PASSWORD_NOTE } from "../../lib/lock";
 import type { PasswordCopy } from "../../lib/recovery";
 import { MoneyCard } from "./MoneyCard";

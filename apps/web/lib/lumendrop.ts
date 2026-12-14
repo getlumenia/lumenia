@@ -49,6 +49,13 @@ import {
   parseClaimFragment,
 } from "./link-fragment";
 export { MIN_POOL_SLOTS, MAX_POOL_SLOTS, parseSlots } from "./link-fragment";
+/* The same for what a send screen needs before anything is signed (lib/link-facts.ts) and for this
+   phone's own record of a claim (lib/claim-latch.ts): both are read by screens that must not wait
+   for this module. */
+import { DepositUncertainError, groupTotal, maxPoolSlots, stroopsToUsdc, usdcStroops } from "./link-facts";
+export { DepositUncertainError, MAINNET_MAX_POOL_SLOTS, errorName, groupTotal, linkOrigin, maxPoolSlots } from "./link-facts";
+import { readClaimLatch, writeClaimLatch, type ClaimLatch } from "./claim-latch";
+export { forgetAttemptedClaims, readClaimLatch, type ClaimLatch } from "./claim-latch";
 /**
  * Every v2 call takes an optional network; omitting it means THE NETWORK THIS DEVICE IS ON.
  *
@@ -76,23 +83,6 @@ const dropContracts = (net: NetworkConfig): string[] => [
   net.contract,
   ...net.legacyContracts.filter((c) => c !== net.contract),
 ];
-const UNIT = 10_000_000n; // 1 USDC = 1e7 stroops
-
-/* Split the decimal string; never multiply a float by 1e7. Past ~$900M that product crosses
-   MAX_SAFE_INTEGER before the rounding can catch it, and the escrow would be handed an amount that
-   is not the one the sender typed. Same conversion lib/horizon.ts sums balances with. */
-const usdcStroops = (amount: string): bigint => {
-  const [whole, frac = ""] = amount.trim().split(".");
-  return BigInt(whole || "0") * UNIT + BigInt(`${frac}0000000`.slice(0, 7));
-};
-const stroopsToUsdc = (s: bigint): string => {
-  const neg = s < 0n;
-  const a = neg ? -s : s;
-  const whole = a / UNIT;
-  const frac = (a % UNIT).toString().padStart(7, "0");
-  return `${neg ? "-" : ""}${whole}.${frac}`;
-};
-
 /* ---------------------------- group links: a pot of equal shares ----------------------------
  * A group link is the same link carrying a POOL instead of a single drop: `create_drop` escrows one
  * pot of N equal shares, and each claimant takes exactly one into their own fresh sponsored account.
@@ -107,17 +97,6 @@ const stroopsToUsdc = (s: bigint): string => {
  *
  * MIN_POOL_SLOTS, MAX_POOL_SLOTS and parseSlots (the `g` reader) live in lib/link-fragment.ts.
  */
-
-/* REAL MONEY: mainnet pools are bounded far tighter than practice ones, because every share
-   claimed opens a sponsored account out of a float measured in tens of onboardings. The sponsor
-   enforces the same six and refuses to read anything above eight, whatever its configuration says;
-   this is the copy of that number the screen can show BEFORE the sender signs. */
-export const MAINNET_MAX_POOL_SLOTS = 6;
-
-/** The ceiling that applies on a given network. */
-export function maxPoolSlots(isMainnet: boolean): number {
-  return isMainnet ? MAINNET_MAX_POOL_SLOTS : MAX_POOL_SLOTS;
-}
 
 /** Which escrow holds a link. The URL's `g` is a hint; only the escrow gives an answer. */
 export type V2LinkKind = "single" | "group";
@@ -143,17 +122,6 @@ export function splitGroupHint(fragment: string): {
 } {
   const c = parseClaimFragment(fragment);
   return { slots: c.slots, fragment: c.key, from: c.from, passwordLocked: c.passwordLocked };
-}
-
-/**
- * The exact pot for `slots` shares of `perShare`.
- *
- * The contract floor-divides `amount / slots`, so a pot that is not an exact multiple leaves dust
- * that nobody can claim and that sits there until the sender takes it back. Multiplying in stroops is
- * the only way to stay exact; a float reintroduces the dust this is here to avoid.
- */
-export function groupTotal(perShare: string, slots: number): string {
-  return stroopsToUsdc(usdcStroops(perShare) * BigInt(slots));
 }
 
 export interface V2Link {
@@ -312,28 +280,6 @@ export function v2LinkUrl(p: V2LinkParts): string {
   ].join("&");
   const fragment = claimFragment({ key: p.fragment, from: p.from, slots: p.slots, passwordLocked: p.passwordLocked });
   return `${origin}/v2/c/${p.linkHex}${q ? `?${q}` : ""}#${fragment}`;
-}
-
-/**
- * The origin a claim link is minted against: the deployment's public site URL when the build has
- * one, otherwise the origin the page is running on.
- *
- * Minted against `window.location.origin` alone, a link made on a preview deployment or on the www
- * host pointed there: behind bot protection, on a deployment that can disappear, with a keystore of
- * its own per origin. The caller reads the env value (Next inlines `process.env.NEXT_PUBLIC_SITE_URL`
- * at build time only where it is written out in full), and it has to be an http(s) URL: anything
- * else leaves the fallback, and a path, a query or a trailing slash on it is dropped.
- */
-export function linkOrigin(siteUrl: string | null | undefined, fallback: string): string {
-  if (typeof siteUrl === "string" && siteUrl.trim() !== "") {
-    try {
-      const u = new URL(siteUrl.trim());
-      if (u.protocol === "https:" || u.protocol === "http:") return u.origin;
-    } catch {
-      /* not a URL: the page's own origin below */
-    }
-  }
-  return fallback.replace(/\/$/, "");
 }
 
 /**
@@ -1032,89 +978,6 @@ async function readClaimState(
   return { state: "no-such-drop", kind: groupHint ? "group" : "single" };
 }
 
-/* --------------------------- the device latch (one claim per link) ---------------------------
- * What this phone already asked for, per link. It is the only record that survives a lost response,
- * and a pool is where losing one costs somebody else their share: the relayer gives up watching
- * after ~60s while the transaction stays includable, so an attempt that really landed can come back
- * as a failure. A retry that minted a FRESH payout would present an address the contract's per-payout
- * dedupe has never seen, and the pool would pay this person twice and starve the last claimant.
- *
- * `attempted` is written before the claim is relayed and asserts NOTHING about where the money is.
- * `taken` is written only after a confirmed hash. The difference is the whole point: a screen may
- * say "it's yours" off `taken`, and must go and look before saying anything off `attempted`.
- *
- * NOT netKey(): a first-time claimant's device flag says practice until a mainnet claim lands and
- * flips it, so a network-scoped key would move under the latch on the very next render. A link id is
- * a 32-byte public key and is already unique across networks.
- */
-const latchKey = (linkHex: string): string => `lumenia.v2claim.${linkHex.toLowerCase()}`;
-
-export interface ClaimLatch {
-  /** `attempted`: we asked and never saw the answer. `taken`: we saw the money land. */
-  state: "attempted" | "taken";
-  /** the payout account this device already asked the escrow to pay - the contract's dedupe key */
-  payout: string;
-  /** which escrow answered, so a resume signs the same tag it signed the first time */
-  link: V2LinkKind;
-  /** unix ms */
-  at: number;
-}
-
-/** What this device already asked for on this link, or null. Blocked storage answers null. */
-export function readClaimLatch(linkHex: string): ClaimLatch | null {
-  try {
-    const raw = localStorage.getItem(latchKey(linkHex));
-    if (!raw) return null;
-    const l = JSON.parse(raw) as ClaimLatch;
-    if (typeof l?.payout !== "string" || (l.state !== "attempted" && l.state !== "taken")) return null;
-    // Anything but an explicit "group" reads as a single link: the group branch is the one that
-    // changes what gets signed, and it may only be taken on a record that actually says so.
-    return { ...l, link: l.link === "group" ? "group" : "single" };
-  } catch {
-    /* blocked storage or a record we can't read - never a reason to refuse a claim */
-    return null;
-  }
-}
-
-function writeClaimLatch(linkHex: string, latch: ClaimLatch): void {
-  try {
-    localStorage.setItem(latchKey(linkHex), JSON.stringify(latch));
-  } catch {
-    /* private mode, a locked-down webview. The claim still runs; it just loses its guard. */
-  }
-}
-
-const LATCH_PREFIX = "lumenia.v2claim.";
-
-/**
- * Drop every ATTEMPTED latch on this device. "Leave this device" calls it next to the keystore wipe
- * (components/brand/DisconnectButton.tsx): an attempted latch names a payout this device will no
- * longer hold the key for, and the one thing it could still do is resume a claim into it (review
- * P0-8). `taken` latches stay: they record that money LANDED in a named account, which a backup can
- * bring back, and a reopened link then says so (`held: false`) rather than paying a second share.
- * A record that cannot be read is dropped too: nothing can resume from it. Returns how many went;
- * blocked storage drops nothing and answers 0.
- */
-export function forgetAttemptedClaims(): number {
-  try {
-    const doomed: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith(LATCH_PREFIX)) continue;
-      try {
-        const l = JSON.parse(localStorage.getItem(key) ?? "null") as ClaimLatch | null;
-        if (l?.state !== "taken") doomed.push(key);
-      } catch {
-        doomed.push(key);
-      }
-    }
-    for (const key of doomed) localStorage.removeItem(key);
-    return doomed.length;
-  } catch {
-    return 0;
-  }
-}
-
 /**
  * Thrown by claimV2ToSponsoredAccount when this device's latch names an account it no longer holds
  * the key for AND the ledger could not say whether that earlier attempt landed. Neither resuming
@@ -1666,36 +1529,6 @@ export async function v2DepositLanded(
   } catch {
     return "unknown";
   }
-}
-
-/**
- * Thrown when a deposit could not be confirmed. `landed` carries what we actually established, so
- * the UI can tell the truth instead of asserting the comfortable thing.
- */
-export class DepositUncertainError extends Error {
-  constructor(
-    readonly linkHex: string,
-    /** The claim URL this attempt would produce. Carried because the deposit may yet land, and a
-     *  recipient cannot be paid with a drop whose link we threw away. */
-    readonly link: string,
-    /** Unix ms after which the signed deposit can no longer be included, so an empty escrow is at
-     *  last proof that nothing moved. A re-check before this can only ever answer "not yet"; only
-     *  past it may the UI offer to send again. */
-    readonly retrySafeAfter: number,
-  ) {
-    super("deposit submitted but not confirmed");
-    this.name = "DepositUncertainError";
-  }
-}
-
-/**
- * What a send screen may put in the console about a failed deposit: the error's class, nothing
- * else. DepositUncertainError carries the whole claim URL, bearer key included, and a logged error
- * object is one copy away from a bug report or a support screenshot; the claim route logs the same
- * way (V2ClaimButton.tsx, through classifyClaimError).
- */
-export function errorName(e: unknown): string {
-  return e instanceof Error ? e.name : typeof e;
 }
 
 /**

@@ -14,17 +14,10 @@
  * Unread = an item whose id you have not marked seen on this device. There is deliberately no
  * cross-device sync: a notification is a hint derived from the ledger, not a record we keep for you.
  */
-import {
-  loadActivity,
-  loadIncomingClaims,
-  loadReclaimableSends,
-  loadBalance,
-  mergeActivity,
-  type ActivityItem,
-} from "./horizon";
-import { loadReclaimableV2 } from "./lumendrop";
-
+import type { ActivityItem } from "./horizon";
+import { loadActivity, loadBalance, loadIncomingClaims, loadReclaimableSends, loadReclaimableV2 } from "./on-demand";
 import { netKey } from "./scoped-store";
+
 export interface Notice {
   id: string;
   kind: "waiting" | "reclaimable" | "received";
@@ -72,6 +65,7 @@ export async function loadNotices(address: string, extraAddresses: string[] = []
       const others = await Promise.all(
         extraAddresses.map((a) => loadActivity(a, 50, bal?.issuer).catch(() => [] as ActivityItem[])),
       );
+      const { mergeActivity } = await import("./horizon"); // already here: the reads above came from it
       return mergeActivity(
         [{ items: home, isHome: true }, ...others.map((items) => ({ items, isHome: false }))],
         50,
@@ -115,11 +109,11 @@ export function unreadCount(notices: Notice[]): number {
   return notices.filter((n) => !seen.has(n.id)).length;
 }
 
-/** Just the unread count — a light call for the nav bell (one balance read + two ledger reads). */
+/**
+ * Just the unread count, for the nav bell. A ledger that could not be read THROWS: it used to answer
+ * zero, which took the dot off money that was still waiting, and told the bell's poll that all was
+ * well so it kept asking at full pace. The poll (lib/poll.ts) keeps the last count and slows down.
+ */
 export async function loadUnreadCount(address: string): Promise<number> {
-  try {
-    return unreadCount(await loadNotices(address));
-  } catch {
-    return 0;
-  }
+  return unreadCount(await loadNotices(address));
 }

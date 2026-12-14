@@ -24,7 +24,7 @@
  * FEATURE FLAG. `NEXT_PUBLIC_WALLETS_KIT=1` shows the control on /send. Off by default so a
  * deployment that has not been through a wallet on a real device does not advertise it.
  */
-import { FeeBumpTransaction, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
+import type { Transaction } from "@stellar/stellar-sdk";
 import type { NetworkConfig } from "./network";
 import type { Signer } from "./signer";
 
@@ -95,7 +95,8 @@ async function kitSign(xdr: string, opts: { networkPassphrase: string; address: 
  * passed in is never mutated. Callers must therefore use the transaction this returns, not the one
  * they passed (lib/lumendrop.ts::createV2Link does). The returned envelope is re-parsed with this
  * app's SDK against the expected passphrase and checked to be the same transaction (same hash
- * before signatures), so a wallet that swapped the envelope is refused here rather than relayed.
+ * before signatures), so a wallet that swapped the envelope is refused here rather than relayed
+ * (lib/wallets-kit-envelope.ts, fetched before the wallet is asked to sign).
  *
  * No `signMessage`: an external wallet's message signing is not the raw-Ed25519 shape the
  * identity routes verify, and nothing on the funding path needs it.
@@ -105,13 +106,10 @@ export function externalWalletSigner(address: string, net: NetworkConfig, signXd
     kind: "external-wallet",
     publicKey: () => address,
     sign: async (tx: Transaction) => {
+      const { readSignedEnvelope } = await import("./wallets-kit-envelope");
       const expectedHash = tx.hash().toString("hex");
       const { signedTxXdr } = await signXdr(tx.toXDR(), { networkPassphrase: net.passphrase, address });
-      const signed = TransactionBuilder.fromXDR(signedTxXdr, net.passphrase);
-      if (signed instanceof FeeBumpTransaction) throw new Error("the wallet returned a fee-bump envelope, not the transaction it was given");
-      if (signed.hash().toString("hex") !== expectedHash) throw new Error("the wallet returned a different transaction than the one it was given");
-      if (signed.signatures.length === 0) throw new Error("the wallet returned the transaction unsigned");
-      return signed;
+      return readSignedEnvelope(signedTxXdr, net.passphrase, expectedHash);
     },
   };
 }

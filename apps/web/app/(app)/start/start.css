@@ -100,7 +100,7 @@
 .fr .fr-title {
   margin: 4px 0 0;
   max-width: 15em;
-  font-family: "Sentient", Georgia, serif;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif;
   font-weight: 600;
   font-size: clamp(27px, 7vw, 36px);
   line-height: 1.1;
@@ -192,7 +192,7 @@
 .fr-bubble-time { margin-left: auto; font-size: 12px; font-weight: 500; color: rgba(246, 244, 253, 0.72) }
 .fr .fr-bubble-text {
   margin: 0;
-  font-family: "Switzer", ui-sans-serif, system-ui, sans-serif;
+  font-family: "Switzer", "Switzer Fallback", ui-sans-serif, system-ui, sans-serif;
   font-weight: 500;
   font-size: clamp(20px, 5.6vw, 27px);
   line-height: 1.28;

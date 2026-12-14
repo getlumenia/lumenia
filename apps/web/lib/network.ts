@@ -9,7 +9,12 @@
  * Testnet is the default everywhere. Nothing here touches the frozen v1 claim route (`/c/[id]`),
  * which stays testnet-only.
  */
-import { Networks } from "@stellar/stellar-sdk";
+/* The two network passphrases, written out. They are what every signature is bound to, so they can
+   never change; taking them from @stellar/stellar-sdk put the whole payment library (about 100 KB
+   compressed) in front of the first picture of every screen that only wants an address or a URL from
+   this file. lib/app-weight.selftest.ts holds them against the library's own `Networks`. */
+const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
 
 export type NetworkId = "testnet" | "public";
 
@@ -35,7 +40,7 @@ const list = (raw: string | undefined): string[] =>
 
 const TESTNET: NetworkConfig = {
   id: "testnet",
-  passphrase: Networks.TESTNET,
+  passphrase: TESTNET_PASSPHRASE,
   horizonUrl: process.env.NEXT_PUBLIC_HORIZON ?? "https://horizon-testnet.stellar.org",
   rpcUrl: process.env.NEXT_PUBLIC_SOROBAN_RPC ?? "https://soroban-testnet.stellar.org",
   contract:
@@ -55,7 +60,7 @@ const TESTNET: NetworkConfig = {
  */
 const MAINNET: NetworkConfig = {
   id: "public",
-  passphrase: Networks.PUBLIC,
+  passphrase: MAINNET_PASSPHRASE,
   horizonUrl: process.env.NEXT_PUBLIC_HORIZON_MAINNET ?? "https://horizon.stellar.org",
   rpcUrl: process.env.NEXT_PUBLIC_SOROBAN_RPC_MAINNET ?? "https://mainnet.sorobanrpc.com",
   contract: process.env.NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET ?? "",

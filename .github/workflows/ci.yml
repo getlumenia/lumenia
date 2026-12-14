@@ -93,6 +93,8 @@ jobs:
           pnpm --filter @lumenia/web test:suggest
           pnpm --filter @lumenia/web test:txguard
           pnpm --filter @lumenia/web test:money
+          # No screen may pull the payment library into its first load again (2026-12-14).
+          pnpm --filter @lumenia/web test:weight
           pnpm --filter @lumenia/web test:cctp-web
           pnpm --filter @lumenia/web test:group
           pnpm --filter @lumenia/web test:swap

@@ -2,12 +2,12 @@
 
 /**
  * Paste a transfer code (tx hash) → plain-language rendering of the public record + an explorer deep
- * link. Real Horizon read (lib/horizon::loadTransfer). Logic carried over unchanged; only the chrome
- * moved to the --pw-* system.
+ * link. Real Horizon read (lib/horizon::loadTransfer), and the code that does it is fetched when
+ * somebody reaches for the box, not with the page (lib/on-demand.ts).
  */
 import { useState } from "react";
-import { loadTransfer } from "../../../../lib/horizon";
 import { explorerTx } from "../../../../lib/network";
+import { loadTransfer, warmLedger } from "../../../../lib/on-demand";
 
 // The lookup itself follows the ACTIVE network (lib/horizon), so the link has to as well —
 // hardcoding testnet meant a mainnet build found a real transaction and then sent the user to an
@@ -16,7 +16,7 @@ const explorer = (h: string) => explorerTx(h);
 
 export function VerifyForm() {
   const [code, setCode] = useState("");
-  const [state, setState] = useState<"idle" | "loading" | "found" | "missing" | "error">("idle");
+  const [state, setState] = useState<"idle" | "loading" | "found" | "missing" | "error" | "unread">("idle");
   const [result, setResult] = useState<{ successful: boolean; createdAt: string } | null>(null);
 
   async function check(e: React.FormEvent) {
@@ -33,7 +33,7 @@ export function VerifyForm() {
       setResult(r);
       setState("found");
     } catch {
-      setState("error");
+      setState("unread"); // the code is well formed; it is the check that did not happen
     }
   }
 
@@ -43,6 +43,7 @@ export function VerifyForm() {
         <input
           value={code}
           onChange={(e) => setCode(e.target.value)}
+          onFocus={warmLedger}
           placeholder="Transfer code"
           aria-label="Transfer code"
           className="tool-input tool-input-mono"
@@ -52,6 +53,9 @@ export function VerifyForm() {
 
       {state === "loading" && <p className="tool-status">Checking the public record…</p>}
       {state === "error" && <p className="tool-error">That doesn&apos;t look like a valid transfer code.</p>}
+      {state === "unread" && (
+        <p className="tool-error">We couldn&apos;t read the public record just now. Try again in a moment.</p>
+      )}
       {state === "missing" && <p className="tool-status">No transfer found with that code.</p>}
       {state === "found" && result && (
         <div className="tool-card">

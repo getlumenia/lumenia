@@ -10,8 +10,8 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { getHome, listAccounts, unlockPhase1, unlockPhase2, savePhase1, savePhase2, setHome, setActive, removeAccount, isPublished, type Phase, type AccountKind } from "./keystore";
-import { createUserAccount } from "./new-account";
-import { localSignerFromSeed, type Signer } from "./signer";
+import type { Signer } from "./signer";
+import { loadWalletKeys, warmWalletKeys } from "./on-demand";
 import { NeedsBackupError, NeedsPasswordError } from "./signer-error";
 import { passwordStrength } from "./password-strength";
 import { activeNetwork, setActiveNetwork, mainnetConfig, type NetworkId } from "./network";
@@ -35,10 +35,9 @@ import {
   type PilotState,
 } from "./pilot-access";
 import { forgetBackupRecord, hasBackup } from "./backup-record";
-import { addRestoredAccount as addRestoredToKeystore, pinActiveAsUser } from "./account-add";
+import { pinActiveAsUser } from "./user-accounts";
+import { accountKeyOf } from "./strkey";
 import { DEFAULT_AUTO_LOCK, idleLockDue, readAutoLock, writeAutoLock, type AutoLockMinutes } from "./lock";
-import { StrKey } from "@stellar/stellar-sdk";
-import { Buffer } from "buffer";
 
 export interface WalletAccount {
   address: string;
@@ -274,6 +273,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     void migrateLegacySentLinks();
     setAutoLockState(readAutoLock());
   }, [refresh]);
+
+  // The signing half of this provider, fetched once the first picture is up (lib/on-demand.ts).
+  useEffect(() => warmWalletKeys(), []);
 
   // Reflect the device's chosen network once mounted (localStorage is client-only, not at SSR).
   useEffect(() => {
@@ -528,6 +530,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // an account without a password back to /home. Undistinguished, this branch is that loop.
       throw new NeedsPasswordError();
     }
+    // "Locked" is an answer that needs nothing loaded, so it never waits for a download.
+    if (account.phase !== 1 && !sessionSeed.current) throw new Error("locked");
+    const { localSignerFromSeed } = await loadWalletKeys();
     let signer: Signer;
     if (account.phase === 1) {
       // Unlock the HOME account specifically (defaults to home, pinned for clarity).
@@ -535,6 +540,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       signer = localSignerFromSeed(seed);
       seed.fill(0);
     } else {
+      // Asked again: the idle lock may have wiped the key while the line above was waiting.
       if (!sessionSeed.current) throw new Error("locked");
       signer = localSignerFromSeed(sessionSeed.current);
     }
@@ -562,6 +568,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const strong = passwordStrength(key);
       if (!strong.ok) throw new Error(strong.reason ?? "Pick a stronger password.");
       const wasPhase1 = account.phase === 1;
+      const { localSignerFromSeed } = await loadWalletKeys(); // before the seed is open, never after
       const seed = wasPhase1
         ? await unlockPhase1(account.address)
         : // Already locked: verify the password by decrypting with it (throws if wrong).
@@ -616,6 +623,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     async (box: RecoveryBox, password: string, afterSave?: (signer: Signer) => Promise<void>): Promise<{ address: string }> => {
       const copy = findCopy(box, "password");
       if (!copy) throw new Error("This backup can only be opened with Face ID.");
+      const { localSignerFromSeed } = await loadWalletKeys();
       const seed = await unwrapWithPassword(copy, password); // throws on a wrong password
       try {
         const signer = localSignerFromSeed(seed);
@@ -639,6 +647,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       password: string,
       afterSave?: (signer: Signer) => Promise<void>,
     ): Promise<{ address: string; alreadyHere: boolean }> => {
+      const { addRestoredAccount: addRestoredToKeystore } = await loadWalletKeys();
       const out = await addRestoredToKeystore(box, password, afterSave);
       await refresh();
       return out;
@@ -653,7 +662,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // A stable per-account passkey user id = the account's raw 32-byte public key. The
       // authenticator hands this back on every later assertion, which is what lets a fresh device
       // learn WHICH account it just unlocked without the user typing anything.
-      const userId = StrKey.decodeEd25519PublicKey(account.address);
+      const userId = accountKeyOf(account.address);
+      if (!userId) throw new Error("unlocked key does not match this account");
       const { prf } = await enrollPasskeyPrf({ userId, userName: `Lumenia ${account.address.slice(0, 6)}` });
       // A copy: the idle lock may wipe the session's own while the wrap is in flight.
       const seed = sessionSeed.current?.slice();
@@ -680,9 +690,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     async (box: RecoveryBox, afterSave?: (signer: Signer) => Promise<void>): Promise<{ address: string }> => {
       const copy = findCopy(box, "prf");
       if (!copy) throw new Error("This backup has no Face ID key. Use your password.");
+      // Started before the Face ID prompt and waited for after it: a browser shows that prompt only
+      // straight after the tap, so nothing may be awaited in between.
+      const keys = loadWalletKeys();
+      keys.catch(() => {});
       const prf = await derivePasskeyPrf();
-      const seed = await unwrapWithPrf(copy, prf); // throws on a wrong passkey / tampered copy
-      prf.fill(0);
+      let seed: Uint8Array;
+      let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
+      try {
+        ({ localSignerFromSeed } = await keys);
+        seed = await unwrapWithPrf(copy, prf); // throws on a wrong passkey / tampered copy
+      } finally {
+        prf.fill(0);
+      }
       try {
         const signer = localSignerFromSeed(seed);
         const pub = signer.publicKey();
@@ -719,10 +739,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     hasPasswordCopy: boolean;
     passwordCopy: PasswordCopy | null;
   }> => {
+    // Started before the Face ID prompt, waited for after it (see restoreWithFaceId).
+    const keys = loadWalletKeys();
+    keys.catch(() => {});
     const { prf, userHandle } = await assertPasskeyPrf();
     let seed: Uint8Array;
     let box: RecoveryBox | null;
+    let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
     try {
+      ({ localSignerFromSeed } = await keys);
       box = await fetchRecoveryBoxByPrfId(await prfToBoxId(prf));
       if (!box) {
         throw new Error(
@@ -740,8 +765,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // Belt-and-braces: AES-GCM already authenticated the ciphertext, but if these ever
       // disagree the passkey and the box belong to different accounts and adopting would be
       // worse than failing.
-      const named = StrKey.encodeEd25519PublicKey(Buffer.from(userHandle));
-      if (named !== pub) throw new Error("This passkey doesn't match the backup it opened.");
+      const opened = accountKeyOf(pub);
+      const named = opened !== null && opened.every((byte, i) => byte === userHandle[i]);
+      if (!named) throw new Error("This passkey doesn't match the backup it opened.");
     }
     const before = await getHome();
     try {
@@ -780,6 +806,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         const strong = passwordStrength(password);
         if (!strong.ok) throw new Error(strong.reason ?? "Pick a stronger password.");
       }
+      const { localSignerFromSeed } = await loadWalletKeys();
       // A copy, so the idle lock cannot wipe the bytes savePhase2 is about to encrypt.
       const seed = sessionSeed.current ? sessionSeed.current.slice() : await unlockPhase1(account.address);
       try {
@@ -809,9 +836,14 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
    */
   const unlockWithFaceId = useCallback(async (): Promise<void> => {
     if (!account) throw new Error("no local account");
+    // Started before the Face ID prompt, waited for after it (see restoreWithFaceId).
+    const keys = loadWalletKeys();
+    keys.catch(() => {});
     const { prf } = await assertPasskeyPrf();
     let seed: Uint8Array;
+    let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
     try {
+      ({ localSignerFromSeed } = await keys);
       const box = await fetchRecoveryBoxByPrfId(await prfToBoxId(prf));
       if (!box) {
         throw new Error("We couldn't find a Face ID backup for this money. Your password still works.");
@@ -853,6 +885,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const createAccount = useCallback(async (): Promise<{ address: string }> => {
+    const { createUserAccount } = await loadWalletKeys();
     await pinActiveAsUser();
     const { address } = await createUserAccount({ sponsorUrl: activeNetwork().sponsorUrl, makeActive: true });
     sessionSeed.current?.fill(0);

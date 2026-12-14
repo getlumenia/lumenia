@@ -12,8 +12,8 @@
  * That is stated as a reason rather than a rule, because a reason stays true when the product
  * changes and a rule quietly rots.
  */
-import { StrKey } from "@stellar/stellar-sdk";
 import { testnetConfig, USDC_ISSUER } from "./network";
+import { isAccountAddress } from "./strkey";
 
 export interface ReceiveUriOpts {
   address: string;
@@ -129,7 +129,7 @@ export async function getTestMoney(sponsorUrl: string, address: string, deps: Pa
 
 /** A short, readable form of an address for confirmation lines. Never the thing you copy. */
 export function shortAddress(address: string): string {
-  return StrKey.isValidEd25519PublicKey(address)
+  return isAccountAddress(address)
     ? `${address.slice(0, 6)}…${address.slice(-6)}`
     : address;
 }

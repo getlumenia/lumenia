@@ -63,6 +63,26 @@ export class UnconfirmedSubmitError extends Error {
   }
 }
 
+/**
+ * A payment the sponsor accepted and never saw decided (its 202), or whose reply never came back.
+ *
+ * The send used to read the 202 as a success: its body carries no balance id, so the screen crashed
+ * on it and said "Your money hasn't moved. Try again", and a person who did that could pay twice.
+ * The claimable balance this payment creates has an id fixed by the transaction itself (its source
+ * account, sequence number and operation index), so it is computed before the POST and travels on
+ * the error: if the payment lands, the screen can still name it.
+ */
+export class SendUnconfirmedError extends UnconfirmedSubmitError {
+  constructor(
+    base: UnconfirmedSubmitError,
+    /** the id of the claimable balance this payment creates, if it lands */
+    readonly balanceId: string,
+  ) {
+    super(base.route, base.hash, base.signed);
+    this.name = "SendUnconfirmedError";
+  }
+}
+
 /** True for the error above, by brand or by name, and never throws (it runs inside catch blocks). */
 export function isUnconfirmedSubmit(e: unknown): e is UnconfirmedSubmitError {
   if (e instanceof UnconfirmedSubmitError) return true;
