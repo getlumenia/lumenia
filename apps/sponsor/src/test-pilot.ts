@@ -65,7 +65,14 @@ interface SentMail {
   html?: string;
 }
 function installFakeKv(
-  opts: { failGets?: () => boolean; hang?: () => boolean; mailStatus?: () => number; mailThrows?: () => boolean } = {},
+  opts: {
+    failGets?: () => boolean;
+    hang?: () => boolean;
+    /** How INCR's answer is written. Unset: the number, as Upstash writes it. */
+    counter?: () => "no field" | "null" | "digits" | undefined;
+    mailStatus?: () => number;
+    mailThrows?: () => boolean;
+  } = {},
 ) {
   const store = new Map<string, string>();
   const ttls = new Map<string, number>();
@@ -150,9 +157,12 @@ function installFakeKv(
           return { result: 1 };
         }
         case "INCR": {
+          const form = opts.counter?.();
+          if (form === "no field") return {};
+          if (form === "null") return { result: null };
           const n = Number(store.get(k!) ?? "0") + 1;
           store.set(k!, String(n));
-          return { result: n };
+          return { result: form === "digits" ? String(n) : n };
         }
         case "DECR": {
           const n = Number(store.get(k!) ?? "0") - 1;
@@ -377,6 +387,22 @@ async function main() {
       hung.reason,
     );
     check(`decided at the deadline (${STORE_TIMEOUT_MS} ms), not at the platform's timeout`, took >= STORE_TIMEOUT_MS - 100 && took < STORE_TIMEOUT_MS + 1_500, `${took} ms`);
+  }
+
+  console.log("[7c] fail-closed: a store that answers the counter without a number is refused, not admitted");
+  {
+    let form: "no field" | "null" | "digits" | undefined;
+    installFakeKv({ counter: () => form });
+    await approvePilot(W);
+    for (const countless of ["no field", "null"] as const) {
+      form = countless;
+      const odd = await enforcePilot(W);
+      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): the store answered without a count/.test(odd.reason ?? ""), odd.reason);
+    }
+    form = "digits";
+    let admitted = 0;
+    for (let i = 0; i < 6; i++) if ((await enforcePilot(W)).ok) admitted++;
+    check("digits in a string are a count: five admitted, the sixth refused", admitted === 5, `${admitted}/6`);
   }
 
   console.log("[8] the allowlist is namespaced per network");

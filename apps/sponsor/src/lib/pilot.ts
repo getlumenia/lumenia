@@ -236,7 +236,10 @@ export async function enforcePilot(pubkey: string, now = Date.now()): Promise<Pi
   let used: number;
   try {
     const [count] = await pipe(kv, [["INCR", key], ...(perDay ? [["EXPIRE", key, CANARY_DAY_KEY_SECONDS]] : [])]);
-    used = Number(count);
+    // `NaN > limit` is false: an answer that is not a count must refuse, not admit. (Digits in a
+    // string are a count: that is how some Redis proxies write an integer.)
+    used = typeof count === "string" && /^-?\d+$/.test(count) ? Number(count) : (count as number);
+    if (!Number.isInteger(used)) throw new Error("the store answered without a count");
   } catch (e) {
     return { ok: false, reason: `pilot counter unavailable (fail-closed): ${(e as Error).message}` };
   }
