@@ -10,7 +10,7 @@
   "apps/sponsor test:identity": 102,
   "apps/sponsor test:identity-routes": 97,
   "apps/sponsor test:soroban-relay": 216,
-  "apps/sponsor test:client-signed": 57,
+  "apps/sponsor test:client-signed": 85,
   "apps/sponsor test:practice-money": 26,
   "apps/sponsor test:v2-return": 159,
   "apps/sponsor test:return-proof": 56,
@@ -73,5 +73,6 @@
   "packages/near test": 128,
   "apps/agent-market test": 70,
   "contracts/lumen-drop-near/contract test": 97,
-  "apps/web test:linkcheck": 102
+  "apps/web test:linkcheck": 102,
+  "apps/sponsor test:reservation": 21
 }

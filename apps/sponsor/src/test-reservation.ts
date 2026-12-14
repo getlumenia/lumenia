@@ -1,0 +1,169 @@
+/**
+ * COUNTS THAT CAN ALWAYS BE GIVEN BACK (lib/reservation.ts), offline, on a store in memory whose
+ * requests can be lost on the way there or on the way back.
+ *
+ * RUN: pnpm --filter @lumenia/sponsor test:reservation
+ */
+import { answerEval, type Reply } from "./cli/fenced-script.js";
+import { reserve } from "./lib/reservation.js";
+
+let pass = 0,
+  fail = 0;
+const check = (n: string, ok: boolean, d = "") => {
+  console.log(`  ${ok ? "✔" : "✗"} ${n}${d ? `  (${d})` : ""}`);
+  ok ? pass++ : fail++;
+};
+
+type Fate = "answered" | "never arrives" | "answer lost";
+
+/** The store in memory. `fates` says what becomes of each request, in order; the rest are answered. */
+function installStore(...fates: Fate[]) {
+  const values = new Map<string, string>();
+  const expiries = new Map<string, number>();
+  const requests: string[][][] = [];
+  const get = (key: string) => values.get(key) ?? null;
+  let odd: ((cmd: string[]) => Reply | undefined) | undefined;
+  const run = (cmd: string[]): Reply => {
+    const [op, key = "", value = "", ...flags] = cmd;
+    const other = odd?.(cmd);
+    if (other) return other;
+    if (op === "EVAL") return answerEval(cmd.slice(1), { get, run });
+    if (op === "INCRBY") {
+      const held = get(key) ?? "0";
+      if (!/^-?\d+$/.test(held)) return { error: "ERR value is not an integer or out of range" };
+      values.set(key, String(BigInt(held) + BigInt(value)));
+      return { result: Number(values.get(key)) };
+    }
+    if (op === "SET") {
+      values.set(key, value);
+      if (flags[0] === "EX") expiries.set(key, Number(flags[1]));
+      return { result: "OK" };
+    }
+    if (op === "DEL") return { result: values.delete(key) ? 1 : 0 };
+    if (op === "EXPIRE") {
+      expiries.set(key, Number(value));
+      return { result: values.has(key) ? 1 : 0 };
+    }
+    return { error: `UNSUPPORTED ${op}` };
+  };
+  globalThis.fetch = (async (_url: string | URL, init?: { body?: string }) => {
+    const commands = JSON.parse(String(init?.body)) as string[][];
+    requests.push(commands);
+    const fate = fates.shift() ?? "answered";
+    if (fate === "never arrives") return new Response("down", { status: 500 });
+    const rows = commands.map(run);
+    return fate === "answer lost" ? new Response("lost", { status: 500 }) : new Response(JSON.stringify(rows));
+  }) as typeof fetch;
+  return {
+    values,
+    expiries,
+    requests,
+    receipts: () => [...values.keys()].filter((k) => k.startsWith("receipt:")),
+    /** Answer some commands in another way; undefined leaves the command to the store. */
+    answerWith: (how: typeof odd) => void (odd = how),
+  };
+}
+
+const kv = { url: "https://store.test", token: "t" };
+const DAY = { store: "test store", keepSeconds: 172_800 };
+const thrown = async (run: () => Promise<unknown>): Promise<string> => run().then(() => "", (e: Error) => e.message);
+
+async function main(): Promise<void> {
+  console.warn = () => {};
+
+  console.log("[1] a reservation and its give-back");
+  {
+    const s = installStore();
+    s.values.set("day", "40");
+    const r = await reserve(kv, ["day", "day:sender"], 5n, DAY);
+    check("both counters move in one request, and the totals come back in the order asked", s.requests.length === 1 && r.totals.join() === "45,5", r.totals.join());
+    check("each counter is given its expiry", s.expiries.get("day") === 172_800 && s.expiries.get("day:sender") === 172_800);
+    check("the receipt is written last, so a request that broke off in the middle leaves none", s.requests[0]!.at(-1)![0] === "SET" && s.requests[0]!.at(-1)![1] === s.receipts()[0]);
+    check("and it does not stay for ever", s.expiries.get(s.receipts()[0]!) === 600);
+    await r.giveBack();
+    check("the give-back moves both counters back and takes the receipt with it", s.values.get("day") === "40" && s.values.get("day:sender") === "0" && s.receipts().length === 0);
+    await r.giveBack();
+    check("asked again, it gives nothing more back", s.values.get("day") === "40" && s.values.get("day:sender") === "0");
+  }
+  {
+    const s = installStore();
+    const [a, b] = await Promise.all([reserve(kv, ["places"], 1n, { store: "test store" }), reserve(kv, ["places"], 1n, { store: "test store" })]);
+    await a!.giveBack();
+    await a!.giveBack();
+    check("two reservations never give back each other's count", s.values.get("places") === "1" && s.receipts().length === 1);
+    await b!.giveBack();
+    check("a counter with no expiry is left without one", s.values.get("places") === "0" && !s.expiries.has("places"));
+  }
+
+  console.log("[2] an answer that never came");
+  {
+    const s = installStore("answer lost");
+    const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check("a count whose answer was lost is refused, and nothing stays counted", why === "test store returned 500" && s.values.get("places") === "0" && s.receipts().length === 0, `${why}; ${s.values.get("places")} held`);
+  }
+  {
+    const s = installStore("never arrives");
+    s.values.set("places", "2");
+    const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check("a count that never reached the store is refused, and nothing is given back for it", why !== "" && s.values.get("places") === "2", `${s.values.get("places")} held`);
+  }
+  {
+    const s = installStore("answer lost", "answer lost");
+    await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check("a give-back whose own answer was lost is sent again, and counts once", s.requests.length === 3 && s.values.get("places") === "0", `${s.requests.length} requests, ${s.values.get("places")} held`);
+  }
+  {
+    const s = installStore("answer lost", "never arrives");
+    await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check("one that never arrived is sent again too", s.requests.length === 3 && s.values.get("places") === "0");
+  }
+  {
+    const s = installStore("answer lost", "never arrives", "never arrives");
+    const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check("with a store that is gone for good, the count stays and the caller is still refused", why !== "" && s.requests.length === 3 && s.values.get("places") === "1");
+  }
+  {
+    const s = installStore("answered", "answer lost");
+    const r = await reserve(kv, ["day", "day:sender"], 7n, DAY);
+    await r.giveBack();
+    check("the same for a give-back later on", s.values.get("day") === "0" && s.values.get("day:sender") === "0" && s.requests.length === 3);
+  }
+
+  console.log("[3] an answer that is no count");
+  for (const [how, answer] of [["no result at all", {} as Reply], ["null", { result: null }], ["a word", { result: "many" }], ["a fraction", { result: 1.5 }]] as const) {
+    const s = installStore();
+    s.answerWith((cmd) => {
+      if (cmd[0] !== "INCRBY" || Number(cmd[2]) < 0) return undefined;
+      s.values.set(cmd[1]!, String(Number(s.values.get(cmd[1]!) ?? "0") + Number(cmd[2])));
+      return answer;
+    });
+    const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check(`${how}: refused, and given back`, /without a count/.test(why) && s.values.get("places") === "0", `${why}; ${s.values.get("places")} held`);
+  }
+  {
+    const s = installStore();
+    s.answerWith((cmd) => {
+      if (cmd[0] !== "INCRBY") return undefined;
+      s.values.set(cmd[1]!, String(BigInt(s.values.get(cmd[1]!) ?? "0") + BigInt(cmd[2]!)));
+      return { result: s.values.get(cmd[1]!) };
+    });
+    s.values.set("wei", "50000000000000001");
+    const r = await reserve(kv, ["wei"], 1n, DAY);
+    check("digits in a string are a count, to the last one", r.totals[0] === 50000000000000002n, String(r.totals[0]));
+  }
+  {
+    const s = installStore();
+    s.values.set("day:sender", "not a number");
+    const why = await thrown(() => reserve(kv, ["day", "day:sender"], 5n, DAY));
+    check("one counter the store could not move: refused", /test store error: ERR value is not an integer/.test(why), why);
+    check("and the other one is given back", s.values.get("day") === "0" && s.receipts().length === 0, `${s.values.get("day")} held`);
+  }
+
+  console.log(fail === 0 ? `\n✅ RESERVATION TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
+  if (fail > 0) process.exit(1);
+}
+
+main().catch((e) => {
+  console.error("💥", e);
+  process.exit(1);
+});
