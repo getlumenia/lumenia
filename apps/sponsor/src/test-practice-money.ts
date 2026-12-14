@@ -1,6 +1,6 @@
 /**
  * Practice money (testnet), offline: the faucet's day budget, two transactions of one account that
- * collided, and old demo links going back to the account that made them.
+ * collided, the stock of ready demo links, and old ones going back to the account that made them.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:practice-money
  */
@@ -9,12 +9,14 @@ import { isPublicRefusal } from "./lib/caps.js";
 import { makeConfig } from "./lib/config.js";
 import { __resetDayCountsForTests } from "./lib/day-count.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
+import { refillDemoPool, takeDemoLink } from "./lib/demo-pool.js";
 import { DEMO_SWEEP_BATCH, DEMO_SWEEP_GRACE_SECONDS, oldDemoLinks, sweepDemoLinks, type DemoBalance } from "./lib/demo-sweep.js";
 import { DEFAULT_FAUCET_PER_ACCOUNT } from "./lib/faucet-budget.js";
 import { FAUCET_AMOUNT, faucetHandler } from "./lib/faucet.js";
 import { PRACTICE_TX_TRIES } from "./lib/practice-tx.js";
 import { signerFromSecret } from "./lib/signer.js";
 import { isSubmitUnconfirmed } from "./lib/stellar.js";
+import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 
 let passed = 0;
 let failed = 0;
@@ -118,6 +120,55 @@ async function main(): Promise<void> {
     await thrown(faucetHandler(ledger(["timeout"]).server, config, practice, { recipientPublicKey: unsure, caller: "198.51.100.1" }));
     check("a tap nobody ruled on stays counted: it may still land", isPublicRefusal(await thrown(tap(unsure, "198.51.100.1"))));
     delete process.env.MAX_DAY_FAUCET_PER_ACCOUNT;
+  }
+
+  console.log("\n--- the stock of ready demo links ---");
+  {
+    const realFetch = globalThis.fetch;
+    process.env.KV_REST_API_URL = "http://store.invalid";
+    process.env.KV_REST_API_TOKEN = "t";
+    const list: string[] = [];
+    let mode: "up" | "refuses" | "stalls" = "up";
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (mode === "stalls") {
+        return await new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+      }
+      const answers = (JSON.parse(String(init?.body)) as string[][]).map(([command, , value]) => {
+        if (mode === "refuses") return { error: "ERR max daily request limit exceeded" };
+        if (command === "RPOP") return { result: list.pop() ?? null };
+        if (command === "LPUSH") return { result: list.unshift(value!) };
+        return { result: list.length };
+      });
+      return Response.json(answers);
+    }) as typeof fetch;
+    try {
+      let minted = 0;
+      const mint = async () => ({ balanceId: `balance-${++minted}`, bearerSecret: "S", amount: "5", hash: "h" }) as unknown as Awaited<ReturnType<typeof demoLinkHandler>>;
+      check("an empty stock is filled to three", (await refillDemoPool("testnet", mint)) === 3 && list.length === 3);
+      const first = await takeDemoLink("testnet");
+      check("the oldest one is handed out, without the note of when it was made", first?.balanceId === "balance-1" && !("mintedAt" in first));
+      list.push(JSON.stringify({ balanceId: "old", bearerSecret: "S", mintedAt: Date.now() - 41 * 60_000 }), "not json");
+      check("one that waited too long is dropped, and the next is handed out", (await takeDemoLink("testnet"))?.balanceId === "balance-2");
+      check("real money has no such stock", (await takeDemoLink("mainnet")) === null && (await refillDemoPool("mainnet", mint)) === 0 && list.length === 1);
+
+      mode = "refuses";
+      const before = minted;
+      check("a store that refuses the command is an empty stock", (await takeDemoLink("testnet")) === null);
+      check("and nothing is minted for a stock that cannot be counted", (await refillDemoPool("testnet", mint)) === 0 && minted === before, minted - before);
+
+      mode = "stalls";
+      // Node ends a process that waits on nothing but an AbortSignal.timeout.
+      const awake = setInterval(() => {}, 1_000);
+      const from = performance.now();
+      check("a store that never answers is an empty stock too", (await takeDemoLink("testnet")) === null);
+      const waited = performance.now() - from;
+      clearInterval(awake);
+      check("after one deadline, so the visitor's link is made the slow way instead of never", waited < STORE_TIMEOUT_MS + 500, Math.round(waited));
+    } finally {
+      globalThis.fetch = realFetch;
+      delete process.env.KV_REST_API_URL;
+      delete process.env.KV_REST_API_TOKEN;
+    }
   }
 
   console.log("\n--- old demo links go back to the practice account ---");

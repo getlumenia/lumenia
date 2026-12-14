@@ -22,6 +22,7 @@
  * This machinery must never be pointed at the real send path.
  */
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { storeCommand, type StoreCommand } from "./store-command.js";
 import type { DemoLinkResult } from "./demo-link.js";
 
 const KEY = "lumenia:demo-pool";
@@ -37,16 +38,9 @@ interface PooledLink extends DemoLinkResult {
   mintedAt: number;
 }
 
-async function pipeline(commands: string[][]): Promise<Array<{ result?: unknown; error?: string }>> {
+async function pool(command: StoreCommand): Promise<unknown> {
   const kv = kvConfigFromEnv();
-  if (!kv) return [];
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify(commands),
-  });
-  if (!res.ok) throw new Error(`demo pool store returned ${res.status}`);
-  return (await res.json()) as Array<{ result?: unknown; error?: string }>;
+  return kv ? storeCommand(kv, command, "demo pool store") : null;
 }
 
 /** Testnet only, and only with a store to keep the stock in. */
@@ -63,7 +57,7 @@ export async function takeDemoLink(network: string): Promise<DemoLinkResult | nu
   for (let i = 0; i < MAX_DISCARD; i++) {
     let raw: unknown;
     try {
-      [{ result: raw }] = await pipeline([["RPOP", KEY]]);
+      raw = await pool(["RPOP", KEY]);
     } catch {
       return null; // a store hiccup is not a reason to fail the request — mint inline instead
     }
@@ -96,16 +90,15 @@ export async function refillDemoPool(
   if (!poolUsable(network)) return 0;
   let have = 0;
   try {
-    const [{ result }] = await pipeline([["LLEN", KEY]]);
-    have = Number(result ?? 0);
+    have = Number((await pool(["LLEN", KEY])) ?? 0);
   } catch {
-    return 0;
+    return 0; // a stock that cannot be counted is not refilled: the links would only pile up unused
   }
   let added = 0;
   for (let i = have; i < TARGET; i++) {
     try {
       const link = await mint();
-      await pipeline([["LPUSH", KEY, JSON.stringify({ ...link, mintedAt: Date.now() } satisfies PooledLink)]]);
+      await pool(["LPUSH", KEY, JSON.stringify({ ...link, mintedAt: Date.now() } satisfies PooledLink)]);
       added++;
     } catch (e) {
       console.warn(`[demo-pool] refill stopped: ${(e as Error).message}`);
