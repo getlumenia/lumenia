@@ -46,7 +46,7 @@ import { feebumpHandler } from "./lib/feebump.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { payoutHandler } from "./lib/payout.js";
 import { approvePilot } from "./lib/pilot.js";
-import { REMEMBER_SECONDS, postedBefore, postedOnce } from "./lib/posted-once.js";
+import { REMEMBER_SECONDS, TOO_LONG, postedBefore, postedOnce } from "./lib/posted-once.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
@@ -355,12 +355,15 @@ async function pilotPlaces(): Promise<void> {
       for (const what of elsewhere) answered.push(await post(path, signed(tx(undefined, what), wallet)));
       check(`${path}: another transaction the wallet signed takes none either`, answered.every((a) => a.status === 400) && onPlaces().length === 0, `${answered.map((a) => a.status).join(",")}, ${onPlaces().join(",") || "no place"}`);
 
+      const endless = [await post(path, signed(tx(0), wallet)), await post(path, signed(tx(now() + REMEMBER_SECONDS), wallet))];
+      check(`${path}: nor does a send that outlives its mark, and the reason names the clock`, endless.every((a) => a.status === 400 && a.error === TOO_LONG) && onPlaces().length === 0, endless.map((a) => `${a.status} ${a.error}`).join(" | "));
+
       failing = "DECR";
       for (let i = 0; i < 6; i++) await post(path, tx());
       check(`${path}: nor while the store refuses to take a place back`, onPlaces().length === 0 && (store.get(placesKey) ?? "0") === "0", `${store.get(placesKey) ?? "0"} held`);
       failing = null;
       log.length = 0;
-      const own = await post(path, signed(tx(), wallet));
+      const own = await post(path, signed(tx(now() + REMEMBER_SECONDS - 120), wallet));
       check(`${path}: the wallet's own send does take one, and a refusal gives it back`, own.status === 400 && onPlaces().join(",") === "INCR,DECR" && store.get(placesKey) === "0", `${own.status} ${own.error}, ${onPlaces().join(",")}`);
     }
   } finally {

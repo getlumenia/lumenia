@@ -26,6 +26,7 @@
  * never closed by a store.
  */
 import { TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
+import { PublicRefusal } from "./caps.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { SubmitUnconfirmedError, isSubmitUnconfirmed } from "./stellar.js";
 import { storeCommand, takeBackInStore, type StoreConn } from "./store-command.js";
@@ -33,6 +34,19 @@ import { storeCommand, takeBackInStore, type StoreConn } from "./store-command.j
 const STORE = "posted-transaction store";
 /** Two days: longer than a device keeps a request it could not finish. Our own clients' transactions end within three minutes. */
 export const REMEMBER_SECONDS = 172_800;
+
+export const TOO_LONG = "that transaction stays valid for too long; check this device's date and time, then build and sign it again";
+
+/**
+ * Refuse a transaction that could still be taken after its mark is gone: one with no end, or with an
+ * end further away than a mark is kept. For the two routes that hold something in the sender's name
+ * (worker.ts, `sentOnce`). A way out is never asked this: nobody is refused their own money, and a
+ * copy of an endless one costs the sponsor one bid in two days.
+ */
+export function refuseLongLived(tx: Transaction, now = Date.now()): void {
+  const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
+  if (maxTime === 0 || maxTime * 1000 > now + (REMEMBER_SECONDS - 60) * 1000) throw new PublicRefusal(TOO_LONG);
+}
 
 /** Takes the mark back while it still holds this post's value. */
 const FORGET = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";

@@ -46,7 +46,7 @@ import {
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
-import { postedBefore, postedOnce } from "./lib/posted-once.js";
+import { postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
@@ -405,9 +405,10 @@ async function signedOnce<T>(config: SponsorConfig, envelope: string, account: s
 /**
  * The same for the two routes that put money INTO a link, where the handler also needs one of the
  * wallet's pilot places. `tx` was read by the route (`readSend`, `readDeposit`), so it is a send that
- * the wallet signed.
+ * the wallet signed; it must end before its mark does, or a copy of it could hold a place later.
  */
 async function sentOnce<T>(config: SponsorConfig, tx: Transaction, sender: string, handler: () => Promise<T>): Promise<T | { error: string }> {
+  refuseLongLived(tx);
   return postedOnce(tx, config.network, () => withPilotSlot(sender, handler));
 }
 
