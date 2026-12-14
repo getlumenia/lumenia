@@ -8,6 +8,11 @@
 import {
   askRelay,
   buildForwarderHookData,
+  BurnRevertedError,
+  burnToStellar,
+  forgetBurn,
+  keepBurn,
+  keptBurn,
   fastMaxFee,
   forwarderBytes32,
   parseUsdc6,
@@ -79,6 +84,58 @@ async function main() {
   ok("an explicit 'pending' stays pending, whatever else rides along", pendingWithJunk.status === "pending");
   await throws("a refusal carries the sponsor's reason", () => askRelay("https://s.test", "0x" + "ab".repeat(32), fake(503, { error: "cctp relay not configured" })), "not configured");
   await throws("the busy network is a refusal in its own words, not a wait for Circle", () => askRelay("https://s.test", "0x" + "ab".repeat(32), fake(503, { error: "the network is busy; try again shortly" })), "network is busy");
+
+  console.log("\n[kept] a burn is on this device from the moment it has a hash, until its money is here");
+  {
+    const HASH = `0x${"ab".repeat(32)}` as const;
+    const steps: string[] = [];
+    let receiptAsked = false;
+    /** A wallet and a node that agree on everything but the burn's own outcome. */
+    const clients = (status: "success" | "reverted") => ({
+      wallet: { writeContract: async () => HASH } as never,
+      publicClient: {
+        readContract: async () => 10_000_000n,
+        simulateContract: async () => ({ request: {} }),
+        waitForTransactionReceipt: async () => {
+          receiptAsked = true;
+          return { status };
+        },
+      } as never,
+    });
+    const base = { account: "0x18762F1CB5871147ab83598956f695fa5Dc4d03D" as const, recipient: RECIPIENT, units: 1_000_000n };
+    const burned = await burnToStellar({
+      ...clients("success"),
+      ...base,
+      onProgress: (s, h) => steps.push(`${s}${h ? `:${h === HASH}` : ""}${s === "sent" ? `:${receiptAsked ? "after" : "before"} the wait` : ""}`),
+    });
+    ok("the hash is handed over as soon as the wallet has it, before the wait for a block", steps.join(" ") === "burning sent:true:before the wait burned:true" && burned === HASH, steps.join(" "));
+    const refused = await burnToStellar({ ...clients("reverted"), ...base }).catch((e: unknown) => e);
+    ok("a burn that did nothing says so by type, so the page can let go of it", refused instanceof BurnRevertedError && /reverted on Base/.test(refused.message));
+
+    const kept = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+      removeItem: (k: string) => void kept.delete(k),
+    };
+    keepBurn(RECIPIENT, HASH, store);
+    ok("it is read back for that account, with its time", keptBurn(RECIPIENT, store)?.hash === HASH && !Number.isNaN(Date.parse(keptBurn(RECIPIENT, store)?.at ?? "")));
+    ok("another account on the same device is not offered it", keptBurn("GOTHER", store) === null);
+    forgetBurn(RECIPIENT, store);
+    ok("once its money is here it is gone", keptBurn(RECIPIENT, store) === null && kept.size === 0);
+    kept.set(`lumenia.cctp.burn.${RECIPIENT}`, "{not json");
+    ok("a record that cannot be read is none", keptBurn(RECIPIENT, store) === null);
+    kept.set(`lumenia.cctp.burn.${RECIPIENT}`, JSON.stringify({ hash: "0x12" }));
+    ok("neither is one whose hash is not a hash", keptBurn(RECIPIENT, store) === null);
+    const blocked = {
+      getItem: () => { throw new Error("blocked"); },
+      setItem: () => { throw new Error("blocked"); },
+      removeItem: () => { throw new Error("blocked"); },
+    };
+    keepBurn(RECIPIENT, HASH, blocked);
+    forgetBurn(RECIPIENT, blocked);
+    ok("blocked storage stops nothing", keptBurn(RECIPIENT, blocked) === null && keptBurn(RECIPIENT, null) === null);
+  }
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} CCTP WEB SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);
