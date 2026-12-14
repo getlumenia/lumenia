@@ -72,6 +72,7 @@ const POOL = new LiquidityPoolAsset(Asset.native(), USDC, LiquidityPoolFeeV18);
 const basePolicy: InnerTxPolicy = {
   expectedSource: recipient.publicKey(),
   sponsor: sponsor.publicKey(),
+  sponsorSigner: sponsor.publicKey(),
   expectedAsset: USDC,
   expectedBalanceId: BALANCE_ID,
   maxOps: 6,
@@ -297,7 +298,7 @@ check(
       Operation.changeTrust({ asset: USDC, source: recipient.publicKey() }),
       Operation.claimClaimableBalance({ balanceId: BALANCE_ID }),
     ]),
-    { expectedSource: recipient.publicKey(), sponsor: sponsor.publicKey(), expectedBalanceId: BALANCE_ID }, // expectedAsset omitted
+    { expectedSource: recipient.publicKey(), sponsor: sponsor.publicKey(), sponsorSigner: sponsor.publicKey(), expectedBalanceId: BALANCE_ID }, // expectedAsset omitted
   ),
   false,
   "strict mode",
@@ -307,7 +308,7 @@ check(
   "S2 claim with no expectedBalanceId set (strict mode rejects)",
   validateInnerTransaction(
     buildTx(recipient.publicKey(), [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]),
-    { expectedSource: recipient.publicKey(), sponsor: sponsor.publicKey(), expectedAsset: USDC }, // expectedBalanceId omitted
+    { expectedSource: recipient.publicKey(), sponsor: sponsor.publicKey(), sponsorSigner: sponsor.publicKey(), expectedAsset: USDC }, // expectedBalanceId omitted
   ),
   false,
   "strict mode",
@@ -332,7 +333,7 @@ check(
       Operation.changeTrust({ asset: USDC, source: recipient.publicKey() }),
       Operation.claimClaimableBalance({ balanceId: BALANCE_ID }),
     ]),
-    { expectedSource: recipient.publicKey(), sponsor: sponsor.publicKey(), expectedBalanceId: BALANCE_ID, allowUncheckedAsset: true },
+    { expectedSource: recipient.publicKey(), sponsor: sponsor.publicKey(), sponsorSigner: sponsor.publicKey(), expectedBalanceId: BALANCE_ID, allowUncheckedAsset: true },
   ),
   true,
 );
@@ -354,6 +355,7 @@ function sendOps(claimants: Claimant[], asset: Asset = USDC, cbSource: string = 
 const sendPolicy: InnerTxPolicy = {
   expectedSource: recipient.publicKey(), // the sender sources the tx + the CB
   sponsor: sponsor.publicKey(),
+  sponsorSigner: sponsor.publicKey(),
   expectedAsset: USDC,
   allowedOpTypes: ALLOWED_SEND_OP_TYPES,
   expectedClaimantCount: 2,
@@ -600,6 +602,7 @@ function sweepOps(opts: {
 const sweepPolicy: SweepPolicy = {
   throwaway: throwaway.publicKey(),
   sponsor: sponsor.publicKey(),
+  sponsorSigner: sponsor.publicKey(),
   home: home.publicKey(),
   usdc: USDC,
   expectedBalanceId: BALANCE_ID,
@@ -649,6 +652,7 @@ check(
 const sweepPolicyClaimless: SweepPolicy = {
   throwaway: throwaway.publicKey(),
   sponsor: sponsor.publicKey(),
+  sponsorSigner: sponsor.publicKey(),
   home: home.publicKey(),
   usdc: USDC,
   expectedAmount: SWEEP_AMOUNT,
@@ -704,6 +708,7 @@ function payoutOps(opts: { dest?: string; asset?: Asset; amount?: string; source
 const payoutPolicy: PayoutPolicy = {
   sender: recipient.publicKey(),
   sponsor: sponsor.publicKey(),
+  sponsorSigner: sponsor.publicKey(),
   usdc: USDC,
   expectedDestination: exchange.publicKey(),
   expectedAmount: PAYOUT_AMOUNT,
@@ -946,6 +951,12 @@ check(
   validateInnerTransaction(buildTx(K, [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]), { ...basePolicy, expectedSource: K, sponsorSigner: K }),
   false,
   "sponsor's signing key",
+);
+check(
+  "SIG-5a a policy that does not name the signing key refuses, it never skips the check",
+  validateInnerTransaction(buildTx(recipient.publicKey(), [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]), { ...basePolicy, sponsorSigner: "" }),
+  false,
+  "does not name",
 );
 checkPayout("SIG-5 a payout from the signing address is refused", payoutOps({ source: K }), false, "sponsor's signing key", { ...payoutPolicy, sender: K, sponsorSigner: K }, K);
 check(

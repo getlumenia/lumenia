@@ -161,6 +161,7 @@ async function main() {
   const verdict = validateInnerTransaction(reparsed, {
     expectedSource: recipient.publicKey(),
     sponsor: sponsor.publicKey(),
+    sponsorSigner: sponsor.publicKey(),
     expectedAsset: USDC,
     expectedBalanceId: balanceId,
   });

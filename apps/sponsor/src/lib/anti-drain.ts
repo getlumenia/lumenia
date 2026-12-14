@@ -85,12 +85,13 @@ export const ALLOWED_SEND_OP_TYPES = new Set<string>([
  * once the key is public (on /health and in the account's signer list): a /send-link naming the
  * KMS address as sender moved any USDC held there, and a /create-account naming it opened an
  * account whose only signer is the sponsor's key. So the signing address is sponsor-controlled
- * exactly like the account: it may source nothing and stand in for nobody. Omitted, or equal to the
- * sponsor account (the env hot key today), it adds nothing.
+ * exactly like the account: it may source nothing and stand in for nobody. Equal to the sponsor
+ * account (the env hot key today) it adds nothing. It has to be named either way: a caller that
+ * forgot it would lose this check without noticing, so an empty one refuses.
  */
 interface SignerAware {
   sponsor: string;
-  sponsorSigner?: string;
+  sponsorSigner: string;
 }
 
 /**
@@ -106,7 +107,8 @@ function isExactly(expected: Asset, value: unknown): boolean {
 /** Refuse a transaction that names the sponsor's separate signing address anywhere it could act. */
 function signerRefusal(tx: Transaction, policy: SignerAware, roles: Array<[string, string | undefined]>): ValidationResult | null {
   const key = policy.sponsorSigner;
-  if (!key || key === policy.sponsor) return null;
+  if (!key) return { ok: false, reason: "the policy does not name the sponsor's signing key" };
+  if (key === policy.sponsor) return null;
   for (const [label, value] of roles) {
     if (value === key) return { ok: false, reason: `${label} is the sponsor's signing key (drain attempt)` };
   }
@@ -125,7 +127,7 @@ export interface InnerTxPolicy {
   /** Sponsor account — pays the fee and may ONLY source begin/createAccount. */
   sponsor: string;
   /** The sponsor's signing address when it differs from `sponsor` (see `SignerAware`). */
-  sponsorSigner?: string;
+  sponsorSigner: string;
   /**
    * The exact asset `changeTrust` is allowed to add (e.g. USDC).
    * STRICT DEFAULT: if a `changeTrust` op is present and this is omitted, the tx
@@ -438,7 +440,7 @@ export interface PayoutPolicy {
   /** Sponsor account — sources NOTHING here (it only fee-bumps). */
   sponsor: string;
   /** The sponsor's signing address when it differs from `sponsor` (see `SignerAware`). */
-  sponsorSigner?: string;
+  sponsorSigner: string;
   /** The one asset a payout may move (the configured USDC). */
   usdc: Asset;
   /** The destination the client declared — a G… account or a muxed M… address. */
@@ -532,7 +534,7 @@ export interface SweepPolicy {
   /** Sponsor account — must source NOTHING here (it only fee-bumps). */
   sponsor: string;
   /** The sponsor's signing address when it differs from `sponsor` (see `SignerAware`). */
-  sponsorSigner?: string;
+  sponsorSigner: string;
   /** The user's persistent home account: the payment + accountMerge destination. */
   home: string;
   /** The one USDC asset (the payment asset + the trustline being removed). */
