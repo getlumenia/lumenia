@@ -129,15 +129,17 @@ async function main() {
   console.log("\n[6] the words");
   const when = () => "Monday";
   const states: LinkAnswer[] = [
-    { state: "waiting", until: 1, goesHome: true }, { state: "waiting", until: 1, goesHome: false }, { state: "waiting", until: null, goesHome: false },
+    { state: "waiting", until: 1, goesHome: true }, { state: "waiting", until: 1, goesHome: false }, { state: "waiting", until: null, goesHome: true },
     { state: "waiting", until: 1, goesHome: true, shares: { left: 4, of: 6 } }, { state: "waiting", until: 1, goesHome: false, shares: { left: 1, of: 6 } },
     { state: "late", goesHome: true, group: false }, { state: "late", goesHome: false, group: false }, { state: "late", goesHome: true, group: true },
     { state: "late", goesHome: false, group: true }, { state: "done" }, { state: "full" }, { state: "nothing" }, { state: "unread" },
   ];
   const said = states.map((a) => ({ a, words: answerWords(a, when) }));
-  const promises = /goes back to the sender by itself|on its way back/;
+  const promises = /goes back to the sender by itself|go back by themselves|on its way back/;
   ok("going home is promised exactly where the escrow said yes", said.every(({ a, words }) => promises.test(words) === ("goesHome" in a && a.goesHome)), said.filter(({ a, words }) => promises.test(words) !== ("goesHome" in a && a.goesHome)).map((x) => x.words).join(" | "));
   ok("where it did not, the sender has to act", said.filter(({ a }) => "goesHome" in a && !a.goesHome).every(({ words }) => /take (it )?back/.test(words)));
+  const practice = answerWords(await ask(old, { balance: "pending" }), when);
+  ok("a practice link is not given the seven days of a real one, nor its sender's work", !/7 days|seven|take it back/.test(practice) && /couple of hours/.test(practice), practice);
   ok("a link past its date on such an escrow is not called claimable", /can't be claimed any more/.test(answerWords({ state: "late", goesHome: true, group: false }, when)));
   ok("one share left is written in the singular", /1 share is left of 6/.test(answerWords(states[4], when)));
   ok("the date is the one it was handed", said.filter(({ a }) => a.state === "waiting" && a.until !== null).every(({ words }) => words.includes("Monday")));

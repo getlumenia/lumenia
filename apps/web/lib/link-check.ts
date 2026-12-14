@@ -89,7 +89,7 @@ function readAddress(found: string, pageHost: string): PastedLink {
 
 /** The ledger's answer about a link. */
 export type LinkAnswer =
-  /** Can be claimed. `until`: unix seconds, null when this kind of link does not say. */
+  /** Can be claimed. `until`: unix seconds, null for a practice link, which does not say. */
   | { state: "waiting"; until: number | null; goesHome: boolean; shares?: { left: number; of: number } }
   /** Past its date with money still on it. */
   | { state: "late"; goesHome: boolean; group: boolean }
@@ -127,7 +127,7 @@ export async function checkLink(
     if (link.kind === "practice") {
       const status = await read.balance(link.balanceId);
       if (status === "unknown") return { state: "unread" };
-      return status === "settled" ? { state: "done" } : { state: "waiting", until: null, goesHome: false };
+      return status === "settled" ? { state: "done" } : { state: "waiting", until: null, goesHome: true };
     }
     if (!net) return { state: "unread" };
     const goesHome = async (contract: string) => (await read.sendsHome(net, contract)) === "yes";
@@ -163,8 +163,9 @@ export function answerWords(a: LinkAnswer, when: (unixSec: number) => string): s
           : "What nobody takes is the sender's to take back.";
         return `Still open: ${left} of ${a.shares.of}, until ${when(a.until ?? 0)}. ${rest}`;
       }
+      // Only a practice link says no date: the sponsor's sweep takes it back (apps/sponsor/src/lib/demo-sweep.ts).
       if (a.until === null) {
-        return "Still waiting to be claimed. If nobody claims it in 7 days, the sender can take it back. It does not happen by itself: until they do, whoever holds the link can still claim it.";
+        return "Still waiting to be claimed. The practice links from our demo go back by themselves a couple of hours after they were made.";
       }
       return a.goesHome
         ? `Still waiting to be claimed. If nobody claims it by ${when(a.until)}, it goes back to the sender by itself.`
