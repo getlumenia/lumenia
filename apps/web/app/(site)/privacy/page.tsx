@@ -228,7 +228,9 @@ export default function Privacy() {
               what your account sent that day, filed under your account&apos;s address and deleted two
               days after your last send that day. These are running totals, not a list of transfers.
               Paying an account directly, or sending money out to an exchange, works the same way: the
-              sponsor sees what that transaction names.
+              sponsor sees what that transaction names. For a link or a direct payment it also keeps
+              the transaction&apos;s id until that transaction runs out (a few minutes, or two days for
+              one that names no end), so that nobody can hand in a copy of it and use up your limits.
             </li>
             <li>
               <strong>So that unclaimed money can go back:</strong> the id of a link you sent and the date
@@ -239,9 +241,11 @@ export default function Privacy() {
             <li>
               <strong>Daily counts for your account:</strong> how many payments, claims, moves home and
               transfers out it asked the sponsor to pay for that day, and how often it took practice
-              dollars. Practice dollars are also counted for your IP address, or the block it belongs to.
-              These keep one person from using up what everybody shares, and each is deleted two days after
-              the last thing it counted.
+              dollars. Claims, moves home and transfers out are counted by the id of their transaction,
+              which the ledger shows too, so that the same one never counts twice. Practice dollars are
+              also counted for your IP address, or the block it belongs to. These keep one person from
+              using up what everybody shares, and each is deleted two days after the last thing it
+              counted.
             </li>
             <li>
               <strong>When someone claims:</strong> the link&apos;s id and the brand-new account that
@@ -333,7 +337,9 @@ export default function Privacy() {
             <li>
               <strong>The waitlist:</strong> if you ask us to tell you when real money or cash-out opens,
               your email address, on its own list, never next to a wallet or any money. It has no end date
-              and no remove button yet: ask us through Report a problem and we will take it off. If you
+              and no remove button yet: ask us through Report a problem and we will take it off. So that
+              nobody can fill a list alone, we count how many new addresses came from your IP address,
+              or the block it belongs to, that day: the number only, deleted after two days. If you
               ask for real money before you have an account, we also email that address to ourselves, or
               write it into our log if that email cannot be sent.
             </li>
