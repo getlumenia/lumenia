@@ -833,27 +833,19 @@ export default function V2ClaimButton({
    *
    * The latch that produced this was written BEFORE the relay call, because the response is the
    * thing that gets lost, but it asserts nothing about where the money is. `readClaimProgress`
-   * turns it into an answer by reading the payout account's balance on the LINK's network and then
-   * the escrow, so "it's in your account on this phone" is a balance somebody read. A read that did
-   * not finish answers "unsure", which offers the claim and promises nothing. */
+   * turns it into an answer by reading the payout account and the escrow on the LINK's network.
+   * "You already took your share" is said only off a claim that was confirmed; while the link can
+   * still pay, the claim is offered again, because asking for the same account cannot pay twice. A
+   * read that did not finish answers "unsure", which offers the claim and promises nothing. */
   if (state === "idle" && resume?.say === "taken") {
-    return withHeader(
-      <div className="flex w-full flex-col items-center gap-4">
-        <div className="flex flex-col items-center gap-1 text-center">
-          <p className="text-lg font-semibold text-money">You already took your share</p>
-          <p className="text-ink-soft">
-            {formatUsd(resume.usd)} is in the account this phone made for it.
-          </p>
-        </div>
-        <Link
-          href="/home"
-          prefetch={false}
-          className="flex h-12 w-full items-center justify-center rounded-full bg-money text-sm font-semibold text-primary-foreground"
-        >
-          See my money
-        </Link>
-      </div>
-    );
+    return settledScreen(settledCopy({ kind: "already-yours", link: "group" }, name));
+  }
+  if (state === "idle" && resume?.say === "over") {
+    return settledScreen({
+      title: "This link can't pay out any more",
+      body: "We never saw the answer to your earlier try. If your share arrived, it's in your account on this phone.",
+      home: true,
+    });
   }
 
   if (state === "idle" && resume?.say === "missed") {

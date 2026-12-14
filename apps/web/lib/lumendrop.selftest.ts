@@ -195,10 +195,15 @@ async function main() {
 
   ok("no latch → say nothing, this is an ordinary first claim", resumeDecision({ latch: null, payoutUsd: "0", claimable: true }).say === "nothing");
 
-  const looked = resumeDecision({ latch, payoutUsd: "2.5000000", claimable: null });
-  ok("the money is in the account → say it is taken", looked.say === "taken");
-  ok("  ...and say how much, from the read, not from the link", looked.say === "taken" && looked.usd === "2.5000000");
-  ok("even a dust balance is money", resumeDecision({ latch, payoutUsd: "0.0000001", claimable: null }).say === "taken");
+  // Only a confirmed claim writes "taken" (review P1-1, P1-2). The payout may be this phone's home, which
+  // every later link pays into, so its balance is evidence of nothing while the link can still pay.
+  const taken: ClaimLatch = { ...latch, state: "taken" };
+  const everyRead = ([null, "0", "2.5000000"] as const).flatMap((payoutUsd) => ([true, false, null] as const).map((claimable) => ({ payoutUsd, claimable })));
+  ok("a confirmed claim is taken whatever the account holds now, a share swept on to another account included", everyRead.every((r) => resumeDecision({ latch: taken, ...r }).say === "taken"));
+  ok("an unanswered one is never called taken, whatever the account holds", everyRead.every((r) => resumeDecision({ latch, ...r }).say !== "taken"));
+  ok("money in the account, link can still pay → the share is offered, not refused over somebody else's money", resumeDecision({ latch, payoutUsd: "2.5000000", claimable: true }).say === "resume");
+  ok("money in the account, link cannot pay → it is over, and the words leave open whose money that is", resumeDecision({ latch, payoutUsd: "0.0000001", claimable: false }).say === "over");
+  ok("money in the account, link unreadable → say we are unsure", resumeDecision({ latch, payoutUsd: "2.5000000", claimable: null }).say === "unsure");
 
   ok("empty account, link can still pay → offer one resume", resumeDecision({ latch, payoutUsd: "0", claimable: true }).say === "resume");
   ok("empty account, link cannot pay → say it was missed", resumeDecision({ latch, payoutUsd: "0", claimable: false }).say === "missed");

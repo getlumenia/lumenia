@@ -429,7 +429,7 @@ async function latchNeedsKey(ks: Keystore): Promise<void> {
   ok("  ...and the same when the link could not be read", JSON.stringify(ld.resumeDecision({ latch, payoutUsd: "0", claimable: null, held: false })) === JSON.stringify({ say: "unheld", landed: null }));
   ok("an empty old account and a link that can still pay: a FRESH claim, said honestly", JSON.stringify(ld.resumeDecision({ latch, payoutUsd: "0", claimable: true, held: false })) === JSON.stringify({ say: "unheld", landed: false }));
   ok("an empty old account and a link that cannot pay: missed, as before", ld.resumeDecision({ latch, payoutUsd: "0", claimable: false, held: false }).say === "missed");
-  ok("with the key held (or `held` left out) every old answer stands", ld.resumeDecision({ latch, payoutUsd: "0", claimable: true, held: true }).say === "resume" && ld.resumeDecision({ latch, payoutUsd: "0", claimable: true }).say === "resume" && ld.resumeDecision({ latch, payoutUsd: "0.5000000", claimable: null }).say === "taken" && ld.resumeDecision({ latch, payoutUsd: null, claimable: null }).say === "unsure");
+  ok("with the key held (or `held` left out) every old answer stands", ld.resumeDecision({ latch, payoutUsd: "0", claimable: true, held: true }).say === "resume" && ld.resumeDecision({ latch, payoutUsd: "0", claimable: true }).say === "resume" && ld.resumeDecision({ latch: taken, payoutUsd: "0", claimable: true }).say === "taken" && ld.resumeDecision({ latch, payoutUsd: null, claimable: null }).say === "unsure");
   ok("no latch says nothing, key or no key", ld.resumeDecision({ latch: null, payoutUsd: "0", claimable: true, held: false }).say === "nothing");
 
   console.log("  the keystore's answer (hasAccountKey, keystoreReady):");
