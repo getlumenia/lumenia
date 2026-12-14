@@ -13,6 +13,13 @@
 # workflow attests, the one CI rebuilds on every push, and the only wasm the owner proposes or
 # installs on mainnet. A build made on a developer's machine is not it.
 #
+# It moves with Cargo.lock too, also for crates that only the SDK's build-time macros use. Measured
+# on one Mac on 2026-12-14: the 0.3.0 source gives eaa7113b... with its own lock file and
+# bba4ed46... with serde and serde_json updated: again 23,108 bytes and the same program, with two
+# pairs of its functions in the other order. So a dependency update of this crate waits for the next
+# contract version, and a version's tag goes on a commit that still has the lock file it was pinned
+# with.
+#
 # version  sha256 of the public build                                        where it runs
 0.3.0      a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366  nowhere yet; the mainnet install is next
 0.4.0      f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc  nowhere yet; proposed on mainnet after the 0.3.0 install
