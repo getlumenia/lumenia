@@ -600,6 +600,10 @@ export async function startOAuth(
  * reaches the browser), reads the stable subject, mints a one-time ticket, and sends the browser
  * back to the app with it. No provider access token is ever stored — it is used once, in this
  * function, and dropped.
+ *
+ * The ticket travels AFTER THE "#". Until it is spent, whoever holds it is taken for the person who
+ * signed in at the provider, and a query string is written down in places nobody guards: the web
+ * host's request log, a proxy's, the Referer of the next page. A fragment never leaves the browser.
  */
 export async function finishOAuth(
   provider: string,
@@ -653,5 +657,5 @@ export async function finishOAuth(
     JSON.stringify({ provider: p, subject: user.subject, label: user.label, address: parsed.address, network: parsed.network } satisfies OAuthTicket),
     TICKET_TTL_SEC,
   );
-  return { ok: true, redirectTo: `${webReturnUrl()}/settings?connected=${ticket}&provider=${p}` };
+  return { ok: true, redirectTo: `${webReturnUrl()}/settings#connected=${ticket}&provider=${p}` };
 }

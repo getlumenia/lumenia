@@ -47,6 +47,8 @@ import {
   detachIdentity,
   listLinks,
   availableOAuthProviders,
+  startOAuth,
+  finishOAuth,
   __resetIdentityStore,
 } from "./lib/identity-links.js";
 
@@ -58,6 +60,43 @@ function ok(name: string, cond: boolean, detail = ""): void {
 }
 
 const NET = "testnet" as const;
+
+/** Run `work` with GitHub registered and answering as account 4242, then put everything back. */
+async function withGithub(work: () => Promise<void>): Promise<void> {
+  const env = {
+    OAUTH_GITHUB_CLIENT_ID: "client",
+    OAUTH_GITHUB_CLIENT_SECRET: "secret",
+    OAUTH_REDIRECT_BASE: "https://sponsor.test",
+    WEB_URL: "https://app.test",
+  };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  const realFetch = globalThis.fetch;
+  Object.assign(process.env, env);
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === "https://github.com/login/oauth/access_token") return Response.json({ access_token: "theirs" });
+    if (url === "https://api.github.com/user") return Response.json({ id: 4242, login: "meric" });
+    throw new Error(`this test asks nobody else: ${url}`);
+  }) as typeof fetch;
+  try {
+    await work();
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+/** One full trip to the provider and back: the address the browser is sent to at the end. */
+async function roundTrip(): Promise<string> {
+  const started = await startOAuth("github", undefined, NET);
+  if (!started.ok) throw new Error(started.reason);
+  const done = await finishOAuth("github", "a-code", new URL(started.authUrl).searchParams.get("state"));
+  if (!done.ok) throw new Error(done.reason);
+  return done.redirectTo;
+}
 const alice = Keypair.random();
 const bob = Keypair.random();
 
@@ -286,6 +325,18 @@ async function main(): Promise<void> {
 
   console.log("\n[12] unregistered providers are not offered");
   ok("no OAuth app configured → nothing offered", availableOAuthProviders().length === 0);
+
+  console.log("\n[12b] coming back from a provider");
+  await withGithub(async () => {
+    const back = new URL(await roundTrip());
+    const answer = new URLSearchParams(back.hash.slice(1));
+    const ticket = answer.get("connected") ?? "";
+    ok("the browser lands on the app's settings page", back.origin + back.pathname === "https://app.test/settings");
+    ok("the ticket is in no part of the address a server sees", back.search === "" && !back.pathname.includes(ticket) && /^[0-9a-f]{48}$/.test(ticket));
+    ok("and the provider's name comes with it", answer.get("provider") === "github");
+    const who = await resolveProof({ kind: "ticket", ticket }, { verifyEmailOtp: async () => false });
+    ok("the ticket proves the account that signed in there", who?.provider === "github" && who.id === (await identityId("github", "4242")));
+  });
 
   /* The account asking to join real money signs `pilot` over the hash of its email (worker.ts
      /pilot-request). Pinned to the shared contract's golden vector, which the web and the extension
