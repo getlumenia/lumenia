@@ -361,20 +361,14 @@ async function main() {
   const priv = built.filter((b) => !b.c.rich);
 
   const richPlain = rich.filter((b) => !b.c.src);
-  const richPlainWrong = richPlain.filter((b) => {
-    const [oldQuery, oldFrag] = b.old.split("#");
-    return b.url !== `${oldQuery}&preview=rich#${oldFrag}`;
-  });
+  const richPlainWrong = richPlain.filter((b) => b.url !== richUrl(b.old));
   ok(
     `rich, src absent: ${richPlain.length} links are the old inline templates plus exactly &preview=rich at the end of the query`,
     richPlainWrong.length === 0,
     richPlainWrong[0] ? `${richPlainWrong[0].url}  vs  ${richPlainWrong[0].old}` : "",
   );
   const richSrc = rich.filter((b) => b.c.src);
-  const richSrcWrong = richSrc.filter((b) => {
-    const [oldQuery, oldFrag] = b.old.split("#");
-    return b.url !== `${oldQuery}&preview=rich&src=ext#${oldFrag}`;
-  });
+  const richSrcWrong = richSrc.filter((b) => b.url !== richUrl(b.old, "ext"));
   ok(
     `rich, src "ext": ${richSrc.length} links are the old link plus exactly &preview=rich&src=ext at the end of the query`,
     richSrcWrong.length === 0,
