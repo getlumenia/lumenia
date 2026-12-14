@@ -19,10 +19,13 @@
  *       somebody else's link, and a scan that stopped short
  *   [l] /safety/data.json: the page's own reads as JSON, untouched, with a failed read's reason kept,
  *       an unread network listed, and no endpoint beyond its host
+ *   [m] the landing, the guides, how it works, the terms and the extension's store text, held to what
+ *       this page says about who can change the escrow (P1-6, P1-44, P1-72 in the remediation log)
  *
  * The fixtures in [a], [d], [h] and [k] are copies of real answers (captured 2026-12-11), not invented
  * values. RUN: pnpm --filter @lumenia/web test:safety   (offline, no keys, no network)
  */
+import { readFileSync } from "node:fs";
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   ANSWER_MAX_AGE_S,
@@ -794,6 +797,30 @@ async function scanAndFeed(): Promise<void> {
   );
   ok("each entry links the section of the page it is the data of", unreadNet.section === `${PAGE}#real-money` && readNet.section === `${PAGE}#practice` && unreadNet.label === "Real money" && readNet.label === "Practice money");
   ok("it survives a JSON round trip unchanged, and its own words are plain ASCII", same(JSON.parse(jsonText), jsonDoc) && jsonDoc.about === SAFETY_JSON_ABOUT && plainAscii(SAFETY_JSON_ABOUT) && plainAscii(SAFETY_JSON_UNREAD));
+
+  console.log("\n[m] the rest of the site says no more than this page does");
+  const WEB = new URL("../../", import.meta.url);
+  const said = (rel: string) =>
+    readFileSync(new URL(rel, WEB), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "") // what is said to a reader, not what the code says about it
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&apos;/g, "'")
+      .replace(/\{" "\}/g, " ")
+      .replace(/\s+/g, " ");
+  for (const [where, rel, sentence] of [
+    ["the landing", "components/site/sections/Trust.tsx", /rules can still be changed, and the safety page shows who can do that and how much notice/],
+    ["the guides", "lib/learn.ts", /rules can still be changed[^"]*getlumenia\.com\/safety, shows who can change them and how much notice/],
+    ["how it works", "app/(site)/how-it-works/Beats.tsx", /owner can install new code, though[^.]*the safety page reads it from the ledger/],
+    ["the terms", "app/(site)/terms/page.tsx", /a contract whose code can still be changed; the safety page shows who/],
+    ["the store text", "../extension/store/description.txt", /code can still be changed by its owner, which is us; https:\/\/getlumenia\.com\/safety/],
+  ] as const) {
+    const text = said(rel);
+    ok(`${where}: the contract's code can still be changed, and this page says by whom`, sentence.test(text));
+    ok(
+      "  ...and nothing there says nobody could ever move it, us included, and stops",
+      !/no power to move|cannot move it\b|[Nn]obody else(, | can touch it, )including us\b|never with us\. Our/.test(text),
+    );
+  }
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} SAFETY SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);
