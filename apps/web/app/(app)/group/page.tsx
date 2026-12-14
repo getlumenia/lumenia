@@ -51,6 +51,7 @@ import {
 } from "../../../lib/link-facts";
 import { MIN_POOL_SLOTS, SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
+import { sendRefusalWords } from "../../../lib/send-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
@@ -170,6 +171,8 @@ export default function GroupPage() {
   const [needsPassword, setNeedsPassword] = useState(false);
   /** Real money with the pilot retired and no backup yet: /pilot's secure step (lib/wallet.tsx getSigner). */
   const [needsBackup, setNeedsBackup] = useState(false);
+  /** The service refused this account for real money: the way in is /pilot, so the screen offers it. */
+  const [notApproved, setNotApproved] = useState(false);
   const [ready, setReady] = useState<{
     link: string;
     linkHex: string;
@@ -303,6 +306,7 @@ export default function GroupPage() {
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
+    setNotApproved(false);
     if (!shareOk) return setError("Enter what each person gets.");
     if (overCap) return setError(`A group link holds up to ${formatUsd(POT_CAP_USD)} in total.`);
     if (wantWord) {
@@ -448,18 +452,17 @@ export default function GroupPage() {
         setError(depositRefusalWords(e) ?? copy.errors.linkNotMade);
         return;
       }
-      const msg = (e as Error).message ?? "";
-      /* The refusals worth repeating verbatim are the ones written for the person who hit them -
-         the network scope, the share count, the per-share floor. Anything with a status code or an
-         XDR blob in it is machinery, and machinery never reaches a money screen. */
-      /* The sponsor answers through the relay as "/v2-deposit -> 400: <the readable reason>", so the
-         reason a sender most needs (too many shares, the pot cap, the per-share floor) was being
-         thrown away by the same filter that keeps XDR off a money screen. Strip the transport, then
-         filter what is left. */
-      const clean = msg.replace(/^\/[\w-]+\s*(?:->|→)\s*\d{3}:\s*/, "");
-      setError(
-        clean && !/^\/|xdr|\d{3}:/i.test(clean) ? clean : copy.errors.linkNotMade,
-      );
+      /* The service's refusals have their own words (lib/send-refusal.ts). What is left is either one
+         this app's own code wrote for the person who hit it (the share count, the network), said as it
+         is, or an answer of the service, which is machinery: that never reaches a money screen. */
+      const msg = e instanceof Error ? e.message : "";
+      if (/(?:->|→) 403:/.test(msg) && !sendRefusalWords(e)) {
+        setError("Real money is invite-only for now, and this account can't send it yet. Your money hasn't moved.");
+        setNotApproved(true);
+        return;
+      }
+      const ours = msg && !/^\/|xdr|\d{3}:/i.test(msg) ? msg : null;
+      setError(sendRefusalWords(e) ?? ours ?? copy.errors.linkNotMade);
     } finally {
       setBusy(false);
     }
@@ -801,6 +804,11 @@ export default function GroupPage() {
       {needsBackup && (
         <Link href="/pilot" className="text-sm font-semibold text-money underline-offset-2 hover:underline">
           Lock it and back it up
+        </Link>
+      )}
+      {notApproved && (
+        <Link href="/pilot" className="text-sm font-semibold text-money underline-offset-2 hover:underline">
+          See where this account stands
         </Link>
       )}
 
