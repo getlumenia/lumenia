@@ -128,7 +128,12 @@ export async function migrateLegacySentLinks(): Promise<void> {
   }
 }
 
-/** Drop every stored link — pairs with clearing the keystore ("forget me on this device"). */
+/**
+ * Drop every stored link. "Leave this device" calls it next to the keystore wipe: a link is cash to
+ * whoever opens it, and the next person to use this browser could open every one of them from /sent
+ * (review P1-5). The RECORDS stay. They hold no key, and they are how the account, once it is brought
+ * back here, finds what it can take back; taking money back needs the account, never the link.
+ */
 export async function forgetAllLinks(): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {

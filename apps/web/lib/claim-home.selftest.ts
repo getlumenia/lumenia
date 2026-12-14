@@ -30,6 +30,8 @@
  *       the missing home and lets its own gathering move the money in (lib/claimed-money.ts)
  *   [n] 2026-12-14: an account whose opening was refused before anything was sent leaves no record
  *       behind; once the opening transaction is out, its key stays (lib/new-account.ts)
+ *   [o] 2026-12-14: "Leave this device" takes every sent link with it and leaves the keyless list
+ *       (P1-5, lib/sent-links.ts)
  *
  * RUN: pnpm --filter @lumenia/web test:claimhome   (offline, no keys, no network)
  */
@@ -225,6 +227,9 @@ function installFakeIndexedDB(): void {
       });
       return req;
     },
+    deleteDatabase(name: string) {
+      return request(() => void dbs.delete(name));
+    },
   };
 }
 
@@ -328,6 +333,7 @@ async function accountsOnOneDevice(): Promise<void> {
   await secretsDropped(ks);
   await claimedWithNoHome(ks);
   await refusedOpening(ks);
+  await linksOnThisDevice();
 }
 
 type Keystore = typeof import("./keystore");
@@ -909,6 +915,32 @@ async function secretsDropped(ks: Keystore): Promise<void> {
     ok("both link creators hand the signer's own account to onPrepared as the sender",
       (drop.match(/await opts\.onPrepared\?\.\(\{\s*link: url,\s*linkHex,\s*sender,/g) ?? []).length === 2 && (drop.match(/const sender = opts\.signer\.publicKey\(\);/g) ?? []).length >= 2);
   }
+}
+
+/* [o] Review P1-5, over the REAL link store (lib/sent-links.ts) and the in-memory IndexedDB.
+   A sent link is cash to whoever opens it: leaving the device used to leave every one of them for the
+   next person. */
+async function linksOnThisDevice(): Promise<void> {
+  console.log("\n[o] the links a device keeps: gone when it is left");
+  const store = installFakeLocalStorage();
+  const { rememberLink, recallLink, forgetAllLinks } = await import("./sent-links");
+  const KEY = netKey("lumenia.sent");
+  const URL_A = "https://getlumenia.com/v2/c/aa#SAAA";
+  const URL_B = "https://getlumenia.com/v2/c/bb#SBBB";
+  await rememberLink("aaaaaaaa", URL_A);
+  ok("a link is recalled word for word", (await recallLink("aaaaaaaa")) === URL_A);
+  await rememberLink("bbbbbbbb", URL_B);
+  store.set(KEY, JSON.stringify({ aaaaaaaa: { balanceId: "aa".repeat(32), hasLink: true, amount: "1", from: "", at: "" } }));
+  await forgetAllLinks();
+  ok("after Leave this device no link can be recalled", (await recallLink("aaaaaaaa")) === null && (await recallLink("bbbbbbbb")) === null);
+  ok("  ...and the list that finds money to take back is still there", JSON.parse(store.get(KEY) ?? "{}").aaaaaaaa?.balanceId === "aa".repeat(32));
+  await rememberLink("cccccccc", URL_A);
+  ok("  ...and the store works again for the next account", (await recallLink("cccccccc")) === URL_A);
+
+  const leave = source("components", "brand", "DisconnectButton.tsx");
+  const iClear = leave.indexOf("await clearKeystore();");
+  ok("Leave this device drops the links right after the keystore, before the page is left", iClear > 0 && leave.indexOf("await forgetAllLinks();") > iClear && leave.indexOf("await forgetAllLinks();") < leave.indexOf('window.location.href = "/"'));
+  ok("  ...and says so before anything is removed", /will not show the links themselves again, so first copy any you still have to share/.test(leave.replace(/\s+/g, " ")));
 }
 
 void main().then(
