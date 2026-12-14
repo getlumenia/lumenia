@@ -26,6 +26,7 @@ import { validatePayoutTransaction, type PayoutPolicy } from "./anti-drain.js";
 import { chargeSponsorFee, signCharged } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
+import { countExit } from "./exit-budget.js";
 import type { SponsorSigner } from "./signer.js";
 import { CLASSIC_BID_PER_OP_STROOPS, submit } from "./stellar.js";
 
@@ -83,6 +84,8 @@ export async function payoutHandler(
   if (BigInt(feeBump.fee) !== BigInt(totalFee)) {
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
+  // This account's own share of the day comes first (lib/exit-budget.ts).
+  await countExit(input.senderPublicKey);
   // The sponsor's whole exposure on this route is the fee, and this is where it is bounded: the
   // bid joins the day's fee budget after every guard and before the signature, and the network's
   // answer settles it (lib/caps.ts).

@@ -19,6 +19,7 @@ import { validateInnerTransaction, type InnerTxPolicy } from "./anti-drain.js";
 import { chargeSponsorFee, signCharged } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
+import { countExit } from "./exit-budget.js";
 import type { SponsorSigner } from "./signer.js";
 import { CLASSIC_BID_PER_OP_STROOPS, submit } from "./stellar.js";
 
@@ -77,6 +78,8 @@ export async function feebumpHandler(
   if (BigInt(feeBump.fee) !== BigInt(totalFee)) {
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
+  // This account's own share of the day comes first (lib/exit-budget.ts).
+  await countExit(input.recipientPublicKey);
   // The sponsor pays this bid. It is charged against the day's fee budget AFTER every guard and
   // BEFORE the signature, and settled by the network's answer: a signer that throws or a refusal
   // core made while validating gives it back, an included transaction counts what it was charged,

@@ -60,6 +60,8 @@ import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
 import { setLedgerRecheckMsForTests } from "./lib/stellar.js";
+import { dayCountKey } from "./lib/day-count.js";
+import { MAX_DAY_EXITS_PER_ACCOUNT } from "./lib/exit-budget.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { sweepHandler } from "./lib/sweep.js";
 import worker from "./worker.js";
@@ -96,6 +98,12 @@ function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
     switch (op) {
       case "EXPIRE":
         return { result: store.has(key!) ? 1 : 0 };
+      case "INCR":
+      case "DECR": {
+        const next = BigInt(store.get(key!) ?? 0n) + (op === "INCR" ? 1n : -1n);
+        store.set(key!, next);
+        return { result: Number(next) };
+      }
       case "INCRBY": {
         const next = BigInt(store.get(key!) ?? 0n) + BigInt(args[0]!);
         store.set(key!, next);
@@ -1217,6 +1225,25 @@ async function main() {
     const got = await outcome(route.run);
     const expected = route.name === "/send-link" ? "fee-refused" : "signed";
     check(`${route.name}: with four fifths of the day spent, ${expected === "signed" ? "still runs: money out" : "refused: money in"}`, got === expected, got);
+  }
+  // One account's own share of the day, on the three ways out that are open to everybody.
+  const exits: Array<{ name: string; account: string }> = [
+    { name: "/feebump", account: recipient.publicKey() },
+    { name: "/payout", account: sender.publicKey() },
+    { name: "/sweep", account: throwaway.publicKey() },
+  ];
+  for (const { name, account } of exits) {
+    const route = routes.find((r) => r.name === name)!;
+    const kv = installFakeKv();
+    const key = dayCountKey("exits", Date.now(), account);
+    const sentence = `other: this account has used today's ${MAX_DAY_EXITS_PER_ACCOUNT} free transactions; try again tomorrow`;
+    kv.store.set(key, BigInt(MAX_DAY_EXITS_PER_ACCOUNT - 1));
+    const last = await outcome(route.run);
+    const over = await outcome(route.run);
+    check(`${name}: one account's ${MAX_DAY_EXITS_PER_ACCOUNT}th of the day runs, and the next is refused in words`, last === "signed" && over === sentence, `${last} then ${over}`);
+    check(`${name}: the refusal charged no fee`, (kv.store.get(todayFeeKey) ?? 0n) === 0n);
+    installFakeKv({ fail: true });
+    check(`${name}: a counter that cannot be read never closes the way out`, (await outcome(route.run)) === "signed");
   }
   check("four fifths of mainnet's 15 XLM is 12", valueInFeeBudget(feeBudgetFromEnv("mainnet")).maxDayFeeStroops === 120_000_000n);
   // /send-link also reserves escrow: a fee refusal is a pre-submit fault, so that reservation goes back.

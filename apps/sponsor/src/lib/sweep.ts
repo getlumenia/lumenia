@@ -26,6 +26,7 @@ import { validateSweepTransaction, type SweepPolicy } from "./anti-drain.js";
 import { chargeSponsorFee, signCharged } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
+import { countExit } from "./exit-budget.js";
 import type { SponsorSigner } from "./signer.js";
 import { CLASSIC_BID_PER_OP_STROOPS, submit } from "./stellar.js";
 
@@ -89,6 +90,8 @@ export async function sweepHandler(
   if (BigInt(feeBump.fee) !== BigInt(totalFee)) {
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
+  // This account's own share of the day comes first (lib/exit-budget.ts).
+  await countExit(input.throwawayPublicKey);
   // The fee is the sponsor's only cost here (the merge even hands reserves back), and it is bid
   // against the day's fee budget after every guard and before the signature. A sweep that never
   // reaches a ledger (an account that does not exist, a malformed operation) gives its bid back; one
