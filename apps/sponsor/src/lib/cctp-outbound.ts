@@ -132,7 +132,7 @@ import type { SponsorSigner } from "./signer.js";
 import { capsFromEnv, PublicRefusal, stroopsToUsdc, USDC_STROOPS } from "./caps.js";
 import { declaredResourceFee, feeBumpBase, payAndSubmit, simErrorHead, type RelayDeps, type RelayRpc } from "./soroban-relay.js";
 import { isSubmitUnconfirmed } from "./stellar.js";
-import { failoverRpc } from "./failover.js";
+import { failoverFetch, failoverRpc, fallbacksFor, registerEndpoints } from "./failover.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { storeFetch } from "./store-fetch.js";
 
@@ -993,7 +993,7 @@ export interface WorkerMintView {
 export interface CctpStatusOptions {
   fetchImpl?: typeof fetch;
   irisUrl?: string;
-  /** Base JSON-RPC for the usedNonces read; null skips it. Defaults to the pinned public endpoint. */
+  /** Base JSON-RPC for the usedNonces read; null skips it. Defaults to the pinned public endpoint (the Worker passes `baseRpcUrlFromEnv`). */
   baseRpcUrl?: string | null;
   /** The Stellar RPC, read only when Iris has not indexed the hash yet. Null skips it. */
   stellarRpc?: RelayRpc | null;
@@ -1008,10 +1008,28 @@ export function normalizeBurnHash(hash: string): string {
   return clean.toLowerCase();
 }
 
+/**
+ * The Base endpoint this Worker uses: CCTP_BASE_RPC_URL, else the pinned public one. The endpoints
+ * behind it (CCTP_BASE_RPC_FALLBACK_URL, else lib/failover.ts BASE_FALLBACKS for a pinned one) are
+ * registered here, so every read and every send of the mint goes on to the next one when Base's own
+ * turns the Worker away, which it does most of the time (the measurement is in lib/failover.ts).
+ */
+export function baseRpcUrlFromEnv(network: StellarNetwork): string {
+  const url = (process.env.CCTP_BASE_RPC_URL ?? "").trim() || cctpOutPins(network).base.rpcUrl;
+  registerEndpoints(url, fallbacksFor(url, process.env.CCTP_BASE_RPC_FALLBACK_URL));
+  return url;
+}
+
+/** The longest one Base endpoint is waited for in a read, the last one asked included. They answer in 10 to 300 ms. */
+export const BASE_READ_TIMEOUT_MS = 4_000;
+
+/** A read of Base over JSON-RPC, past an endpoint that does not answer or turns the request away. */
+const readBase = ((input: string | URL | Request, init?: RequestInit) => failoverFetch(input, init, { attemptTimeoutMs: BASE_READ_TIMEOUT_MS })) as typeof fetch;
+
 const USED_NONCES_SELECTOR = Buffer.from(keccak_256(new TextEncoder().encode("usedNonces(bytes32)"))).subarray(0, 4).toString("hex");
 
 /** MessageTransmitterV2.usedNonces(nonce) on Base: true once the mint happened, null when unreadable. */
-export async function nonceUsedOnBase(rpcUrl: string, messageTransmitter: string, nonce: string, fetchImpl: typeof fetch = fetch): Promise<boolean | null> {
+export async function nonceUsedOnBase(rpcUrl: string, messageTransmitter: string, nonce: string, fetchImpl: typeof fetch = readBase): Promise<boolean | null> {
   const n = nonce.replace(/^0x/, "");
   if (!/^[0-9a-fA-F]{64}$/.test(n) || /^0+$/.test(n)) return null;
   try {
@@ -1127,7 +1145,7 @@ export async function readCctpBurnStatus(network: StellarNetwork, burnTxHash: st
   }
   const rpcUrl = opts.baseRpcUrl === undefined ? pins.base.rpcUrl : opts.baseRpcUrl;
   if (rpcUrl) {
-    const used = await nonceUsedOnBase(rpcUrl, pins.base.messageTransmitterV2, parsed.nonce, fetchImpl);
+    const used = await nonceUsedOnBase(rpcUrl, pins.base.messageTransmitterV2, parsed.nonce, opts.fetchImpl);
     if (used === true) {
       status.state = "minted";
       status.steps.minted = true;
