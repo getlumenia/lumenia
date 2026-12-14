@@ -145,7 +145,7 @@ function closingLabel(unixSec: number): string {
 warmLedger();
 
 export default function GroupPage() {
-  const { status, account, accounts, getSigner } = useWallet();
+  const { status, account, accounts, getSigner, recheckPilot } = useWallet();
   const router = useRouter();
   const [perShare, setPerShare] = useState("");
   const [slots, setSlots] = useState(6);
@@ -461,6 +461,7 @@ export default function GroupPage() {
       if (pilot) {
         setError(pilot.words);
         setRefusedByPilot(pilot.offer);
+        recheckPilot(); // what the app knows of this account's sends is older than this answer, and /pilot reads it
         return;
       }
       const ours = msg && !/^\/|xdr|\d{3}:/i.test(msg) ? msg : null;
