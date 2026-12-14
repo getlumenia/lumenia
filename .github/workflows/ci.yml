@@ -293,6 +293,13 @@ jobs:
             exit 1
           fi
           echo "reproduced the pin for $version: $built"
+      # A Mac builds this source to other bytes of the same size. The hash cannot say whether that is
+      # another program; this can (ops/wasm-program.py reads the functions in any order).
+      - name: The program behind the hash
+        run: |
+          wasm=target/wasm32v1-none/release/lumen_drop.wasm
+          python3 ../../ops/wasm-program.py --selftest "$wasm"
+          python3 ../../ops/wasm-program.py "$wasm"
 
   # The testnet commitment spike (SOW 2, D2): a separate crate that is never deployed to mainnet. Its
   # tests are the wrong-reveal cases and the solvency property, so they run where anyone can see them.
