@@ -76,7 +76,7 @@ The 0.4.0 source was committed on 2026-12-13 (`591efb3` to `0dee5f1`), after row
 job has built it since (see below), and the `contract-security` workflow, which carries the fuzzer
 and the scanner, ran on the branch tip `186a9fc` that night (rows 14, 15 and 22) and on `3d2a305`
 the day after (row 23). It is a weekly workflow of the default branch: its own schedule sees 0.4.0
-from the merge on. A commit named next to a run is the one the run's page shows; what it became when
+since the merge of 2026-12-14. A commit named next to a run is the one the run's page shows; what it became when
 the branch was cut into small commits is in [commit-map.md](../evidence/sow3/commit-map.md).
 
 ## Details
