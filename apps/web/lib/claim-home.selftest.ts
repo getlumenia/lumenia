@@ -28,6 +28,8 @@
  *
  *   [m] 2026-12-14: a claim that landed while no home could be opened. /home names the money, opens
  *       the missing home and lets its own gathering move the money in (lib/claimed-money.ts)
+ *   [n] 2026-12-14: an account whose opening was refused before anything was sent leaves no record
+ *       behind; once the opening transaction is out, its key stays (lib/new-account.ts)
  *
  * RUN: pnpm --filter @lumenia/web test:claimhome   (offline, no keys, no network)
  */
@@ -325,9 +327,86 @@ async function accountsOnOneDevice(): Promise<void> {
   await inAppBrowser();
   await secretsDropped(ks);
   await claimedWithNoHome(ks);
+  await refusedOpening(ks);
 }
 
 type Keystore = typeof import("./keystore");
+
+/** [n] "Get started" on a phone whose account the sponsor would not open, then a second try. */
+async function refusedOpening(ks: Keystore): Promise<void> {
+  console.log("\n[n] an account that could not be opened");
+  const { createUserAccount } = await import("./new-account");
+  const sponsorUrl = "https://sponsor.invalid";
+  const refused = new Error("/create-account → 400: new accounts from this connection are paused for today");
+  const lost = new Error("Network Error");
+
+  await ks.clearKeystore();
+  const first = await throwsWith(() => createUserAccount({ sponsorUrl, open: async () => Promise.reject(refused) }));
+  ok("refused before anything was sent: the caller hears why, and no record and no home are left", first === refused && (await ks.listAccounts()).length === 0 && (await ks.getHome()) === null);
+
+  const opened = await createUserAccount({
+    sponsorUrl,
+    open: async ({ signer, onSubmitting }) => {
+      ok("the key is on the device before the opening transaction is sent", await ks.hasAccountKey(signer.publicKey()));
+      onSubmitting?.();
+      return { hash: "ab".repeat(32) };
+    },
+  });
+  const one = await ks.listAccounts();
+  ok("the next try leaves ONE account, and it is the home", one.length === 1 && one[0]!.pubkey === opened.address && (await ks.getHome())?.pubkey === opened.address);
+
+  const second = await throwsWith(() => createUserAccount({ sponsorUrl, open: async () => Promise.reject(refused) }));
+  ok("a refused second account leaves the one in use exactly as it was", second === refused && (await ks.listAccounts()).length === 1 && (await ks.getHome())?.pubkey === opened.address);
+
+  await ks.clearKeystore();
+  let sentFor = "";
+  const third = await throwsWith(() =>
+    createUserAccount({
+      sponsorUrl,
+      open: async ({ signer, onSubmitting }) => {
+        sentFor = signer.publicKey();
+        onSubmitting?.();
+        throw lost;
+      },
+    }),
+  );
+  const held = await ks.listAccounts();
+  ok("an answer lost AFTER it was sent keeps the key: that account may be on the ledger", third === lost && held.length === 1 && held[0]!.pubkey === sentFor && (await ks.getHome())?.pubkey === sentFor);
+
+  /* The only key of an account nobody has backed up yet lives in this storage. */
+  const asked: string[] = [];
+  const browser = (userAgent: string, kept: boolean, answer: () => Promise<boolean> = async () => true) => ({
+    userAgent,
+    storage: { persisted: async () => (asked.push("persisted"), kept), persist: async () => (asked.push("persist"), answer()) },
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const CHROME = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36";
+  ks.askToKeepStorage(browser(CHROME, false));
+  await settle();
+  ok("the browser is asked to keep the storage a key was saved in", asked.join(" ") === "persisted persist", asked.join(" "));
+  asked.length = 0;
+  ks.askToKeepStorage(browser(CHROME, true));
+  await settle();
+  ok("...once: storage it already keeps is not asked for again", asked.join(" ") === "persisted", asked.join(" "));
+  asked.length = 0;
+  ks.askToKeepStorage(browser("Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0", false));
+  await settle();
+  ok("not in Firefox, which would put a permission question over a claim", asked.length === 0);
+  ks.askToKeepStorage(browser(CHROME, false, async () => Promise.reject(new Error("no"))));
+  ks.askToKeepStorage({ userAgent: CHROME });
+  ks.askToKeepStorage(undefined);
+  await settle();
+  ok("a refusal, or a browser without the call, changes nothing and throws nowhere", true);
+  const store = source("lib", "keystore.ts");
+  ok("both ways of saving a key ask", (store.match(/^  askToKeepStorage\(\);$/gm) ?? []).length === 2);
+
+  const sponsor = source("lib", "sponsor.ts");
+  ok("prepareAccount says so just before it sends, after its checks and the signature",
+    /await signer\.sign\(sandwich\);\s*onSubmitting\?\.\(\);\s*const \{ hash \} = await submitOrConfirm\(server, sandwich, net\);/.test(sponsor));
+  const shell = source("components", "brand", "AppShell.tsx");
+  ok("the app shell opens an account that is not there on practice money too",
+    /function KeepAccountReceivable\(\) \{[\s\S]{0,160}if \(!account\) return;\s*\/\/[^\n]*\n\s*void ensureCanReceive\(account\.address,/.test(shell));
+}
 
 /**
  * [m] The whole story on the REAL keystore: the claim settles with no home, the next visit of /home

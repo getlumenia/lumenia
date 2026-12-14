@@ -72,11 +72,15 @@ const NAV: { href: string; label: string; optional?: boolean }[] = [
  * /add-money where there is room to explain them, plus one line in the account menu at the moment
  * an address is copied. `ensureCanReceive` shares one guard between every caller so the sponsor is
  * never asked for two reserves.
+ *
+ * On practice money too, since 2026-12-14. An account whose opening was sent and never confirmed kept
+ * its key and stayed this device's home whether or not it was on the ledger (lib/new-account.ts), and
+ * nothing on practice money opened it later: money could not be gathered into it or sent from it.
  */
 function KeepAccountReceivable() {
   const { network, account, getSigner, unlocked } = useWallet();
   useEffect(() => {
-    if (network !== "public" || !account) return;
+    if (!account) return;
     // Opening the account's own dollar line moves no money (lib/wallet.tsx getSigner).
     void ensureCanReceive(account.address, () => getSigner({ movesMoney: false })).catch(() => {
       /* the account menu says so, at the point the address is handed out */
