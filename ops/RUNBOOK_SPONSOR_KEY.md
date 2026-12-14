@@ -296,7 +296,7 @@ each rotation's `SetOptions`, and the drain in step 3.
   scheduled runs hours late or skip them, so detection can take longer), which opens one issue when
   a Worker's run stamp is missing, older than 45 minutes or more than 5 minutes in the future, when
   its full-run stamp (`watchdog:<network>:lastfull`, written only when every check completed) is
-  older than 3 hours, or when the mainnet Worker reports `alerting.configured` other than true: the
-  watchdog's liveness, its coverage and, on mainnet, its delivery configuration are monitored from
-  a schedule that can run late.
+  older than 3 hours, when the mainnet Worker reports `alerting.configured` other than true, or when
+  a Worker is halted, cannot sign, or says the mail provider refused the last mail to the owner: the
+  watchdog's liveness, its coverage and its delivery are monitored from a schedule that can run late.
 - OZ Monitor configs (ops/monitor) remain a documented, not-deployed richer alternative.
