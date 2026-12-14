@@ -39,8 +39,9 @@ import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../l
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
 import { SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
-import { pilotLimitReached, sendRefusalWords, sponsorReason } from "../../../lib/send-refusal";
+import { pilotLimitReached, practiceMoneyWords, sendRefusalWords, sponsorReason } from "../../../lib/send-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
+import { getTestMoney } from "../../../lib/receive";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -332,7 +333,7 @@ export default function SendPage() {
     if (Number.parseFloat(balance) > 0) return;
     toppedUp.current = true;
     // Kept, not discarded: a send pressed before this lands must wait for it, not fail.
-    topUp.current = getTestMoney();
+    topUp.current = refill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, balance, faucetBusy]);
 
@@ -423,21 +424,17 @@ export default function SendPage() {
     );
   }
 
-  async function getTestMoney(): Promise<string | null> {
+  /** Practice money for a sender with none. The balance it leaves, or null when it did not come. */
+  async function refill(): Promise<string | null> {
     setFaucetBusy(true);
     setError("");
     try {
-      const res = await fetch(`${sponsorUrl()}/faucet`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ recipientPublicKey: account!.address }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error ?? "faucet unavailable");
+      await getTestMoney(sponsorUrl(), account!.address);
       const t = await loadTotalUsd(accountsForTotal(account!.address, accounts));
       setBalance(t.usd);
       return t.usd;
     } catch (e) {
-      setError((e as Error).message);
+      setError(practiceMoneyWords(e));
       return null;
     } finally {
       setFaucetBusy(false);
@@ -505,7 +502,7 @@ export default function SendPage() {
         amt > Number.parseFloat(known)
       ) {
         toppedUp.current = true;
-        known = await getTestMoney();
+        known = await refill();
       }
       if (known !== null && amt > Number.parseFloat(known)) return setError("That's more than you have.");
     }

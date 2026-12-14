@@ -323,6 +323,13 @@ export const copy = {
     shares: (least: number, most: number) => `A group link can have ${least} to ${most} shares. Your money hasn't moved.`,
     notNow: "We can't make links right now. Your money hasn't moved. Try again in a few minutes.",
   },
+  /** Practice money that did not come (lib/send-refusal.ts). Nobody's money was moving, so none of these says it is safe. */
+  practiceMoney: {
+    today: "You've had all of today's practice money. Try again tomorrow.",
+    tooMany: "Too many tries in a minute. Wait a moment, then try again.",
+    paused: "Lumenia is paused right now, so there is no practice money to get. Please try again later.",
+    later: "We couldn't get practice money just now. Try again in a moment.",
+  },
   /**
    * Feedback — the "report a problem" channel (FeedbackDialog → sponsor /feedback,
    * isolated store, contact optional). ADDITIVE-ONLY block: this file is in the

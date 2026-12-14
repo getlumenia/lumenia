@@ -61,3 +61,13 @@ export function sendRefusalWords(e: unknown): string | null {
   if (/fail-closed/i.test(why)) return w.notNow;
   return null;
 }
+
+/** The words for practice money that did not come, whatever went wrong (lib/receive.ts getTestMoney). */
+export function practiceMoneyWords(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e ?? "");
+  const why = sponsorReason(e);
+  const w = copy.practiceMoney;
+  if (/today's \d{1,6} practice dollars|practice money was taken from this connection/i.test(why)) return w.today;
+  if (/\bhalted\b/i.test(why)) return w.paused;
+  return /(?:->|→) 429:/.test(message) ? w.tooMany : w.later;
+}

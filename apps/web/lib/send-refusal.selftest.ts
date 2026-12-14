@@ -8,7 +8,7 @@
  * RUN: pnpm --filter @lumenia/web test:sendrefusal
  */
 import { copy } from "./copy";
-import { pilotLimitReached, sendRefusalWords, sponsorReason } from "./send-refusal";
+import { pilotLimitReached, practiceMoneyWords, sendRefusalWords, sponsorReason } from "./send-refusal";
 
 let passed = 0;
 let failed = 0;
@@ -61,6 +61,14 @@ const spent = answer(403, "pilot limit reached: 5 transactions used");
 ok("an invited account that used its sends is told apart, with how many it had", pilotLimitReached(spent)?.limit === 5 && sendRefusalWords(spent) === null);
 ok("  ...a limit of the day too, and one that does not say its number", pilotLimitReached(answer(403, "pilot limit reached: 20 transactions used today"))?.limit === 20 && pilotLimitReached(answer(403, "pilot limit reached"))?.limit === null);
 ok("  ...and nobody else is", [answer(403, "this wallet is not on the pilot allowlist yet"), answer(403, "this wallet's pilot access was revoked"), answer(400, "each share is below the minimum"), new Error("pilot limit reached"), null].every((e) => pilotLimitReached(e) === null));
+
+// Practice money that did not come: the sentences of lib/faucet-budget.ts, the halt, and everything else.
+const p = copy.practiceMoney;
+const faucet = (status: number, error: string) => new Error(`/faucet -> ${status}: ${JSON.stringify({ error })}`);
+ok("practice money: today's is gone, for the account or for the connection", [faucet(400, "this account has taken today's 10 practice dollars; try again tomorrow"), faucet(400, "too much practice money was taken from this connection today; try again tomorrow")].every((e) => practiceMoneyWords(e) === p.today));
+ok("  ...a pause and a hurry have their own words", practiceMoneyWords(faucet(503, "sponsor temporarily halted")) === p.paused && practiceMoneyWords(faucet(429, "rate limited")) === p.tooMany);
+ok("  ...and anything else is said in one line", [faucet(503, "faucet not configured"), new TypeError("Failed to fetch"), new Error("/faucet -> 202: not seen on the ledger"), null].every((e) => practiceMoneyWords(e) === p.later));
+ok("  ...none of it in the machinery's words", Object.values(p).every((s) => !/sponsor|faucet|usdc|halted|testnet|\d{3}/i.test(s)));
 
 console.log(failed === 0 ? `\n ✅ SEND REFUSAL TESTS PASS (${passed}/${passed + failed})` : `\n ❌ SEND REFUSAL TESTS FAIL (${failed} failed)`);
 if (failed > 0) process.exit(1);
