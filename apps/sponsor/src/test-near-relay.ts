@@ -493,6 +493,7 @@ async function main(): Promise<void> {
     check("GET /near/relay is 405", (await call("/near/relay")).status === 405);
     const pre = await worker.fetch(new Request("https://sponsor.test/near/relay", { method: "OPTIONS" }), ENV);
     check("OPTIONS /near/relay is the Worker's CORS preflight (204, allow-origin set)", pre.status === 204 && pre.headers.get("access-control-allow-origin") === "https://getlumenia.com");
+    check("and a browser may keep that answer for two hours", pre.headers.get("access-control-max-age") === "7200");
   }
 
   console.log("\n[health] GET /near/health");

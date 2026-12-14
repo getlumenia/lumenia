@@ -522,7 +522,10 @@ const handlers = {
     const method = request.method;
     const url = new URL(request.url).pathname;
 
-    if (method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
+    /* The preflight answer is the same for every route, so a browser may keep it for two hours (the
+       most Chrome honours). Unsaid, it keeps it five seconds, and nearly every POST from the web app
+       paid a second round trip first. */
+    if (method === "OPTIONS") return new Response(null, { status: 204, headers: { ...corsHeaders(), "access-control-max-age": "7200" } });
 
     try {
       // KMS-aware bootstrap: with KMS_KEY_ID set the sponsor signs via AWS KMS (no hot key). Only the
