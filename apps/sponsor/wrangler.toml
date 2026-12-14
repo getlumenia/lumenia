@@ -223,6 +223,13 @@ KMS_REGION = "eu-central-1"
 LUMENDROP_LEGACY_CONTRACTS = ""
 # The wasm the escrow is expected to run; the watchdog pages if the deployed bytecode differs.
 LUMENDROP_WASM_HASH = "38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a"
+# The announced next code (see the testnet block): LumenDrop 0.3.0 as the public Linux runner builds it,
+# the release pin in contracts/lumen-drop/release-pins.txt. NOT installed: the running 0.2.0 has no
+# notice period, so the 2-of-3 owner installs 0.3.0 in one step (ops/mainnet-owner.sh install-030).
+# This line has to be live before that, or the watchdog halts the sponsor on the new hash. After the
+# install: move this hash to LUMENDROP_WASM_HASH, put 0.4.0's here (f09e9f14..., proposed right after),
+# deploy.
+LUMENDROP_WASM_NEXT = "a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366"
 # Who controls the mainnet escrow, as one line (see the testnet block above for what it is and how
 # to re-pin; here: owner-pin -- --network mainnet, then `npx wrangler deploy --env mainnet`). Read
 # 2026-12-11 23:33 UTC at ledger 65,948,150: the 2-of-3 cold owner set up on 2026-09-18 (the master

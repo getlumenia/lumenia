@@ -8,7 +8,7 @@
  * a typo would page CRITICAL on the first run after a deploy.
  */
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { wranglerVar } from "./cli/deployment.js";
+import { wranglerVar, wranglerVars } from "./cli/deployment.js";
 import {
   accountLedgerKey,
   controlChanges,
@@ -258,6 +258,12 @@ function main(): void {
     ].join("\n");
     check("a testnet var is read from the top-level block", wranglerVar("testnet", "LUMENDROP_CONTRACT", toml) === "CTESTNET" && wranglerVar("testnet", "LUMENDROP_OWNER_PIN", toml) === "v1 owner=none");
     check("a mainnet var is read from its own block, and never inherited from testnet", wranglerVar("mainnet", "LUMENDROP_CONTRACT", toml) === "CMAINNET" && wranglerVar("mainnet", "LUMENDROP_OWNER_PIN", toml) === undefined);
+    check(
+      "and all of a block's vars at once (watchdog-preflight): nothing of the other network's, nothing of a later table",
+      JSON.stringify(wranglerVars("testnet", toml)) === JSON.stringify({ LUMENDROP_CONTRACT: "CTESTNET", LUMENDROP_OWNER_PIN: "v1 owner=none" }) &&
+        JSON.stringify(wranglerVars("mainnet", toml)) === JSON.stringify({ LUMENDROP_CONTRACT: "CMAINNET", OTHER_LUMENDROP_OWNER_PIN: "not this one" }),
+      JSON.stringify([wranglerVars("testnet", toml), wranglerVars("mainnet", toml)]),
+    );
     check("a commented line and a longer name that ends the same are not the var", wranglerVar("testnet", "LUMENDROP_OWNER_PIN", toml.replace('LUMENDROP_OWNER_PIN = "v1 owner=none"\n', "")) === undefined);
     check("a name the file does not have: undefined", wranglerVar("testnet", "NOPE", toml) === undefined);
 

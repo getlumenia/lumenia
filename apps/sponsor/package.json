@@ -78,6 +78,7 @@
     "aid": "tsx src/aid.ts",
     "sign-latency": "tsx src/cli/sign-latency.ts",
     "test:sign-latency": "tsx src/test-sign-latency.ts",
+    "watchdog-preflight": "tsx src/cli/watchdog-preflight.ts",
     "deploy-check": "tsx src/cli/deploy-check.ts",
     "test:deploy-check": "tsx src/test-deploy-check.ts",
     "test:signer-health": "tsx src/test-signer-health.ts",
