@@ -17,7 +17,7 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 import { DEFAULT_ARGON, type ArgonParams } from "../../../lib/argon";
-import { savePhase2, unlockPhase2, savePhase1, unlockPhase1, clearKeystore } from "../../../lib/keystore";
+import { savePhase2, unlockPhase2, savePhase1, unlockPhase1, clearKeystore, listAccounts } from "../../../lib/keystore";
 import { localSignerFromSeed } from "../../../lib/signer";
 import { failoverHorizon } from "../../../lib/failover-clients";
 
@@ -36,6 +36,31 @@ interface Result {
 function jsHeapMiB(): number | null {
   const perf = performance as unknown as { memory?: { usedJSHeapSize: number } };
   return perf.memory ? Math.round(perf.memory.usedJSHeapSize / (1024 * 1024)) : null;
+}
+
+/** The accounts this page made in this browser. The app and this page share one key store. */
+const MADE_HERE = "lumenia:spike-accounts";
+
+function madeHere(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(MADE_HERE) ?? "[]") as unknown;
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Called before the key is stored, so an account of ours is never taken for somebody's own. */
+function rememberMade(pubkey: string): void {
+  localStorage.setItem(MADE_HERE, JSON.stringify([...madeHere(), pubkey]));
+}
+
+/** Stop unless every account in this browser is one of ours: this page adds accounts and clears them all. */
+async function onlyOurAccounts(): Promise<void> {
+  const ours = new Set(madeHere());
+  if ((await listAccounts()).some((a) => !ours.has(a.pubkey))) {
+    throw new Error("this browser holds an account this page did not make; use a fresh browser profile");
+  }
 }
 
 async function signRealOp(seed: Uint8Array, pubkey: string): Promise<string> {
@@ -72,6 +97,7 @@ export default function SpikeHarness() {
     setResult(null);
     setLog([]);
     try {
+      await onlyOurAccounts();
       say(`params: ${params.memMiB} MiB · time ${params.time} · lanes ${params.parallelism}`);
       const kp = Keypair.random();
       const pubkey = kp.publicKey();
@@ -83,13 +109,14 @@ export default function SpikeHarness() {
       if (!fb.ok) throw new Error(`friendbot ${fb.status} (rate-limited? that's network, retry)`);
 
       say("③ Argon2id encrypt + IndexedDB persist…");
+      rememberMade(pubkey);
       const { deriveMs: encryptMs } = await savePhase2(pubkey, seed, password, params);
       seed.fill(0); // wipe in-memory seed → the unlock MUST read from IndexedDB
       seed = null;
       say(`   encrypt derive ${Math.round(encryptMs)} ms`);
 
       say("④ read IndexedDB + Argon2id decrypt…");
-      const un = await unlockPhase2(password);
+      const un = await unlockPhase2(password, pubkey);
       say(`   decrypt derive ${Math.round(un.deriveMs)} ms`);
 
       say("⑤ sign a REAL testnet op + submit…");
@@ -116,11 +143,13 @@ export default function SpikeHarness() {
   async function testPhase1() {
     setRunning(true);
     try {
+      await onlyOurAccounts();
       const kp = Keypair.random();
       const seed = new Uint8Array(kp.rawSecretKey());
+      rememberMade(kp.publicKey());
       await savePhase1(kp.publicKey(), seed);
       seed.fill(0);
-      const back = await unlockPhase1();
+      const back = await unlockPhase1(kp.publicKey());
       const ok = Keypair.fromRawEd25519Seed(Buffer.from(back)).publicKey() === kp.publicKey();
       back.fill(0);
       say(ok ? "✅ Phase-1 (device key) round-trip OK" : "❌ Phase-1 mismatch");
@@ -128,6 +157,17 @@ export default function SpikeHarness() {
       say(`❌ phase-1: ${(e as Error).message}`);
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function clearOurs() {
+    try {
+      await onlyOurAccounts();
+      await clearKeystore();
+      localStorage.removeItem(MADE_HERE);
+      say("cleared keystore");
+    } catch (e) {
+      say(`❌ ${(e as Error).message}`);
     }
   }
 
@@ -200,7 +240,7 @@ export default function SpikeHarness() {
             Phase-1 test
           </button>
           <button
-            onClick={() => clearKeystore().then(() => say("cleared keystore"))}
+            onClick={clearOurs}
             disabled={running}
             className="h-11 flex-1 rounded-full border border-line text-sm disabled:opacity-60"
           >
