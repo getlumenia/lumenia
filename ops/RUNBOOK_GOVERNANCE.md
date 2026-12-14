@@ -71,6 +71,12 @@ downloaded and checked.
    Worker", and does not halt.
 9. **Re-pin:** set `LUMENDROP_WASM_HASH` to the new hash, delete `LUMENDROP_WASM_NEXT`, deploy.
    Note the install transaction next to the version in `release-pins.txt`.
+10. **Once 0.4.0 runs on mainnet: the texts.** The branch `web/returns-live-text` holds the public
+   pages, the README and SECURITY.md in the words that are true from then on: a link nobody claims
+   goes back by itself, and every change of the code waits seven days. Set that day's date for `/`,
+   `/roadmap` and `/privacy` in `apps/web/app/sitemap.ts` and for the guides in
+   `apps/web/lib/learn.ts` (`GUIDES_UPDATED`), then merge it. Inside the app nothing has to change:
+   those screens ask the escrow.
 
 **The first mainnet install (0.2.0 to 0.3.0) is the exception:** 0.2.0 installs in one step,
 with no notice. `ops/mainnet-owner.sh install-030` does it (two keys), after steps 1 to 3 and 7
