@@ -1168,7 +1168,7 @@ async function main() {
     { name: "/send-link", bid: 4000n, run: () => sendLinkHandler(noHorizon, config, stubSigner, { xdr: sendXdr, senderPublicKey: sender.publicKey() }) },
     { name: "/payout", bid: 2000n, run: () => payoutHandler(noHorizon, config, stubSigner, { xdr: payoutXdr, senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" }) },
     { name: "/sweep", bid: 4000n, run: () => sweepHandler(noHorizon, config, stubSigner, { xdr: sweepXdr, throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }) },
-    { name: "/create-account (sponsor path)", bid: 400n, run: () => createAccountHandler(horizonFor([]), config, stubSigner, { recipientPublicKey: recipient.publicKey() }) },
+    { name: "/create-account (sponsor path)", bid: 4000n, run: () => createAccountHandler(horizonFor([]), config, stubSigner, { recipientPublicKey: recipient.publicKey() }) },
   ];
   const outcome = async (run: () => Promise<unknown>): Promise<string> => {
     try {
@@ -1252,12 +1252,12 @@ async function main() {
   const chanSigned = await outcome(() => createAccountHandler(horizonFor([]), config, recordingSigner, { recipientPublicKey: recipient.publicKey() }, channels));
   check(
     "/create-account (channel path): the sandwich fee is in the counter BEFORE the sponsor is asked to sign",
-    chanSigned === "signed" && feeAtSign[0] === 400n,
+    chanSigned === "signed" && feeAtSign[0] === 4000n,
     `${chanSigned}, ${feeAtSign.join("/")}`,
   );
   check(
     "a signer failure on the channel path gives that charge back before the sponsor path charges its own: one onboarding, counted once",
-    feeAtSign.length === 2 && feeAtSign[1] === 400n && (chanOpenKv.store.get(todayFeeKey) ?? 0n) === 0n,
+    feeAtSign.length === 2 && feeAtSign[1] === 4000n && (chanOpenKv.store.get(todayFeeKey) ?? 0n) === 0n,
     `${feeAtSign.join("/")}, counter ${chanOpenKv.store.get(todayFeeKey)}`,
   );
 

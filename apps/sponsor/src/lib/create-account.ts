@@ -32,7 +32,6 @@
  * validator guards the /feebump path, where the client builds the tx.
  */
 import {
-  BASE_FEE,
   Operation,
   StrKey,
   TransactionBuilder,
@@ -43,6 +42,7 @@ import { chargeSponsorFee, isPublicRefusal, signCharged, type FeeCharge } from "
 import type { SponsorConfig } from "./config";
 import type { SponsorSigner } from "./signer";
 import { CHANNEL_TX_TIMEOUT_SECONDS, type ChannelManager } from "./channels";
+import { CLASSIC_BID_PER_OP_STROOPS } from "./stellar.js";
 
 /** The source-account interface TransactionBuilder accepts (the concrete Account class OR
  * Horizon's AccountResponse from loadAccount both satisfy it). */
@@ -125,7 +125,9 @@ function assembleSandwich(
   trustlineOnly = false,
 ): Transaction {
   const builder = new TransactionBuilder(sourceAccount, {
-    fee: BASE_FEE,
+    // The same headroom every other route bids: on a full ledger the minimum waits until its time
+    // window closes, and the person opening an account sees a claim that did not go through.
+    fee: String(CLASSIC_BID_PER_OP_STROOPS),
     networkPassphrase: config.networkPassphrase,
   }).addOperation(
     Operation.beginSponsoringFutureReserves({ sponsoredId: recipientPublicKey, source: sponsorPublicKey }),
