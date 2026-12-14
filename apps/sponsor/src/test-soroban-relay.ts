@@ -1582,6 +1582,37 @@ async function main() {
     clearKv();
   }
 
+  console.log("\n[20] a superseded escrow is exit-only: what it holds is released through it, and no third contract is called");
+  {
+    // What test:legacy proves with real transfers, held here because that suite needs the network.
+    const config = makeConfig({ network: "testnet", sponsorSecret: sponsor.secret(), usdcIssuer: issuer.publicKey(), lumendropContract: CONTRACT, lumendropLegacyContracts: [SUPERSEDED] });
+    const third = "CDYEDHBPMDOOZSJGB2Z6JVK7GS3S5CWNXNGTEPMJFS25TAWSYHTXA2RF";
+    /** The contract the sponsor was asked to sign a call to, or the refusal, with the simulations made. */
+    const signedFor = async (relay: (signer: SponsorSigner, deps: RelayDeps) => Promise<unknown>): Promise<string> => {
+      const sim = depsFor();
+      let contract = "";
+      const signer: SponsorSigner = {
+        publicKey: () => sponsor.publicKey(),
+        sign: (tx) => {
+          const op = ("innerTransaction" in tx ? tx.innerTransaction : tx).operations[0] as unknown as { func: xdr.HostFunction };
+          contract = Address.fromScAddress(op.func.invokeContract().contractAddress()).toString();
+          throw new Error(SENTINEL);
+        },
+      };
+      const message = await relay(signer, sim.deps).then(() => "returned", (e) => (e as Error).message);
+      return message === SENTINEL ? contract : `${message}, ${sim.calls.simulate} simulated`;
+    };
+    const claimOn = (contract?: string) => signedFor((signer, deps) => relayClaimHandler(config, signer, { ...claimInput(), contract }, undefined, deps));
+    const reclaimOn = (contract: string) => signedFor((signer, deps) => relayReclaimHandler(config, signer, { xdr: buildReclaim({ contract }).toXDR(), senderPublicKey: sender.publicKey() }, deps));
+
+    const [old, current] = [await claimOn(SUPERSEDED), await claimOn()];
+    check("a claim that names the superseded escrow is made on it, and one that names none on the current one", old === SUPERSEDED && current === CONTRACT, `${old} / ${current}`);
+    const taken = await reclaimOn(SUPERSEDED);
+    check("a reclaim from the superseded escrow is paid for", taken === SUPERSEDED, taken);
+    const refused = [await claimOn(third), await reclaimOn(third)];
+    check("a claim or a reclaim on any other contract is refused before it is simulated", refused.every((r) => r === `contract not allowed: ${third}, 0 simulated`), refused.join(" / "));
+  }
+
   console.log("\n============================================================");
   console.log(fail === 0 ? ` ✅ V2 RELAY GUARD TESTS PASS (${pass}/${pass})` : ` ❌ ${fail} FAILURES (${pass} passed)`);
   console.log("============================================================");
