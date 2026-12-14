@@ -635,7 +635,8 @@ async function main() {
   );
   check("the elided :: form collapses the same as the expanded one",
     ipBucket("2a02:db8:1234:5678::1") === ipBucket("2a02:db8:1234:5678:0:0:0:2"));
-  check("IPv4 is untouched", ipBucket("203.0.113.9") === "203.0.113.9");
+  check("IPv4 is untouched", ipBucket("203.0.113.9") === "203.0.113.9" && ipBucket("203.0.113.9", 48) === "203.0.113.9");
+  check("a count that asks for the /48 sees one customer's whole block as one caller", ipBucket("2a02:db8:1234:5678::1", 48) === "2a02:db8:1234::/48" && ipBucket("2a02:db8:1234:ffff::9", 48) === "2a02:db8:1234::/48");
   // A route's own buckets are named AFTER the address is bucketed. Prepended to the address, the
   // prefix used to parse as the first IPv6 group, so "rec:" kept a /48 instead of a /64.
   check(
