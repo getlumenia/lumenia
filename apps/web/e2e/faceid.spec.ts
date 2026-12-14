@@ -241,6 +241,7 @@ test.describe("Face ID account discovery", () => {
         // and /account shows the account locked, with no warning about an old password.
         await expect(page.getByText("Locked with your password")).toBeVisible({ timeout: 30000 });
         await expect(note, "its own backup password is accepted, below the floor, with no warning").toHaveCount(0);
+        await expect(page.getByText(/, backed up$/).first(), "and the page knows the account has a backup").toBeVisible();
       }
       await context.close();
     });

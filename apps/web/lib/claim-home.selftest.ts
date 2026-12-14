@@ -315,6 +315,23 @@ async function accountsOnOneDevice(): Promise<void> {
     );
   }
 
+  console.log("\n[f2] an account Face ID opens keeps the lock it has here (keepFaceIdAccount)");
+  {
+    const { keepFaceIdAccount } = await import("./user-accounts");
+    await ks.clearKeystore();
+    const back = Keypair.random();
+    const fresh = await keepFaceIdAccount(back.publicKey(), seedOf(back));
+    ok("new to this device: kept as a deliberate account, with no password yet, so the lock is offered", !fresh.alreadyHere && !fresh.locked && (await ks.listAccounts())[0]?.phase === 1 && (await ks.listAccounts())[0]?.kind === "user");
+    await ks.savePhase2(back.publicKey(), seedOf(back), PW, FAST);
+    const again = await keepFaceIdAccount(back.publicKey(), seedOf(back));
+    const rec = (await ks.listAccounts())[0];
+    ok("already here behind a password: the password stays on it", again.alreadyHere && again.locked && rec?.phase === 2 && rec.kind === "user");
+    ok("  ...and is still the one that opens it", Keypair.fromRawEd25519Seed(Buffer.from((await ks.unlockPhase2(PW, back.publicKey())).seed)).publicKey() === back.publicKey());
+    const wallet = source("lib", "wallet.tsx");
+    ok("both ways back with Face ID go through it, and the wallet writes no unlocked record itself", (wallet.match(/await keepFaceIdAccount\(pub, seed\)/g) ?? []).length === 2 && !/savePhase1/.test(wallet));
+    ok("a find records that a backup exists, with the email unknown", /markBackedUp\(pub, null, null\)/.test(wallet));
+  }
+
   console.log("\n[g] the per-device limit");
   {
     await ks.clearKeystore();

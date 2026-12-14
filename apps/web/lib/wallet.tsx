@@ -9,7 +9,7 @@
  * v2 swaps the concrete signer without touching this shape.
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { getHome, listAccounts, unlockPhase1, unlockPhase2, savePhase1, savePhase2, setHome, setActive, removeAccount, isPublished, type Phase, type AccountKind } from "./keystore";
+import { getHome, listAccounts, unlockPhase1, unlockPhase2, savePhase2, setHome, setActive, removeAccount, isPublished, type Phase, type AccountKind } from "./keystore";
 import type { Signer } from "./signer";
 import { loadWalletKeys, warmWalletKeys } from "./on-demand";
 import { NeedsBackupError, NeedsPasswordError } from "./signer-error";
@@ -35,8 +35,8 @@ import {
   type PilotStanding,
   type PilotState,
 } from "./pilot-access";
-import { forgetBackupRecord, hasBackup } from "./backup-record";
-import { pinActiveAsUser } from "./user-accounts";
+import { forgetBackupRecord, hasBackup, markBackedUp } from "./backup-record";
+import { keepFaceIdAccount, pinActiveAsUser } from "./user-accounts";
 import { accountKeyOf } from "./strkey";
 import { DEFAULT_AUTO_LOCK, idleLockDue, readAutoLock, writeAutoLock, type AutoLockMinutes } from "./lock";
 
@@ -138,6 +138,8 @@ interface WalletState {
   findAccountWithFaceId: () => Promise<{
     address: string;
     alreadyHere: boolean;
+    /** It was already here behind a password, which it keeps: there is no lock to offer. */
+    locked: boolean;
     hasPasswordCopy: boolean;
     /** The backup's password copy (ciphertext), so the lock step can tell a typed password that already opens it. */
     passwordCopy: PasswordCopy | null;
@@ -707,9 +709,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       try {
         const signer = localSignerFromSeed(seed);
         const pub = signer.publicKey();
-        // Adopt device-locally with the device key (Phase 1) — they authenticated biometrically,
-        // so no separate password; the "Back up your money" card can add one later.
-        await savePhase1(pub, seed, "user"); // restored on purpose → never swept
+        // They authenticated biometrically, so no separate password is asked for; the "Back up your
+        // money" card can add one later, and one that is already there stays.
+        await keepFaceIdAccount(pub, seed);
         rememberFaceKey(pub, credentialId, true);
         await adoptRestored(pub);
         setSessionSeed(seed);
@@ -733,11 +735,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
    * cross-check that the seed we just decrypted really is the account the passkey names.
    *
    * `alreadyHere` distinguishes "we brought your money back" from "you already had it here",
-   * so a second tap reads as reassurance rather than as an error.
+   * so a second tap reads as reassurance rather than as an error. An account that was here behind a
+   * password keeps it (lib/user-accounts.ts keepFaceIdAccount).
    */
   const findAccountWithFaceId = useCallback(async (): Promise<{
     address: string;
     alreadyHere: boolean;
+    locked: boolean;
     hasPasswordCopy: boolean;
     passwordCopy: PasswordCopy | null;
   }> => {
@@ -771,10 +775,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const named = opened !== null && opened.every((byte, i) => byte === userHandle[i]);
       if (!named) throw new Error("This passkey doesn't match the backup it opened.");
     }
-    const before = await getHome();
+    let kept: Awaited<ReturnType<typeof keepFaceIdAccount>>;
     try {
-      await savePhase1(pub, seed, "user"); // found on purpose → never swept
+      kept = await keepFaceIdAccount(pub, seed);
       rememberFaceKey(pub, credentialId, true);
+      markBackedUp(pub, null, null); // a backup just opened it; which email it has, Face ID cannot say
       await adoptRestored(pub);
       setSessionSeed(seed);
     } finally {
@@ -784,7 +789,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const passwordCopy = findCopy(box, "password") ?? null;
     return {
       address: pub,
-      alreadyHere: before?.pubkey === pub,
+      ...kept,
       hasPasswordCopy: Boolean(passwordCopy),
       passwordCopy,
     };
