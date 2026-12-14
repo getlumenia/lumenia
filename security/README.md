@@ -109,14 +109,14 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
 which file.
 
-### What runs where (2026-12-11)
+### What runs where (2026-12-14)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `f30c0ad0`, deployed 2026-12-11 23:59:42 UTC from an uncommitted tree (`e9990d9f` ran before it) | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
+| Sponsor Worker | version `e708fcd5` (tag `7356845`), deployed 2026-12-14 05:47:20 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
 | Sponsor signer | environment hot key | environment hot key |
 
 **Mainnet lags this package.** Mainnet runs 0.2.0, and its Worker runs the 2026-10-10 build without
@@ -206,7 +206,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
   publicly or goes to reviewers on request. Until then it is not in the repository.
-- **Open findings are open.** REMEDIATION_LOG.md has 159 rows; 64 are open and 16 partly fixed.
+- **Open findings are open.** REMEDIATION_LOG.md has 162 rows; 55 are open and 16 partly fixed.
 
 ## Reporting a vulnerability
 

@@ -32,7 +32,8 @@ Each mitigation carries one of these status words:
 - **testnet Worker**: in code and live on the testnet sponsor only. The mainnet sponsor still runs
   the 2026-10-10 build (version `dd9408b4`, commit `c961c69`).
 - **web**: in the web app on `main`, which the web host deploys.
-- **code only**: written but not deployed, and uncommitted at writing unless a commit is named.
+- **code only**: committed on the branch `sow3/engineering` (pull request #72), not deployed.
+- **pull request #72**: the same, for the web app: the website runs it once the request is merged.
 - **open**: not done.
 
 ## 1. What are we working on?
@@ -96,7 +97,7 @@ Each value below was read from the network or from the Workers' public `/health`
 | Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker | version `f30c0ad0`, deployed 2026-12-11 23:59:42 UTC from uncommitted code (`e9990d9f` ran from 2026-12-11 18:43:52 UTC until then) | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
+| Sponsor Worker | version `e708fcd5` (commit `7356845`), deployed 2026-12-14 05:47:20 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
@@ -171,7 +172,7 @@ flowchart LR
 | F1 | Sender client to Worker | `/v2-deposit`: a link funded by a sender-signed `deposit` or `create_drop`. `/send-link`: a v1 claimable balance to a known address. `/create-account` and `/feebump`. All are value routes behind the kill switch, the caps and, on mainnet, the pilot list. |
 | F2 | Worker to RPC or Horizon to the network | Fee-bumped transactions. The fee source is the sponsor, or a channel account that the sponsor fee-bumps. |
 | F3 | Sender to recipient | The link URL. After `#` sits the link secret, or a seed when the link has a password. This flow is outside every system the project runs. |
-| F4 | Recipient browser to RPC or Horizon | Link status, balances and history. The deployed site also reads the `claim_message` bytes it signs here; the working tree builds them in the browser (Tamper.4). |
+| F4 | Recipient browser to RPC or Horizon | Link status, balances and history. The deployed site also reads the `claim_message` bytes it signs here; pull request #72 builds them in the browser (Tamper.4). |
 | F5 | Recipient browser to Worker | `/create-account`: a sponsored 0-XLM account and a USDC trustline. `/v2-claim`: the link public key, the signature and the payout. |
 | F6 | Worker cron, or anyone, to the network | `return_drop` / `return_pool` after expiry (0.4.0), directly or through `/v2-return`. The sender's own `reclaim` goes through `/v2-reclaim`. |
 | F7 | Recipient (payout account) to Worker to network to Circle to Base | `/cctp-burn`: `approve` and `deposit_for_burn(_with_hook)` signed by the payout account. Circle attests the burn, and its Forwarding Service mints on Base. A plain burn (no hook, fee 0) is minted by whoever submits Circle's attested message; where the Worker holds a Base key (`CCTP_BASE_MINTER_KEY`, set on no deployed Worker) it submits that mint itself for the burns it relayed. |
@@ -256,7 +257,7 @@ Severity uses the scale of the Stellar monitoring template:
 | Tamper.1 | A malicious or compromised sponsor answers with a transaction that does more than the user expects (account setup, trustline), and the browser signs it. | F5 | High |
 | Tamper.2 | A crafted inner transaction makes the sponsor sign or pay for a value-moving operation, or for a call into a contract other than the escrow. | F1, F5, F6, F7 | High |
 | Tamper.3 | A flaw in the escrow's logic pays twice, pays the wrong party, overruns a group link's slots, or lets one link draw on another's escrow. | contract | Critical |
-| Tamper.4 | A web client that signs the `claim_message` bytes an RPC returns, without building them itself, lets a dishonest RPC obtain a link signature that names its own payout. The deployed site does this until the fix in the working tree ships. | F4, F5 | High |
+| Tamper.4 | A web client that signs the `claim_message` bytes an RPC returns, without building them itself, lets a dishonest RPC obtain a link signature that names its own payout. The deployed site does this until pull request #72 ships. | F4, F5 | High |
 | Tamper.5 | Someone with write access to the store edits the halt flag, caps and budgets, the pilot list, the return index or the name registry. | F9 | High |
 | Tamper.6 | **Supply chain:** a dependency, the toolchain, CI or the installed wasm differs from the reviewed source. | build, F8 | Critical |
 | Tamper.7 | The web app's code is tampered with (an injected script or a malicious deploy) and reads keys or link secrets in the browser. | F13 | Critical |
@@ -449,7 +450,7 @@ remains.
     `claim_share`; `deposit` / `create_drop`), a contract allowlist (the current escrow plus listed
     legacy ones), a simulation before payment, and a fee ceiling taken from the simulation
     (`apps/sponsor/src/lib/soroban-relay.ts`).
-  - **CCTP burns** (code only, uncommitted; off on mainnet). Every check runs before any fee
+  - **CCTP burns** (testnet Worker; off on mainnet). Every check runs before any fee
     (`apps/sponsor/src/lib/cctp-outbound.ts`):
     - one operation;
     - the pinned USDC token contract and TokenMessengerMinter;
@@ -501,7 +502,7 @@ remains.
 
 **Tamper.4, the web client signs RPC-returned claim bytes (High)**
 
-- **Tamper.4.R.1** (fixed in the working tree, uncommitted and not deployed): the browser builds
+- **Tamper.4.R.1** (pull request #72): the browser builds
   the message itself and signs only those bytes (PK-1).
   - **The inputs**, all held by the browser before it asks any server: the tag, the network id
     (the SHA-256 of the passphrase), the escrow address from local configuration, the link public
@@ -611,7 +612,8 @@ remains.
   $0.00 (`apps/web/lib/balance-headline.ts`, P0-9).
 - **Tamper.8.R.2** (both Workers): the watchdog confirms a code-hash change with a second read,
   about 2 s later, before it halts.
-- **Tamper.8.R.3** (code only, uncommitted): a second provider says what is there, never what is
+- **Tamper.8.R.3** (testnet Worker; the browser's half in pull request #72): a second provider says
+  what is there, never what is
   not (`lib/failover.ts` rules 7 to 9, the same in `apps/sponsor` and `apps/web`; FO-1, FO-2).
   - The second providers are public services that can lag a few ledgers, and the mainnet Horizon
     one keeps about a month of history. A record they hold is taken as a fact. A 404 or 410 from
@@ -630,7 +632,7 @@ remains.
     on the ledger (a balance, a landed payment, an event) is believed, and the primary is believed
     about everything, so a lying primary can still hide events from the watchdog or show a claim
     as settled.
-  - The case that was exploitable is Tamper.4, closed in the working tree: the browser signs only
+  - The case that was exploitable is Tamper.4, closed in pull request #72: the browser signs only
     bytes it built.
 
 ### Repudiation
@@ -676,13 +678,13 @@ remains.
 - **Repudiate.3.R.1**: what is recorded.
   - Every sponsor-paid transaction is public, because the sponsor is its fee source.
   - The watchdog keeps its cursors and alert state in the store.
-  - A signing-latency recorder writes daily hashes (`apps/sponsor/src/lib/sign-latency.ts`). It
-    goes live with the next testnet deploy.
+  - A signing-latency recorder writes daily hashes (`apps/sponsor/src/lib/sign-latency.ts`, live on
+    testnet).
 - **Residual (open):**
   - Request logs exist only in the Worker's log stream: `wrangler.toml` configures no log export
     or retention.
-  - A mail the provider refuses is only logged (P1-4), so whether a page was delivered cannot be
-    shown afterwards.
+  - Only the last mail to the owner is on record: `/health` shows whether the provider took it
+    (P1-4). Whether an earlier page was delivered cannot be shown afterwards.
 
 ### Information disclosure
 
@@ -769,21 +771,30 @@ remains.
 
 - **DoS.2.R.1**: a simulation before payment, fee ceilings, the day fee budget, and the
   sender-authorization guard (S1).
-- **Residual (open):**
-  - Concurrent `/v2-claim` calls on one link are not serialized. The losers fail on chain, and the
-    sponsor pays each fee (P1-20).
-  - S1 is not on the mainnet Worker.
+- **DoS.2.R.2** (testnet Worker): calls that would race each other take turns, so the sponsor pays
+  for one transaction and not for each loser.
+  - Claims: one per link, and per payout for a group link, taken only by a call the link key signed
+    (`apps/sponsor/src/lib/claim-lock.ts`, P1-20).
+  - Returns: one per link (`/v2-return`, PK-22).
+- **Residual:**
+  - The turns live in the store. Without it, calls that race are sent and each is paid for, up to the
+    day fee budget.
+  - S1, P1-20 and PK-22 are not on the mainnet Worker.
 
 **DoS.3, targeted lockout (Medium)**
 
 - **DoS.3.R.1** (testnet Worker): strkeys are validated before they key a rate window (S7).
+- **DoS.3.R.2** (testnet Worker, 2026-12-14): nobody spends somebody else's window.
+  - The account window on `/send-link`, `/v2-deposit` and `/v2-reclaim` counts the pair of caller
+    address and account (P1-14).
+  - Whoever asked for a backup code guesses on an allowance of their own (P1-18).
+  - The routes that move no money have buckets of their own (P1-16), and every key carries its
+    network (P1-15).
 - **Residual (open):**
-  - The per-account window on `/send-link`, `/v2-deposit` and `/v2-reclaim` is keyed on the body's
-    `senderPublicKey` before any signature check, so anyone can rate-limit a known sender (P1-14).
-  - The one-time-code verify budget is spent before the record is read, so 12 wrong guesses lock
-    the owner out for an hour (P1-18).
-  - Non-money routes share the money routes' default IP bucket (P1-16).
-  - Rate keys carry no network tag (P1-15).
+  - Somebody who knows an email address can use up its ten backup codes an hour, so its owner waits
+    for a new one.
+  - People behind one shared address (an office, a carrier's NAT) share its windows.
+  - None of this is on the mainnet Worker.
 
 **DoS.4, store or mail failure (High)**
 
@@ -805,7 +816,7 @@ remains.
 
 **DoS.5, provider outage or protocol change (Medium)**
 
-- **DoS.5.R.1** (code only, uncommitted; deployment not recorded): failover.
+- **DoS.5.R.1** (the Worker's half live on testnet; the browser's half in pull request #72): failover.
   - A second keyless provider per network, with automatic failover in the Worker and in the browser
     (`lib/failover.ts` in `apps/sponsor` and in `apps/web`).
   - The providers were chosen on 2026-12-11 from the Stellar docs' provider lists.
@@ -823,7 +834,7 @@ remains.
 - **DoS.5.R.2**: pages for blind checks and protocol changes.
   - **Blind check** (both Workers): the watchdog pages when a check has been unable to read for 45
     minutes.
-  - **Protocol tripwire** (code only; live with the next testnet deploy): it pages when testnet
+  - **Protocol tripwire** (testnet Worker): it pages when testnet
     runs a newer protocol than mainnet, or when a network runs a protocol this build was not
     verified against (`apps/sponsor/src/lib/protocol-tripwire.ts`, `VERIFIED_PROTOCOL = 30`).
 - **Residual:**
@@ -868,7 +879,7 @@ remains.
   - It is in [INVARIANTS.md](INVARIANTS.md), "Known limits".
   - The rehearsal counts blocked returns: one testnet link of 1.00 test USDC, whose sender closed
     its account on 2026-09-19.
-- **DoS.8.R.2** (fixed in the working tree, uncommitted and not deployed): the home page never
+- **DoS.8.R.2** (pull request #72): the home page never
   closes an account a link was sent from (PK-5).
   - **The merge:** the home page merges throwaway accounts into the home account, which closes
     them.
@@ -912,13 +923,14 @@ remains.
 
 - **DoS.10.R.1** (both Workers; GitHub workflow live): self-reporting and an outside heartbeat.
   - The watchdog reports its own missing mail settings ("Watchdog cannot deliver alerts").
-  - `/health` exposes `lastRun`, `lastFullRun`, the halt and `alerting.configured`.
+  - `/health` exposes `lastRun`, `lastFullRun`, the halt, `alerting.configured` and whether the mail
+    provider took the last mail to the owner.
   - A GitHub workflow reads them every 30 minutes, nominally (`.github/workflows/watchdog-heartbeat.yml`).
     GitHub actually ran it about twice a day in the two weeks to 2026-12-11. It opens one issue on
     an unreachable `/health`, a stale stamp, or unconfigured mail on mainnet. The file on `main`
-    prints the halt flag and opens no issue for it; the working tree's also fails the run, and
-    opens the issue, for a halted Worker or one that cannot sign (PK-17, checked by
-    `test:heartbeat-workflow`).
+    prints the halt flag and opens no issue for it; the one in pull request #72 also fails the run,
+    and opens the issue, for a halted Worker, one that cannot sign (PK-17) and a refused mail to the
+    owner (P1-4), all checked by `test:heartbeat-workflow`.
   - A one-shot check runs a full watchdog cycle after a deploy (`apps/sponsor/src/lib/deploy-check.ts`).
 - **DoS.10.R.2** (code only; not installed on any host): a second watcher on a host outside
   Cloudflare and GitHub.
@@ -933,9 +945,10 @@ remains.
     2026-11-28 to 2026-12-11), so a dead watchdog can go unnoticed for half a day (N3).
   - A halt set through the store pages nothing that runs today; the heartbeat workflow reports it
     from the push that carries the new file (PK-17).
-  - `alerting.configured` only checks that the settings exist, and a refused mail is only logged
-    (P1-4).
-  - Neither heartbeat reads `ok` or `signer.available` (P1-48).
+  - A mail the provider accepts and then does not deliver (a spam folder, a full inbox) is seen by
+    nothing here.
+  - The workflow that reads a halt, a signer that is out and a refused mail runs from `main`, so it
+    waits for the merge (P1-48, PK-17, P1-4).
 
 **DoS.11, user key loss (High)**
 
@@ -1102,7 +1115,7 @@ and risks no money.
     balance or an unmined transaction (BM-13), a stuck transaction is not replaced (BM-18), and
     its assumptions about a live Base endpoint are unverified (BM-21). When it does not mint,
     anyone can submit the mint with the message and attestation the status answer carries.
-  - The code is uncommitted at writing.
+  - The browser's half is in pull request #72, and nothing of this runs on mainnet.
 
 ## 4. Did we do a good job?
 
@@ -1123,7 +1136,8 @@ Yes. These are logged in REMEDIATION_LOG.md:
 - the unmonitored owner account (PK-11) and issuer freeze (PK-12), both watched on testnet since 2026-12-12;
 - the missing live solvency check (PK-13);
 - the ineffective merge guard (DoS.8, PK-5);
-- the channel accounts outside the operation scan (Elevation.2, PK-16).
+- the channel accounts outside the operation scan (Elevation.2, PK-16), scanned on testnet since
+  2026-12-14.
 
 **Did the treatments address the issues?**
 
@@ -1132,11 +1146,9 @@ For the contract and the sponsor's value paths, largely yes, in code. Not yet fo
 - **The deployment lag:** the mainnet Worker runs the 2026-10-10 build, and mainnet runs
   LumenDrop 0.2.0 (PK-10).
 - **Key custody:** one person holds the three owner keys, and KMS is not provisioned.
-- **Open findings:** the rate-limit lockouts (DoS.3), the quota flood (S5), and alert delivery
-  (DoS.10).
-- **Fixed in the working tree only:** the claim bytes (Tamper.4), the merge guard (DoS.8) and
-  the failover rules (Tamper.8, DoS.5). They are live nowhere until they are committed and
-  deployed.
+- **Open findings:** the quota flood (S5) and how seldom GitHub runs the outside heartbeat (N3).
+- **Fixed, and not on the website yet:** the claim bytes (Tamper.4), the merge guard (DoS.8) and the
+  browser's failover rules (Tamper.8, DoS.5) wait for pull request #72.
 
 **Have additional issues been found after the threat model?**
 
