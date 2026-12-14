@@ -112,6 +112,9 @@ async function main(): Promise<void> {
   check("testnet is not held to pilot mode", !checkHealth(healthy({ network: "testnet", pilotMode: false }), { network: "testnet", since: DEPLOY }).some((l) => l.name === "mainnet is in pilot mode"));
   const noMail = checkHealth(healthy({ alerting: { configured: false, missing: ["ALERT_NOTIFY_TO"] } }), { network: "mainnet", since: DEPLOY });
   check("unconfigured alerting fails and names what is missing", noMail.some((l) => !l.ok && l.name === "alerting is configured" && /ALERT_NOTIFY_TO/.test(l.detail)));
+  const refused = checkHealth(healthy({ alerting: { configured: true, missing: [], lastOwnerMail: { accepted: false, at: after(1), status: 429 } } }), { network: "mainnet", since: DEPLOY });
+  check("a refused last mail to the owner fails, with the provider's status", refused.some((l) => !l.ok && l.name === "the last mail to the owner was not refused" && /HTTP 429/.test(l.detail)));
+  check("no mail sent yet, or the last one accepted, passes", allPassed(good) && allPassed(checkHealth(healthy({ alerting: { configured: true, missing: [], lastOwnerMail: { accepted: true, at: after(1), status: 200 } } }), { network: "mainnet", since: DEPLOY })));
   check("an older build (no returns field) fails", failed(healthy({ returns: undefined })).includes("the hardened build (return index reported)"));
   const early = checkHealth(healthy({ watchdog: { lastRun: after(-5), lastFullRun: after(-5) } }), { network: "mainnet", since: DEPLOY });
   check("a full run from before the deploy is not enough", early.some((l) => !l.ok && l.name === "one full watchdog run after the deploy"));
