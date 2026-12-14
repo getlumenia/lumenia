@@ -27,7 +27,7 @@ import {
   PILOT_MAILED_SECONDS,
 } from "./lib/pilot.js";
 import { notifyPilotApproved, notifyPilotRejected } from "./lib/pilot-request.js";
-import { ipBucket, rateLimitKeys, checkRateLimit } from "./lib/rate-limit.js";
+import { ipBucket, rateLimitKeys, checkRateLimit, checkRateLimitDurable } from "./lib/rate-limit.js";
 import { SubmitUnconfirmedError } from "./lib/stellar.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { resetServiceCache } from "./lib/service.js";
@@ -49,10 +49,11 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL) and the single-command
+ * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL, and EVAL of the code
+ * module's two fenced scripts) and the single-command
  * paths (`/get/<key>`, `/set/<key>?EX=` with the value as the body, `/del/<key>`, `/sadd/<key>/<m>`).
- * `ttls` records the `EX` seconds of a SET so a test can prove a key was written with an expiry —
- * an unbounded write and a bounded one are otherwise indistinguishable from the outside.
+ * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
+ * written with an expiry: an unbounded write and a bounded one look the same from the outside.
  *
  * It also stands in for the MAILER: every POST to api.resend.com lands in `mails`, answered with
  * `mailStatus()` (default 200), or thrown when `mailThrows()` says so.
@@ -64,7 +65,14 @@ interface SentMail {
   html?: string;
 }
 function installFakeKv(
-  opts: { failGets?: () => boolean; hang?: () => boolean; mailStatus?: () => number; mailThrows?: () => boolean } = {},
+  opts: {
+    failGets?: () => boolean;
+    hang?: () => boolean;
+    /** How INCR's answer is written. Unset: the number, as Upstash writes it. */
+    counter?: () => "no field" | "null" | "digits" | undefined;
+    mailStatus?: () => number;
+    mailThrows?: () => boolean;
+  } = {},
 ) {
   const store = new Map<string, string>();
   const ttls = new Map<string, number>();
@@ -139,10 +147,22 @@ function installFakeKv(
           ttls.delete(k!);
           return { result: had ? 1 : 0 };
         }
+        case "EVAL": {
+          // lib/recovery-otp.ts: act on KEYS[1] only while it still holds ARGV[1].
+          const [, script, , key2, held, next] = c;
+          if (!/^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then /.test(script!)) throw new Error("unexpected script");
+          if (store.get(key2!) !== held) return { result: 0 };
+          if (next === undefined) store.delete(key2!);
+          else store.set(key2!, next);
+          return { result: 1 };
+        }
         case "INCR": {
+          const form = opts.counter?.();
+          if (form === "no field") return {};
+          if (form === "null") return { result: null };
           const n = Number(store.get(k!) ?? "0") + 1;
           store.set(k!, String(n));
-          return { result: n };
+          return { result: form === "digits" ? String(n) : n };
         }
         case "DECR": {
           const n = Number(store.get(k!) ?? "0") - 1;
@@ -150,6 +170,8 @@ function installFakeKv(
           return { result: n };
         }
         case "EXPIRE":
+          if (store.has(k!)) ttls.set(k!, Number(arg));
+          return { result: store.has(k!) ? 1 : 0 };
         case "PEXPIRE":
           // The windows of the limiter and the code budgets. Time does not pass in this fake.
           return { result: store.has(k!) ? 1 : 0 };
@@ -267,9 +289,9 @@ function writeProof(kp: Keypair, id: string) {
 }
 
 /** Ask this host for a real-money code (purpose "pilot") and read it out of the mail it sent. */
-async function pilotCode(mails: SentMail[], email: string): Promise<string> {
+async function pilotCode(mails: SentMail[], email: string, ip?: string): Promise<string> {
   const before = mails.length;
-  const res = await post("/recovery-otp", { email, purpose: "pilot" });
+  const res = await post("/recovery-otp", { email, purpose: "pilot" }, ip);
   const mail = mails.slice(before).find((m) => m.to?.[0] === email);
   const code = /^Your Lumenia code: (\d{6})$/.exec(mail?.subject ?? "")?.[1];
   if (res.status !== 200 || !code) throw new Error(`no code for ${email}: ${res.status} ${JSON.stringify(res.json)}`);
@@ -367,6 +389,22 @@ async function main() {
     check(`decided at the deadline (${STORE_TIMEOUT_MS} ms), not at the platform's timeout`, took >= STORE_TIMEOUT_MS - 100 && took < STORE_TIMEOUT_MS + 1_500, `${took} ms`);
   }
 
+  console.log("[7c] fail-closed: a store that answers the counter without a number is refused, not admitted");
+  {
+    let form: "no field" | "null" | "digits" | undefined;
+    installFakeKv({ counter: () => form });
+    await approvePilot(W);
+    for (const countless of ["no field", "null"] as const) {
+      form = countless;
+      const odd = await enforcePilot(W);
+      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): the store answered without a count/.test(odd.reason ?? ""), odd.reason);
+    }
+    form = "digits";
+    let admitted = 0;
+    for (let i = 0; i < 6; i++) if ((await enforcePilot(W)).ok) admitted++;
+    check("digits in a string are a count: five admitted, the sixth refused", admitted === 5, `${admitted}/6`);
+  }
+
   console.log("[8] the allowlist is namespaced per network");
   installFakeKv();
   await approvePilot(W); // approved on testnet (default)
@@ -377,6 +415,53 @@ async function main() {
   delete process.env.STELLAR_NETWORK;
   delete process.env.PILOT_MODE;
   clearKv();
+
+  console.log("[8b] the canary's accounts (CANARY_ACCOUNTS) are counted per UTC day, and nothing else is relaxed for them");
+  {
+    let answers = Infinity; // how many more requests the store answers before it starts failing
+    const { store, ttls } = installFakeKv({ failGets: () => answers-- <= 0 });
+    process.env.CANARY_ACCOUNTS = W;
+    // Pinned days in the past, so none of them can be the day this suite runs on.
+    const noon = (day: number) => Date.UTC(2020, 11, day, 12);
+    const dayKey = (day: number) => `pilot:testnet:canary:2020-12-${String(day).padStart(2, "0")}:${W}`;
+    const unapproved = await enforcePilot(W, noon(1));
+    check("listed but not approved: refused like any other wallet", !unapproved.ok && /allowlist/.test(unapproved.reason ?? ""), unapproved.reason);
+    await approvePilot(W);
+    await approvePilot(W2);
+    let canaryDays = 0;
+    let otherDays = 0;
+    for (let d = 1; d <= 10; d++) {
+      if ((await enforcePilot(W, noon(d))).ok) canaryDays++;
+      if ((await enforcePilot(W2, noon(d))).ok) otherDays++;
+    }
+    check("one deposit a day is admitted on each of ten days, past the lifetime budget of 5", canaryDays === 10, `${canaryDays}/10`);
+    check("a wallet that is not listed still gets 5 for life, whatever the day", otherDays === 5, `${otherDays}/10`);
+    let inOneDay = 0;
+    for (let i = 0; i < 6; i++) if ((await enforcePilot(W, noon(20))).ok) inOneDay++;
+    const seventh = await enforcePilot(W, noon(20));
+    check("six in one UTC day and no seventh", inOneDay === 6 && !seventh.ok, `${inOneDay}/6`);
+    // The word "pilot" is what the canary's own page keys its hint on (lib/canary.ts).
+    check("the refusal names the pilot limit and the day", seventh.reason === "pilot limit reached: 6 transactions used today", seventh.reason);
+    check("the refused one took no slot, and the day's counter expires", store.get(dayKey(20)) === "6" && ttls.get(dayKey(20)) === 172_800, `${store.get(dayKey(20))}, ${ttls.get(dayKey(20))}`);
+    const late = await enforcePilot(W, Date.UTC(2020, 11, 21, 23, 59, 59));
+    await enforcePilot(W, Date.UTC(2020, 11, 22, 0, 0, 1));
+    await late.release?.(); // the transaction failed after midnight
+    check("a failed op hands its slot back to the day it came from", store.get(dayKey(21)) === "0" && store.get(dayKey(22)) === "1", `${store.get(dayKey(21))}, ${store.get(dayKey(22))}`);
+    process.env.PILOT_CANARY_TX_PER_DAY = "2";
+    const two = [(await enforcePilot(W, noon(24))).ok, (await enforcePilot(W, noon(24))).ok, (await enforcePilot(W, noon(24))).ok];
+    process.env.PILOT_CANARY_TX_PER_DAY = "lots";
+    const junk = await enforcePilot(W, noon(24));
+    check("PILOT_CANARY_TX_PER_DAY overrides the six, and a junk value leaves it", two.join() === "true,true,false" && junk.ok, `${two.join()}; ${junk.ok}`);
+    delete process.env.PILOT_CANARY_TX_PER_DAY;
+    await enforcePilot(W);
+    const today = await pilotStatus(W);
+    check("the status shows the count the gate uses: today's", today.approved && today.used === 1 && today.limit === 6, JSON.stringify(today));
+    answers = 1; // the allowlist read is answered, the counter is not
+    const blind = await enforcePilot(W, noon(25));
+    check("a day's counter that cannot be written refuses (fail-closed)", !blind.ok && /fail-closed/.test(blind.reason ?? ""), blind.reason);
+    delete process.env.CANARY_ACCOUNTS;
+    clearKv();
+  }
 
   console.log("[9] the one email↔wallet join is bounded, and it is the only one");
   {
@@ -547,8 +632,16 @@ async function main() {
     rateLimitKeys("2a02:db8:1234:5678::1", undefined, { ipPrefix: "rec:" }).ip,
   );
   check(
-    "and the account side gets its own prefix: acct:<prefix><account>",
-    rateLimitKeys("203.0.113.9", "GABC", { ipPrefix: "ps:", accountPrefix: "ps:" }).account === "acct:ps:GABC",
+    "and the account side gets its own prefix, then the caller: acct:<prefix><caller>:<account>",
+    rateLimitKeys("203.0.113.9", "GABC", { ipPrefix: "ps:", accountPrefix: "ps:" }).account === "acct:ps:203.0.113.9:GABC",
+  );
+  check(
+    "the caller there is the /64 too, so one client cannot mint itself fresh pairs",
+    rateLimitKeys("2a02:db8:1234:5678::1", "GABC").account === rateLimitKeys("2a02:db8:1234:5678:ffff::9", "GABC").account,
+  );
+  check(
+    "only a route that asks for it counts the account from every address together",
+    rateLimitKeys("203.0.113.9", "GABC", { accountPrefix: "near:", accountWide: true }).account === "acct:near:GABC",
   );
   {
     const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 5, accountWindowMs: 60_000 };
@@ -701,11 +794,26 @@ async function main() {
     );
     const tagged = (await (await worker.fetch(new Request("https://sponsor.test/health"), { CF_VERSION_METADATA: { ...META, tag: "6b6b98c" } })).json()) as Record<string, any>;
     check("a deploy tagged with its commit shows the tag", tagged.version?.tag === "6b6b98c", JSON.stringify(tagged.version));
+    // The canary's accounts (CANARY_ACCOUNTS, public keys): what the risk page uses to tell a canary's claim apart.
+    check("without CANARY_ACCOUNTS the canary list is there and empty", Array.isArray(h.canary?.accounts) && h.canary.accounts.length === 0, JSON.stringify(h.canary));
+    const CANARY_A = Keypair.random().publicKey();
+    const CANARY_B = Keypair.random().publicKey();
+    process.env.CANARY_ACCOUNTS = `${CANARY_A}, ${CANARY_B},not-an-address,${CANARY_A}`;
+    const withCanary = (await (await worker.fetch(new Request("https://sponsor.test/health"), {})).json()) as Record<string, any>;
+    check(
+      "with it, /health lists exactly the two G addresses (a repeat once, an entry that is no address dropped)",
+      JSON.stringify(withCanary.canary?.accounts) === JSON.stringify([CANARY_A, CANARY_B]),
+      JSON.stringify(withCanary.canary),
+    );
+    check("and the page still carries nothing secret-shaped", !/S[A-Z2-7]{55}/.test(JSON.stringify(withCanary)));
+    delete process.env.CANARY_ACCOUNTS;
     delete process.env.PILOT_MODE;
     clearKv();
   }
 
+  await ownerMailOutcomeChecks();
   await pilotStatusChecks();
+  await limiterWindowChecks();
   await signedProofChecks();
   await signedOutcomeChecks();
   await legacyPathChecks();
@@ -716,6 +824,53 @@ async function main() {
   console.log(fail === 0 ? ` ✅ PILOT GUARD TESTS PASS (${pass}/${pass})` : ` ❌ ${fail} FAILURES (${pass} passed)`);
   console.log("============================================================");
   if (fail > 0) process.exit(1);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [14b] What became of the last mail to the OWNER (lib/mail-budget.ts), on /health.
+ * ------------------------------------------------------------------------------------------ */
+async function ownerMailOutcomeChecks(): Promise<void> {
+  console.log("[14b] /health says whether the mail provider took the last mail to the owner");
+  const mailer = { status: 200, throws: false };
+  installFakeKv({ mailStatus: () => mailer.status, mailThrows: () => mailer.throws });
+  mainnetEnv();
+  process.env.FEEDBACK_NOTIFY_TO = OWNER;
+  const page = async () => {
+    resetHealthCache();
+    return (await asJson(await get("/health"))).json;
+  };
+  const last = async () => (await page()).alerting?.lastOwnerMail as { accepted: boolean; at: string; status: number | null } | null | undefined;
+  const report = (contact?: string) => post("/feedback", { category: "site", message: "the button is blue", ...(contact ? { contact } : {}) });
+
+  check("before any mail it is null, beside the settings", (await last()) === null && Array.isArray((await page()).alerting?.missing), JSON.stringify((await page()).alerting));
+  mailer.status = 403;
+  const t0 = Date.now();
+  const ask = await post("/pilot-request", { pubkey: Keypair.random().publicKey(), email: "asker@example.test" });
+  const refused = await last();
+  check(
+    "a pilot ask the provider will not mail is still filed (200), and the page says refused, with the status and the time",
+    ask.status === 200 && refused?.accepted === false && refused.status === 403 && Date.parse(refused.at) >= t0,
+    JSON.stringify(refused),
+  );
+  const shown = JSON.stringify(await page());
+  check("with no address and no subject in it", Object.keys(refused ?? {}).length === 3 && !shown.includes(OWNER) && !shown.includes("asker@") && !/Pilot request/.test(shown));
+  mailer.status = 200;
+  await report();
+  check("a problem report the provider takes clears it", (await last())?.accepted === true, JSON.stringify(await last()));
+  mailer.throws = true;
+  await post("/waitlist", { list: "pilot", email: "curious@example.test" });
+  const silent = await last();
+  check("a provider that does not answer an interest mail is a refusal with no status", silent?.accepted === false && silent.status === null, JSON.stringify(silent));
+  mailer.throws = false;
+  await report();
+  mailer.status = 422;
+  await report("odd(address@example.test");
+  check("a report refused over the visitor's own Reply-To does not count: nobody outside can turn this red", (await last())?.accepted === true, JSON.stringify(await last()));
+  mailer.status = 429;
+  const code = await post("/recovery-otp", { email: "someone@example.test" });
+  check("nor does a refused mail to a user (that route answers 503 itself)", code.status === 503 && (await last())?.accepted === true, `${code.status} ${JSON.stringify(await last())}`);
+  delete process.env.FEEDBACK_NOTIFY_TO;
+  clearMainnetEnv();
 }
 
 /* ------------------------------------------------------------------------------------------
@@ -779,20 +934,85 @@ async function pilotStatusChecks(): Promise<void> {
   const answers: number[] = [];
   for (let i = 0; i < 40; i++) answers.push((await status(Keypair.random().publicKey(), IP)).status);
   check(
-    "40 status asks from one address are counted in their own bucket (rl:ip:ps:...)",
-    [...store.keys()].some((k) => k.startsWith(`rl:ip:ps:${IP}:`)),
+    "40 status asks from one address are counted in their own bucket (rl:<network>:ip:ps:...)",
+    [...store.keys()].some((k) => k.startsWith(`rl:mainnet:ip:ps:${IP}:`)),
     `${answers.filter((s) => s === 429).length} of 40 were 429`,
   );
-  check("and none of them in the value routes' per-IP bucket", ![...store.keys()].some((k) => k.startsWith(`rl:ip:${IP}:`)));
+  check("and none of them in the value routes' per-IP bucket", ![...store.keys()].some((k) => k.startsWith(`rl:mainnet:ip:${IP}:`)));
   const claim = await post("/v2-claim", { method: "nope", linkHex: "00", payout: Keypair.random().publicKey(), sigHex: "00" }, IP);
   check("so /v2-claim from that address is not a 429", claim.status !== 429, `${claim.status} ${JSON.stringify(claim.json)}`);
   const Wx = Keypair.random().publicKey();
   const IP2 = "203.0.113.61";
   for (let i = 0; i < 5; i++) await status(Wx, IP2);
-  const counted = [...store.entries()].filter(([k]) => k.startsWith(`rl:acct:ps:${Wx}:`)).reduce((n, [, v]) => n + Number(v), 0);
-  check("5 status asks for one wallet are counted under acct:ps:<wallet>", counted === 5, `counted ${counted}`);
+  const counted = [...store.entries()].filter(([k]) => k.startsWith(`rl:mainnet:acct:ps:${IP2}:${Wx}:`)).reduce((n, [, v]) => n + Number(v), 0);
+  check("5 status asks for one wallet are counted under acct:ps:<caller>:<wallet>", counted === 5, `counted ${counted}`);
   const deposit = await post("/v2-deposit", { xdr: "AAAA", senderPublicKey: Wx }, IP2);
   check("so /v2-deposit naming that wallet does not get the per-account 429", deposit.status !== 429, `${deposit.status} ${JSON.stringify(deposit.json)}`);
+  clearMainnetEnv();
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [15b] Whose window a request spends: its own network's, its own address's, its own route's.
+ * ------------------------------------------------------------------------------------------ */
+async function limiterWindowChecks(): Promise<void> {
+  console.log("[15b] a request spends only its own network's, its own caller's and its own route's window");
+  installFakeKv();
+  mainnetEnv();
+  delete process.env.RATE_CAP; // the defaults the mainnet Worker runs: 30 per IP, 5 per account
+  delete process.env.ACCOUNT_RATE_CAP;
+
+  // The account is a body field nobody has signed for: naming somebody's key must not spend their window.
+  const victim = Keypair.random().publicKey();
+  const deposit = (ip: string) => post("/v2-deposit", { xdr: "AAAA", senderPublicKey: victim }, ip);
+  const loop: Answer[] = [];
+  for (let i = 0; i < 8; i++) loop.push(await deposit("203.0.113.70"));
+  const refused = loop.filter((a) => a.status === 429);
+  check(
+    "one client looping on one account is refused after five, in the words the clients read",
+    loop.slice(0, 5).every((a) => a.status !== 429) && refused.length === 3 && refused.every((a) => a.json.error === "per-account rate limit exceeded"),
+    loop.map((a) => a.status).join(" "),
+  );
+  const owner = await deposit("203.0.113.71");
+  check("and the account's owner, at another address, is not", owner.status !== 429, `${owner.status} ${JSON.stringify(owner.json)}`);
+  {
+    // The same without a store, where the buckets live in this process.
+    const cfg = { ipCap: 30, ipWindowMs: 60_000, accountCap: 1, accountWindowMs: 60_000 };
+    const t = Date.now();
+    const ask = (ip: string) => checkRateLimit(ip, victim, cfg, t).limited;
+    check("the in-memory fallback counts the pair as well", !ask("203.0.113.72") && ask("203.0.113.72") && !ask("203.0.113.73"));
+  }
+
+  // Two Workers on one store.
+  const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 30, accountWindowMs: 60_000 };
+  const t = Date.now();
+  const askOn = async (network: string) => {
+    process.env.STELLAR_NETWORK = network;
+    return (await checkRateLimitDurable("203.0.113.74", undefined, cfg, t)).limited;
+  };
+  const spent = [await askOn("testnet"), await askOn("testnet"), await askOn("testnet")];
+  check("a window spent on testnet is not spent on mainnet", spent.join() === "false,false,true" && !(await askOn("mainnet")), spent.join());
+
+  // Four routes that used to spend the money routes' window. On testnet, which serves all four.
+  process.env.STELLAR_NETWORK = "testnet";
+  delete process.env.PILOT_MODE;
+  process.env.FAUCET_SECRET = Keypair.random().secret();
+  process.env.CCTP_FORWARDER = "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ";
+  resetServiceCache();
+  const asks: Array<[string, string, (ip: string) => Promise<Answer>]> = [
+    ["/waitlist", "203.0.113.75", (ip) => post("/waitlist", { list: "pilot", email: "someone@example.test" }, ip)],
+    ["/demo-link", "203.0.113.76", (ip) => post("/demo-link", {}, ip)],
+    ["/cctp-relay", "203.0.113.77", (ip) => post("/cctp-relay", { burnTxHash: `0x${"ab".repeat(32)}` }, ip)],
+    ["GET /events/summary", "203.0.113.78", async (ip) => asJson(await get("/events/summary", ip))],
+  ];
+  for (const [route, ip, ask] of asks) {
+    process.env.RATE_CAP = "0"; // refused at the limiter, so the route itself never runs
+    const first = await ask(ip);
+    process.env.RATE_CAP = "1"; // room for one request in the money routes' window
+    const claim = await post("/v2-claim", { method: "nope", linkHex: "00", payout: Keypair.random().publicKey(), sigHex: "00" }, ip);
+    check(`${route} is metered, and leaves the address's claim window alone`, first.status === 429 && claim.status !== 429, `${first.status}, then /v2-claim ${claim.status}`);
+  }
+  delete process.env.FAUCET_SECRET;
+  delete process.env.CCTP_FORWARDER;
   clearMainnetEnv();
 }
 
@@ -887,6 +1107,20 @@ async function signedProofChecks(): Promise<void> {
   for (let i = 0; i < 12; i++) await post("/pilot-request", { pubkey: w4.publicKey(), email: E4, owner: await pilotProof(w4, E4), code: miss });
   const spent = await post("/pilot-request", { pubkey: w4.publicKey(), email: E4, owner: await pilotProof(w4, E4), code: realCode });
   check("past the per-email verify budget even the right code is a 429 otp-budget", spent.status === 429 && spent.json.code === "otp-budget", JSON.stringify(spent.json));
+
+  // The same budget on the shared store, where the record says who asked: somebody else's guesses are theirs.
+  const E5 = "guessed-at@example.test";
+  const w5 = Keypair.random();
+  const ASKER = "198.51.100.7";
+  const ownCode = await pilotCode(mails, E5, ASKER);
+  const record = JSON.parse(store.get(`lumenia:recovery-otp:${await idForEmail(E5)}`) ?? "{}") as { by?: string };
+  check("the code's record says who asked for it, as a hash and never the address", /^[0-9a-f]{64}$/.test(record.by ?? "") && !JSON.stringify(record).includes(ASKER), JSON.stringify(record));
+  for (let i = 0; i < 12; i++) {
+    const wrongCode = ownCode === "000000" ? "111111" : "000000";
+    await post("/pilot-request", { pubkey: w4.publicKey(), email: E5, owner: await pilotProof(w4, E5), code: wrongCode }, "203.0.113.90");
+  }
+  const still = await post("/pilot-request", { pubkey: w5.publicKey(), email: E5, owner: await pilotProof(w5, E5), code: ownCode }, ASKER);
+  check("twelve wrong codes from another address leave the right one working for whoever asked for it", still.status === 200 && still.json.ok === true, `${still.status} ${JSON.stringify(still.json)}`);
   clearMainnetEnv();
 }
 

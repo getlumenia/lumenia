@@ -8,12 +8,13 @@
  */
 import {
   BASE_FEE,
-  Horizon,
+  type Horizon,
   Keypair,
   Operation,
   TransactionBuilder,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import { failoverHorizon } from "./failover-clients";
 import { activeNetwork, type NetworkConfig } from "./network";
 import type { Signer } from "./signer";
 import { assertSponsoredOnboarding, assertSponsoredTrustline, pinnedUsdcIssuer } from "./tx-guard";
@@ -90,7 +91,7 @@ export async function runClaim({
   network: net,
 }: ClaimParams): Promise<ClaimOutcome> {
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const claimKey = Keypair.fromSecret(bearerSecret);
   const pub = claimKey.publicKey();
   const base = sponsorUrl.replace(/\/$/, "");
@@ -148,15 +149,18 @@ export async function prepareAccount({
   sponsorUrl,
   signer,
   net: netOverride,
+  onSubmitting,
 }: {
   sponsorUrl: string;
   signer: Signer;
   /** The network to open the account on; omitted, the one this device is on (the browser extension passes its own). */
   net?: NetworkConfig;
+  /** Called once, just before the opening transaction leaves this device. An error thrown earlier means there is no account. */
+  onSubmitting?: () => void;
 }): Promise<{ hash: string }> {
   const net = netOverride ?? activeNetwork();
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const base = sponsorUrl.replace(/\/$/, "");
   const created = (await postJson(`${base}/create-account`, {
     recipientPublicKey: signer.publicKey(),
@@ -175,6 +179,7 @@ export async function prepareAccount({
     assertSponsoredOnboarding(sandwich, signer.publicKey(), net.id);
   }
   await signer.sign(sandwich);
+  onSubmitting?.();
   const { hash } = await submitOrConfirm(server, sandwich, net);
   return { hash };
 }

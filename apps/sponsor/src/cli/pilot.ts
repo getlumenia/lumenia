@@ -19,6 +19,8 @@
  *                                                RESEND_FROM and MAX_DROP_USDC = the Worker's cap)
  *         ...pilot reject G...    |    ...pilot revoke G...    |    ...pilot status G...
  *         ...pilot reset G...                    put the wallet's used slots back to 0 (approval never does)
+ *         ...any of them --store FILE            take the store from a file instead of the shell
+ *                                                (.dev.vars.mainnet; only the four store names are read)
  *   NEEDS: KV_REST_API_URL / KV_REST_API_TOKEN (Upstash). No signing keys — this only writes
  *          an allowlist flag, it never touches money. The approval mail goes out only when
  *          RESEND_API_KEY (+ RESEND_FROM) are ALSO in this shell's env; otherwise the wallet is
@@ -39,6 +41,7 @@ import {
 import { notifyPilotApproved, notifyPilotRejected, pilotCaps } from "../lib/pilot-request.js";
 import { listContacts } from "../lib/waitlist.js";
 import { pilotListLines, pilotStatusLines, waitlistLines, type PilotListFilter } from "../lib/pilot-report.js";
+import { loadStoreEnv } from "./store-env.js";
 
 const COMMANDS = ["approve", "reject", "revoke", "status", "list", "waitlist", "notify", "reset"] as const;
 type Command = (typeof COMMANDS)[number];
@@ -51,9 +54,20 @@ function usage(): never {
       "       pilot reject|revoke|status|notify|reset <G...>",
       "       pilot list [pending|approved|rejected|revoked|none|all]",
       "       pilot waitlist",
+      "       any of them with --store FILE: the store's address and token from that file",
     ].join("\n"),
   );
   process.exit(1);
+}
+
+/** Take `--store FILE` out of the arguments and load the store it names. */
+function withoutStoreFile(args: string[]): string[] {
+  const at = args.indexOf("--store");
+  if (at < 0) return args;
+  const file = args[at + 1];
+  if (!file) usage();
+  loadStoreEnv(file);
+  return [...args.slice(0, at), ...args.slice(at + 2)];
 }
 
 /** Positional G... keys, or the non-empty, non-comment lines of --file. Refuses anything malformed. */
@@ -120,7 +134,7 @@ async function approveOne(pubkey: string, net: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const [cmd, ...rest] = process.argv.slice(2);
+  const [cmd, ...rest] = withoutStoreFile(process.argv.slice(2));
   const net = process.env.STELLAR_NETWORK ?? "testnet";
 
   if (!cmd || !(COMMANDS as readonly string[]).includes(cmd)) usage();

@@ -5,12 +5,14 @@
  * most recent few; this is the whole history, derived from Horizon account effects (lib/horizon
  * ::loadActivity). Honest empty state when there's nothing yet.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { loadActivityForAccounts, loadTotalUsd, warmLedger } from "../../../lib/on-demand";
 import type { ActivityItem } from "../../../lib/horizon";
 import { accountsForTotal } from "../../../lib/accounts-total";
+import { withReturns } from "../../../lib/link-return";
+import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { ActivityRow } from "../../../components/brand/ActivityRow";
 
 /* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
@@ -23,15 +25,19 @@ export default function ActivityPage() {
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  /** Which read is the latest: an older one that answers late never puts its list back. */
+  const reading = useRef(0);
+  const read = useCallback(() => {
+    const mine = ++reading.current;
     if (!account) return;
+    const live = () => reading.current === mine;
     setLoading(true);
-    let live = true;
     /* Read the account in use and the claim accounts on their way into it, not just home. A v2
        claim lands in a fresh sponsored account, so the page billed as the full history was the only
        one that couldn't see it. Another deliberate account has its own history, shown when it is
        the one in use (lib/accounts-total.ts). */
-    void loadTotalUsd(accountsForTotal(account.address, accounts))
+    const addresses = accountsForTotal(account.address, accounts);
+    void loadTotalUsd(addresses)
       .then((total) =>
         loadActivityForAccounts(
           total.perAccount.map((p) => ({
@@ -43,20 +49,28 @@ export default function ActivityPage() {
         ),
       )
       .then((a) => {
-        if (live) setItems(a);
+        if (!live()) return;
+        // A link of this device's own that came back is told as that (lib/link-return.ts).
+        setItems(withReturns(a, addresses));
+        setFailed(false);
       })
       .catch(() => {
         /* A failed read is not an empty history. Rendering "Nothing yet" here tells someone their
            money never moved, which is the one thing this page must never get wrong. */
-        if (live) setFailed(true);
+        if (live()) setFailed(true);
       })
       .finally(() => {
-        if (live) setLoading(false);
+        if (live()) setLoading(false);
       });
-    return () => {
-      live = false;
-    };
   }, [account, accounts]);
+
+  useEffect(() => {
+    read();
+    return () => {
+      reading.current += 1;
+    };
+  }, [read]);
+  useReturnsLearned(read);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
 
@@ -93,7 +107,7 @@ export default function ActivityPage() {
       ) : (
         <div className="rounded-[20px] border border-line bg-surface px-4">
           {items.map((a) => (
-            <ActivityRow key={a.id} direction={a.direction} usd={a.usd} at={a.at} />
+            <ActivityRow key={a.id} direction={a.direction} usd={a.usd} at={a.at} cameBack={a.cameBack} />
           ))}
         </div>
       )}

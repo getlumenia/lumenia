@@ -72,26 +72,41 @@ export interface RateLimitVerdict {
  * Which buckets a request is counted in. A route that must never spend (or be spent by) the
  * value routes' windows names its own prefixes: `/pilot-status` is `ps:`, `/pilot-request` is `pr:`,
  * the signed recovery reads are `rc:`, and the older routes keep theirs (`rec:`, `recpk:`, `handle:`,
- * `idlink:`, `pilot:`, `fb:`, `ev:`) on the IP side only.
+ * `idlink:`, `pilot:`, `fb:`, `ev:`) on the IP side only, as do `/waitlist` (`wl:`), `/demo-link`
+ * (`demo:`), `/cctp-relay` (`cctpin:`) and `GET /events/summary` (`evsum:`).
  *
  * The prefix goes AFTER `ipBucket`, never into the address it is given. Prepended to the address,
  * `rec:2a02:db8:1234:5678::1` parsed as nine groups with `rec` as the first, so the "/64" it kept
  * was really a /48 and a whole provider block shared one bucket.
+ *
+ * The account bucket counts the PAIR of caller address and account. The account is a body field
+ * nobody has signed for at this point, so it never bounded more than one client looping, and that
+ * comes from one address; counted alone, it let anybody who knew a public key answer 429 to its
+ * owner. That holds for `/recovery-check` and `/recovery-release` too, which check the signature only
+ * after the limiter. `accountWide` counts it from every address together, for two routes:
+ *   - `/near/relay`: the key's own signature is checked before the limiter, so nobody else can spend it;
+ *   - `/v2-return`: the second key is a link, not a person. It bounds how often one expired link can
+ *     be tried from many addresses, and a link whose window is spent still goes home on the sweep.
  */
 export interface RateLimitKeyOptions {
   ipPrefix?: string;
   accountPrefix?: string;
+  accountWide?: boolean;
 }
 
-/** The two bucket names for a request: `ip:<ipPrefix><ipBucket(ip)>` and `acct:<accountPrefix><account>`. */
+/**
+ * The two bucket names for a request: `ip:<ipPrefix><ipBucket(ip)>` and
+ * `acct:<accountPrefix><ipBucket(ip)>:<account>` (without the address when `accountWide`).
+ */
 export function rateLimitKeys(
   ip: string,
   account: string | undefined,
   opts: RateLimitKeyOptions = {},
 ): { ip: string; account?: string } {
+  const from = ipBucket(ip);
   return {
-    ip: `ip:${opts.ipPrefix ?? ""}${ipBucket(ip)}`,
-    ...(account ? { account: `acct:${opts.accountPrefix ?? ""}${account}` } : {}),
+    ip: `ip:${opts.ipPrefix ?? ""}${from}`,
+    ...(account ? { account: `acct:${opts.accountPrefix ?? ""}${opts.accountWide ? "" : `${from}:`}${account}` } : {}),
   };
 }
 
@@ -149,10 +164,11 @@ export function kvConfigFromEnv(): KvConfig | null {
 /**
  * Fixed-window counter in the shared store: `true` = this request is over the limit. Bounded by
  * the store deadline (lib/store-fetch.ts): a stalled store is a store error, and the caller drops
- * to the in-memory buckets instead of holding the request.
+ * to the in-memory buckets instead of holding the request. The key names the network, so two
+ * Workers on one store do not spend each other's windows.
  */
 async function kvLimited(kv: KvConfig, key: string, cap: number, windowMs: number, now: number): Promise<boolean> {
-  const windowKey = `rl:${key}:${Math.floor(now / windowMs)}`;
+  const windowKey = `rl:${process.env.STELLAR_NETWORK ?? "testnet"}:${key}:${Math.floor(now / windowMs)}`;
   const res = await storeFetch(`${kv.url}/pipeline`, {
     method: "POST",
     headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },

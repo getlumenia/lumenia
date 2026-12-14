@@ -1,0 +1,91 @@
+# Raw output, recorded 2026-12-13 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: cargo llvm-cov --summary-only --show-missing-lines --ignore-filename-regex 'src/rehearsal\.rs$'
+# cwd: contracts/lumen-drop
+# started: 2026-12-13T21:53:56Z
+
+info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
+   Compiling lumen-drop v0.4.0 (<repo>/contracts/lumen-drop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.87s
+     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/lumen_drop-bcb6173b154bd83a)
+
+running 64 tests
+test rehearsal::upgrade_rehearsal_on_the_live_escrow ... ignored, needs the snapshot and two wasms: `contracts/lumen-drop/rehearsal/run.sh testnet|mainnet`
+test test::create_drop_bad_inputs_rejected ... ok
+test test::claim_message_layout_binds_full_context ... ok
+test test::apply_limits_lapses_fourteen_days_after_not_before ... ok
+test test::duplicate_deposit_and_bad_amount_rejected ... ok
+test test::a_lowering_does_not_touch_a_pending_proposal ... ok
+test test::deposit_then_claim_to_late_bound_payout ... ok
+test test::cancel_upgrade_clears_the_proposal ... ok
+test test::expiry_bounds_enforced ... ok
+test test::group_claim_blocked_after_expiry ... ok
+test test::a_drop_outlives_a_later_proposals_delay_by_at_most_the_clock_grace ... ok
+test test::expiry_boundary_is_exact ... ok
+test test::expiry_splits_claim_from_return_for_single_links ... ok
+test test::failed_claim_leaves_state_untouched ... ok
+test test::limits_and_upgrade_proposals_do_not_interfere ... ok
+test test::group_signature_is_domain_separated_from_single ... ok
+test test::group_reclaim_leftover_after_expiry ... ok
+test test::escrow_limit_is_checked_against_the_token_balance ... ok
+test test::a_return_records_no_authorization ... ok
+test test::no_limits_set_means_no_cap ... ok
+test test::lowering_is_instant_and_only_downward ... ok
+test test::one_limits_proposal_at_a_time_and_cancel_clears ... ok
+test test::ownership_transfer_is_two_step ... ok
+test test::group_drop_first_n_equal_shares ... ok
+test test::owner_surface_cannot_move_escrow_and_is_auth_gated ... ok
+test test::nothing_left_means_nothing_returned ... ok
+test test::pending_upgrade_reads_back_after_propose ... ok
+test test::limits_never_gate_an_exit ... ok
+test test::paused_view_tracks_state ... ok
+test test::pause_is_instant_during_a_pending_upgrade ... ok
+test test::pool_amount_equals_slots_is_the_valid_boundary ... ok
+test test::per_link_limit_is_enforced_on_both_kinds ... ok
+test test::propose_while_pending_is_refused ... ok
+test test::pool_with_a_leftover_refuses_a_claim_past_its_slots ... ok
+test test::raising_needs_a_proposal_that_waited_the_delay ... ok
+test test::reclaim_after_expiry_only_by_sender ... ok
+test test::pause_gates_only_new_escrow ... ok
+test test::relayer_cannot_redirect_funds ... ok
+test test::reclaim_rejected_without_sender_auth ... ok
+test test::reclaimed_pool_cannot_drain_another_drops_escrow ... ok
+test test::return_drop_needs_no_auth_and_pays_only_the_sender ... ok
+test test::renounce_locks_owner_surface_forever ... ok
+test test::return_pool_needs_no_auth_and_pays_only_the_sender ... ok
+test test::signature_for_one_contract_rejected_on_another ... ok
+test test::strangers_cannot_propose_cancel_or_upgrade ... ok
+test test::strangers_cannot_touch_the_limits ... ok
+test test::upgrade_at_not_before_swaps_the_wasm ... ok
+test test::upgrade_before_not_before_is_refused ... ok
+test test::upgrade_into_this_crates_own_wasm_keeps_drops_claimable ... ignored, needs target/wasm32v1-none/release/lumen_drop.wasm: `stellar contract build --locked`, then `cargo test -- --ignored`
+test test::upgrade_lapses_fourteen_days_after_not_before ... ok
+test test::upgrade_reaches_the_host_wasm_swap ... ok
+test test::upgrade_succeeds_exactly_from_the_delay_on ... ok
+test test::upgrade_with_a_different_hash_is_refused ... ok
+test test::upgrade_without_a_proposal_is_refused ... ok
+test test::wrong_link_key_is_rejected ... ok
+test test::timelock_matches_the_model_under_any_op_sequence ... ok
+test test::limits_governance_matches_the_model_under_any_op_sequence ... ok
+test test::a_new_link_is_accepted_exactly_when_it_fits_the_limits ... ok
+test test::signature_never_pays_a_different_payout ... ok
+test test::single_drop_pays_exactly_once ... ok
+test test::pool_conservation_holds ... ok
+test test::nobody_is_paid_but_a_signed_payout_or_the_original_sender ... ok
+test test::no_pool_op_can_drain_or_inflate_a_bystander_pool ... ok
+test test::global_solvency_exact_over_mixed_population ... ok
+
+test result: ok. 62 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.28s
+
+Filename                      Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+lib.rs                            439                22    94.99%          38                11    71.05%         232                11    95.26%           0                 0         -
+test.rs                          4142               198    95.22%          80                 1    98.75%        1201                50    95.84%           0                 0         -
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+TOTAL                            4581               220    95.20%         118                12    89.83%        1433                61    95.74%           0                 0         -
+Uncovered Lines:
+<repo>/contracts/lumen-drop/src/lib.rs: 140, 149, 162, 173, 184, 198, 204, 211, 217, 223, 372
+<repo>/contracts/lumen-drop/src/test.rs: 1056, 1386, 1387, 1388, 1389, 1390, 1391, 1392, 1393, 1394, 1395, 1396, 1397, 1398, 1399, 1400, 1401, 1402, 1404, 1405, 1406, 1407, 1408, 1409, 1410, 1411, 1412, 1416, 1417, 1418, 1419, 1420, 1421, 1422, 1423, 1424, 1425, 1426, 1427, 1428, 1429, 1430, 1431, 1432, 1435, 1436, 1437, 1440, 1441, 1442
+
+# finished: 2026-12-13T21:54:06Z
+# exit code: 0
+# wall time: 10 s

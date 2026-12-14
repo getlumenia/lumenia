@@ -25,16 +25,23 @@ export type LedgerRead =
   | { phase: "spent" }
   | { phase: "off" };
 
-/** One look at a one-to-one drop: an error, an empty answer, or the record. */
+/**
+ * One look at a one-to-one drop: an error, an empty answer, or the record. `expired` is the caller's
+ * finding that the link is past its expiry on an escrow that sends links home (LumenDrop 0.4.0, which
+ * refuses the claim from then on); absent or false on any other escrow, where it stays claimable.
+ */
 export type DropLook =
   | { kind: "error" }
   | { kind: "none" }
-  | { kind: "drop"; amount: string; claimed: boolean };
+  | { kind: "drop"; amount: string; claimed: boolean; expired?: boolean };
 
 export interface DropDecision {
   ledger: LedgerRead;
-  /** Show the settled "already used" screen now, naming this figure. */
-  settle: { amount: string } | null;
+  /**
+   * Show a settled screen now: `claimed` is the "already used" screen naming this figure, `expired`
+   * the "this link has expired, the money is going back" one.
+   */
+  settle: { amount: string; why: "claimed" | "expired" } | null;
   /** The escrow gave an answer worth keeping; stop asking. */
   answered: boolean;
 }
@@ -50,8 +57,35 @@ export interface DropDecision {
 export function decideDrop(look: DropLook, touched: boolean): DropDecision {
   if (look.kind === "error") return { ledger: { phase: "unread" }, settle: null, answered: false };
   if (look.kind === "none") return { ledger: { phase: "none" }, settle: null, answered: false };
-  if (look.claimed && !touched) return { ledger: { phase: "spent" }, settle: { amount: look.amount }, answered: true };
+  if (look.claimed && !touched) return { ledger: { phase: "spent" }, settle: { amount: look.amount, why: "claimed" }, answered: true };
+  if (look.expired && !touched) return { ledger: { phase: "spent" }, settle: { amount: look.amount, why: "expired" }, answered: true };
   return { ledger: { phase: "amount", amount: look.amount }, settle: null, answered: true };
+}
+
+/** One look at a pot: what one share is, and where the pot stands (lib/lumendrop.ts poolStatusOf). */
+export interface PoolLook {
+  perShare: string;
+  status: "open" | "full" | "expired" | "closed";
+}
+
+export interface PoolDecision {
+  ledger: LedgerRead;
+  /** Show a settled screen now: the closing time has passed, or every share is taken. */
+  settle: "expired" | "already-claimed" | null;
+}
+
+/**
+ * The screen one look at a pot decides.
+ *
+ * A pot past its closing time, or with no share left, pays nobody who has not asked before, so the
+ * screen says so up front instead of after a tap. Two cases keep the figure and the button: a tap
+ * already accepted (`touched`), whose own answer speaks, and a phone that asked for a share of this
+ * link before (`asked`, its latch), whose screen is about that share (lumendrop.ts readClaimProgress).
+ */
+export function decidePool(look: PoolLook, opts: { touched: boolean; asked: boolean }): PoolDecision {
+  const figure: PoolDecision = { ledger: { phase: "amount", amount: look.perShare }, settle: null };
+  if (look.status === "open" || opts.touched || opts.asked) return figure;
+  return { ledger: { phase: "spent" }, settle: look.status === "full" ? "already-claimed" : "expired" };
 }
 
 /** A reading that is not an answer never replaces one that is. */

@@ -1,0 +1,180 @@
+/*
+ * /safety - the public risk page. Periwinkle tokens (--pw-*), on top of components/site/page.css
+ * (ground, hero, buttons) and editorial.css (the reading column the static half uses).
+ *
+ * Two registers on one page, on purpose: each line leads with plain words in the page's own type,
+ * and the exact values sit underneath in a quieter mono block. That mono block is the technical
+ * register brand.md section 8 keeps off consumer copy, so it stays visually secondary: small,
+ * muted labels, separated by a dashed hairline, never the first thing the eye lands on.
+ *
+ * Status is carried by a LABEL, never by colour alone (WCAG 1.4.1), the same rule /roadmap follows.
+ * No green: the accent carries "fine", amber (#D98A2B, brand.md 4.3, functional only) carries
+ * "look at this", --pw-danger carries "something is wrong", and the neutrals carry "unknown".
+ * The amber text is a darker step of the same hue, because #D98A2B itself is ~2.6:1 on the paper.
+ */
+
+.sf {
+  --sf-amber: #d98a2b;
+  --sf-amber-ink: #8e520c;
+  --sf-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+:root[data-theme="dark"] .sf {
+  --sf-amber-ink: #e9a95a;
+}
+
+/* ---- Hero: on the body's axis, not page.css's wider one ---------------------------------- */
+.sf-hero .pg-hero-inner { max-width: 880px }
+.sf-hero-meta { margin-top: 18px; font-size: 13.5px; line-height: 1.5; color: var(--pw-muted) }
+.sf-hero-meta a { font-family: var(--sf-mono); font-size: 12.5px; color: var(--pw-accent); text-decoration: none }
+.sf-hero-meta a:hover { text-decoration: underline; text-underline-offset: 2px }
+.sf-jump { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 10px }
+.sf-jump a {
+  font-size: 14px; font-weight: 600; color: var(--pw-ink); text-decoration: none;
+  padding: 8px 14px; border: 1px solid var(--pw-line); border-radius: 999px; background: var(--pw-surface);
+  transition: color .18s, border-color .18s;
+}
+.sf-jump a:hover { color: var(--pw-accent); border-color: color-mix(in srgb, var(--pw-accent) 40%, var(--pw-line)) }
+
+/* ---- Body ---------------------------------------------------------------------------------- */
+.sf-body {
+  position: relative; z-index: 2; background: var(--pw-paper);
+  padding: 0 clamp(20px, 6vw, 64px) clamp(72px, 10vh, 120px);
+}
+.sf-inner { max-width: 880px; margin: 0 auto }
+
+/* ---- One network --------------------------------------------------------------------------- */
+.sf-net { scroll-margin-top: 96px; padding-top: clamp(8px, 2vh, 16px) }
+.sf-net + .sf-net { margin-top: clamp(48px, 7vh, 72px); padding-top: clamp(36px, 5vh, 52px); border-top: 1px solid var(--pw-line) }
+.sf-net-t {
+  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-size: clamp(26px, 3vw, 36px); line-height: 1.1; letter-spacing: -.02em; color: var(--pw-ink);
+}
+.sf-net-sub { margin-top: 10px; font-size: clamp(15.5px, 1.6vw, 17.5px); line-height: 1.6; color: var(--pw-muted); max-width: 64ch }
+.sf-net-meta { margin-top: 10px; font-size: 13px; line-height: 1.5; color: var(--pw-muted); overflow-wrap: anywhere }
+.sf-net-meta a { font-family: var(--sf-mono); font-size: 12.5px; color: var(--pw-accent); text-decoration: none }
+.sf-net-meta a:hover { text-decoration: underline; text-underline-offset: 2px }
+
+.sf-group-t {
+  margin-top: clamp(28px, 4vh, 40px);
+  font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--pw-accent);
+}
+.sf-group-sub { margin-top: 8px; font-size: 15px; line-height: 1.6; color: var(--pw-muted); max-width: 66ch }
+.sf-rows { margin-top: 14px; display: flex; flex-direction: column; gap: 14px }
+
+/* ---- One line ------------------------------------------------------------------------------ */
+.sf-row {
+  border: 1px solid var(--pw-line); border-radius: 16px; background: var(--pw-surface);
+  padding: clamp(16px, 2.4vw, 22px) clamp(16px, 2.6vw, 24px);
+}
+.sf-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px }
+.sf-row-t {
+  margin: 0; font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-size: clamp(18px, 2vw, 21px); line-height: 1.2; letter-spacing: -.01em; color: var(--pw-ink);
+}
+
+.sf-chip {
+  --tone: var(--pw-muted);
+  --tone-ink: var(--pw-muted);
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 5px 11px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 700; line-height: 1.2; letter-spacing: .02em; color: var(--tone-ink);
+  border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+}
+.sf-chip::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone) }
+.sf-chip[data-tone="ok"] { --tone: var(--pw-accent); --tone-ink: var(--pw-accent) }
+.sf-chip[data-tone="warn"] { --tone: var(--sf-amber); --tone-ink: var(--sf-amber-ink) }
+.sf-chip[data-tone="bad"] { --tone: var(--pw-danger); --tone-ink: var(--pw-danger) }
+
+.sf-words { margin-top: 10px; display: flex; flex-direction: column; gap: .65em }
+.sf-words p,
+.sf-words li { font-size: clamp(15.5px, 1.6vw, 17px); line-height: 1.6; color: var(--pw-muted) }
+.sf-words strong { color: var(--pw-ink); font-weight: 600 }
+.sf-words a { color: var(--pw-accent); font-weight: 600; text-decoration: none }
+.sf-words a:hover { text-decoration: underline; text-underline-offset: 3px }
+.sf-words code { font-family: var(--sf-mono); font-size: .86em; color: var(--pw-ink) }
+.sf-words ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .45em }
+.sf-words ul > li { position: relative; padding-left: 18px }
+.sf-words ul > li::before {
+  content: ""; position: absolute; left: 0; top: .74em; width: 8px; height: 2px; border-radius: 2px;
+  background: color-mix(in srgb, var(--pw-accent) 55%, transparent);
+}
+
+/* A sentence that needs attention, marked by a rule and its words, not by colour alone. */
+.sf-words .sf-alert { --tone: var(--sf-amber); border-left: 3px solid var(--tone); padding-left: 12px; color: var(--pw-ink) }
+.sf-words .sf-alert[data-tone="bad"] { --tone: var(--pw-danger) }
+
+/* The owner's recent actions. */
+.sf-words ul.sf-events { gap: .7em }
+.sf-words ul.sf-events > li { display: flex; flex-direction: column; gap: 2px }
+.sf-ev-when { font-family: var(--sf-mono); font-size: 12px; color: var(--pw-muted); letter-spacing: .01em }
+.sf-ev-what { color: var(--pw-muted) }
+
+/* ---- Exact values -------------------------------------------------------------------------- */
+.sf-exact {
+  margin: 14px 0 0; padding-top: 12px; border-top: 1px dashed var(--pw-line);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 18px;
+}
+.sf-exact-item { display: flex; flex-direction: column; gap: 1px; padding: 3px 0 }
+@media (min-width: 680px) {
+  .sf-exact { grid-template-columns: max-content minmax(0, 1fr); row-gap: 6px }
+  .sf-exact-item { display: contents }
+}
+.sf-exact dt {
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--pw-muted);
+  padding-top: 2px; white-space: nowrap;
+}
+.sf-exact dd {
+  margin: 0; min-width: 0; overflow-wrap: anywhere;
+  font-family: var(--sf-mono); font-size: 12.5px; line-height: 1.55; color: var(--pw-ink);
+}
+.sf-exact a { color: var(--pw-accent); text-decoration: none }
+.sf-exact a:hover { text-decoration: underline; text-underline-offset: 2px }
+.sf-missing { font-family: "Switzer", ui-sans-serif, system-ui, sans-serif; font-style: italic; color: var(--pw-muted) }
+
+/* ---- Stated plainly ------------------------------------------------------------------------ */
+.sf-plain { margin-top: clamp(56px, 8vh, 88px); padding-top: clamp(36px, 5vh, 52px); border-top: 1px solid var(--pw-line); scroll-margin-top: 96px }
+/* The editorial column, left-aligned on the live part's axis instead of centred in it. */
+.sf-plain .sf-prose { margin: 0 }
+.sf-plain .ed-prose h2 {
+  margin-top: 0; font-size: clamp(26px, 3vw, 36px); line-height: 1.1; letter-spacing: -.02em;
+}
+.sf-plain .ed-prose > p:first-of-type { font-size: clamp(16.5px, 1.7vw, 18.5px); color: var(--pw-muted) }
+.sf-plain .ed-prose h3 {
+  margin-top: .9em; scroll-margin-top: 96px;
+  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-size: clamp(19px, 2vw, 23px); line-height: 1.2; letter-spacing: -.015em; color: var(--pw-ink);
+}
+.sf-plain code { font-family: var(--sf-mono); font-size: .84em; color: var(--pw-ink) }
+.sf-plain em { font-style: normal; font-weight: 600; color: var(--pw-ink) }
+
+.sf-callout {
+  border: 1px solid color-mix(in srgb, var(--sf-amber) 45%, var(--pw-line));
+  background: color-mix(in srgb, var(--sf-amber) 8%, var(--pw-surface));
+  border-radius: 14px; padding: 14px 16px;
+}
+.sf-plain .ed-prose .sf-callout { color: var(--pw-ink) }
+
+/* Incidents: a dated list, the date as the eyebrow of each entry. */
+.sf-plain .ed-prose ol.sf-incidents { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column }
+.sf-plain .ed-prose ol.sf-incidents > li { padding: 16px 0; border-top: 1px solid var(--pw-line); display: flex; flex-direction: column; gap: 6px }
+.sf-plain .ed-prose ol.sf-incidents > li:last-child { border-bottom: 1px solid var(--pw-line) }
+.sf-plain .ed-prose ol.sf-incidents > li::before { content: none }
+.sf-plain .ed-prose .sf-inc-date { font-size: 12.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--pw-accent) }
+.sf-plain .ed-prose .sf-inc-t {
+  font-family: "Sentient", Georgia, serif; font-weight: 600; color: var(--pw-ink);
+  font-size: clamp(17px, 1.8vw, 20px); line-height: 1.25;
+}
+.sf-plain .ed-prose .sf-inc-links { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 15px }
+
+/* Report: the words, and the messenger beside them on a wide screen. */
+.sf-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: end }
+.sf-report-text { display: flex; flex-direction: column; gap: 1em }
+.sf-report-figure { justify-self: center }
+@media (min-width: 760px) {
+  .sf-report { grid-template-columns: minmax(0, 1fr) auto }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-jump a { transition: none }
+}

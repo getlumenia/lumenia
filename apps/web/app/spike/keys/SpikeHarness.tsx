@@ -11,7 +11,6 @@ import { useEffect, useRef, useState } from "react";
 import { Buffer } from "buffer";
 import {
   BASE_FEE,
-  Horizon,
   Keypair,
   Networks,
   Operation,
@@ -20,6 +19,7 @@ import {
 import { DEFAULT_ARGON, type ArgonParams } from "../../../lib/argon";
 import { savePhase2, unlockPhase2, savePhase1, unlockPhase1, clearKeystore } from "../../../lib/keystore";
 import { localSignerFromSeed } from "../../../lib/signer";
+import { failoverHorizon } from "../../../lib/failover-clients";
 
 const HORIZON = "https://horizon-testnet.stellar.org";
 const explorer = (h: string) => `https://stellar.expert/explorer/testnet/tx/${h}`;
@@ -39,7 +39,7 @@ function jsHeapMiB(): number | null {
 }
 
 async function signRealOp(seed: Uint8Array, pubkey: string): Promise<string> {
-  const server = new Horizon.Server(HORIZON);
+  const server = failoverHorizon(HORIZON);
   const account = await server.loadAccount(pubkey);
   const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.manageData({ name: "lumenia-spike", value: String(account.sequence).slice(-6) }))

@@ -66,7 +66,8 @@ import {
   setNearRpcForTests,
   type NearRpc,
 } from "./lib/near-relay.js";
-import { PRACTICE_SWEEP_CRON, SWEEP_MAX_KEYS, expiredOpenDrops, outcomeSucceeded, returnGroups, sweepExpiredLinks, sweepReturnTgas } from "./lib/near-practice-sweep.js";
+import { SWEEP_MAX_KEYS, expiredOpenDrops, outcomeSucceeded, returnGroups, sweepExpiredLinks, sweepReturnTgas } from "./lib/near-practice-sweep.js";
+import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, scheduledJob } from "./lib/schedule.js";
 import { resetServiceCache } from "./lib/service.js";
 import { NEAR_RELAYER_LOW_TITLE, checkNearRelayer, type Alert } from "./lib/watchdog.js";
 import worker, { resetNearHealthCache } from "./worker.js";
@@ -1189,7 +1190,14 @@ async function main(): Promise<void> {
 
     const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
     const [testnetPart, mainnetPart] = toml.split("\n[env.mainnet]\n");
-    check("the sweep's cron is on the testnet Worker and not on the mainnet one", (testnetPart ?? "").includes(`"${PRACTICE_SWEEP_CRON}"`) && !(mainnetPart ?? "").includes(PRACTICE_SWEEP_CRON));
+    const minutes = Array.from({ length: 60 }, (_, m) => Date.UTC(2026, 11, 11, 9, m));
+    check(
+      "the practice sweep's minutes are on the testnet Worker's trigger and the mainnet Worker never runs it",
+      (testnetPart ?? "").includes(`"${TESTNET_SWEEP_CRON}"`) &&
+        !(mainnetPart ?? "").includes(TESTNET_SWEEP_CRON) &&
+        minutes.filter((t) => scheduledJob(TESTNET_SWEEP_CRON, t) === "near-practice-sweep").map((t) => new Date(t).getUTCMinutes()).join(",") === "7,22,37,52" &&
+        minutes.every((t) => scheduledJob(MAINNET_SWEEP_CRON, t) !== "near-practice-sweep"),
+    );
   }
 
   globalThis.fetch = realFetch;

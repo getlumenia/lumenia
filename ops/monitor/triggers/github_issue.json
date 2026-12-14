@@ -1,0 +1,28 @@
+{
+  "lumenia_page_testnet": {
+    "name": "Lumenia pager (testnet)",
+    "trigger_type": "script",
+    "config": {
+      "language": "JavaScript",
+      "script_path": "./config/triggers/scripts/github_issue.js",
+      "arguments": [
+        "--label",
+        "oz-monitor-testnet"
+      ],
+      "timeout_ms": 150000
+    }
+  },
+  "lumenia_page_mainnet": {
+    "name": "Lumenia pager (mainnet)",
+    "trigger_type": "script",
+    "config": {
+      "language": "JavaScript",
+      "script_path": "./config/triggers/scripts/github_issue.js",
+      "arguments": [
+        "--label",
+        "oz-monitor-mainnet"
+      ],
+      "timeout_ms": 150000
+    }
+  }
+}

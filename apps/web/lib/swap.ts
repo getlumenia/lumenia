@@ -33,12 +33,13 @@
  */
 import {
   Asset,
-  Horizon,
   Operation,
   TransactionBuilder,
   type Transaction,
   type TransactionSource,
 } from "@stellar/stellar-sdk";
+import { failoverFetch } from "./failover";
+import { failoverHorizon } from "./failover-clients";
 import { USDC_ISSUER, type NetworkConfig, type NetworkId } from "./network";
 import type { Signer } from "./signer";
 import { pinnedUsdcIssuer } from "./tx-guard";
@@ -239,7 +240,7 @@ export interface QuoteOptions {
  */
 export async function quoteStrictSend(net: NetworkConfig, sendXlm: string, opts: QuoteOptions = {}): Promise<SwapQuote | null> {
   const now = opts.now ?? Date.now();
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl ?? failoverFetch;
   const url =
     `${net.horizonUrl.replace(/\/$/, "")}/paths/strict-send` +
     `?source_asset_type=native&source_amount=${encodeURIComponent(sendXlm)}` +
@@ -259,7 +260,7 @@ export async function quoteStrictSend(net: NetworkConfig, sendXlm: string, opts:
  */
 export async function quoteStrictReceive(net: NetworkConfig, destUsd: string, opts: QuoteOptions = {}): Promise<SwapQuote | null> {
   const now = opts.now ?? Date.now();
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl ?? failoverFetch;
   const url =
     `${net.horizonUrl.replace(/\/$/, "")}/paths/strict-receive` +
     `?destination_asset_type=credit_alphanum4&destination_asset_code=USDC` +
@@ -560,7 +561,7 @@ export interface ConversionInput {
 export async function runConversion(input: ConversionInput): Promise<ConversionOutcome> {
   const { net, signer, quote, kind, bound } = input;
   const self = signer.publicKey();
-  const server = new Horizon.Server(net.horizonUrl);
+  const server = failoverHorizon(net.horizonUrl);
   const source = await server.loadAccount(self);
 
   const built = buildSwapTx({ net, source, destination: self, quote, kind, bound, destAmount: input.destAmount });

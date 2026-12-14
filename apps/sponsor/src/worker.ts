@@ -12,11 +12,12 @@
  * mailer code (which reads process.env) works unchanged. getService() is called lazily
  * (inside fetch), never at module top level — env isn't available at isolate startup.
  */
-import { getServiceAsync, serviceConfigFromEnv, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
+import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
 import { ChannelManager } from "./lib/channels.js";
 import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
-import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge } from "./lib/watchdog.js";
+import { SharedReads } from "./lib/shared-read.js";
+import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge, mailEventAlerts } from "./lib/watchdog.js";
 import { createAccountHandler } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { sendLinkHandler } from "./lib/send.js";
@@ -24,6 +25,8 @@ import { payoutHandler } from "./lib/payout.js";
 import { sweepHandler } from "./lib/sweep.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
+import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
+import { baseMintEnabled, notePlainBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
 import {
   NearRelayRefusal,
   decodeForRelay,
@@ -39,15 +42,23 @@ import {
   type NearRelayDeps,
 } from "./lib/near-relay.js";
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
-import { PRACTICE_SWEEP_CRON, sweepExpiredLinks } from "./lib/near-practice-sweep.js";
+import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
+import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
+import { flushSignLatency } from "./lib/sign-latency.js";
+import { indexHealth, type IndexHealth } from "./lib/return-index.js";
+import { sweepReturns } from "./lib/return-sweep.js";
+import { KEEPER_MAIL_HOLD_MS, describeKeeperOutcome, keeperAlerts, runKeeper } from "./lib/expiry-keeper.js";
+import { scheduledJob } from "./lib/schedule.js";
 import { withSubrequestMeter } from "./lib/subrequests.js";
+import { returnBudgetFromEnv, returnRouteHandler } from "./lib/v2-return.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
 import { takeDemoLink, refillDemoPool } from "./lib/demo-pool.js";
 import { saveContact } from "./lib/waitlist.js";
 import { saveFeedback } from "./lib/feedback.js";
 import { handleEvent, recordEvent, eventsSummary } from "./lib/events.js";
+import { canaryAccounts } from "./lib/canary-accounts.js";
 import {
   putBox,
   getBoxState,
@@ -292,9 +303,12 @@ const VALUE_ROUTES = new Set([
   "/v2-claim",
   "/v2-deposit",
   "/v2-reclaim",
+  "/v2-return",
   "/faucet",
   "/demo-link",
   "/cctp-relay",
+  // The CCTP outbound relay pays the fee of a recipient-signed allowance or burn to Base (lib/cctp-outbound.ts).
+  "/cctp-burn",
   // The NEAR rail's relayer spends the relayer account's NEAR on gas (lib/near-relay.ts).
   "/near/relay",
   // ...and its practice links spend the relayer account's own USDC and gas (lib/near-practice.ts).
@@ -314,38 +328,43 @@ const MAX_BODY_BYTES = 16 * 1024;
 
 /**
  * /health's store readings (watchdog stamps, fee day, day counters), cached per isolate for a few
- * seconds. The cache holds the READ IN FLIGHT, not just its result, so a burst of requests on a cold
- * or expired cache shares one refresh: at most five store requests per isolate per window (two stamp
- * GETs, two fee GETs, one counters pipeline), whatever the request rate. Before D3 /health read no
- * store at all, and an anonymous amplifier is the class of hole the /pilot-status comment warns
- * about. A rate limiter would not do this job, because the limiter itself writes to the store on
- * every request. The halt is NOT in this cache: `haltStatus` keeps its own 5 s verdict, and caching
- * that again here let /health show a halt or a resume up to about ten seconds late.
+ * seconds. The read in flight is shared too (lib/shared-read.ts), so a burst of requests on a cold
+ * or expired cache makes one refresh: at most five store requests per isolate per window (one for
+ * the stamps and the last owner mail, two fee GETs, one for the counters, one for the return index),
+ * whatever the request rate. Before D3 /health read no store at all, and an anonymous amplifier is
+ * the class of hole the /pilot-status comment warns about. A rate limiter would not do this job,
+ * because the limiter itself writes to the store on every request. The halt is NOT in this cache:
+ * `haltStatus` keeps its own 5 s verdict, and caching that again here let /health show a halt or a
+ * resume up to about ten seconds late.
  */
 const HEALTH_CACHE_MS = 5_000;
 type HealthReadings = {
   stamps: Awaited<ReturnType<typeof watchdogStamps>>;
   fees: Awaited<ReturnType<typeof readSponsorFeeDay>>;
   counters: Awaited<ReturnType<typeof readDayCounters>>;
+  /** The return index's counts and the last sweep's stamp; null when there is no escrow or the store did not answer. */
+  returns: IndexHealth | null;
 };
-let healthCache: { at: number; network: string; value: Promise<HealthReadings> } | null = null;
+const healthCache = new SharedReads<HealthReadings>(HEALTH_CACHE_MS);
 
-function healthReadings(network: string, now: number): Promise<HealthReadings> {
-  if (healthCache && healthCache.network === network && now - healthCache.at >= 0 && now - healthCache.at < HEALTH_CACHE_MS) {
-    return healthCache.value;
-  }
-  const value = Promise.all([
-    watchdogStamps(network as "testnet" | "mainnet"),
-    readSponsorFeeDay(undefined, now),
-    readDayCounters(now),
-  ]).then(([stamps, fees, counters]) => ({ stamps, fees, counters }));
-  const entry = { at: now, network, value };
-  healthCache = entry;
-  // A refresh that fails is not kept: the next request tries again.
-  value.catch(() => {
-    if (healthCache === entry) healthCache = null;
-  });
-  return value;
+/** A refresh that fails is not kept: the next request tries again. */
+function healthReadings(network: string, now: number, contract?: string): Promise<HealthReadings> {
+  return healthCache.get(
+    network,
+    async () => {
+      const [stamps, fees, counters, returns] = await Promise.all([
+        watchdogStamps(network as "testnet" | "mainnet"),
+        readSponsorFeeDay(undefined, now),
+        readDayCounters(now),
+        // One more pipeline per window. It never fails /health: an unread index reads as null.
+        contract
+          ? indexHealth({ network: network as "testnet" | "mainnet", contract }, Math.floor(now / 1000)).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      return { stamps, fees, counters, returns };
+    },
+    now,
+  );
 }
 
 /**
@@ -362,7 +381,7 @@ function degradedService(): Service & { degraded: true } {
     signer: {
       publicKey: () => "",
       sign: () => {
-        throw new Error("the signer is unavailable");
+        throw new SignerUnavailableError("the signer is unavailable");
       },
     },
     signerKind: kms ? "kms" : "env",
@@ -376,7 +395,7 @@ function degradedService(): Service & { degraded: true } {
 
 /** Tests only: forget the cached /health readings so a suite can see a store change at once. */
 export function resetHealthCache(): void {
-  healthCache = null;
+  healthCache.clear();
 }
 
 /* ------------------------------- the NEAR rail's plumbing ------------------------------- */
@@ -390,31 +409,21 @@ function nearDeps(near: NearConfigured, secret: string): NearRelayDeps {
 
 /**
  * /near/health's readings (two RPC reads and a store read), cached per isolate for a few seconds
- * like /health's store readings, with the read IN FLIGHT shared, so an anonymous GET is not a free
+ * like /health's store readings, with the read in flight shared, so an anonymous GET is not a free
  * amplifier onto the NEAR RPC. Keyed on the configuration, so a changed variable is never served
  * from the previous one's cache.
  */
 const NEAR_HEALTH_CACHE_MS = 5_000;
-let nearHealthCache: { at: number; key: string; value: Promise<NearHealthReport> } | null = null;
+const nearHealthCache = new SharedReads<NearHealthReport>(NEAR_HEALTH_CACHE_MS);
 
 function nearHealthReadings(near: NearConfigured, now: number): Promise<NearHealthReport> {
   const key = JSON.stringify([near.config, near.secret !== null, kvConfigFromEnv()?.url ?? null]);
-  if (nearHealthCache && nearHealthCache.key === key && now - nearHealthCache.at >= 0 && now - nearHealthCache.at < NEAR_HEALTH_CACHE_MS) {
-    return nearHealthCache.value;
-  }
-  const value = nearHealth({ ...nearDeps(near, near.secret ?? ""), secret: near.secret });
-  const entry = { at: now, key, value };
-  nearHealthCache = entry;
-  // A refresh that fails is not kept: the next request tries again.
-  value.catch(() => {
-    if (nearHealthCache === entry) nearHealthCache = null;
-  });
-  return value;
+  return nearHealthCache.get(key, () => nearHealth({ ...nearDeps(near, near.secret ?? ""), secret: near.secret }), now);
 }
 
 /** Tests only: forget the cached /near/health report. */
 export function resetNearHealthCache(): void {
-  nearHealthCache = null;
+  nearHealthCache.clear();
 }
 
 /**
@@ -431,7 +440,7 @@ function nearRefusal(e: NearRelayRefusal): Response {
 
 /**
  * The name lookups' cache (GET /handle, /handle-of, /federation): one store read per key per
- * LOOKUP_CACHE_MS on this isolate, the read IN FLIGHT shared as /health's is, so a flood of the same
+ * LOOKUP_CACHE_MS on this isolate, the read in flight shared as /health's is, so a flood of the same
  * name costs one read. Before this (review 2026-10-11 #22) each of those GETs reached the shared
  * store unmetered, and on mainnet a store outage a flood can cause fails the pilot allowlist and the
  * caps CLOSED. A name write (/handle-claim, /handle-release) drops the whole cache on its isolate;
@@ -441,37 +450,27 @@ function nearRefusal(e: NearRelayRefusal): Response {
  */
 const LOOKUP_CACHE_MS = 10_000;
 const LOOKUP_CACHE_MAX = 2_000;
-const lookupCache = new Map<string, { at: number; value: Promise<unknown> }>();
-const lookupStats = { hits: 0, misses: 0 };
+const lookupCache = new SharedReads<unknown>(LOOKUP_CACHE_MS, LOOKUP_CACHE_MAX);
+const lookupStats = { asked: 0, misses: 0 };
 
 function lookupCached<T>(key: string, read: () => Promise<T>): Promise<T> {
-  const now = Date.now();
-  const hit = lookupCache.get(key);
-  if (hit && now - hit.at >= 0 && now - hit.at < LOOKUP_CACHE_MS) {
-    lookupStats.hits++;
-    return hit.value as Promise<T>;
-  }
-  lookupStats.misses++;
-  if (lookupCache.size >= LOOKUP_CACHE_MAX) lookupCache.clear();
-  const value = read();
-  const entry = { at: now, value };
-  lookupCache.set(key, entry);
-  // A read that fails is not kept: the next request tries again.
-  value.catch(() => {
-    if (lookupCache.get(key) === entry) lookupCache.delete(key);
-  });
-  return value;
+  lookupStats.asked++;
+  const counted = (): Promise<T> => {
+    lookupStats.misses++;
+    return read();
+  };
+  return lookupCache.get(key, counted) as Promise<T>;
 }
 
 /** Tests only: the lookup cache's hit and miss counts since the last reset. */
 export function lookupCacheStatsForTests(): { hits: number; misses: number } {
-  return { ...lookupStats };
+  return { hits: lookupStats.asked - lookupStats.misses, misses: lookupStats.misses };
 }
 
 /** Forget every cached lookup: after a name write on this isolate, and in tests. */
 export function resetLookupCache(): void {
   lookupCache.clear();
-  lookupStats.hits = 0;
+  lookupStats.asked = 0;
   lookupStats.misses = 0;
 }
 
@@ -493,6 +492,18 @@ function deployedVersion(env: Env): { id: string | null; tag: string | null; tim
 
 /** The longest reason the mainnet error log keeps (one line; see the catch in `fetch`). */
 const LOG_REASON_MAX = 300;
+
+/**
+ * Write this isolate's signing-latency counts (lib/sign-latency.ts) to the store once the work is
+ * done, through waitUntil so nobody waits on it. One store request, outside the subrequest meter and
+ * inside the five it keeps free under the platform's limit. Without a ctx (the offline suites) the
+ * counts stay in memory, bounded.
+ */
+function flushLatencyAfter(ctx?: { waitUntil(p: Promise<unknown>): void }): void {
+  const rec = serviceLatency();
+  if (!ctx?.waitUntil || !rec || rec.pending === 0) return;
+  ctx.waitUntil(flushSignLatency(rec, kvConfigFromEnv()));
+}
 
 const handlers = {
   async fetch(
@@ -549,7 +560,7 @@ const handlers = {
        * per isolate (`healthReadings`): wait more than 5 s to see a store change here. */
       if (method === "GET" && url === "/health") {
         const now = Date.now();
-        const [halt, { stamps, fees, counters }] = await Promise.all([haltStatus(now), healthReadings(config.network, now)]);
+        const [halt, { stamps, fees, counters, returns }] = await Promise.all([haltStatus(now), healthReadings(config.network, now, config.lumendropContract)]);
         const version = deployedVersion(env);
         return json(200, {
           // False only while the signer cannot be built (a KMS outage): every value route then fails.
@@ -563,9 +574,11 @@ const handlers = {
           // Where the account address came from: an explicit SPONSOR_ACCOUNT_ID (the KMS split), or
           // the signer's own key (the env hot key, account and signer one and the same).
           accountSource: svc.accountSource,
+          /* KMS mode reports what the key can do now: one cached GetPublicKey (lib/signer-health.ts),
+             flipped at once by a failed signature in this isolate. The env key is always there. */
           signer: svc.degraded
             ? { kind: signerKind, publicKey: null, available: false }
-            : { kind: signerKind, publicKey: signer.publicKey(), available: true },
+            : { kind: signerKind, publicKey: signer.publicKey(), available: svc.probe ? await svc.probe.available() : true },
           pilotMode: pilotEnabled(),
           usdcCode: config.usdc.getCode(),
           usdcIssuer: config.usdc.getIssuer(),
@@ -580,7 +593,9 @@ const handlers = {
             lastFullRun: stamps.lastFullRun,
             fullAgeSeconds: watchdogAge(stamps.lastFullRun, now),
           },
-          alerting: alertingStatus(),
+          /* `lastOwnerMail` is what became of the last mail to the owner (lib/mail-budget.ts), null
+             until one is sent: the settings alone say nothing about a spent quota or a revoked key. */
+          alerting: { ...alertingStatus(), lastOwnerMail: stamps.lastOwnerMail },
           fees: {
             day: fees.day,
             spentXlm: fees.spentStroops === null ? null : stroopsToXlm(fees.spentStroops),
@@ -590,6 +605,15 @@ const handlers = {
             used: fees.used === null ? null : Math.round(fees.used * 1000) / 1000,
           },
           counters: { ...counters, maxDaySourceAccounts: onboardingBudgetFromEnv().maxDaySourceAccounts },
+          /* Expired links going back to their senders (lib/return-sweep.ts): how many links wait for
+             their expiry, how many are due now, how many could not be returned and were parked, and
+             what the last scheduled run did. Null where there is no escrow or the index was not read. */
+          returns: returns ? { ...returns, maxDayReturns: returnBudgetFromEnv(config.network).maxDayReturns } : null,
+          /* The canary's two accounts (lib/canary-accounts.ts: public keys from CANARY_ACCOUNTS, an
+             entry that is not a G address dropped; empty where no canary runs). The risk page reads
+             the last canary from the escrow's own deposit and claim events, and this list is how it
+             tells a canary's claim from anybody else's. */
+          canary: { accounts: canaryAccounts() },
         });
       }
 
@@ -708,7 +732,8 @@ const handlers = {
         if (!body.burnTxHash || !/^0x[0-9a-fA-F]{64}$/.test(body.burnTxHash)) {
           return json(400, { error: "burnTxHash (0x + 64 hex) is required" });
         }
-        const rl = await enforceRateLimit(clientIp(request));
+        // Its own bucket ("cctpin:"): a client polling for Circle's attestation must not spend its claim's window.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpin:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const r = await relayCctpHandler(config, signer, { burnTxHash: body.burnTxHash, sourceDomain: body.sourceDomain }, {
           forwarder: process.env.CCTP_FORWARDER,
@@ -719,6 +744,60 @@ const handlers = {
         // observed to land (the same "accepted, undecided" answer every relay gives, D3 item g).
         const undecided = r.status === "pending" || r.confirmed === false;
         return json(undecided ? 202 : 200, r);
+      }
+
+      /* Circle CCTP OUTBOUND, Stellar to Base (SOW 3, "a second place to land"; lib/cctp-outbound.ts).
+       * POST /cctp-burn fee-bumps ONE recipient-signed allowance or burn under its own policy; it is a
+       * VALUE route, so the halt above covers it. GET /cctp-burn/status reads Circle's attestation and
+       * the mint on Base for a burn hash, and GET /cctp-burn/quote reads Circle's fee for the route;
+       * both stay up during a halt. All three sit behind the per-network switch CCTP_BURN_ENABLED:
+       * off on mainnet unless "1", on on testnet unless "0".
+       * The Worker's OWN MINT on Base (lib/cctp-base-mint.ts, on only with the secret
+       * CCTP_BASE_MINTER_KEY): for an attested PLAIN burn (no Forwarding Service hook, fee 0) relayed
+       * by this sponsor, the status read submits MessageTransmitterV2.receiveMessage from the
+       * Worker's Base key and answers `mintedBy: "worker"` once it lands; the quote says whether it
+       * will (`workerMints`). That mint spends ETH, so it checks the halt itself (a halted sponsor
+       * mints nothing, while the status read stays up), and POST /cctp-burn lists each plain burn
+       * for the 15-minute sweep in case the claim screen closes before the attestation. */
+      if (url === "/cctp-burn" || url === "/cctp-burn/status" || url === "/cctp-burn/quote") {
+        if (!cctpBurnEnabled(config.network)) {
+          return json(403, { error: "sending to Base is switched off on this network", code: "cctp-off" });
+        }
+        if (method === "POST" && url === "/cctp-burn") {
+          const body = (await readJson(request)) as { xdr?: string; sourcePublicKey?: string };
+          if (!body.xdr || !body.sourcePublicKey) return json(400, { error: "xdr and sourcePublicKey are required" });
+          if (!StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) return json(400, { error: "sourcePublicKey must be a G... account" });
+          const rl = await enforceRateLimit(clientIp(request), body.sourcePublicKey, { ipPrefix: "cctp:", accountPrefix: "cctp:" });
+          if (rl.limited) return json(429, { error: rl.reason });
+          // A plain burn is the Worker's to mint on Base: listed for the sweep as soon as it is sent, so neither a
+          // claim screen that closes nor a relay that ends undecided loses it (best effort, a no-op without the minter key).
+          const out = await relayCctpBurnHandler(config, signer, { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey }, {
+            onPlainBurnSent: (hash) => notePlainBurn(config.network, hash),
+          });
+          // 202 when the transaction is on the network but was not seen to land: accepted, undecided, here is the hash.
+          return json(out.confirmed ? 200 : 202, out);
+        }
+        if (method === "GET" && url === "/cctp-burn/status") {
+          const hash = new URL(request.url).searchParams.get("hash") ?? "";
+          if (!/^(0x)?[0-9a-fA-F]{64}$/.test(hash)) return json(400, { error: "hash (a Stellar transaction hash, 64 hex digits) is required" });
+          const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpst:" });
+          if (rl.limited) return json(429, { error: rl.reason });
+          const status = await readCctpBurnStatus(config.network, hash, {
+            stellarRpcUrl: config.sorobanRpcUrl,
+            baseRpcUrl: baseRpcUrlFromEnv(config.network), // with the endpoints behind it: Base's own turns a Worker away (lib/failover.ts)
+          });
+          // An attested plain burn is minted here by the Worker when its minter key is set (unchanged otherwise).
+          // The live signer's key is named so the mint can check whose signature the burn's fee bump carries.
+          // (While the signer cannot be built this is the stand-in's "", which names nobody: the mint
+          // then rests on the burn's hash, and a relayed burn is still minted during a signer outage.)
+          return json(200, await withWorkerMint(config, status, { sponsorKeys: [signer.publicKey()] }));
+        }
+        if (method === "GET" && url === "/cctp-burn/quote") {
+          const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpst:" });
+          if (rl.limited) return json(429, { error: rl.reason });
+          return json(200, await cctpBurnQuote(config.network, { workerMints: () => workerMintsAvailable(config) }));
+        }
+        return json(405, { error: "method not allowed" });
       }
 
       /* ------------------------------------------------------------------------------
@@ -770,7 +849,7 @@ const handlers = {
             if (e instanceof NearRelayRefusal) return nearRefusal(e);
             throw e;
           }
-          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:" });
+          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:", accountWide: true });
           if (rl.limited) return json(429, { error: rl.reason, reason: rl.reason, code: "rate_limited" });
           try {
             return json(200, await relayNearHandler(decoded, nearDeps(near, near.secret)));
@@ -863,6 +942,20 @@ const handlers = {
         return json(out.confirmed === false ? 202 : 200, out);
       }
 
+      /* An expired link goes back to its sender with nobody's signature (LumenDrop 0.4.0): the
+       * request names a link and a kind, and everything else is built here (lib/v2-return.ts). Its
+       * own limiter buckets (`ret:`), so a sender's app sending its links home on open never spends
+       * the windows a claim needs; the second bucket is the link, so one link cannot be asked for in
+       * a loop from many addresses. */
+      if (method === "POST" && url === "/v2-return") {
+        const body = (await readJson(request)) as { linkHex?: unknown; kind?: unknown };
+        const link = typeof body.linkHex === "string" && /^[0-9a-fA-F]{64}$/.test(body.linkHex) ? body.linkHex.toLowerCase() : undefined;
+        const rl = await enforceRateLimit(clientIp(request), link, { ipPrefix: "ret:", accountPrefix: "ret:", accountWide: true });
+        if (rl.limited) return json(429, { error: rl.reason });
+        const answer = await returnRouteHandler(config, signer, body, channels);
+        return json(answer.http, answer.body);
+      }
+
       if (method === "POST" && url === "/faucet") {
         // Testnet in CODE, not merely by leaving FAUCET_SECRET unset. The faucet hands out free
         // asset to anyone who asks; a mainnet deployment that inherited that secret would be
@@ -894,7 +987,8 @@ const handlers = {
         // was a path straight to a real Claimable Balance funded from a real faucet.
         if (config.network !== "testnet") return json(403, { error: "the demo link is testnet-only" });
         if (!faucet) return json(503, { error: "demo not configured" });
-        const rl = await enforceRateLimit(clientIp(request));
+        // Its own bucket ("demo:"): the demo link is claimed next, through the money routes.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "demo:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const mint = () => demoLinkHandler(server, config, faucet);
         const ready = await takeDemoLink(config.network);
@@ -907,7 +1001,7 @@ const handlers = {
       }
 
       if (method === "POST" && url === "/waitlist") {
-        const rl = await enforceRateLimit(clientIp(request));
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "wl:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
@@ -1112,7 +1206,7 @@ const handlers = {
           let inboxProof: "code" | "backup";
           const hasCode = body.code !== undefined && body.code !== null && body.code !== "";
           if (hasCode) {
-            const verdict = await verifyOtpDetailed(id, body.code);
+            const verdict = await verifyOtpDetailed(id, body.code, clientIp(request));
             if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
             if (verdict !== "ok") return json(401, { error: "That code is wrong or has expired.", code: "bad-code" });
             inboxProof = "code";
@@ -1173,7 +1267,8 @@ const handlers = {
       if (method === "GET" && url === "/events/summary") {
         // Metered like every other read route: one anonymous GET costs a pipeline that SMEMBERS
         // and SINTERs the funnel sets, and those grow with the funnel rather than staying still.
-        const rl = await enforceRateLimit(clientIp(request));
+        // Not in the beacons' bucket ("ev:") either, or a busy page would lock the reader out.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "evsum:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const summary = await eventsSummary();
         if (!summary) return json(503, { error: "no event store configured" });
@@ -1186,7 +1281,7 @@ const handlers = {
         const body = (await readJson(request)) as { email?: unknown; purpose?: unknown };
         try {
           // "pilot" changes the words of the mail only: the code that confirms an email for /pilot-request.
-          await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery");
+          await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery", clientIp(request));
         } catch (e) {
           if (isOtpBudgetExceeded(e)) return json(429, OTP_BUDGET_BODY);
           throw e;
@@ -1210,7 +1305,7 @@ const handlers = {
         if (present(body.ticket)) {
           if (!(await consumeRecoveryTicket(body.ticket, body.id))) return json(401, { error: "invalid or expired code" });
         } else {
-          const verdict = await verifyOtpDetailed(body.id, body.code);
+          const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(request));
           if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
           if (verdict !== "ok") return json(401, { error: "invalid or expired code" });
         }
@@ -1274,7 +1369,7 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "rec:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { id?: unknown; code?: unknown };
-        const verdict = await verifyOtpDetailed(body.id, body.code);
+        const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(request));
         if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
         if (verdict !== "ok") return json(401, { error: "invalid or expired code" });
         const found = await getBoxState(body.id);
@@ -1484,7 +1579,7 @@ const handlers = {
           return json(400, { error: "proof is required" });
         }
         const resolved = await resolveProof(proof, {
-          verifyEmailOtp: async (email, code) => verifyOtp(await idForEmail(email), code),
+          verifyEmailOtp: async (email, code) => verifyOtp(await idForEmail(email), code, clientIp(request)),
         });
         if (!resolved) return json(401, { error: "we could not confirm that is yours" });
 
@@ -1591,6 +1686,13 @@ const handlers = {
        * refusal from Resend a 503; both on every network, both saying only that. */
       if (isMailBudgetExceeded(e)) return json(429, MAIL_BUDGET_BODY);
       if (isMailNotSent(e)) return json(503, MAIL_UNAVAILABLE_BODY);
+      /* The sponsor could not sign (a KMS outage, a disabled key): nothing was signed and nothing
+       * moved. 503 with a public sentence on every network (SOW 3 D1), never the KMS detail, which
+       * stays in the Worker's log. There is no fallback signer. */
+      if (isSignerUnavailable(e)) {
+        console.error(`[signer] ${new URL(request.url).pathname}: ${oneLogLine((e as Error).message, LOG_REASON_MAX)}`);
+        return json(503, SIGNER_UNAVAILABLE_BODY);
+      }
       // The reason text is genuinely useful while building against testnet — anti-drain says
       // exactly which rule rejected a transaction. On mainnet the same channel hands an attacker a
       // precise oracle (config state, Horizon internals, the sponsor's own address, which policy
@@ -1637,21 +1739,44 @@ const handlers = {
    */
   async scheduled(event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
     hydrateEnv(env);
-    /* The sweep of expired links has its own cron (testnet only, lib/near-practice-sweep.ts), so its
-       subrequests never share an invocation's budget with the watchdog. */
-    if ((event as { cron?: unknown } | null)?.cron === PRACTICE_SWEEP_CRON) {
+    /* Each job has an invocation of its own, so its subrequests never share a budget with the
+       watchdog's (lib/schedule.ts decides which job a trigger runs). The two sweeps can only ever
+       send money home: v2 links to their senders, practice links to the practice balance. */
+    const fired = event as { cron?: unknown; scheduledTime?: unknown } | null;
+    const job = scheduledJob(fired?.cron, fired?.scheduledTime);
+    if (job === "near-practice-sweep") {
       const sweep = runPracticeSweep();
       ctx.waitUntil(sweep);
       await sweep;
+      return;
+    }
+    if (job === "return-sweep") {
+      /* Under the meter, so the run stops while it still has room for what must follow (lib/subrequests.ts).
+         The Worker's own mints on Base follow in the same invocation, inside what the return sweep left. */
+      const sweep = withSubrequestMeter(async () => {
+        await runReturnSweep();
+        await runBaseMintSweepJob();
+      });
+      ctx.waitUntil(sweep);
+      await sweep;
+      flushLatencyAfter(ctx);
+      return;
+    }
+    if (job === "expiry-keeper") {
+      const keep = withSubrequestMeter(() => runExpiryKeeper());
+      ctx.waitUntil(keep);
+      await keep;
+      flushLatencyAfter(ctx);
       return;
     }
     /* The watchdog needs the ACCOUNT, never the signer: built without a signer and without a single
        KMS call, so a KMS outage cannot stop the one stop that needs no store (lib/service.ts). This
        is the Worker's own scheduled run, the only caller that may halt and write the heartbeat:
        `runWatchdog` is read-only without both flags (lib/watchdog.ts, contract 5). The run is both
-       handed to waitUntil and awaited, so it is covered by the cron's own duration either way. */
+       handed to waitUntil and awaited, so it is covered by the cron's own duration either way.
+       Under the meter, like the sweeps: the channel scan takes only the requests the run has left. */
     const { config } = serviceConfigFromEnv();
-    const run = runWatchdog(config, config.sponsorAccountId, { autoHalt: true, heartbeat: true }).then((r) => {
+    const run = withSubrequestMeter(() => runWatchdog(config, config.sponsorAccountId, { autoHalt: true, heartbeat: true })).then((r) => {
       console.log(`[watchdog] checked ${r.checked.join(", ")}: ${r.alerts.length} alert(s); heartbeat ${r.lastRun}; full run ${r.lastFullRun}`);
       if (r.autoHalted) console.error("[watchdog] AUTO-HALT written: every value route answers 503 until an operator clears it");
     });
@@ -1659,6 +1784,90 @@ const handlers = {
     await run;
   },
 };
+
+/**
+ * One run of the return sweep (lib/return-sweep.ts): expired, unclaimed v2 links go back to the
+ * accounts that funded them. Both networks. Skipped with no escrow configured, while the sponsor is
+ * halted (the halt means this key signs nothing), and when the signer cannot be built. Never throws.
+ */
+async function runReturnSweep(): Promise<void> {
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (!config.lumendropContract) return;
+    if (await isHalted()) {
+      console.log("[return-sweep] skipped: the sponsor is halted");
+      return;
+    }
+    const svc = await getServiceAsync();
+    const run = await sweepReturns(svc.config, svc.signer, svc.channels);
+    console.log(
+      `[return-sweep] looked at ${run.looked}: ${run.returned} returned, ${run.unconfirmed} undecided, ${run.settled} already settled, ` +
+        `${run.waiting} waiting, ${run.parked} parked${run.stopped ? `; stopped: ${run.stopped}` : ""}`,
+    );
+  } catch (e) {
+    console.error(`[return-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * One run of the Worker's own mints on Base (lib/cctp-base-mint.ts `runBaseMintSweep`): the plain
+ * burns POST /cctp-burn listed, minted once Circle attests them when no claim screen stayed to poll.
+ * Skipped without CCTP_BASE_MINTER_KEY, with the outbound route switched off, and while the sponsor
+ * is halted (checked inside). Never throws.
+ */
+async function runBaseMintSweepJob(): Promise<void> {
+  // Without the minter key there is nothing to do: nothing is built, read or logged.
+  if (!baseMintEnabled(process.env.STELLAR_NETWORK === "mainnet" ? "mainnet" : "testnet")) return;
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (!cctpBurnEnabled(config.network)) return;
+    // The live signer's key, so the mint can check whose signature a listed burn's fee bump carries, as
+    // the status route does. The return sweep just before this has built the service already; while the
+    // signer cannot be built nobody is named and the burn's hash decides.
+    const signerKey = await getServiceAsync().then(
+      (svc) => svc.signer.publicKey(),
+      () => undefined,
+    );
+    // Iris at its pinned URL, as GET /cctp-burn/status reads it.
+    const run = await runBaseMintSweep(config, signerKey ? { sponsorKeys: [signerKey] } : {});
+    console.log(
+      `[base-mint-sweep] looked at ${run.looked}: ${run.minted} minted, ${run.submitted} submitted, ${run.forgotten} forgotten` +
+        `${run.skipped ? `; skipped: ${run.skipped}` : ""}${run.stopped ? `; stopped: ${run.stopped}` : ""}`,
+    );
+  } catch (e) {
+    console.error(`[base-mint-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * One run of the state-expiry keeper (lib/expiry-keeper.ts): the escrow's instance, code, USDC balance
+ * entry and a pending upgrade's code are extended before they archive, inside the month's budget, or a
+ * person is paged with the simulated cost. Mainnet's default budget is zero: a dry run that signs
+ * nothing, and the signer is not even built until a payment is about to be made. Skipped while the
+ * sponsor is halted (the halt means this key signs nothing; the watchdog still pages 21 days ahead).
+ * Never throws.
+ */
+async function runExpiryKeeper(): Promise<void> {
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (!config.lumendropContract) return;
+    if (await isHalted()) {
+      console.log("[keeper] skipped: the sponsor is halted");
+      return;
+    }
+    const outcome = await runKeeper(config, {
+      signer: async () => {
+        const svc = await getServiceAsync();
+        return { signer: svc.signer, channels: svc.channels };
+      },
+    });
+    console.log(`[keeper] ${describeKeeperOutcome(outcome)}`);
+    const mailed = await mailEventAlerts(keeperAlerts(outcome, config.network), config.network, { holdMs: KEEPER_MAIL_HOLD_MS });
+    if (mailed.length > 0) console.log(`[keeper] mailed: ${mailed.map((a) => a.title).join(", ")}`);
+  } catch (e) {
+    console.error(`[keeper] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 
 /**
  * One run of the sweep of expired links (every funder's, sent home with `return_expired`): testnet
@@ -1689,9 +1898,20 @@ export default {
    * Every request runs under the subrequest meter (lib/subrequests.ts): each fetch it makes is
    * counted, and a relay stops polling while it still has room for what follows the poll, five
    * under the 50 a Worker invocation may make on the Free plan.
+   *
+   * And what a request started is finished whether or not its visitor stays. Cloudflare cancels the
+   * work of a request whose connection drops. Seen on the testnet Worker on 2026-12-14: a status read
+   * cut after a quarter of a second left an attested burn unminted on Base, and a sender who left two
+   * seconds into a deposit had a funded link that was on no return list. `waitUntil` carries the work
+   * on for up to 30 seconds after the visitor has gone
+   * (developers.cloudflare.com/workers/runtime-apis/context/). What has to hold even past that is
+   * written down when a transaction is sent, not when it is seen to land (`onSent`,
+   * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
-  fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    return withSubrequestMeter(() => handlers.fetch(request, env, ctx));
+  async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+    const work = withSubrequestMeter(() => handlers.fetch(request, env, ctx)).finally(() => flushLatencyAfter(ctx));
+    ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
+    return work;
   },
   scheduled: handlers.scheduled,
 };

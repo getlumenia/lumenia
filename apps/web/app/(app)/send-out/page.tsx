@@ -40,7 +40,7 @@ import {
   MEMO_TEXT_MAX_BYTES,
   PayoutUncertainError,
   type DestinationCheck,
-  type MemoKind, payoutRecord } from "../../../lib/payout";
+  type MemoKind, payoutVerdict } from "../../../lib/payout";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
 import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -84,8 +84,15 @@ interface PendingPayout {
    * nothing did. Absent only on a record written by a build older than this field.
    */
   hash?: string;
-  /** Unix ms after which the ledger's silence about `hash` is proof that nothing moved. */
+  /** Unix ms of the payment's own time bound: the last moment a ledger may include it. */
   retrySafeAfter?: number;
+  /**
+   * The paying account and the payment's sequence number. With them lib/payout.ts payoutVerdict
+   * can rule that the payment never happened, on the ledger's time and not this device's. Absent
+   * on a record written before 2026-12-12: that one is cleared by hand.
+   */
+  source?: string;
+  sequence?: string;
 }
 
 /** What the ledger said about a held payment, for the screen that asked. */
@@ -123,6 +130,8 @@ export default function SendOutPage() {
   const [check, setCheck] = useState<DestinationCheck | null>(null);
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** One payment at a time, whatever React has rendered: two taps in one frame both see `busy` false. */
+  const sending = useRef(false);
   const [error, setError] = useState("");
   /** The account has no password yet — a different errand from a locked one, and /unlock can't do it. */
   const [needsPassword, setNeedsPassword] = useState(false);
@@ -354,7 +363,7 @@ export default function SendOutPage() {
     setCheckingPending(true);
     setPendingCheck(null);
     try {
-      const record = await payoutRecord(held.hash);
+      const verdict = await payoutVerdict({ hash: held.hash, retrySafeAfter: held.retrySafeAfter, source: held.source, sequence: held.sequence });
       const clear = () => {
         try {
           localStorage.removeItem(PENDING_KEY());
@@ -363,33 +372,33 @@ export default function SendOutPage() {
         }
         setPending(null);
       };
-      if (record === "confirmed") {
+      if (verdict === "confirmed") {
         clear();
         setAmount(held.amount);
         setHash(held.hash);
         setStep("done");
         return;
       }
-      const pastDeadline = typeof held.retrySafeAfter === "number" && Date.now() >= held.retrySafeAfter;
-      if (record === "rejected" || (record === "absent" && pastDeadline)) {
+      if (verdict === "rejected" || verdict === "never") {
         clear();
         setUnderstood(false);
         setStep("form");
         setError(
-          record === "rejected"
+          verdict === "rejected"
             ? "The network rejected that payment, so nothing left your account. You can send again."
             : "That payment never reached the public record and can no longer be included, so nothing left your account. You can send again.",
         );
         return;
       }
-      setPendingCheck(record === "unknown" ? "unreachable" : "not-yet");
+      setPendingCheck(verdict === "unknown" ? "unreachable" : "not-yet");
     } finally {
       setCheckingPending(false);
     }
   }
 
   async function confirm() {
-    if (!destination) return;
+    if (!destination || sending.current) return;
+    sending.current = true;
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
@@ -442,8 +451,8 @@ export default function SendOutPage() {
            behind: the page came back as an empty form while the sponsor was still submitting,
            and the same amount could be paid again. Now the record exists first; if the answer
            never arrives, the mount effect asks the ledger about this hash instead of assuming. */
-        onHandedOver: ({ hash: h, retrySafeAfter }) => {
-          const held: PendingPayout = { amount, at: new Date().toISOString(), hash: h, retrySafeAfter };
+        onHandedOver: ({ hash: h, retrySafeAfter, source, sequence }) => {
+          const held: PendingPayout = { amount, at: new Date().toISOString(), hash: h, retrySafeAfter, source, sequence };
           try {
             localStorage.setItem(PENDING_KEY(), JSON.stringify(held));
           } catch {
@@ -487,6 +496,8 @@ export default function SendOutPage() {
           at: new Date().toISOString(),
           hash: e.hash,
           retrySafeAfter: e.retrySafeAfter,
+          source: e.source,
+          sequence: e.sequence,
         };
         /* Two stores, two attempts. A localStorage write that refuses — a full quota is the
            realistic one, this device already keeps sent links, contacts and records there — must
@@ -518,6 +529,7 @@ export default function SendOutPage() {
       }
       setError(copy.errors.moneySafe);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }

@@ -12,6 +12,7 @@
  * That is stated as a reason rather than a rule, because a reason stays true when the product
  * changes and a rule quietly rots.
  */
+import { failoverFetch } from "./failover";
 import { testnetConfig, USDC_ISSUER } from "./network";
 import { isAccountAddress } from "./strkey";
 
@@ -104,7 +105,9 @@ async function paymentLanded(hash: string, d: TestMoneyDeps): Promise<boolean> {
  */
 export async function getTestMoney(sponsorUrl: string, address: string, deps: Partial<TestMoneyDeps> = {}): Promise<void> {
   const d: TestMoneyDeps = {
-    fetch: (input, init) => fetch(input, init),
+    // failoverFetch: the ledger lookup below fails over to the second Horizon; the faucet's own URL
+    // is under no primary, so it goes straight to fetch exactly as before.
+    fetch: (input, init) => failoverFetch(input, init),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     horizonUrl: testnetConfig().horizonUrl,
     waitMs: 30_000,

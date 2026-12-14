@@ -22,9 +22,11 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   return {
     /* `absolute`: the (app) layout's "%s | Lumenia" template would otherwise add a second suffix
        ("... | Lumenia | Lumenia"). A request link is not private by design (it carries the amount
-       and the asker's name, and holds no money): /privacy says so. */
+       and the asker's name, and holds no money): /privacy says so. The title is what a chat's
+       preview shows, and nobody signs a request, so it names the request, not a fact about a person
+       (review P1-37). */
     title: {
-      absolute: ask ? `${ask.name} is asking for ${formatUsd(ask.amount)} | Lumenia` : "Money request | Lumenia",
+      absolute: ask ? `Money request for ${formatUsd(ask.amount)}, in the name of ${ask.name} | Lumenia` : "Money request | Lumenia",
     },
     description: copy.pay.sub,
     robots: { index: false },

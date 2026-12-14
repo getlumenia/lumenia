@@ -1,0 +1,16 @@
+# The testnet canary: one cent of Circle testnet USDC funded behind a v2 link from one canary
+# account and claimed into the other through the testnet sponsor's public routes (/v2-deposit,
+# /v2-claim), timed from funding to claim; a failure pages (label canary-testnet).
+# Exit codes (apps/sponsor/src/cli/canary.ts): 0 passed or skipped (sponsor halted), 1 failed,
+# 2 usage (a key file missing or readable by others), 3 the pager failed (whatever the run did).
+[Unit]
+Description=Lumenia second watcher: testnet canary (one cent, funded to claimed)
+
+[Service]
+Type=oneshot
+Environment=LUMENIA_HOME=%h
+EnvironmentFile=-%h/etc/watcher.env
+ExecStart=%h/repo/ops/monitor/second-watcher/run.sh canary --network testnet --key-a %h/keys/canary-testnet-a.secret --key-b %h/keys/canary-testnet-b.secret --state %h/state/canary-testnet-state.json --log %h/state/canary-testnet.jsonl --env-file %h/etc/pager.env --state-dir %h/state $LUMENIA_CANARY_TESTNET_ARGS
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+UMask=0077

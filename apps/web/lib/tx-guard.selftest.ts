@@ -325,5 +325,22 @@ ok(
   !accepts(sandwich({ trustLimit: "922337203685" })) && !acceptsTrustline(trustlineOnly({ trustLimit: "922337203685" })),
 );
 
+console.log("\n[10] a plain transaction, never a fee-bump envelope");
+{
+  /* The envelope the parser answers for a fee bump: the honest sandwich inside, somebody else paying. */
+  const wrapped = (inner: Transaction): Transaction => {
+    const payer = Keypair.random();
+    inner.sign(payer);
+    const bump = TransactionBuilder.buildFeeBumpTransaction(payer, "400", inner, Networks.TESTNET);
+    return TransactionBuilder.fromXDR(bump.toXDR(), Networks.TESTNET) as unknown as Transaction;
+  };
+  ok(
+    "its operations read like the ones we asked for (why the shape itself has to be checked)",
+    wrapped(sandwich({ muxedTxSource: undefined })).operations.length === 4,
+  );
+  ok("refuses the onboarding sandwich inside one", !accepts(wrapped(sandwich({}))));
+  ok("refuses the trustline inside one", !acceptsTrustline(wrapped(trustlineOnly({}))));
+}
+
 console.log(`\n${failed === 0 ? "✅" : "❌"} TX-GUARD SELF-TEST ${passed}/${passed + failed}`);
 if (failed > 0) process.exit(1);

@@ -1,0 +1,13 @@
+# Twice a day: a window opens at 05:40 and 17:40 (host time, UTC on a server) and the run lands
+# somewhere in the two hours after it (RandomizedDelaySec), so the canary never runs on a fixed
+# beat. Persistent=true runs a missed window at boot.
+[Unit]
+Description=Lumenia second watcher: mainnet canary twice a day
+
+[Timer]
+OnCalendar=*-*-* 05,17:40:00
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -4,7 +4,9 @@
  * server"). Balance + activity are REAL testnet data (no-mock-data rule); an
  * account that doesn't exist yet returns an honest null / empty list.
  */
-import { Horizon } from "@stellar/stellar-sdk";
+import type { Horizon } from "@stellar/stellar-sdk";
+import { failoverFetch } from "./failover";
+import { failoverHorizon, primaryHorizon } from "./failover-clients";
 import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
 
@@ -33,6 +35,12 @@ export interface ActivityItem {
   direction: "in" | "out";
   usd: string;
   at: string; // ISO timestamp
+  /**
+   * Money in that is a link of this device's own coming back: the link's id. Never set by these
+   * readers, because the ledger shows a return like any other payment; lib/link-return.ts
+   * `withReturns` sets it from this device's receipts.
+   */
+  cameBack?: string;
 }
 
 export interface ReclaimableSend {
@@ -43,8 +51,9 @@ export interface ReclaimableSend {
   reclaimableAt: string;
 }
 
+/** The active network's Horizon, failing over to the second provider behind it (lib/failover.ts). */
 function server(): Horizon.Server {
-  return new Horizon.Server(activeNetwork().horizonUrl);
+  return failoverHorizon(activeNetwork().horizonUrl);
 }
 
 // USDC carries 7 decimals; sum in integer stroops so many small balances add up
@@ -81,9 +90,11 @@ export async function loadTotalUsd(
 }
 
 /** The account's USDC balance, or null if the account doesn't exist yet. */
-export async function loadBalance(address: string): Promise<Balance | null> {
+export async function loadBalance(address: string, from: "any" | "primary" = "any"): Promise<Balance | null> {
   try {
-    const acc = await server().loadAccount(address);
+    // "primary": for the caller about to say that nothing arrived (lib/failover.ts rule 9). A second
+    // provider a few ledgers behind still shows the balance from before.
+    const acc = await (from === "primary" ? primaryHorizon(activeNetwork().horizonUrl) : server()).loadAccount(address);
     /* Pinned by issuer, not by code. Picking "the first USDC" showed a practice account's old
      * self-issued dollars as its balance after the 2026-09-06 repoint to Circle's testnet issuer,
      * and the cash-out screen then let the person try to send dollars they did not hold. The
@@ -302,7 +313,8 @@ export function claimableAmountFrom(record: unknown, issuer: string, claimant?: 
  * The network is PASSED, never read off the device (activeNetwork): a v1 link lives on the test
  * network whatever this phone is switched to, exactly as runClaim is told. Plain fetch rather than
  * Horizon.Server, so the 404 that means "gone" is read off the response itself, and so a read that
- * hangs can be abandoned: after `timeoutMs` it is "unknown", never an endless skeleton.
+ * hangs can be abandoned: after `timeoutMs` it is "unknown", never an endless skeleton. The default
+ * fetch is lib/failover.ts failoverFetch, so a primary that is down is read past.
  * `fetchImpl` exists for the self-test; the page never passes it.
  */
 export async function loadClaimableAmount(
@@ -312,7 +324,7 @@ export async function loadClaimableAmount(
 ): Promise<ClaimableAmount> {
   // Destructured, never called as `opts.fetchImpl(...)`: a browser's fetch invoked as a method of
   // another object throws "Illegal invocation".
-  const { claimant, timeoutMs = 10_000, fetchImpl = fetch } = opts;
+  const { claimant, timeoutMs = 10_000, fetchImpl = failoverFetch } = opts;
   if (!balanceId) return UNKNOWN;
   // AbortController + setTimeout rather than AbortSignal.timeout, which older in-app browsers lack.
   const abort = new AbortController();
@@ -327,6 +339,53 @@ export async function loadClaimableAmount(
     return claimableAmountFrom(await res.json(), pinnedUsdcIssuer(net.id), claimant);
   } catch {
     return UNKNOWN; // offline, aborted, refused, or a body that is not JSON
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Who emptied a claim link's balance, for a balance the ledger no longer holds:
+ *
+ *   "claimed"    the ledger's history names the account that took it: the link's own account when the
+ *                link was used, the sender's when the sender took the money back
+ *   "waiting"    the history answered and nobody has taken it
+ *   "unknown"    we could not finish asking, or the answer did not read
+ *
+ * The balance's own record is gone the moment it is claimed (a 404), and that 404 used to be read as
+ * "you already have this money" whoever had taken it (review P1-27). Its history stays. A list of
+ * history is the PRIMARY's alone to answer (lib/failover.ts rule 8), which failoverFetch knows by the
+ * path. `fetchImpl` exists for the self-test.
+ */
+export type BalanceClaimer = { state: "claimed"; by: string } | { state: "waiting" } | { state: "unknown" };
+
+export async function loadBalanceClaimer(
+  balanceId: string,
+  net: Pick<NetworkConfig, "horizonUrl">,
+  opts: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<BalanceClaimer> {
+  const { timeoutMs = 10_000, fetchImpl = failoverFetch } = opts;
+  if (!balanceId) return { state: "unknown" };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(
+      `${net.horizonUrl.replace(/\/$/, "")}/claimable_balances/${encodeURIComponent(balanceId)}/operations?order=desc&limit=10`,
+      { signal: abort.signal, headers: { accept: "application/json" } },
+    );
+    if (!res.ok) return { state: "unknown" };
+    const body = (await res.json()) as { _embedded?: { records?: unknown } };
+    const records = body?._embedded?.records;
+    // An empty history is not "nobody took it": a balance that was ever made has at least its creation.
+    if (!Array.isArray(records) || records.length === 0) return { state: "unknown" };
+    for (const r of records as { type?: unknown; claimant?: unknown; source_account?: unknown; transaction_successful?: unknown }[]) {
+      if (r?.type !== "claim_claimable_balance" || r.transaction_successful === false) continue;
+      const by = typeof r.claimant === "string" ? r.claimant : r.source_account;
+      return typeof by === "string" && by ? { state: "claimed", by } : { state: "unknown" };
+    }
+    return records.some((r) => (r as { type?: unknown })?.type === "create_claimable_balance") ? { state: "waiting" } : { state: "unknown" };
+  } catch {
+    return { state: "unknown" };
   } finally {
     clearTimeout(timer);
   }
@@ -352,37 +411,69 @@ export async function loadClaimableAmount(
  *
  * `closesSource` is for the sweep, whose success merges its own source away: a 404 for that account
  * is the merge, and an account still there with its sequence used means the sweep did not land.
- * `fetchImpl` exists for the self-test.
+ * A 404 is the merge only on a Horizon that has seen the account exist: a new account's sequence
+ * number starts at its creation ledger shifted left 32 bits, so the sweep's own sequence number
+ * names that ledger, and the newest ledger must be past it by the margin. Before that the answer
+ * is "pending": a Horizon instance a few ledgers behind says 404 for an account that was only just
+ * created, and "landed" here deletes the only key to the money.
+ *
+ * WHO IS ASKED (lib/failover.ts rules 7 and 9). A record of the transaction is a fact, so the hash
+ * is looked up with failover: these are the reads that settle a send whose answer was lost, and
+ * the primary that lost it is the one most likely to be down. "It did not happen" is read off the
+ * ledger time and the account, and those two are asked of the primary alone, so the three reads
+ * never mix a fresh provider's clock with a stale provider's account. With the primary down the
+ * answer is "landed", "pending" or "unknown", never "failed". `fetchImpl` and `primaryFetchImpl`
+ * exist for the self-tests; one `fetchImpl` alone stands for one provider and answers every read.
  */
 export type SubmitOutcome = "landed" | "failed" | "pending" | "unknown";
+
+/** The reads behind "it did not happen": the primary alone, cooling down or not. */
+const primaryOnlyFetch: typeof fetch = (input, init) => failoverFetch(input, init, { primaryOnly: true });
+
+/** The ledger a new account was created in, read off a sequence number of its early life. */
+function createdInLedger(sequence: string): number | null {
+  try {
+    const ledger = Number(BigInt(sequence) >> 32n);
+    return Number.isSafeInteger(ledger) && ledger > 0 ? ledger : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function loadSubmitOutcome(
   check: { hashes: string[]; source: string; sequence: string; maxTime: number; closesSource?: boolean },
   net: Pick<NetworkConfig, "horizonUrl">,
-  opts: { fetchImpl?: typeof fetch; marginS?: number } = {},
+  opts: { fetchImpl?: typeof fetch; primaryFetchImpl?: typeof fetch; marginS?: number } = {},
 ): Promise<SubmitOutcome> {
   // Destructured, never called as a method of `opts`: see loadClaimableAmount.
-  const { fetchImpl = fetch, marginS = 60 } = opts;
+  const { fetchImpl = failoverFetch, marginS = 60 } = opts;
+  const primaryFetchImpl = opts.primaryFetchImpl ?? opts.fetchImpl ?? primaryOnlyFetch;
   const base = net.horizonUrl.replace(/\/$/, "");
-  const get = (path: string) => fetchImpl(`${base}${path}`, { headers: { accept: "application/json" } });
+  const init = { headers: { accept: "application/json" } };
+  const fromAny = (path: string) => fetchImpl(`${base}${path}`, init);
+  const fromPrimary = (path: string) => primaryFetchImpl(`${base}${path}`, init);
 
-  // 1. Ledger time, first. Without it this can still say "landed" or "pending", never "failed".
+  // 1. The primary's newest ledger, first. Without it this can still say "landed" or "pending", never "failed".
   let closedAt: number | null = null;
+  let ledger: number | null = null;
   try {
-    const res = await get("/ledgers?order=desc&limit=1");
+    const res = await fromPrimary("/ledgers?order=desc&limit=1");
     if (res.ok) {
-      const page = (await res.json()) as { _embedded?: { records?: { closed_at?: unknown }[] } };
-      const t = Date.parse(String(page?._embedded?.records?.[0]?.closed_at ?? ""));
+      const page = (await res.json()) as { _embedded?: { records?: { closed_at?: unknown; sequence?: unknown }[] } };
+      const top = page?._embedded?.records?.[0];
+      const t = Date.parse(String(top?.closed_at ?? ""));
       if (Number.isFinite(t)) closedAt = Math.floor(t / 1000);
+      const n = Number(top?.sequence);
+      if (Number.isSafeInteger(n) && n > 0) ledger = n;
     }
   } catch {
     /* no ledger time */
   }
 
-  // 2. The transaction, by every hash it may be known by. Only a record is an answer here.
+  // 2. The transaction, by every hash it may be known by, from any provider. Only a record is an answer here.
   for (const hash of check.hashes) {
     try {
-      const res = await get(`/transactions/${encodeURIComponent(hash)}`);
+      const res = await fromAny(`/transactions/${encodeURIComponent(hash)}`);
       if (!res.ok) continue;
       const tx = (await res.json()) as { successful?: unknown };
       if (tx?.successful === true) return "landed";
@@ -392,11 +483,16 @@ export async function loadSubmitOutcome(
     }
   }
 
-  // 3. The source account's sequence number.
+  // 3. The source account's sequence number, from the primary.
   let used: boolean;
   try {
-    const res = await get(`/accounts/${encodeURIComponent(check.source)}`);
-    if (res.status === 404) return check.closesSource ? "landed" : "unknown";
+    const res = await fromPrimary(`/accounts/${encodeURIComponent(check.source)}`);
+    if (res.status === 404) {
+      if (!check.closesSource) return "unknown";
+      const created = createdInLedger(check.sequence);
+      if (ledger === null || created === null) return "unknown";
+      return ledger >= created + Math.ceil(marginS / 5) ? "landed" : "pending";
+    }
     if (!res.ok) return "unknown";
     const acc = (await res.json()) as { sequence?: unknown };
     used = BigInt(String(acc?.sequence)) >= BigInt(check.sequence);

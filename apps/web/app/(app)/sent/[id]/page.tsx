@@ -9,13 +9,15 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { loadLinkStatus, loadPool, loadV2DropStatus } from "../../../../lib/on-demand";
+import { loadLinkStatus, loadPool, loadV2LinkState } from "../../../../lib/on-demand";
 import { markSentConfirmed, recallLink, shownStatus, type SentPhase } from "../../../../lib/sent-links";
 import { formatUsd } from "../../../../lib/money";
 import { copy as uiCopy } from "../../../../lib/copy";
-import { settledWords } from "../../../../lib/taken-back";
+import { cameBackWords, settledWords } from "../../../../lib/taken-back";
 import { netKey } from "../../../../lib/scoped-store";
 import type { PoolState } from "../../../../lib/lumendrop";
+import { explorerTx } from "../../../../lib/network";
+import { useLinkWayHome } from "../../../../lib/use-link-way-home";
 import { useWallet } from "../../../../lib/wallet";
 import { StatusPill } from "../../../../components/brand/StatusPill";
 import { MoneyCard } from "../../../../components/brand/MoneyCard";
@@ -43,6 +45,8 @@ interface SentRecord {
   tookBackUsd?: string;
   /** "submitted": handed to the sponsor and not yet seen in the escrow; "confirmed" or absent: it is there (lib/sent-links.ts). */
   phase?: SentPhase;
+  /** Unix seconds the link stops paying out (lib/sent-links.ts); the date "comes back by itself" names. */
+  expiry?: number;
 }
 
 /**
@@ -59,6 +63,21 @@ function closingLabel(unixSec: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/**
+ * The transaction that sent a link home (LumenDrop 0.4.0), shown the way /add-money/convert shows
+ * its conversion: what it is, then the hash, opening the network's explorer.
+ */
+function ReturnTransaction({ hash }: { hash: string }) {
+  return (
+    <div className="mt-3">
+      <p className="text-sm text-ink">The return, on the ledger</p>
+      <a href={explorerTx(hash)} target="_blank" rel="noreferrer" className="mt-1 block break-all font-mono text-xs text-money">
+        {hash}
+      </a>
+    </div>
+  );
 }
 
 function loadSent(id: string): SentRecord | null {
@@ -84,6 +103,28 @@ export default function SentPage() {
   const [link, setLink] = useState<string | null>(null);
   /** A group link's pot, as the escrow has it. Null until a read lands, and never guessed at. */
   const [pool, setPool] = useState<PoolState | null>(null);
+  /** The escrow a one-to-one link was found in (undefined once none holds it). */
+  const [holder, setHolder] = useState<string | undefined>(undefined);
+
+  /* What this screen may say about the link's way home (LumenDrop 0.4.0): a receipt, a date, or on
+     its way. Called before any early return, like every hook; it promises nothing until a read has
+     landed and the escrow holding the link has said it sends links home (lib/use-link-way-home.ts). */
+  const isPot = typeof rec?.slots === "number";
+  const home = useLinkWayHome({
+    linkHex: rec?.balanceId ?? "",
+    group: isPot,
+    expiry: isPot ? (pool?.expiry ?? rec?.expiry) : rec?.expiry,
+    held: isPot
+      ? pool === null
+        ? null
+        : pool.status === "open" || pool.status === "expired"
+      : linkStatus === "pending"
+        ? true
+        : linkStatus === "settled"
+          ? false
+          : null,
+    holder: isPot ? pool?.contract : holder,
+  });
 
   useEffect(() => {
     const r = loadSent(id);
@@ -111,7 +152,10 @@ export default function SentPage() {
        on the link as received. The local record is the only place the share count lives. */
     const group = typeof r.slots === "number";
     const read = isV2 && account
-      ? loadV2DropStatus(r.balanceId, account.address, { group })
+      ? loadV2LinkState(r.balanceId, account.address, { group }).then((state) => {
+          setHolder(state.contract);
+          return state.status;
+        })
       : loadLinkStatus(r.balanceId);
     // A record the sponsor never confirmed reads an empty escrow as "not confirmed yet", never as
     // settled; a drop that is there proves the deposit landed, so the record is confirmed here too.
@@ -172,6 +216,9 @@ export default function SentPage() {
      derive from and `reclaim_pool` marks every slot claimed as it closes. */
   if (typeof rec.slots === "number") {
     const unread = linkStatus === "unknown" || linkStatus === "no-account";
+    // Said only with this device's receipt of the return: the ledger reads a returned pot and a
+    // taken-back one the same way.
+    const potCameBack = home.kind === "came-back" ? cameBackWords(closingLabel(home.receipt.at), true) : null;
     return (
       <div className="flex flex-col gap-4 py-4">
         <header className="text-center">
@@ -185,7 +232,9 @@ export default function SentPage() {
         </header>
 
         <div className="flex justify-center">
-          {pool === null ? (
+          {potCameBack ? (
+            <StatusPill status={potCameBack.pill.status} label={potCameBack.pill.label} />
+          ) : pool === null ? (
             <StatusPill
               status="waiting"
               label={
@@ -201,14 +250,22 @@ export default function SentPage() {
           ) : pool.status === "full" ? (
             <StatusPill status="received" label="Every share taken" />
           ) : pool.status === "expired" ? (
-            <StatusPill status="waiting" label="Closed, money to take back" />
+            <StatusPill
+              status="waiting"
+              label={home.kind === "on-its-way" ? "Closed, on its way back" : "Closed, money to take back"}
+            />
           ) : (
             <StatusPill status="returned" label="Closed" />
           )}
         </div>
 
         <MoneyCard className="p-5">
-          {pool === null ? (
+          {potCameBack && home.kind === "came-back" ? (
+            <>
+              <p className="text-sm text-ink">{potCameBack.body}</p>
+              <ReturnTransaction hash={home.receipt.hash} />
+            </>
+          ) : pool === null ? (
             <p className="text-sm text-ink-soft">
               {linkStatus === "no-account"
                 ? "We can't check this one on this device: that check runs from your account, and there isn't one on this phone right now. It doesn't change the money. Whatever nobody takes is still yours to take back once the link closes."
@@ -219,8 +276,10 @@ export default function SentPage() {
           ) : pool.status === "open" ? (
             <p className="text-sm text-ink">
               {pool.taken} of {pool.slots} taken. {formatUsd(pool.remaining)} still on the link. It
-              closes at {closingLabel(pool.expiry)}. Whatever nobody takes is yours to take back
-              then, from this browser. It does not come back by itself.
+              closes at {closingLabel(pool.expiry)}.{" "}
+              {home.kind === "comes-back"
+                ? uiCopy.link.groupComesBack
+                : "Whatever nobody takes is yours to take back then, from this browser. It does not come back by itself."}
             </p>
           ) : pool.status === "full" ? (
             <p className="text-sm text-ink">
@@ -229,7 +288,8 @@ export default function SentPage() {
           ) : pool.status === "expired" ? (
             <p className="text-sm text-ink">
               {pool.taken} of {pool.slots} taken. It closed at {closingLabel(pool.expiry)} and{" "}
-              {formatUsd(pool.remaining)} is still on it. That part is yours to take back.
+              {formatUsd(pool.remaining)} is still on it.{" "}
+              {home.kind === "on-its-way" ? uiCopy.link.groupOnItsWayBack : "That part is yours to take back."}
             </p>
           ) : rec.tookBackUsd ? (
             /* Said only on the phone that did it. A closed pool reads with every slot claimed
@@ -253,7 +313,7 @@ export default function SentPage() {
               {copied ? "Copied" : "Copy the link again"}
             </button>
           )}
-          {pool?.status === "expired" && (
+          {pool?.status === "expired" && !potCameBack && (
             <Link
               href="/notifications"
               className="mt-3 block text-sm font-semibold text-money underline-offset-2 hover:underline"
@@ -274,6 +334,8 @@ export default function SentPage() {
 
   /* The words for a send whose money is no longer held, chosen from the local record alone. */
   const settled = settledWords(rec);
+  // A return this device holds the transaction of outranks every other word (lib/taken-back.ts).
+  const cameBack = home.kind === "came-back" ? cameBackWords(closingLabel(home.receipt.at)) : null;
 
   return (
     <div className="flex flex-col gap-4 py-4">
@@ -283,10 +345,12 @@ export default function SentPage() {
       </header>
 
       <div className="flex justify-center">
-        {linkStatus === "loading" ? (
+        {cameBack ? (
+          <StatusPill status={cameBack.pill.status} label={cameBack.pill.label} />
+        ) : linkStatus === "loading" ? (
           <StatusPill status="waiting" label="Checking…" />
         ) : linkStatus === "pending" ? (
-          <StatusPill status="waiting" />
+          <StatusPill status="waiting" label={home.kind === "on-its-way" ? "On its way back" : undefined} />
         ) : linkStatus === "unconfirmed" ? (
           <StatusPill status="waiting" label="Not confirmed yet" />
         ) : linkStatus === "unknown" || linkStatus === "no-account" ? (
@@ -308,11 +372,12 @@ export default function SentPage() {
 
       {/* Neither unreadable state loses the copy button: a link we could not read may well still be
           live, and the sender is the only person who can share it again. */}
-      {(linkStatus === "pending" || linkStatus === "unknown" || linkStatus === "no-account" || linkStatus === "unconfirmed") && (
+      {!cameBack && (linkStatus === "pending" || linkStatus === "unknown" || linkStatus === "no-account" || linkStatus === "unconfirmed") && (
         <MoneyCard className="p-5">
-          {/* Nothing comes back by itself (lib/copy.ts `link`): a link stays claimable until the
-              sender takes it back, and a payment to an account until its owner collects it or the
-              sender takes it back. */}
+          {/* What happens to unclaimed money, in the words its escrow licenses: "comes back by itself"
+              only where the escrow holding the link sends links home (`home`); everywhere else a link
+              stays claimable until the sender takes it back, and a payment to an account until its
+              owner collects it or the sender takes it back (lib/copy.ts `link`). */}
           <p className="text-sm text-ink-soft">
             {linkStatus === "unconfirmed"
               ? "We handed this to the network, but we haven't seen it in the escrow yet. Open Send: it checks again and says whether to send it again. Until then, don't send this money twice."
@@ -322,10 +387,15 @@ export default function SentPage() {
                 ? `We couldn't check on this one just now. That's about the connection, not your money, and nothing about it has changed. ${rec.toName ? uiCopy.link.directTakeBack : uiCopy.link.takeBack} Open this again in a moment.`
                 : rec.toName
                   ? `Waiting for ${rec.toName} to add it to their money. ${uiCopy.link.directTakeBack}`
-                  : `Still waiting to be claimed. ${uiCopy.link.takeBack}`}
+                  : home.kind === "comes-back"
+                    ? `Still waiting to be claimed. ${uiCopy.link.comesBack(closingLabel(home.expiry))}`
+                    : home.kind === "on-its-way"
+                      ? uiCopy.link.onItsWayBack
+                      : `Still waiting to be claimed. ${uiCopy.link.takeBack}`}
           </p>
-          {/* a pay-to-address send has no bearer link — nothing to re-copy */}
-          {link && (
+          {/* a pay-to-address send has no bearer link, so there is nothing to re-copy; nor does a link the escrow
+              no longer pays out (past its expiry, on its way back) */}
+          {link && home.kind !== "on-its-way" && (
             <button
               onClick={copyAgain}
               className="mt-3 h-11 w-full rounded-full border border-line text-sm font-medium text-ink"
@@ -336,7 +406,14 @@ export default function SentPage() {
         </MoneyCard>
       )}
 
-      {linkStatus === "settled" && <p className="text-center text-ink-soft">{settled.body}</p>}
+      {cameBack && home.kind === "came-back" ? (
+        <MoneyCard className="p-5">
+          <p className="text-sm text-ink">{cameBack.body}</p>
+          <ReturnTransaction hash={home.receipt.hash} />
+        </MoneyCard>
+      ) : (
+        linkStatus === "settled" && <p className="text-center text-ink-soft">{settled.body}</p>
+      )}
     </div>
   );
 }

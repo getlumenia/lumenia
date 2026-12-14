@@ -74,13 +74,19 @@ export const hexId = (n: number): string => n.toString(16).padStart(64, "0");
 /** Let queued microtasks and timers run (a never-awaited promise advances only when somebody waits). */
 export const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
-/** Wait (by yielding, never by sleeping) until `cond` holds, or fail the suite's step loudly. */
-export async function until(cond: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 2000; i++) {
-    if (cond()) return;
+/**
+ * Wait (by yielding, never by sleeping) until `cond` holds, or fail the suite's step loudly.
+ *
+ * The limit is time, not turns: the code under test loads modules from the disk on its way, which
+ * takes about 200 empty turns on a laptop and once took more than the 2,000 this used to allow on a
+ * CI runner (2026-12-14), where the suite then failed with nothing wrong in the product.
+ */
+export async function until(cond: () => boolean, what: string, withinMs = 10_000): Promise<void> {
+  const giveUpAt = performance.now() + withinMs;
+  while (!cond()) {
+    if (performance.now() > giveUpAt) throw new Error(`gave up waiting ${withinMs} ms for: ${what}`);
     await tick();
   }
-  throw new Error(`gave up waiting for: ${what}`);
 }
 
 /* ------------------------------------ build environment ------------------------------------ */
@@ -98,6 +104,10 @@ export const BUILD_ENV: Record<string, string> = {
   NEXT_PUBLIC_SOROBAN_RPC: "https://soroban-testnet.stellar.org",
   NEXT_PUBLIC_HORIZON_MAINNET: "https://horizon.stellar.org",
   NEXT_PUBLIC_SOROBAN_RPC_MAINNET: "https://mainnet.sorobanrpc.com",
+  NEXT_PUBLIC_HORIZON_FALLBACK: "none",
+  NEXT_PUBLIC_SOROBAN_RPC_FALLBACK: "none",
+  NEXT_PUBLIC_HORIZON_FALLBACK_MAINNET: "none",
+  NEXT_PUBLIC_SOROBAN_RPC_FALLBACK_MAINNET: "none",
   NEXT_PUBLIC_FEDERATION_DOMAIN: "getlumenia.com",
 };
 

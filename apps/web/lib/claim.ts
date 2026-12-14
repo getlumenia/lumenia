@@ -9,8 +9,9 @@
  * Not to be confused with the claim-LINK flow (lib/sponsor.ts::runClaim), which
  * onboards a brand-new bearer account first. Here the account already exists.
  */
-import { BASE_FEE, Horizon, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { BASE_FEE, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
+import { failoverHorizon } from "./failover-clients";
 import { activeNetwork } from "./network";
 import { signedFacts, throwIfUnconfirmed } from "./unconfirmed";
 
@@ -27,7 +28,7 @@ export async function collectIncoming(opts: {
   balanceId: string;
 }): Promise<{ hash: string }> {
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = activeNetwork();
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const me = opts.signer.publicKey();
   const acc = await server.loadAccount(me);
   const inner = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })

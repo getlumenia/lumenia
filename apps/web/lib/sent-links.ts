@@ -51,8 +51,14 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-/** Keep a link for later re-copying. Storage failures are non-fatal: the link is already shared. */
-export async function rememberLink(id: string, link: string): Promise<void> {
+/**
+ * Keep a link for later re-copying. True once it is on disk.
+ *
+ * False when this browser cannot keep it (storage blocked or full). The money is not affected, but the
+ * copy the caller holds is then the only one: a screen has to say so, and nothing may delete another
+ * copy on the strength of this call (review P2-1; it used to answer nothing at all).
+ */
+export async function rememberLink(id: string, link: string): Promise<boolean> {
   try {
     const wrapKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
       "encrypt",
@@ -68,10 +74,12 @@ export async function rememberLink(id: string, link: string): Promise<void> {
       tx.objectStore(STORE).put({ id, iv, ciphertext, wrapKey } satisfies WrappedLink);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
     db.close();
+    return true;
   } catch {
-    /* no local copy — the link is in the chat the sender just shared it to */
+    return false;
   }
 }
 
@@ -100,6 +108,9 @@ export async function recallLink(id: string): Promise<string | null> {
  * Fixing the write path only helps people who send their NEXT link. Anyone who has used the app
  * already has bearer keys to unclaimed money sitting in `lumenia.sent` right now, and those links
  * stay claimable for seven days. Idempotent and cheap, so it can run on every mount.
+ *
+ * A link is stripped only once its encrypted copy is on disk: where the store refuses it, the plain
+ * text is the only copy there is, and it stays for the next visit to move (review P2-1).
  */
 export async function migrateLegacySentLinks(): Promise<void> {
   let all: Record<string, { link?: string; hasLink?: boolean }>;
@@ -111,24 +122,28 @@ export async function migrateLegacySentLinks(): Promise<void> {
   const stale = Object.entries(all).filter(([, rec]) => typeof rec?.link === "string");
   if (stale.length === 0) return;
 
-  for (const [id, rec] of stale) {
+  for (const [id, { link }] of stale) {
     // An empty `link` was the old marker for a pay-to-address send: nothing to keep, just drop it.
-    if (rec.link) {
-      await rememberLink(id, rec.link);
-      rec.hasLink = true;
-    } else {
-      rec.hasLink = false;
+    if (link && !(await rememberLink(id, link))) continue;
+    try {
+      // Read again: another screen may have written a record while this one was being stored.
+      const now = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof all;
+      if (!now[id]) continue;
+      const { link: _moved, ...rest } = now[id];
+      now[id] = { ...rest, hasLink: Boolean(link) };
+      localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(now));
+    } catch {
+      /* storage blocked: nothing was removed, and nothing was made worse */
     }
-    delete rec.link;
-  }
-  try {
-    localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(all));
-  } catch {
-    /* storage blocked — nothing was removed, and nothing was made worse */
   }
 }
 
-/** Drop every stored link — pairs with clearing the keystore ("forget me on this device"). */
+/**
+ * Drop every stored link. "Leave this device" calls it next to the keystore wipe: a link is cash to
+ * whoever opens it, and the next person to use this browser could open every one of them from /sent
+ * (review P1-5). The RECORDS stay. They hold no key, and they are how the account, once it is brought
+ * back here, finds what it can take back; taking money back needs the account, never the link.
+ */
 export async function forgetAllLinks(): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
@@ -170,7 +185,15 @@ export interface SentRecord {
   hasLink: boolean;
   /** Dollars as sent: the whole amount of a one-to-one link or a direct pay, the WHOLE POT of a group link. */
   amount: string;
+  /** The NAME the sender typed, "" when none. Never an account: that is `fromAddress`. */
   from: string;
+  /**
+   * The account that funded the send: the only account a return, a take-back or a classic reclaim
+   * pays. Written from the signed deposit since 2026-12-12. Absent on a record written before that,
+   * until lib/sent-senders.ts has asked the ledger who funded it; "" once the ledger has said that
+   * nothing of this send can come back to any account.
+   */
+  fromAddress?: string;
   /** ISO time the record was first written. */
   at: string;
   /** who was paid, when this send answered a request straight to their account. */
@@ -191,6 +214,54 @@ export interface SentRecord {
   expiry?: number;
   /** The recipient needs a password (or the group's word) before the money moves. */
   locked?: boolean;
+}
+
+/**
+ * The sends this device recorded as funded from `address`. The account a link was sent from is the
+ * ONLY place that money can come back to: a v2 link's return and its take-back pay the stored
+ * sender, and a classic balance's reclaim claimant is that account. So /home's sweep must never
+ * close it, because the sweep ends in accountMerge. On 2026-09-19 it closed a throwaway eight
+ * minutes after that throwaway had sent a v2 link (testnet GDCN2HFJ..., link 2ec39dd2...), and that
+ * dollar can never go back to its sender; LumenDrop 0.4.0 also stops a single link paying out at
+ * its expiry, so a link like it would have no exit left at all.
+ *
+ * Matched on `fromAddress`, the funding account. Until 2026-12-12 this compared `from`, which is
+ * the NAME the sender typed, so it never matched and the guard built on it protected nothing. A
+ * record without `fromAddress` is not listed here: it is one of `sendersUnknown`, and the sweep
+ * closes nothing while any of those is left (lib/sent-senders.ts).
+ *
+ * Whether each send has settled is deliberately not asked: keeping an account open costs nothing
+ * (its balance still counts in the total), closing one is irreversible.
+ */
+export function sentFrom(address: string, records: Record<string, SentRecord> = readSentRecords()): SentRecord[] {
+  if (!address) return [];
+  return Object.values(records).filter((r) => r !== null && typeof r === "object" && r.fromAddress === address);
+}
+
+/**
+ * The records that do not say which account funded them (written before 2026-12-12), by record id.
+ * Until the ledger has been asked about each (lib/sent-senders.ts), any account on this device
+ * could be the one a return has to pay.
+ */
+export function sendersUnknown(records: Record<string, SentRecord> = readSentRecords()): [string, SentRecord][] {
+  return Object.entries(records).filter(([, r]) => r !== null && typeof r === "object" && typeof r.fromAddress !== "string");
+}
+
+/**
+ * Write what the ledger said about who funded one record: the account, or "" when nothing of the
+ * send can come back to anyone. Read, changed and written in one step, so a record another screen
+ * updated meanwhile keeps that update; a record that already names its funding account is left alone.
+ */
+export function setSender(id: string, fromAddress: string): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as Record<string, SentRecord>;
+    const rec = all[id];
+    if (!rec || typeof rec !== "object" || typeof rec.fromAddress === "string") return;
+    all[id] = { ...rec, fromAddress };
+    localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(all));
+  } catch {
+    /* localStorage blocked: the record stays unknown, and the sweep keeps closing nothing */
+  }
 }
 
 /** The record id of a link: the last eight characters of its drop id (the same for a classic balance id). */
@@ -225,12 +296,16 @@ export function saveSent(id: string, rec: SentRecord): void {
  * Infinity into null, and a null must not read as "provably failed at time zero"); createV2Link
  * always sets one, so this is a guard, not a path.
  */
-export function pendingSentRecord(p: PreparedDeposit, ctx: { from: string; locked: boolean; now: number }): SentRecord {
+export function pendingSentRecord(
+  p: PreparedDeposit,
+  ctx: { from: string; locked: boolean; now: number; /** What rememberLink answered for this link. */ stored?: boolean },
+): SentRecord {
   return {
     balanceId: p.linkHex,
-    hasLink: true,
+    hasLink: ctx.stored !== false,
     amount: p.group ? (p.total ?? p.amount) : p.amount,
     from: ctx.from,
+    fromAddress: p.sender,
     at: new Date(ctx.now).toISOString(),
     ...(p.group ? { slots: p.slots, perShare: p.amount } : {}),
     phase: "submitted",

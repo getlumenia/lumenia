@@ -1,0 +1,45 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: for c in heapless chrono rustix crypto-bigint curve25519-dalek paste; do echo "== $c (wasm32v1-none, normal edges)"; cargo tree --target wasm32v1-none -e normal -i $c 2>&1 | head -20; echo; done
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T19:01:15Z
+
+== heapless (wasm32v1-none, normal edges)
+heapless v0.8.0
+└── stellar-strkey v0.0.16
+    └── soroban-sdk v26.1.1
+        ├── lumen-drop v0.4.0 (<repo>/contracts/lumen-drop)
+        ├── stellar-access v0.7.2
+        │   └── lumen-drop v0.4.0 (<repo>/contracts/lumen-drop)
+        └── stellar-contract-utils v0.7.2
+            └── lumen-drop v0.4.0 (<repo>/contracts/lumen-drop)
+
+== chrono (wasm32v1-none, normal edges)
+warning: nothing to print.
+
+To find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.
+
+== rustix (wasm32v1-none, normal edges)
+warning: nothing to print.
+
+To find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.
+
+== crypto-bigint (wasm32v1-none, normal edges)
+    Blocking waiting for file lock on package cache
+warning: nothing to print.
+
+To find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.
+
+== curve25519-dalek (wasm32v1-none, normal edges)
+warning: nothing to print.
+
+To find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.
+
+== paste (wasm32v1-none, normal edges)
+warning: nothing to print.
+
+To find dependencies that require specific target platforms, try to use option `--target all` first, and then narrow your search scope accordingly.
+
+
+# finished: 2026-12-11T19:01:15Z
+# exit code: 0
+# wall time: 0 s

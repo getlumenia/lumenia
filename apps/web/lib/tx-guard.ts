@@ -94,6 +94,16 @@ function amount(raw: unknown): number {
  */
 const TRUST_LIMIT = amount("922337203685.4775807");
 
+/**
+ * A plain transaction, never a fee-bump envelope (review P2-6). The parser answers either, and an
+ * envelope shows its INNER operations and no `source`, so every check below would pass on a shape
+ * nobody asked for; our signature would then go on the envelope, the ledger would refuse it, and the
+ * person would be told to try again for ever.
+ */
+function refuseEnvelope(tx: Transaction): void {
+  if ("innerTransaction" in tx || typeof tx.source !== "string") throw new Error(REFUSED);
+}
+
 /** An `Asset` from a parsed changeTrust op — a credit asset exposes code + issuer. */
 function isPinnedUsdc(line: unknown, issuer: string): boolean {
   const a = line as Partial<Asset> & { code?: string; issuer?: string };
@@ -127,6 +137,7 @@ function isPinnedUsdc(line: unknown, issuer: string): boolean {
  * one by establishing its precondition, and gets that contract enforced whole.
  */
 export function assertSponsoredTrustline(tx: Transaction, me: string, net: NetworkId): void {
+  refuseEnvelope(tx);
   const issuer = pinnedUsdcIssuer(net);
   const txSource = tx.source;
   if (isOurAccount(txSource, me)) throw new Error(REFUSED);
@@ -157,6 +168,7 @@ export function assertSponsoredTrustline(tx: Transaction, me: string, net: Netwo
 }
 
 export function assertSponsoredOnboarding(tx: Transaction, me: string, net: NetworkId): void {
+  refuseEnvelope(tx);
   const issuer = pinnedUsdcIssuer(net);
   const txSource = tx.source;
 

@@ -17,7 +17,10 @@
  *     device made.
  *
  * If any step after the claim fails, the money is still safe in the link's account, which the
- * device keeps as a throwaway; /home gathers it into a home on a later visit.
+ * device keeps as a throwaway; /home gathers it into a home on a later visit. A home that could not
+ * be opened here is opened on that visit (lib/claimed-money.ts): gathering needs somewhere to
+ * gather into, and until 2026-12-14 nothing made one, so /home answered a claim that had landed
+ * with "No money here yet".
  */
 import { Keypair } from "@stellar/stellar-sdk";
 import type { AccountKind } from "./keystore";
@@ -50,6 +53,32 @@ export type SettleOutcome =
   /** No home could be made now; the money is safe in the link's account, kept as a throwaway. */
   | "no-home";
 
+/** The steps that open a home account on this device. */
+export type HomeDeps = Pick<SettleDeps, "getHome" | "saveAccount" | "openAccount" | "newKeypair">;
+
+/**
+ * Open a home account from a key this device generates, and keep it. Returns the home's address;
+ * throws what the sponsor or the keystore threw when it could not, with nothing kept.
+ *
+ * Opening takes seconds, and a claim still settling and /home (lib/claimed-money.ts) can both be at
+ * it. The second one to finish finds a home and uses that, leaving its own new account empty and
+ * its key unkept: two homes would mean money moved into the one the person is not looking at.
+ */
+export async function openHome(deps: HomeDeps): Promise<string> {
+  const home = deps.newKeypair();
+  const homeSeed = new Uint8Array(home.rawSecretKey());
+  try {
+    await deps.openAccount(homeSeed.slice());
+    const first = await deps.getHome();
+    if (first) return first.pubkey;
+    // The first account kept on this device becomes its home (a throwaway never does).
+    await deps.saveAccount(home.publicKey(), homeSeed, "user");
+  } finally {
+    homeSeed.fill(0);
+  }
+  return home.publicKey();
+}
+
 /** How long the move waits for the ledger to show the claimed balance: 8 looks, 1.5 s apart. */
 const BALANCE_LOOKS = 8;
 const BALANCE_WAIT_MS = 1_500;
@@ -61,18 +90,11 @@ export async function settleLinkAccount(linkKey: Keypair, deps: SettleDeps): Pro
     await deps.saveAccount(linkPub, linkSeed, "throwaway");
     if (await deps.getHome()) return "kept-throwaway";
 
-    const home = deps.newKeypair();
-    const homeSeed = new Uint8Array(home.rawSecretKey());
+    let home: string;
     try {
-      try {
-        await deps.openAccount(homeSeed.slice());
-      } catch {
-        return "no-home";
-      }
-      // The first account kept on this device becomes its home (a throwaway never does).
-      await deps.saveAccount(home.publicKey(), homeSeed, "user");
-    } finally {
-      homeSeed.fill(0);
+      home = await openHome(deps);
+    } catch {
+      return "no-home";
     }
 
     let amount: string | null = null;
@@ -87,7 +109,7 @@ export async function settleLinkAccount(linkKey: Keypair, deps: SettleDeps): Pro
     if (amount === null) return "home-made-money-waiting";
 
     try {
-      await deps.sweep(linkSeed.slice(), home.publicKey(), amount);
+      await deps.sweep(linkSeed.slice(), home, amount);
     } catch {
       return "home-made-money-waiting";
     }

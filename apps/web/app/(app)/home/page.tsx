@@ -32,8 +32,12 @@ import {
 } from "../../../lib/on-demand";
 import type { ActivityItem, IncomingClaim } from "../../../lib/horizon";
 import { accountsForTotal } from "../../../lib/accounts-total";
+import { withReturns } from "../../../lib/link-return";
+import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { forgetPendingSweep, pendingSweep } from "../../../lib/pending-sweep";
 import { unlockPhase1, removeAccount, isPublished } from "../../../lib/keystore";
+import { sentFrom } from "../../../lib/sent-links";
+import { settleSenders } from "../../../lib/sent-senders";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
 import { isUnconfirmedSubmit } from "../../../lib/unconfirmed";
 import { backupBlocksRealMoney } from "../../../lib/pilot-access";
@@ -42,6 +46,7 @@ import { RecoveryFlow } from "../../../components/brand/RecoveryFlow";
 import { indicativeRate, getLiveRate } from "../../../lib/rate";
 import { formatUsd } from "../../../lib/money";
 import { BalanceHeader } from "../../../components/brand/BalanceHeader";
+import { ClaimedMoney } from "../../../components/brand/ClaimedMoney";
 import { balanceHeadline } from "../../../lib/balance-headline";
 import { Mascot } from "../../../components/brand/Mascot";
 import { ActivityRow } from "../../../components/brand/ActivityRow";
@@ -143,11 +148,11 @@ export default function HomePage() {
     // comes from its own trustline, so a look-alike token can never pose as money.
     const readActivity = async () => {
       try {
-        setActivity(
-          await loadActivityForAccounts(
-            total.perAccount.map((p) => ({ address: p.address, issuer: p.issuer, isHome: p.address === account.address })),
-          ),
+        const movements = await loadActivityForAccounts(
+          total.perAccount.map((p) => ({ address: p.address, issuer: p.issuer, isHome: p.address === account.address })),
         );
+        // A link of this device's own that came back is told as that, not as money from someone.
+        setActivity(withReturns(movements, addresses));
         setActivityFailed(false);
       } catch {
         setActivityFailed(true);
@@ -179,6 +184,8 @@ export default function HomePage() {
       live = false;
     };
   }, [account, reload]);
+  // The ask that brings an expired link home runs after this screen's first read (AppShell).
+  useReturnsLearned(reload);
 
   // Silent auto-consolidation (RECOVERY_ARCHITECTURE §3.2 / §6.2, proven by Spike #7).
   // Each incoming link claims into its OWN throwaway account; here we sweep every
@@ -200,7 +207,13 @@ export default function HomePage() {
     void (async () => {
       setConsolidating(true);
       let sweptAny = false;
-      for (const other of others) {
+      /* A sweep CLOSES the account it empties, and a send's return pays only the account that
+         funded it. A record written before 2026-12-12 does not say which account that was, so the
+         ledger is asked once per such record (lib/sent-senders.ts). While any is still unsettled,
+         any account here could be one a return has to pay: nothing is closed on this visit, and
+         the balances keep counting in the total above. */
+      const sendersSettled = (await settleSenders()).unknown === 0;
+      for (const other of sendersSettled ? others : []) {
         if (cancelled) break;
         try {
           // NEVER sweep an address the user has handed to somebody else. The sweep ends in
@@ -208,6 +221,10 @@ export default function HomePage() {
           // its way to it would bounce off an account that no longer exists. Publishing is
           // recorded locally by /add-money (keystore.markPublished).
           if (await isPublished(other.address)) continue;
+          // NEVER sweep an account a link was sent FROM: a return, a take-back and a classic
+          // reclaim all pay that account and nobody else, so closing it strands the money for good
+          // (lib/sent-links.ts sentFrom). Its balance keeps counting in the total above.
+          if (sentFrom(other.address).length > 0) continue;
           /* A sweep of this account the sponsor accepted and never saw decided (its 202, remembered
              by lib/sweep.ts). The key stays until the ledger shows the merge or the sweep's hash
              succeeded, the only evidence the money left; a sweep that can no longer land leaves the
@@ -295,7 +312,7 @@ export default function HomePage() {
   // can also do from here: ask for some. It used to offer four links; a first-timer who deep-linked
   // here needs one path into the product, not a menu.
   if (!account) {
-    return (
+    const empty = (
       <div className="flex flex-col items-center gap-3 py-12 text-center">
         <Mascot pose="wave" size="md" />
         <h1 className="text-xl font-bold text-ink">No money here yet</h1>
@@ -313,6 +330,12 @@ export default function HomePage() {
         </Link>
       </div>
     );
+    /* A practice claim can land while no account could be opened for it: the money is then in an
+       account this device keeps for the link, and there is no home to gather it into. Saying "No
+       money here yet" to that person is false (lib/claimed-money.ts). */
+    const kept = accounts.filter((a) => a.kind !== "user").map((a) => a.address);
+    if (kept.length === 0 || activeNetwork().isMainnet) return empty;
+    return <ClaimedMoney addresses={kept}>{empty}</ClaimedMoney>;
   }
 
   async function collect(balanceId: string) {
@@ -513,7 +536,7 @@ export default function HomePage() {
         ) : (
           <div className="rounded-[20px] border border-line bg-surface px-4">
             {activity.slice(0, 5).map((a) => (
-              <ActivityRow key={a.id} direction={a.direction} usd={a.usd} at={a.at} />
+              <ActivityRow key={a.id} direction={a.direction} usd={a.usd} at={a.at} cameBack={a.cameBack} />
             ))}
           </div>
         )}

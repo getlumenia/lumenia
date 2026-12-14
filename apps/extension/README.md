@@ -8,9 +8,12 @@ This is the sender's surface only. It is a small Chrome MV3 / Firefox MV3 extens
 the website's own sender code (`apps/web/lib`) instead of re-implementing anything that moves
 money.
 
-This folder is version **0.1.5**, submitted to addons.mozilla.org and the Chrome Web Store on 2026-11-18
-and in review there; both stores serve 0.1.4 until it is approved. "Published builds" below says what each published version
-does differently from this source.
+This folder is version **0.1.6**, in development and not submitted to either store. It adds what
+LumenDrop 0.4.0 makes possible: on an escrow that sends unclaimed links home by itself, a link reads
+"Came back" with the transaction that returned it, and the waiting note names the day it comes back.
+On every older escrow (both networks run one today) it reads exactly like 0.1.5. Both stores serve
+0.1.5 (addons.mozilla.org since 2026-11-18, the Chrome Web Store since 2026-11-20). "Published
+builds" below says what each published version does differently from this source.
 
 ## Install
 
@@ -22,8 +25,9 @@ does differently from this source.
 
 | Version | Where | Public since | Built from | Package sha256 | The links it makes |
 |---|---|---|---|---|---|
-| 0.1.5 | addons.mozilla.org (listed) | submitted 2026-11-18, in review | commit `281d58f` (this folder; the README rows added after) | `lumenia-firefox-0.1.5.zip` as built: `38f9a15c925f3650633806d5f6b64b5723cbc0fc488a2602319f2bd032848bbd` | Private, as 0.1.3 |
-| 0.1.5 | Chrome Web Store | submitted 2026-11-18, in review | commit `281d58f` (this folder; the README rows added after) | `lumenia-chrome-0.1.5.zip` as built: `dc7df950d603baf5bd46313c0e533ec5f2f1945a1c4b9d080250d3465c5a10d7` | Private, as 0.1.3 |
+| 0.1.6 | neither store yet | not public | this folder | not built for a store yet | Private, as 0.1.3 |
+| 0.1.5 | addons.mozilla.org (listed) | 2026-11-18 (AMO version 6729614) | commit `281d58f` | `lumenia-firefox-0.1.5.zip` as built: `38f9a15c925f3650633806d5f6b64b5723cbc0fc488a2602319f2bd032848bbd` | Private, as 0.1.3 |
+| 0.1.5 | Chrome Web Store | 2026-11-20 | commit `281d58f` | `lumenia-chrome-0.1.5.zip` as built: `dc7df950d603baf5bd46313c0e533ec5f2f1945a1c4b9d080250d3465c5a10d7` | Private, as 0.1.3 |
 | 0.1.4 | addons.mozilla.org (listed) | 2026-10-10, 13:26 UTC (AMO version 6561729) | commit `c961c69` (this folder) | `lumenia-firefox-0.1.4.zip` as built: `dea18be9442c016b8a1ed5aea1bab15153b7312eed25845f6269a5a123d49d8f`; the signed file AMO serves: `3f5c82be654ab9c73794d5629373008c1b7b9faad779708a16dc0bbedc11a39b` | Private, as 0.1.3 |
 | 0.1.4 | Chrome Web Store | 2026-10-11 (the store page reads "Updated October 11, 2026", version 0.1.4, checked 2026-11-18) | commit `c961c69` (this folder) | `lumenia-chrome-0.1.4.zip` as built: `0af592130bb768430cd6abef2f4a3217a0636be7cb4f5412b4c67bf6f2fb39d6` | Private, as 0.1.3 |
 | 0.1.3 | addons.mozilla.org (listed) | 2026-10-09 | commit `00aa0a5` | signed file AMO serves: `17b2da7ee288d3c1a5570634bac5a466215c7447b3cabb0acbb2fdeb7ce07c3c` | Private: `/v2/c/<id>?[n=public&]src=ext#<key>[&s=<name>][&p=1]`. No amount anywhere in the link, and a name only when the sender types one, after the `#` |
@@ -31,6 +35,10 @@ does differently from this source.
 | 0.1.2 | Chrome Web Store | 2026-10-06, until 0.1.3 replaced it on 2026-10-10 | commit `062725f` | CRX as served on 2026-10-09: `0a62ccc9736aa6b2c40b0f2895ee099c184f9f61855b364f26f099bad43e85a7` | Pre-D2: `/v2/c/<id>?a=<amount>&s=<name>[&p=1][&n=public]&src=ext#<key>`, the amount and the name in the query (the name is "Someone" when none was typed) |
 | 0.1.2 | addons.mozilla.org (listed) | 2026-10-07, until 0.1.3 replaced it on 2026-10-09 | commit `062725f` | signed file AMO served: `988e3c69014d041b79288b06af5c56e24ede379a221a68d6753d7a12b15103a0` | Pre-D2, as above |
 | 0.1.1 | Firefox, unlisted (signed by Mozilla), self-hosted at getlumenia.com/extension/lumenia-firefox.xpi | 2026-10-04 | commit `3d80c78`, the same code as 0.1.2 apart from its version string | `792667fbce088a10fe5e71287f27fc305dac49684486a53eda1e081764e2039e` | Pre-D2, as above |
+
+The 0.1.5 hashes are of the files uploaded on 2026-11-18. The local `dist/` copies of those two zips
+were overwritten by a development build on 2026-12-11 and set aside under an `OVERWRITTEN` name; the
+zip records file times, so a rebuild of `281d58f` gives the same files inside but not the same zip.
 
 0.1.4's sources archive, `lumenia-extension-sources-0.1.4.zip` (the file AMO asks for), has sha256
 `338361e1d273d2b7153dd8290eea00ba7a3f5e09a8f7614a00cbac2e84bfec7b`; on 2026-10-10 a clean-room

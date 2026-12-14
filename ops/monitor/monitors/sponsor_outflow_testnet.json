@@ -1,0 +1,74 @@
+{
+  "name": "Sponsor outflow (testnet)",
+  "networks": [
+    "stellar_testnet"
+  ],
+  "paused": false,
+  "addresses": [
+    {
+      "address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "contract_spec": [
+        {
+          "function_v0": {
+            "doc": "",
+            "name": "decimals",
+            "inputs": [],
+            "outputs": [
+              "u32"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "address": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "contract_spec": [
+        {
+          "function_v0": {
+            "doc": "",
+            "name": "decimals",
+            "inputs": [],
+            "outputs": [
+              "u32"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "match_conditions": {
+    "functions": [],
+    "events": [
+      {
+        "signature": "transfer(Address,Address,String,I128)",
+        "expression": "0 == 'GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL' AND 3 > 0"
+      },
+      {
+        "signature": "transfer(Address,Address,String,Map<String,I128,U64>)",
+        "expression": "0 == 'GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL'"
+      },
+      {
+        "signature": "transfer(Address,Address,String,Map<String,I128,Bytes32>)",
+        "expression": "0 == 'GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL'"
+      },
+      {
+        "signature": "transfer(Address,Address,String,Map<String,I128,String>)",
+        "expression": "0 == 'GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL'"
+      },
+      {
+        "signature": "burn(Address,String,I128)",
+        "expression": "0 == 'GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL' AND 2 > 0"
+      }
+    ],
+    "transactions": [
+      {
+        "status": "Success",
+        "expression": null
+      }
+    ]
+  },
+  "trigger_conditions": [],
+  "triggers": [
+    "lumenia_page_testnet"
+  ]
+}

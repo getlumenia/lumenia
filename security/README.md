@@ -1,0 +1,227 @@
+# Security review package: LumenDrop 0.4.0 and the sponsor policy surface
+
+This folder is Lumenia's security review package. Lumenia sends USDC by link on Stellar:
+
+- The sender funds a Soroban escrow contract, **LumenDrop**.
+- The recipient claims with the link's secret key, and the recipient pays no gas.
+- A Cloudflare Worker, **the sponsor**, pays fees and reserves. It checks every transaction it is
+  asked to pay for.
+
+**This package is our own work, written with AI assistance. No third-party audit has been done
+yet.** Nothing here is an audit, and no tool output replaces one.
+
+## What is in the package
+
+| File | What it holds |
+|---|---|
+| [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model, in the Stellar docs' STRIDE template, with the data-flow diagram. Covers threats, mitigations with file references, and residual risk. |
+| MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the other files name it without a link. |
+| [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
+| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22) and again on 2026-12-14 (row 23). |
+| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-14), with its fix and status. Open findings are stated as open. |
+
+## Scope
+
+In scope:
+
+- **The contract** `contracts/lumen-drop`, version 0.4.0: `src/lib.rs`, its tests, `Cargo.lock`.
+- **Its build and release:**
+  - `.github/workflows/contract-release.yml`;
+  - `contracts/lumen-drop/release-pins.txt`;
+  - the SEP-55 build attestation.
+- **The sponsor's policy surface** in `apps/sponsor`:
+  - the anti-drain validator (`src/lib/anti-drain.ts`) and the relay policies
+    (`src/lib/soroban-relay.ts`, `src/lib/cctp-outbound.ts`);
+  - caps and budgets;
+  - the kill switch;
+  - the signer: an environment hot key today; the AWS KMS signer is code-complete and not
+    provisioned;
+  - the watchdog and the state-expiry keeper.
+- **The web client and the extension,** where they hold keys and sign. The threat model's
+  data-flow diagram draws these boundaries.
+
+Out of scope: listed in THREAT_MODEL.md, section 1.5.
+
+## The frozen tag
+
+The package is frozen at the tag **`lumen-drop-v0.4.0`**. The owner cuts that tag. When this was
+written, on 2026-12-11:
+
+- no `lumen-drop-v*` tag existed;
+- the 0.4.0 source, the release workflow, `release-pins.txt` and this package were uncommitted, on
+  top of commit `02ca480`;
+- the release workflow had never run.
+
+On 2026-12-13 all of it was committed on the branch `sow3/engineering` (pull request #72), in
+this order: `eea47e9` adds the release workflow and `release-pins.txt` on top of `02ca480`, and
+`a6ba5d8` CI's `contract-pin` job; `27215e0` corrects the 0.3.0 pin to the hash the public runner
+builds, so it is the commit `lumen-drop-v0.3.0` names (the 0.3.0 source and its lock file, the
+workflow and a pin the workflow reaches); `0cfb22c` to `0dee5f1` move the contract to 0.4.0; the
+commits after them carry the 0.4.0 pin, the rest and this package, and the tip of that branch is what
+`lumen-drop-v0.4.0` names. Where this package says "uncommitted" or "the working tree", it means
+those commits: the words were left as they were checked, and committing deployed nothing.
+
+Later commits on the branch touch what this package covers without touching `src/lib.rs` or
+`Cargo.lock`: `dbd8585` and `8706919` add a JSON copy of the risk page's reads, and `b91c904` to
+`c51ca80` one contract test (`src/test.rs`), the runs repeated with it, and corrections to this
+package (REMEDIATION_LOG.md, P1-55 and PK-20). A test file is not an input to the wasm, so the build
+and its pin are the same; TOOL_OUTPUTS.md, row 21, measures that on macOS. The commits of 2026-12-14
+are about the sponsor, the web client, the extension, the tools and this package's words; none touches
+the contract's source, its tests or its lock file. REMEDIATION_LOG.md names the ones that closed a
+finding.
+
+Commits are named here as they are since 2026-12-14 at 14:19 UTC, when the branch's 26 large commits
+were cut into small ones with the same trees. Next to a CI run or a Worker version stands the earlier
+name; [commit-map.md](../evidence/sow3/commit-map.md) has both.
+
+When the tag is pushed, `.github/workflows/contract-release.yml` does the following:
+
+1. It checks that the tag names the crate's version.
+2. It builds with the sha256-checked stellar-cli 30.0.1 release binary and rustc 1.96.0, on
+   `ubuntu-24.04`.
+3. It fails unless the wasm's sha256 equals the 0.4.0 line of `release-pins.txt`.
+4. It checks the SEP-55 `source_repo` metadata.
+5. It attests the build (`actions/attest-build-provenance`) and publishes a GitHub release.
+
+The pins are the public runner's hashes. They were first written from macOS arm64 builds. On
+2026-12-13 CI's `contract-pin` job ran the release's build on the Linux runner and got other
+bytes of the same size for the same source, rustc and CLI: 0.3.0 `a51afdd3...` (two runs) against
+`eaa7113b...` on macOS, and 0.4.0 `f09e9f14...` against `29828751...`. The pins were corrected to
+the runner's hashes that day (REMEDIATION_LOG.md, PK-19). Testnet has the macOS builds, which carry no
+attestation; mainnet is to get only released files.
+
+**Both builds of a version are the same program.** `ops/wasm-program.py` gives a wasm one fingerprint
+whatever order its functions are in, and since 2026-12-14 CI checks on every push that the public
+builds of 0.3.0 and 0.4.0 have the fingerprints of the files testnet has (TOOL_OUTPUTS.md, row 24).
+What was tested and rehearsed on testnet is what mainnet will get, its functions in another order.
+
+### Hashes
+
+| Item | Value |
+|---|---|
+| LumenDrop 0.4.0 wasm, the public build (release pin), sha256 | `f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc` (34,602 bytes) |
+| LumenDrop 0.4.0 wasm, the macOS arm64 build (proposed on testnet), sha256 | `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06` (34,602 bytes) |
+| Wasm metadata | `binver: 0.4.0`, `source_repo: github:getlumenia/lumenia`, `rsver: 1.96.0`, `cliver: 30.0.1#f2a7b741...` |
+| `contracts/lumen-drop/src/lib.rs`, sha256 | `3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6` |
+| `contracts/lumen-drop/src/test.rs`, sha256 | `692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538` (two earlier values, see below) |
+| `contracts/lumen-drop/Cargo.lock`, sha256 | `07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291` |
+| LumenDrop 0.3.0 wasm, the public build (release pin; the mainnet install is next), sha256 | `a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366` (23,108 bytes) |
+| LumenDrop 0.3.0 wasm, the macOS arm64 build (testnet today), sha256 | `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes) |
+| LumenDrop 0.2.0 wasm (mainnet today), sha256 | `38941538...ec6a`, the full value in `apps/sponsor/wrangler.toml` (`LUMENDROP_WASM_HASH`, mainnet block) |
+
+`src/lib.rs` and `Cargo.lock` have not changed since the first tool run on 2026-12-11. `src/test.rs`
+has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20):
+
+- the tool outputs of 2026-12-11 were recorded with `6c376341...`;
+- later that evening the doc comment for invariant 16 was moved onto the test that proves it
+  (PK-4), which gave `91418e89...`, the file commit `0dee5f1` carries. Undoing that one move on
+  the committed file gives `6c376341...` again;
+- on 2026-12-13 one test was added (P1-55), which gives the value in the table.
+
+[TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
+which file.
+
+### What runs where (2026-12-14)
+
+| | Testnet | Mainnet |
+|---|---|---|
+| Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
+| Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
+| Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
+| Sponsor Worker | version `f088cd20` (tag `de0264e`), deployed 2026-12-14 14:25:08 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
+| Sponsor signer | environment hot key | environment hot key |
+
+**Mainnet lags this package.** Mainnet runs 0.2.0, and its Worker runs the 2026-10-10 build without
+the 2026-11-10 fixes. THREAT_MODEL.md and MONITORING_PLAN.md say, row by row, where mainnet differs.
+REMEDIATION_LOG.md, PK-10, tracks the Worker deploy.
+
+## How to reproduce
+
+### The wasm hash
+
+Requirements: rustc 1.96.0 with the `wasm32v1-none` target, and stellar-cli 30.0.1. The `cliver`
+metadata is stamped by the CLI, so another CLI version gives another hash for the same code. The
+platform is part of the build too: the pins are what Linux x86_64 gives (CI and the release
+workflow run on `ubuntu-24.04`).
+
+```bash
+cd contracts/lumen-drop
+stellar contract build --locked
+sha256sum target/wasm32v1-none/release/lumen_drop.wasm
+# Linux x86_64: f09e9f14...5dcc, the pin. macOS arm64 (shasum -a 256): 29828751...9b06.
+stellar contract info meta --wasm target/wasm32v1-none/release/lumen_drop.wasm
+```
+
+### The attestation, once the tag exists
+
+```bash
+gh attestation verify lumen_drop-0.4.0.wasm --repo getlumenia/lumenia
+# or by hash, without the file:
+# https://api.github.com/repos/getlumenia/lumenia/attestations/sha256:f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc
+```
+
+### What the networks run
+
+```bash
+# testnet (macOS builds): eaa7113b... today, 29828751... once 0.4.0 is installed
+stellar contract fetch --id CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3 \
+  --network testnet --out-file testnet.wasm
+shasum -a 256 testnet.wasm
+
+# mainnet: 38941538...ec6a (0.2.0)
+stellar contract fetch --id CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4 \
+  --rpc-url https://mainnet.sorobanrpc.com \
+  --network-passphrase "Public Global Stellar Network ; September 2015" --out-file mainnet.wasm
+shasum -a 256 mainnet.wasm
+```
+
+Mainnet's 0.2.0 was built with stellar-cli 25.2.0, which stamped no commit in `cliver`.
+`ops/wasm-normalize-cliver.py` removes the commit stamp, so that the mainnet pin can be reproduced
+from source with that CLI.
+
+### Every tool output
+
+[TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) lists each command with its environment, result and raw output.
+All commands run in `contracts/lumen-drop`:
+
+| Check | Command |
+|---|---|
+| Build, then a clean rebuild | `stellar contract build --locked`, then `CARGO_TARGET_DIR=<empty dir> stellar contract build --locked` |
+| Tests | `cargo test` |
+| Upgrade into its own wasm | `cargo test -- --ignored upgrade_into_this_crates_own_wasm --nocapture` (after the build) |
+| Upgrade rehearsal on recorded ledger state | `rehearsal/run.sh mainnet` and `rehearsal/run.sh testnet` (read-only; see `rehearsal/README.md`) |
+| Lints | `cargo clippy --all-targets -- -D warnings -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic` |
+| Advisories and policy | `cargo audit`; `cargo deny check` |
+| Static analysis | `cargo scout-audit` (could not run on 2026-12-11 or 2026-12-13; see TOOL_OUTPUTS.md); OpenZeppelin `soroban-scanner` in `.github/workflows/contract-security.yml` |
+| Coverage | `cargo llvm-cov --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'` |
+| Mutation testing | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` |
+| Which flagged crates reach the wasm | `cargo tree --target wasm32v1-none -e normal -i <crate>` |
+| Fuzzing | `cargo fuzz run escrow_solvency` (Linux only; CI runs it weekly) |
+
+## Known limits of this package
+
+- **Off-chain suites were not re-run while it was written.** The sponsor, web and extension test
+  suites run in CI on every push (`.github/workflows/ci.yml`). The whole offline gate (69 commands:
+  those suites, the type checks, the contract tests and the web build) was then run on the working
+  tree on 2026-12-11 at 23:56 UTC, before the testnet Worker was redeployed; none failed. The
+  threat model names the suite behind each off-chain control.
+- **Nearly every off-chain suite runs in Node, not in Cloudflare's runtime.** Two faults could not show
+  there and reached the deployed Workers: what a cancelled request did to the ones after it (PK-21) and
+  what it left undone itself (PK-27), both fixed on testnet. Since 2026-12-14 one suite,
+  `test:cancelled-request`, runs the Worker in a pinned `workerd`. A third could show only from
+  Cloudflare's own network (BM-22), and no suite can hold that.
+- **Static analysis of LumenDrop 0.4.0 rests on one scanner.** The fuzzer and OpenZeppelin's
+  `soroban-scanner` ran on it on 2026-12-13; Scout has not run on any version since 2026-07-27,
+  because its detectors do not build (REMEDIATION_LOG.md, PK-3 and P1-52).
+- **The working tree was being edited while the package was written.** Facts were read between
+  20:38 and 21:15 UTC on 2026-12-11; REMEDIATION_LOG.md ("How the statuses were checked") lists
+  what was changed on 2026-12-12. The source hashes above pin the contract; for the sponsor and
+  the web client, the tag is the reference.
+- **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
+  a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
+  publicly or goes to reviewers on request. Until then it is not in the repository.
+- **Open findings are open.** REMEDIATION_LOG.md has 167 rows; 25 are open and 15 partly fixed.
+
+## Reporting a vulnerability
+
+See [SECURITY.md](../SECURITY.md) at the root of the repository.

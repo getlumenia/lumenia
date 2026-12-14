@@ -57,6 +57,7 @@ Who this is for: someone in Turkey with nothing installed, receiving dollars fro
 - Demo video (three minutes, recorded in a browser, July 2026): https://youtu.be/eGqJDv0C0mk
 - Live app: https://getlumenia.com (testnet by default; mainnet only for hand-approved pilot wallets)
 - Browser extension for senders: [Chrome Web Store](https://chromewebstore.google.com/detail/lumenia-send-dollars-by-l/ccdnjnckaldkmjnlpgpmdmnbajmakhmn), [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/lumenia/); see [Browser extension](#browser-extension)
+- SOW 3, in progress (December 2026: mainnet keys and governance, links that come back by themselves, a claim that lands on Base, a public risk page): [what is proven and what is still owed](evidence/sow3/README.md), row by row, and our own [security review package](security/README.md). Most of it runs on testnet only until the mainnet steps are done
 - Evidence for both Instawards, metric by metric: [EVIDENCE.md](EVIDENCE.md) (the SOW 2 follow-on first, then the closed SOW 1 testnet sprint). Mainnet pilot: the pilot line under [Honest limits](#honest-limits) and the mainnet pilot row in [SECURITY.md](SECURITY.md)
 
 Three steps on testnet, two phones, no keys to install:
@@ -376,6 +377,7 @@ Web env (`apps/web/.env.local`):
 
 - `NEXT_PUBLIC_SPONSOR_URL`: the testnet sponsor Worker (defaults to the deployed testnet Worker). `NEXT_PUBLIC_LUMENDROP_CONTRACT`, `NEXT_PUBLIC_HORIZON`, `NEXT_PUBLIC_SOROBAN_RPC`: the testnet contract and endpoints (default to the ids above).
 - Mainnet: `NEXT_PUBLIC_SPONSOR_URL_MAINNET` and `NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET` (no defaults; without them the app has no mainnet configuration), `NEXT_PUBLIC_HORIZON_MAINNET` and `NEXT_PUBLIC_SOROBAN_RPC_MAINNET` (default to the public endpoints). `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` makes mainnet the default network; unset means testnet.
+- `NEXT_PUBLIC_HORIZON_FALLBACK`, `NEXT_PUBLIC_SOROBAN_RPC_FALLBACK` and their `_MAINNET` twins: the second providers behind each primary (comma-separated, tried in order; `none` turns failover off). Unset, a default primary gets the provider researched in `apps/web/lib/failover.ts` and any other primary none; the Content-Security-Policy's connect-src follows the same variables. A `NEXT_PUBLIC_` value is public: never put a provider key in one.
 - `NEXT_PUBLIC_WALLETS_KIT=1`: shows "Fund from another Stellar wallet" on `/send` (off by default).
 - `NEXT_PUBLIC_EVENT_MODE=1`: the event flow and the `/event` judge board.
 - `NEXT_PUBLIC_RP_ID` and `NEXT_PUBLIC_SITE_URL`: the WebAuthn relying-party id and the canonical site URL; `NEXT_PUBLIC_PILOT_TX_CAP_USD`: the per-transfer cap shown on `/pilot` (5).
@@ -384,8 +386,8 @@ Sponsor env: the caps and switches are plain vars in `apps/sponsor/wrangler.toml
 
 ## Technologies
 
-- Next.js 16.3.8 with React 19.2.8, a PWA hosted on Vercel (git push to `main` deploys)
-- `@stellar/stellar-sdk` 16.3.0 in both apps: classic operations, Soroban invokes and simulation; the same copy the Wallets Kit resolves to; `packages/shared` still pins 16.1.0
+- Next.js 16.4.6 with React 19.2.8, a PWA hosted on Vercel (git push to `main` deploys)
+- `@stellar/stellar-sdk` 16.4.1 in the web app, the sponsor, the extension and `packages/shared`: classic operations, Soroban invokes and simulation; the same copy the Wallets Kit resolves to
 - `soroban-sdk` 26.1 with OpenZeppelin stellar-contracts 0.7.2 (`stellar-access`, `stellar-contract-utils`, `stellar-macros`) for LumenDrop, built with `stellar contract build` (stellar-cli 30.0.1, the release CI pins by sha256) to `wasm32v1-none`
 - Cloudflare Workers with `nodejs_compat` for the sponsor: one codebase, two deployments from the same `wrangler.toml` (`lumenia-sponsor` on testnet, `lumenia-sponsor-mainnet` on mainnet)
 - Upstash Redis over REST for counters, caps, rate limits and the ciphertext-only recovery store

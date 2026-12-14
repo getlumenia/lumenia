@@ -6,7 +6,18 @@
  * extension at all. Every request is parsed by the zod contract in lib/messages.ts
  * before anything acts on it.
  */
-import { createV2Link, getTestMoney, loadV2DropStatus, prepareAccount, reclaimV2, sendEvent, v2DepositLanded, type NetworkConfig } from "../core";
+import {
+  askForReturn,
+  createV2Link,
+  escrowSendsLinksHome,
+  getTestMoney,
+  loadV2DropStatus,
+  prepareAccount,
+  reclaimV2,
+  sendEvent,
+  v2DepositLanded,
+  type NetworkConfig,
+} from "../core";
 import { API_HOSTS, VERSION, netConfig } from "../config";
 import { readBalance } from "../lib/balance";
 import { ext, isFirefox } from "../lib/browser";
@@ -15,7 +26,7 @@ import { openLinks } from "../lib/links";
 import { RequestSchema, type Request, type ResponseMap } from "../lib/messages";
 import { sealLink, unsealLink } from "../lib/sealed";
 import { pilotStanding, standingError } from "../lib/standing";
-import { K, readSettings, session, writeSettings } from "../lib/storage";
+import { K, local, readSettings, session, writeSettings } from "../lib/storage";
 import type { LinkRecord, Result, WorkerState } from "../lib/types";
 import {
   accountView,
@@ -51,6 +62,7 @@ import { pilotRequest, pilotRequestCode } from "./pilot-ask";
 import { allRecords, getRecord, putRecord } from "./records";
 import { runReclaim } from "./reclaim";
 import { runSend } from "./send";
+import { returnOnce } from "./returns";
 import { anyOpen, settleOnce, SETTLE_ALARM } from "./settle";
 
 /**
@@ -113,11 +125,39 @@ export async function runSettle(opts: { force?: boolean; only?: string } = {}): 
       landed: (linkHex, sender, net) => v2DepositLanded(linkHex, sender, { net }),
       dropStatus: (linkHex, sender, net) => loadV2DropStatus(linkHex, sender, { net }),
       inFlight: (r) => sending !== null && r.phase === "submitted" && Date.now() - r.createdAt < 5 * 60_000,
+      // `net` is already the record's own escrow (netForRecord): a superseded one keeps its old code.
+      homeBound: (net) => escrowSendsLinksHome(net, net.contract),
     },
     opts,
   );
   await ensureSettleAlarm();
   return allRecords();
+}
+
+/**
+ * The return pass (returns.ts) with this worker's store and the sponsor's /v2-return. Only after the
+ * first-run agreement, like every other request to the sponsor. Never throws: the sponsor's sweep
+ * sends the same links home on its own.
+ */
+export async function runReturns(): Promise<void> {
+  try {
+    if (!(await readSettings()).consentAt) return;
+    await returnOnce({
+      now: () => Date.now(),
+      records: allRecords,
+      get: getRecord,
+      put: putRecord,
+      netConfig,
+      ask: (o) => askForReturn(o),
+      lastPass: async () => {
+        const at = await local().get<number>(K.returnsPass);
+        return typeof at === "number" && Number.isFinite(at) ? at : 0;
+      },
+      markPass: (at) => local().set({ [K.returnsPass]: at }),
+    });
+  } catch {
+    /* a pass that could not finish changes nothing; the next one asks again */
+  }
 }
 
 async function hostAccess(): Promise<boolean> {
@@ -322,6 +362,7 @@ async function handle(req: Request): Promise<ResponseMap[Request["type"]]> {
               netConfig,
               createLink: createV2Link,
               landed: (linkHex, sender, net) => v2DepositLanded(linkHex, sender, { net }),
+              homeBound: (net) => escrowSendsLinksHome(net, net.contract),
               records: allRecords,
               seal: async (id, link) => sealLink(id, link, await linksKeyForSession()),
               putRecord,
@@ -365,8 +406,13 @@ async function handle(req: Request): Promise<ResponseMap[Request["type"]]> {
       if (!link) throw fail("not-found", "This browser no longer holds that link.");
       return { link };
     }
-    case "links.refresh":
-      return runSettle({ force: true, only: req.linkHex });
+    case "links.refresh": {
+      const records = await runSettle({ force: true, only: req.linkHex });
+      // The popup opened: links past their expiry are asked to come home (paced), after this answer.
+      // The list repaints from the store when a record changes.
+      if (!req.linkHex) void runReturns();
+      return records;
+    }
     case "links.reclaim": {
       // One take-back per link at a time: a double tap would relay it twice at the sponsor's cost.
       if (reclaiming.has(req.linkHex)) throw fail("busy", "That link is already being taken back. Wait for it to finish.");

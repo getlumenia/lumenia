@@ -168,7 +168,7 @@ async function main(): Promise<void> {
     ok(`  ...nor does ${tool}`, chain === null, chain ?? "");
   }
   for (const f of ALLOWED) ok(`  ...${f} is a screen that still exists (or drop it from the list)`, existsSync(join(WEB_ROOT, f)));
-  for (const shared of ["lib/wallet.tsx", "lib/on-demand.ts", "components/brand/AppShell.tsx", "lib/link-facts.ts", "lib/network.ts", "lib/request.ts"]) {
+  for (const shared of ["lib/wallet.tsx", "lib/on-demand.ts", "components/brand/AppShell.tsx", "lib/link-return.ts", "lib/sent-senders.ts", "lib/link-facts.ts", "lib/network.ts", "lib/request.ts"]) {
     const chain = heavyChain(join(WEB_ROOT, shared));
     ok(`  ...nor does ${shared}`, chain === null, chain ?? "");
   }
@@ -180,8 +180,8 @@ async function main(): Promise<void> {
     ok("the list was read", lines.length >= 20, `${lines.length} found`);
     ok("no wrapper hands back a function of another name", lines.every((m) => m[1] === m[3]), lines.filter((m) => m[1] !== m[3]).map((m) => m[0]).join(" "));
     ok("nothing in the file is wrapped in a shape this test does not read", (src.match(/= later\(/g) ?? []).length === lines.length);
-    const missing = lines.filter((m) => !new RegExp(`export async function ${m[3]}\\(`).test(readFileSync(join(WEB_ROOT, "lib", `${m[2]}.ts`), "utf8")));
-    ok("each one is an async function its module exports", missing.length === 0, missing.map((m) => m[1]).join(" "));
+    const missing = lines.filter((m) => !new RegExp(`export (?:async )?function ${m[3]}\\(`).test(readFileSync(join(WEB_ROOT, "lib", `${m[2]}.ts`), "utf8")));
+    ok("each one is a function its module exports (the compiler holds that it answers with a promise)", missing.length === 0, missing.map((m) => m[1]).join(" "));
   }
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} app weight: ${passed} passed, ${failed} failed\n`);

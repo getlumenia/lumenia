@@ -34,7 +34,9 @@ function readClaim(sp: SP): { balanceId: string } | null {
 }
 
 // The claim page ships light-only Periwinkle; override the root themeColor to the Periwinkle paper.
-export const viewport: Viewport = { themeColor: "#F5F3EF" };
+// Zoom stays open, as on the v2 page: the root's maximumScale 1 is for the app's own screens, and this
+// one is read by a stranger on whatever phone they have.
+export const viewport: Viewport = { maximumScale: 5, themeColor: "#F5F3EF" };
 
 /** The same title, description and image for every link: nothing in the URL reaches a preview. */
 export function generateMetadata(): Metadata {

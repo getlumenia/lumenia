@@ -15,18 +15,20 @@
 import {
   rpc,
   Account,
-  Horizon,
   Address,
   Contract,
   Keypair,
   Networks,
+  StrKey,
   TransactionBuilder,
+  hash,
   nativeToScVal,
   scValToNative,
   xdr,
   type Transaction,
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
+import { failoverHorizon, failoverRpc, primaryRpc } from "./failover-clients";
 import { resolveNetwork, activeNetwork, USDC_ISSUER, type NetworkConfig } from "./network";
 import { deriveLinkKey, makeLinkSeed, passwordFragment } from "./claim-password";
 import { assertSponsoredOnboarding } from "./tx-guard";
@@ -35,6 +37,7 @@ import { submitOrConfirm } from "./submit";
    back "this payout already has a share" is a SUCCESS wearing a failure's clothes, and the classifier
    is what knows the difference. (No cycle: claim-error.ts imports nothing from here.) */
 import { classifyClaimError } from "./claim-error";
+import { DepositRefusedError } from "./deposit-refusal";
 
 import { netKey } from "./scoped-store";
 /* What a link carries besides its id is read and written in lib/link-fragment.ts, a pure module the
@@ -144,6 +147,12 @@ export interface PreparedDeposit {
   link: string;
   /** The link id (the ephemeral key's 32-byte public key, hex), the drop's on-chain key. */
   linkHex: string;
+  /**
+   * The account that signed and funded the deposit, as the escrow stores it. A return, a take-back
+   * and nothing else pays this account, so a caller that may later close accounts must keep it with
+   * its record (lib/sent-links.ts `fromAddress`).
+   */
+  sender: string;
   /** Unix ms after which the signed transaction can no longer be included. See DepositUncertainError. */
   retrySafeAfter: number;
   /** Hex hash of the SIGNED INNER transaction. The sponsor fee-bumps it, so this is the id the ledger can be asked about. */
@@ -389,7 +398,7 @@ export async function createV2Link(opts: {
   // A bad `src` is a bug in the caller. Say so before a key is derived (Argon2id, with a password)
   // or the RPC is asked, not after.
   if (opts.src !== undefined) assertLinkSrc(opts.src);
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   // No password ⇒ a random ephemeral key that IS the fragment (the fast default).
   // A password ⇒ a key derived from a random seed + the password; the seed is the fragment.
   const seed = opts.password ? makeLinkSeed() : null;
@@ -413,7 +422,7 @@ export async function createV2Link(opts: {
     .build();
 
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`deposit simulation failed: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new DepositRefusedError("deposit", sim.error);
   // Sender authorizes (source-account auth covers the SAC transfer). The transaction the signer
   // RETURNS is the one that goes on the wire: a local key signs in place, but an external wallet
   // (lib/wallets-kit.ts) signs a copy it received as XDR, and the copy is where the signature is.
@@ -448,6 +457,7 @@ export async function createV2Link(opts: {
   await opts.onPrepared?.({
     link: url,
     linkHex,
+    sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
     expiry: Number(expiry),
@@ -552,7 +562,7 @@ export async function createV2GroupLink(opts: {
     throw new Error(`A group link holds between ${MIN_POOL_SLOTS} and ${ceiling} shares.`);
   }
 
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const seed = opts.password ? makeLinkSeed() : null;
   const link = seed ? await deriveLinkKey(seed, opts.password!) : Keypair.random();
   const linkHex = Buffer.from(link.rawPublicKey()).toString("hex");
@@ -578,7 +588,7 @@ export async function createV2GroupLink(opts: {
     .build();
 
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`group deposit simulation failed: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new DepositRefusedError("group deposit", sim.error);
   const prepared = await opts.signer.sign(rpc.assembleTransaction(tx, sim).build());
   const retrySafeAfter = Number(prepared.timeBounds?.maxTime ?? 0) * 1000 || Number.POSITIVE_INFINITY;
 
@@ -602,6 +612,7 @@ export async function createV2GroupLink(opts: {
   await opts.onPrepared?.({
     link: url,
     linkHex,
+    sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
     expiry: Number(expiry),
@@ -642,6 +653,36 @@ export async function createV2GroupLink(opts: {
   return { ...made, hash: depositHashOf(text) };
 }
 
+
+/**
+ * The exact bytes a link key signs to release its money to `payout`, as LumenDrop's `message()`
+ * builds them (contracts/lumen-drop/src/lib.rs, pinned there by the test
+ * `claim_message_layout_binds_full_context`):
+ *
+ *   tag (1 byte: 0x01 a single link, 0x02 a group share)
+ *   network id (32 bytes: SHA-256 of the network passphrase)
+ *   the escrow's address, as ScVal XDR
+ *   the link's public key (32 bytes)
+ *   the payout address, as ScVal XDR
+ *
+ * Built in the browser on purpose. Until 2026-12-12 the claim asked the RPC for these bytes
+ * (`claim_message`) and signed what came back, so a provider that answered with a message naming
+ * its own payout, and could then see the signature, held a valid claim on the link. The link key
+ * now signs only bytes made from this device's own configuration (the escrow address and the
+ * passphrase), the link it opened and the payout it chose. Checked byte for byte against every
+ * deployed escrow, both networks, on 2026-12-11; the vectors are in lumendrop.selftest.ts.
+ */
+export function claimMessageBytes(o: { group: boolean; passphrase: string; contract: string; linkPublicKey: Uint8Array; payout: string }): Buffer {
+  if (o.linkPublicKey.length !== 32) throw new Error("a link key is 32 bytes");
+  return Buffer.concat([
+    Buffer.from([o.group ? 0x02 : 0x01]),
+    hash(Buffer.from(o.passphrase, "utf8")),
+    Address.fromString(o.contract).toScVal().toXDR(),
+    Buffer.from(o.linkPublicKey),
+    Address.fromString(o.payout).toScVal().toXDR(),
+  ]);
+}
+
 /**
  * Claim a v2 drop to `payout`, chosen NOW (late binding). Reads the exact message to sign from the
  * contract (parity), signs it with the link key, and asks the sponsor RELAYER to submit + pay the
@@ -667,36 +708,22 @@ export async function claimV2(opts: {
   group?: boolean;
 }): Promise<{ hash: string; confirmed: boolean }> {
   const net = opts.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const link = Keypair.fromSecret(opts.linkSecret);
   const linkHex = Buffer.from(link.rawPublicKey()).toString("hex");
-  const kind = opts.group ? 2 : 1;
   const method = opts.group ? "claim_share" : "claim";
 
   // Find the escrow that actually holds this drop — a link minted before a contract upgrade
   // still lives in the superseded one, and only that contract can release it.
   const contract = await resolveDropContract(server, opts.payout, linkHex, opts.group, net);
 
-  // Read the EXACT bytes to sign from THAT contract (source = payout, which exists). The
-  // message binds the contract address, so reading it from the wrong one yields a signature
-  // the escrow would reject — this is why the resolution has to happen first. No submit.
-  const src = await server.getAccount(opts.payout);
-  const view = new TransactionBuilder(src, { fee: "1000000", networkPassphrase: net.passphrase })
-    .addOperation(
-      new Contract(contract).call(
-        "claim_message",
-        nativeToScVal(kind, { type: "u32" }),
-        xdr.ScVal.scvBytes(Buffer.from(link.rawPublicKey())),
-        Address.fromString(opts.payout).toScVal(),
-      ),
-    )
-    .setTimeout(60)
-    .build();
-  const sim = await server.simulateTransaction(view);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`claim_message read failed: ${sim.error}`);
-  const message = scValToNative((sim as rpc.Api.SimulateTransactionSuccessResponse).result!.retval) as Uint8Array;
+  // The bytes to sign are built HERE, from what this device already holds, and never read back
+  // from a server (claimMessageBytes). The message binds the contract address, so the resolution
+  // above has to happen first: signed for the wrong escrow, the signature is one the right one
+  // rejects.
+  const message = claimMessageBytes({ group: opts.group === true, passphrase: net.passphrase, contract, linkPublicKey: link.rawPublicKey(), payout: opts.payout });
 
-  const sigHex = Buffer.from(link.sign(Buffer.from(message))).toString("hex");
+  const sigHex = Buffer.from(link.sign(message)).toString("hex");
 
   const base = (opts.sponsorUrl || net.sponsorUrl).replace(/\/$/, "");
   const res = await fetch(`${base}/v2-claim`, {
@@ -851,8 +878,12 @@ export type V2ClaimOutcome =
   | { kind: "already-yours"; publicKey: string; link: V2LinkKind; held?: boolean }
   | { kind: "already-claimed"; link: V2LinkKind }
   | { kind: "no-such-drop"; link: V2LinkKind }
-  /** Group drops only: `claim_share` is refused from the expiry on, a one-to-one `claim` is not. */
-  | { kind: "expired"; link: V2LinkKind };
+  /**
+   * `claim_share` is refused from the expiry on; so is a one-to-one `claim` on an escrow that sends
+   * links home (0.4.0). `comesBack`: the escrow holding it said it sends what nobody took home by
+   * itself; absent or false, the sender has to take it back.
+   */
+  | { kind: "expired"; link: V2LinkKind; comesBack?: boolean };
 
 /**
  * True when asking again cannot change the answer. A "claimed" outcome is not a retry question —
@@ -863,7 +894,61 @@ export function isTerminalClaimOutcome(o: V2ClaimOutcome): boolean {
 }
 
 /** A read-only simulation needs a source account, not an existing one — the SDK's impossible one. */
-const NULL_SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+export const NULL_SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/* ------------------------- does this escrow send links home? ------------------------- */
+
+export type ReturnSupport = "yes" | "no" | "unknown";
+
+/**
+ * What a simulated `return_drop` of a link nobody made says about an escrow. Pure. LumenDrop 0.4.0
+ * answers its own "nothing here" (contract error 2); an escrow without the entrypoint answers the
+ * VM's missing-function error (seen on the live 0.2.0 escrow, 2026-12-11). Anything else is
+ * "unknown", and "unknown" never licenses saying the money comes back by itself.
+ */
+export function supportFromSimulation(error: string | null): ReturnSupport {
+  if (error === null) return "unknown"; // a return of a link nobody made cannot succeed
+  if (/Error\(Contract, #2\)/.test(error)) return "yes";
+  if (/Error\(WasmVm, MissingValue\)/.test(error)) return "no";
+  return "unknown";
+}
+
+const returnSupport = new Map<string, Promise<ReturnSupport>>();
+
+/**
+ * Whether `contract` (by default the escrow taking NEW links on `net`) sends unclaimed links home by
+ * itself, and therefore also stops a one-to-one link from being claimed at its expiry (0.4.0). One
+ * read-only simulation per escrow per page load; an "unknown" is not kept, so the next call asks
+ * again. A superseded escrow keeps its old code, so a link is always asked about where it lives.
+ */
+export function escrowSendsLinksHome(net: NetworkConfig = defaultNet(), contract: string = net.contract): Promise<ReturnSupport> {
+  if (!contract) return Promise.resolve("no");
+  const key = `${net.id}:${contract}`;
+  const hit = returnSupport.get(key);
+  if (hit) return hit;
+  const probe = (async (): Promise<ReturnSupport> => {
+    try {
+      const tx = new TransactionBuilder(new Account(NULL_SOURCE, "0"), { fee: "1000000", networkPassphrase: net.passphrase })
+        .addOperation(new Contract(contract).call("return_drop", xdr.ScVal.scvBytes(Buffer.alloc(32))))
+        .setTimeout(60)
+        .build();
+      const sim = await failoverRpc(net.rpcUrl).simulateTransaction(tx);
+      return supportFromSimulation(rpc.Api.isSimulationError(sim) ? sim.error : null);
+    } catch {
+      return "unknown";
+    }
+  })().then((answer) => {
+    if (answer === "unknown") returnSupport.delete(key);
+    return answer;
+  });
+  returnSupport.set(key, probe);
+  return probe;
+}
+
+/** Forget the cached answers (a test, or a network switch that should ask again). */
+export function forgetReturnSupport(): void {
+  returnSupport.clear();
+}
 
 /** A link id is the 32-byte link public key. Anything else is not a drop in any escrow. */
 const isLinkHex = (s: string): boolean => /^[0-9a-f]{64}$/i.test(s);
@@ -928,6 +1013,8 @@ async function readClaimState(
 ): Promise<{
   state: "claimable" | "already-claimed" | "no-such-drop" | "expired";
   kind: V2LinkKind;
+  /** expired only: the escrow holding it sends what nobody took home by itself. */
+  comesBack?: boolean;
 }> {
   /* WHICH ESCROW IS ASKED, and why the order matters.
    *
@@ -958,12 +1045,19 @@ async function readClaimState(
           amount_per?: bigint;
         }>(server, contract, view, linkHex, net);
         if (d == null) continue; // this escrow doesn't hold it => try the next
-        if (kind === "single") return { state: d.claimed ? "already-claimed" : "claimable", kind };
-        // claim_share is the one entrypoint the contract refuses once expiry passes; a one-to-one
-        // drop stays claimable until the sender reclaims it, and that is what sets `claimed`.
+        if (kind === "single") {
+          if (d.claimed) return { state: "already-claimed", kind };
+          /* LumenDrop 0.4.0 refuses a one-to-one claim from its expiry on (the money goes back to
+             its sender by itself); an escrow without returns keeps it claimable until the sender
+             takes it back. Asked of THIS escrow: a superseded one keeps its old code. Only a "yes"
+             stops the tap here; an escrow we could not ask still gets the claim, and its own answer. */
+          if (nowSec >= Number(d.expiry ?? 0) && (await escrowSendsLinksHome(net, contract)) === "yes") return { state: "expired", kind, comesBack: true };
+          return { state: "claimable", kind };
+        }
+        // claim_share is refused once expiry passes, on every version of the escrow.
         // Expiry is checked first because the contract checks it first: past it, an exhausted pool
         // and a pool still holding money are refused identically, and "expired" is true of both.
-        if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind };
+        if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind, comesBack: (await escrowSendsLinksHome(net, contract)) === "yes" };
         const exhausted =
           Number(d.claimed ?? 0) >= Number(d.slots ?? 0) || (d.remaining ?? 0n) < (d.amount_per ?? 0n);
         return { state: exhausted ? "already-claimed" : "claimable", kind };
@@ -1042,7 +1136,7 @@ export async function claimV2ToSponsoredAccount(opts: {
 }): Promise<V2ClaimOutcome> {
   const net = opts.net ?? defaultNet();
   const base = (opts.sponsorUrl || net.sponsorUrl).replace(/\/$/, "");
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const linkHex = Buffer.from(Keypair.fromSecret(opts.linkSecret).rawPublicKey()).toString("hex");
 
   /* THE LATCH IS A RESUME ONLY WHILE THIS DEVICE STILL HOLDS THE KEY IT NAMES (review P0-8). The
@@ -1055,7 +1149,7 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* A confirmed claim, before any request leaves this phone. `taken` is only ever written after a
      hash came back, so this is a fact about this device, not a guess about the money.
      Group links only: a single link that was already claimed keeps the answer it has always given,
-     which names the take-back it cannot rule out (see settledCopy on the claim screen). */
+     which names the way back it cannot rule out (lib/claim-words.ts settledCopy). */
   if (latch?.state === "taken" && latch.link === "group") {
     return { kind: "already-yours", publicKey: latch.payout, link: latch.link, held };
   }
@@ -1063,7 +1157,8 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* Everything below this line spends a sponsor reserve and leaves an account on this device. A
      drop that can never pay out must cost neither, however many times the button is pressed - and
      the answer carries WHICH escrow replied, because that is what the signature is bound to. */
-  const { state, kind } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  const { state, kind, comesBack } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  if (state === "expired") return { kind: state, link: kind, comesBack };
   if (state !== "claimable") return { kind: state, link: kind };
 
   /* RESUME rather than a second claim. Reusing the payout this device already presented makes a
@@ -1094,7 +1189,7 @@ export async function claimV2ToSponsoredAccount(opts: {
     payout = Keypair.random();
     payoutPublic = payout.publicKey();
     try {
-      const horizon = new Horizon.Server(net.horizonUrl);
+      const horizon = failoverHorizon(net.horizonUrl);
 
       // 1. sponsor creates the account + USDC trustline (recipient holds 0 XLM); recipient co-signs.
       const created = (await (
@@ -1187,6 +1282,8 @@ export interface ReclaimableV2 {
   /** How many shares the pool held, and how many were taken before it closed. */
   slots?: number;
   taken?: number;
+  /** The escrow that holds it: whether it also goes home by itself is asked of that one. */
+  contract?: string;
 }
 
 /* ------------------------------- reading a pool ------------------------------- */
@@ -1254,7 +1351,7 @@ export async function loadPool(
 ): Promise<PoolState | null> {
   if (!isLinkHex(linkHex)) return null;
   const net = opts?.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const nowSec = Math.floor(Date.now() / 1000);
   let unread = false;
   for (const contract of dropContracts(net)) {
@@ -1316,7 +1413,7 @@ export async function loadDrop(
 ): Promise<DropState | null> {
   if (!isLinkHex(linkHex)) return null;
   const net = opts?.net ?? defaultNet();
-  const d = await readDrop(new rpc.Server(net.rpcUrl), linkHex, net, opts?.sourceAccount);
+  const d = await readDrop(failoverRpc(net.rpcUrl), linkHex, net, opts?.sourceAccount);
   if (!d) return null;
   return {
     linkHex,
@@ -1345,12 +1442,14 @@ export async function loadDrop(
 export type ResumeDecision =
   /** no latch: an ordinary first claim, say nothing */
   | { say: "nothing" }
-  /** we looked, and the money is in the account this device already holds */
-  | { say: "taken"; usd: string }
-  /** we looked, the account is empty, and the link can still pay: one resume, same payout */
+  /** a confirmed hash, or the escrow's own "this address already has one", said so */
+  | { say: "taken" }
+  /** we asked and never saw the answer, and the link can still pay: one resume, same payout */
   | { say: "resume" }
-  /** we looked, the account is empty, and the link cannot pay any more */
+  /** we never saw the answer, the link cannot pay any more, and the account it would have paid is empty */
   | { say: "missed" }
+  /** the same, and that account holds money: this link's or another's, which nothing here can tell */
+  | { say: "over" }
   /** we could not look. Offer the claim, promise nothing */
   | { say: "unsure" }
   /**
@@ -1379,10 +1478,15 @@ export function resumeDecision(input: {
     if (input.claimable === null) return { say: "unheld", landed: null };
     return input.claimable ? { say: "unheld", landed: false } : { say: "missed" };
   }
-  if (input.payoutUsd === null) return { say: "unsure" };
-  if (usdcStroops(input.payoutUsd) > 0n) return { say: "taken", usd: input.payoutUsd };
-  if (input.claimable === null) return { say: "unsure" };
-  return input.claimable ? { say: "resume" } : { say: "missed" };
+  /* A fact about this device, whatever the account holds today: a share swept on to the main account
+     used to read as missed, and to be offered again (review P1-2). */
+  if (input.latch.state === "taken") return { say: "taken" };
+  if (input.payoutUsd === null || input.claimable === null) return { say: "unsure" };
+  /* While the link can still pay, money in the account proves nothing: the first account a phone makes
+     becomes its home, and every later link's money ends up in it. "You already took your share" off
+     that balance took the button away from somebody whose share was still there (review P1-1). */
+  if (input.claimable) return { say: "resume" };
+  return usdcStroops(input.payoutUsd) > 0n ? { say: "over" } : { say: "missed" };
 }
 
 /**
@@ -1398,13 +1502,15 @@ export async function readClaimProgress(
   if (!latch) return { decision: { say: "nothing" }, latch: null };
   const net = opts?.net ?? defaultNet();
   const held = opts?.hasKeyFor ? await opts.hasKeyFor(latch.payout) : true;
+  // Nothing on the ledger can change what a confirmed claim licenses saying, so nothing is read.
+  if (latch.state === "taken") return { decision: resumeDecision({ latch, payoutUsd: null, claimable: null, held }), latch };
   const payoutUsd = await loadPayoutUsd(latch.payout, net);
-  /* Only asked when the account came back empty - if the money is there, nothing about the link can
-     change what this device may say, and the extra simulation would just slow the screen down. */
+  /* Not asked when an account this device no longer holds has money in it: whatever the link says,
+     no claim is offered then. */
   let claimable: boolean | null = null;
-  if (payoutUsd !== null && usdcStroops(payoutUsd) === 0n) {
+  if (payoutUsd !== null && (held || usdcStroops(payoutUsd) === 0n)) {
     try {
-      const server = new rpc.Server(net.rpcUrl);
+      const server = failoverRpc(net.rpcUrl);
       const probe = await readClaimState(server, linkHex, opts?.group ?? (latch.link === "group"), net);
       claimable = probe.state === "claimable";
     } catch {
@@ -1412,8 +1518,7 @@ export async function readClaimProgress(
     }
   }
   const decision = resumeDecision({ latch, payoutUsd, claimable, held });
-  const landed = decision.say === "taken" || (decision.say === "unheld" && decision.landed === true);
-  if (landed && latch.state !== "taken") {
+  if (decision.say === "unheld" && decision.landed === true) {
     writeClaimLatch(linkHex, { ...latch, state: "taken" });
   }
   return { decision, latch };
@@ -1428,7 +1533,7 @@ export async function readClaimProgress(
  */
 async function loadPayoutUsd(address: string, net: NetworkConfig): Promise<string | null> {
   try {
-    const acc = await new Horizon.Server(net.horizonUrl).loadAccount(address);
+    const acc = await failoverHorizon(net.horizonUrl).loadAccount(address);
     // Pinned by issuer, the same way lib/horizon.ts pins it: a look-alike token is not this money.
     const lines = acc.balances.filter((b) => "asset_code" in b && b.asset_code === "USDC") as {
       balance: string;
@@ -1514,21 +1619,85 @@ export async function v2DepositLanded(
   opts?: { group?: boolean; net?: NetworkConfig },
 ): Promise<boolean | "unknown"> {
   const net = opts?.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const view = (server: rpc.Server) => readView(server, net.contract, opts?.group ? "get_pool" : "get_drop", linkHex, net, sourceAccount);
   try {
-    return (
-      (await readView(
-        server,
-        net.contract,
-        opts?.group ? "get_pool" : "get_drop",
-        linkHex,
-        net,
-        sourceAccount,
-      )) != null
-    );
+    // Any provider may say the deposit is there.
+    if ((await view(failoverRpc(net.rpcUrl))) != null) return true;
+  } catch {
+    /* not answered: the primary below still can */
+  }
+  try {
+    // "Nothing moved" is what makes a second send safe, so only the primary may say it
+    // (lib/failover.ts rule 9): a second provider a few ledgers behind has not seen a deposit that landed.
+    return (await view(primaryRpc(net.rpcUrl))) != null;
   } catch {
     return "unknown";
   }
+}
+
+/**
+ * The account this link's money can still come back to: the sender the escrow stores, which is the
+ * only account its return or its take-back pays.
+ *
+ * Asked by the one reader that must never get it wrong, /home's merge of throwaway accounts, for a
+ * record written before the funding account was kept with it (lib/sent-senders.ts). Three answers:
+ *   - the sender's address, as soon as ANY provider shows an entry that still holds money. That
+ *     answer keeps an account open, it never closes one, and a record that is there is a fact;
+ *   - null, when nothing of this link can come back to any account: no escrow holds an entry for
+ *     it, or the entry it has is spent (a link that was claimed, taken back or returned sets
+ *     `claimed`; a group link's leftover that went back leaves `remaining` at zero). The contract
+ *     never deletes an entry, so without the second half the account behind a link that settled
+ *     long ago would be kept apart for good. An account is closed on this word, so only the
+ *     PRIMARY may say it (lib/failover.ts rule 9: a second provider a few ledgers behind has not
+ *     seen a deposit that landed);
+ *   - "unknown" when it could not be asked, or the entry does not read as expected. Never a guess.
+ */
+export async function v2SenderOf(linkHex: string, opts?: { group?: boolean; net?: NetworkConfig }): Promise<string | null | "unknown"> {
+  if (!isLinkHex(linkHex)) return "unknown";
+  const net = opts?.net ?? defaultNet();
+  const group = opts?.group === true;
+  type Held = { sender: string; spent: boolean };
+  /**
+   * Every escrow, current first. An entry that still holds money is the answer whatever the other
+   * escrows say; a spent one only when no escrow holds a live one; null when all answered and none
+   * holds an entry. Throws when one could not be asked and no live entry was found, because the
+   * escrow that was not read could be the one that holds it.
+   */
+  const ask = async (server: rpc.Server): Promise<Held | null> => {
+    let unread = false;
+    let spent: Held | null = null;
+    for (const contract of dropContracts(net)) {
+      try {
+        const entry = await readView<{ sender?: unknown; claimed?: unknown; remaining?: unknown }>(server, contract, group ? "get_pool" : "get_drop", linkHex, net);
+        if (entry == null) continue;
+        const held: Held = { sender: String(entry.sender ?? ""), spent: group ? isSpentAmount(entry.remaining) : entry.claimed === true };
+        if (!held.spent) return held;
+        spent = held;
+      } catch {
+        unread = true;
+      }
+    }
+    if (unread) throw new Error("couldn't read the escrow");
+    return spent;
+  };
+  const named = (sender: string): string | "unknown" => (StrKey.isValidEd25519PublicKey(sender) || StrKey.isValidContract(sender) ? sender : "unknown");
+  try {
+    const seen = await ask(failoverRpc(net.rpcUrl));
+    if (seen !== null && !seen.spent) return named(seen.sender);
+  } catch {
+    /* not answered: the primary below still can */
+  }
+  try {
+    const own = await ask(primaryRpc(net.rpcUrl));
+    return own === null || own.spent ? null : named(own.sender);
+  } catch {
+    return "unknown";
+  }
+}
+
+/** A group link's `remaining` that reads as zero. Anything that is not a number is not "spent". */
+function isSpentAmount(remaining: unknown): boolean {
+  return typeof remaining === "bigint" ? remaining <= 0n : typeof remaining === "number" && Number.isFinite(remaining) && remaining <= 0;
 }
 
 /**
@@ -1556,22 +1725,35 @@ export async function loadV2DropStatus(
    */
   opts?: { group?: boolean; net?: NetworkConfig },
 ): Promise<"pending" | "settled" | "unknown"> {
+  return (await loadV2LinkState(linkHex, sourceAccount, opts)).status;
+}
+
+/**
+ * `loadV2DropStatus`'s answer plus the escrow that holds the link, when one still does. A link minted
+ * before an upgrade lives in a superseded escrow, which keeps its old code, so what can happen to it
+ * (LumenDrop 0.4.0 sends unclaimed links home; older escrows do not) is asked of THAT escrow.
+ */
+export async function loadV2LinkState(
+  linkHex: string,
+  sourceAccount: string,
+  opts?: { group?: boolean; net?: NetworkConfig },
+): Promise<{ status: "pending" | "settled" | "unknown"; contract?: string }> {
   try {
     const net = opts?.net ?? defaultNet();
     if (opts?.group) {
       const pool = await loadPool(linkHex, { net, sourceAccount });
-      if (!pool) return "settled";
+      if (!pool) return { status: "settled" };
       // Still the sender's business while shares are open OR while there is a leftover to take back.
-      return pool.status === "open" || pool.status === "expired" ? "pending" : "settled";
+      return { status: pool.status === "open" || pool.status === "expired" ? "pending" : "settled", contract: pool.contract };
     }
-    const server = new rpc.Server(net.rpcUrl);
+    const server = failoverRpc(net.rpcUrl);
     const drop = await readDrop(server, linkHex, net, sourceAccount);
     // No escrow holds it ⇒ it has been claimed or reclaimed and cleared — the same conclusion the
     // classic path draws from a 404.
-    if (!drop) return "settled";
-    return drop.claimed ? "settled" : "pending";
+    if (!drop) return { status: "settled" };
+    return { status: drop.claimed ? "settled" : "pending", contract: drop.contract };
   } catch {
-    return "unknown";
+    return { status: "unknown" };
   }
 }
 
@@ -1619,12 +1801,23 @@ async function resolveDropContract(
  * this device's own network scope (`netKey`). Where there is no localStorage (a service worker) the
  * answer is an empty list, and a `net` other than this device's would pair its records with the
  * wrong escrow, so do not pass one here.
+ *
+ * `links` names one-to-one links instead, for a caller that keeps its own list and has no browser
+ * storage (the agent server): those are asked about, storage is not read, and a link another account
+ * funded is left out, because an id can be anybody's. `onUnread` is told each link the escrow could
+ * not be asked about, so that caller never has to report it as nothing to take back.
  */
-export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkConfig }): Promise<ReclaimableV2[]> {
+export async function loadReclaimableV2(
+  sender: string,
+  opts?: { net?: NetworkConfig; links?: string[]; onUnread?: (linkHex: string) => void },
+): Promise<ReclaimableV2[]> {
   const net = opts?.net ?? defaultNet();
+  const named = opts?.links;
   let records: Record<string, { balanceId?: string; slots?: number }>;
   try {
-    records = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof records;
+    records = named
+      ? Object.fromEntries(named.map((linkHex) => [linkHex, { balanceId: linkHex }]))
+      : (JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof records);
   } catch {
     return [];
   }
@@ -1639,7 +1832,7 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
     }
   }
   if (links.size === 0) return [];
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const nowSec = Math.floor(Date.now() / 1000);
   // Parallel per-drop reads (bounded by the local send count) so the bell poll stays light.
   const results = await Promise.all(
@@ -1656,16 +1849,19 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
               group: true,
               slots: pool.slots,
               taken: pool.taken,
+              contract: pool.contract,
             };
           }
           return null;
         }
         const drop = await readDrop(server, linkHex, net, sender);
+        if (named && drop && drop.sender !== sender) return null;
         if (drop && !drop.claimed && nowSec >= drop.expiry && drop.amount > 0n) {
-          return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry };
+          return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry, contract: drop.contract };
         }
       } catch {
         /* unreadable / archived ⇒ skip (it isn't reclaimable right now) */
+        opts?.onUnread?.(linkHex);
       }
       return null;
     }),
@@ -1698,7 +1894,7 @@ export async function reclaimV2(opts: {
   onPosting?: () => void;
 }): Promise<{ hash: string; confirmed?: boolean }> {
   const net = opts.net ?? defaultNet();
-  const server = new rpc.Server(net.rpcUrl);
+  const server = failoverRpc(net.rpcUrl);
   const sender = opts.signer.publicKey();
   /* A wrong answer here cannot move money the wrong way - the contract simply refuses a `reclaim`
      on a link it holds no Drop for - so an escrow we could not read falls back to the one-to-one

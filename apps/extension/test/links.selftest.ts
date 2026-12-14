@@ -19,6 +19,10 @@
  *       record's OWN network, `only` and `force`, put-only-on-change, and that it cannot send anything.
  *   [i] runReclaim: persist the attempt before asking, definite vs uncertain refusals, and what the
  *       record reads as afterwards (Reclaimed or Claimed).
+ *   [j] LumenDrop 0.4.0 returns: the escrow's "sends links home" answer, what a settled read past
+ *       the expiry may say, the sponsor's answer (only "returned", only with its transaction, makes
+ *       "Came back"), which links a pass asks about, and returnOnce: paced, bounded, applied to the
+ *       record as stored, and nothing but the sponsor's /v2-return.
  *
  * RUN: pnpm --filter @lumenia/extension test:links   (offline, no keys, no network)
  */
@@ -27,6 +31,8 @@ import { Keypair } from "@stellar/stellar-sdk";
 import type { NetworkConfig, PreparedDeposit, Signer } from "../src/core";
 import * as L from "../src/lib/links";
 import { MAX_READS_PER_PASS, anyOpen, settleOnce, type SettleDeps } from "../src/background/settle";
+import { MAX_RETURN_ASKS_PER_PASS, RETURN_PASS_INTERVAL_MS, returnOnce, type ReturnDeps } from "../src/background/returns";
+import type { ReturnAnswer } from "../src/core";
 import type { LinkRecord, NetId, Pill } from "../src/lib/types";
 import { hexId, installBuildEnv, ok, outcome, run, same, section, show } from "./_harness";
 
@@ -49,6 +55,7 @@ function prepared(over: Partial<PreparedDeposit> = {}): PreparedDeposit {
     // The private shape the extension makes (apps/web/lib/lumendrop.ts v2LinkUrl): the name after the key.
     link: `https://getlumenia.com/v2/c/${LINK_HEX}?src=ext#${SECRET}&s=Ayse`,
     linkHex: LINK_HEX.toUpperCase(),
+    sender: SENDER,
     retrySafeAfter: DEADLINE,
     innerHash: INNER,
     expiry: EXPIRY_S,
@@ -320,7 +327,7 @@ async function main() {
   ];
   for (const [label, rec, at, want] of pillRows) ok(`${label} -> ${want}`, L.pillOf(rec, at) === want, L.pillOf(rec, at));
   const labels = Object.keys(L.PILL_LABEL).sort();
-  ok("PILL_LABEL names exactly the eight pills, each with words", same(labels, ["checking", "claimed", "closed", "failed", "reclaimable", "reclaimed", "uncertain", "waiting"]) && Object.values(L.PILL_LABEL).every((s) => s.length > 0));
+  ok("PILL_LABEL names exactly the nine pills, each with words", same(labels, ["checking", "claimed", "closed", "failed", "reclaimable", "reclaimed", "returned", "uncertain", "waiting"]) && Object.values(L.PILL_LABEL).every((s) => s.length > 0));
   ok("a failed link reads 'Didn't go through', never a vaguer word", L.PILL_LABEL.failed === "Didn't go through");
 
   /* ---------------------------------------- [e] ---------------------------------------- */
@@ -794,6 +801,155 @@ async function main() {
   ok("  ...and if the escrow then says settled, it reads Closed (claimed or taken back), never Reclaimed on the sponsor's word", L.onDropRead(acceptedRec, "settled", E + DAY).status === "closed");
 
   globalThis.fetch = realFetch;
+
+  /* ------------------------------------------------------------------------------------------ */
+  section("j", "LumenDrop 0.4.0: a link nobody claims comes back by itself");
+  const E_MS = EXPIRY_S * 1000;
+  const RET = "ef".repeat(32);
+
+  // The escrow's answer, asked once per record.
+  const open = confirmed();
+  ok("onHomeBound: 'unknown' changes nothing, not even the object", L.onHomeBound(open, "unknown") === open);
+  ok("onHomeBound: 'yes' and 'no' are kept", L.onHomeBound(open, "yes").homeBound === true && L.onHomeBound(open, "no").homeBound === false);
+  const bound = confirmed({ homeBound: true });
+  ok("onHomeBound: the same answer again returns the same record", L.onHomeBound(bound, "yes") === bound);
+
+  // What a settled read may say.
+  ok("settled BEFORE the expiry on an escrow that sends links home: Claimed (nothing returns a link early)",
+    L.onDropRead(bound, "settled", E_MS - MIN).status === "claimed");
+  ok("settled past the expiry there: Closed, because a claim in time and a return read the same",
+    L.onDropRead(bound, "settled", E_MS + MIN).status === "closed");
+  ok("settled past the expiry on an older escrow: Claimed, as before (nothing comes home by itself there)",
+    L.onDropRead(confirmed({ homeBound: false }), "settled", E_MS + MIN).status === "claimed" &&
+      L.onDropRead(confirmed(), "settled", E_MS + MIN).status === "claimed");
+  ok("our own confirmed take-back still reads Reclaimed", L.onDropRead(confirmed({ homeBound: true, reclaimHash: HASH }), "settled", E_MS + MIN).status === "reclaimed");
+
+  // The sponsor's answer.
+  const dueHome = confirmed({ homeBound: true });
+  const home = L.onReturnAnswer(dueHome, { status: "returned", hash: RET, at: EXPIRY_S + 600 }, E_MS + HOUR);
+  ok("'returned' makes it Came back, with the transaction and the sponsor's time",
+    home.status === "returned" && home.returnHash === RET && home.returnedAt === EXPIRY_S + 600 && home.returnAskedAt === E_MS + HOUR, show(home));
+  ok("  ...final, off the settle loop, and the pill says Came back",
+    L.isFinal(home) && home.nextCheckAt === undefined && L.pillOf(home, E_MS + DAY) === "returned" && L.PILL_LABEL.returned === "Came back");
+  const noAt = L.onReturnAnswer(dueHome, { status: "returned", hash: RET }, E_MS + HOUR);
+  ok("'returned' without a time takes this device's", noAt.returnedAt === Math.floor((E_MS + HOUR) / 1000));
+  for (const answer of [{ status: "nothing" }, { status: "refused", why: "not-listed" }] as ReturnAnswer[]) {
+    const r = L.onReturnAnswer(dueHome, answer, E_MS + HOUR);
+    ok(`'${answer.status}' is definite: asked once, status unchanged`, r.returnAskedAt === E_MS + HOUR && r.status === "pending" && !r.returnHash);
+  }
+  for (const answer of [{ status: "waiting", dueAt: 1 }, { status: "unconfirmed", hash: RET }, { status: "unavailable" }] as ReturnAnswer[]) {
+    ok(`'${answer.status}' changes nothing, so a later pass asks again`, L.onReturnAnswer(dueHome, answer, E_MS + HOUR) === dueHome);
+  }
+  const ours = reclaimed({ homeBound: true });
+  ok("a take-back of ours is never rewritten as a return", L.onReturnAnswer(ours, { status: "returned", hash: RET }, E_MS + HOUR) === ours);
+  const notYet = submitted();
+  ok("a record that is not confirmed is never touched", L.onReturnAnswer(notYet, { status: "returned", hash: RET }, E_MS + HOUR) === notYet);
+
+  // Which links a pass asks about.
+  const askable = [
+    confirmed({ homeBound: true, expiry: EXPIRY_S + 60 }),
+    confirmed({ homeBound: true }),
+    without(confirmed({ homeBound: true, status: "closed" }), "nextCheckAt"),
+  ];
+  const notAskable = [
+    confirmed({ homeBound: true, expiry: Math.floor(N / 1000) + 30 * 86400 }), // not expired yet at the clock below
+    confirmed({ homeBound: false }),
+    confirmed(),
+    confirmed({ homeBound: true, returnAskedAt: N }),
+    claimed({ homeBound: true }),
+    reclaimed({ homeBound: true }),
+    home,
+    submitted({ homeBound: true }),
+  ];
+  const picked = L.returnCandidates([...notAskable, ...askable], E_MS + 2 * HOUR);
+  ok("asks about the expired ones on an escrow that sends links home: still holding money, or Closed",
+    same(picked.map((r) => r.linkHex).sort(), askable.map((r) => r.linkHex).sort()), show(picked.map((r) => r.linkHex)));
+  ok("  ...oldest expiry first", picked[picked.length - 1]!.expiry === EXPIRY_S + 60);
+
+  // The settle loop asks the record's own escrow, once.
+  const bRig = rig([confirmed({ contract: "CLEGACY" }), confirmed({ homeBound: true }), submitted()], { now: E_MS + MIN, drop: "settled", landed: true });
+  const askedNets: string[] = [];
+  bRig.deps.homeBound = async (net) => {
+    askedNets.push(net.contract);
+    return "yes";
+  };
+  await settleOnce(bRig.deps, { force: true });
+  ok("the settle loop asks a record's escrow once, the escrow the record was made on", same(askedNets, ["CLEGACY"]), show(askedNets));
+  const legacy = [...bRig.store.values()].find((r) => r.contract === "CLEGACY")!;
+  ok("  ...keeps the answer, and a settled read past the expiry then reads Closed", legacy.homeBound === true && legacy.status === "closed", show(legacy));
+  const uRig = rig([confirmed()], { now: E_MS - HOUR, drop: "pending" });
+  uRig.deps.homeBound = async () => "unknown";
+  await settleOnce(uRig.deps, { force: true });
+  ok("an escrow that could not answer is asked again next time (nothing kept)", [...uRig.store.values()][0]!.homeBound === undefined);
+
+  // returnOnce.
+  function retRig(records: LinkRecord[], o: { now?: number; last?: number; answer?: (linkHex: string) => ReturnAnswer | Promise<ReturnAnswer> } = {}) {
+    const store = new Map(records.map((r) => [r.linkHex, structuredClone(r)]));
+    const log: { asks: { sponsorUrl: string; linkHex: string }[]; marks: number[]; puts: LinkRecord[] } = { asks: [], marks: [], puts: [] };
+    let last = o.last ?? 0;
+    const deps: ReturnDeps = {
+      now: () => o.now ?? E_MS + HOUR,
+      records: async () => [...store.values()].map((r) => structuredClone(r)),
+      get: async (linkHex) => (store.has(linkHex) ? structuredClone(store.get(linkHex)!) : null),
+      put: async (r) => {
+        log.puts.push(structuredClone(r));
+        store.set(r.linkHex, structuredClone(r));
+      },
+      netConfig: (id) => NETS[id],
+      ask: async (a) => {
+        log.asks.push(a);
+        return o.answer ? o.answer(a.linkHex) : { status: "returned", hash: RET, at: EXPIRY_S + 60 };
+      },
+      lastPass: async () => last,
+      markPass: async (at) => {
+        log.marks.push(at);
+        last = at;
+      },
+    };
+    return { deps, store, log };
+  }
+  const one = retRig([confirmed({ homeBound: true }), confirmed({ homeBound: true, net: "public" })]);
+  const changedOne = await returnOnce(one.deps);
+  ok("a pass asks each due link's own network's sponsor, and a 'returned' answer is stored as Came back",
+    same(one.log.asks.map((a) => a.sponsorUrl).sort(), ["https://sponsor.main", "https://sponsor.test"]) &&
+      changedOne.length === 2 && [...one.store.values()].every((r) => r.status === "returned" && r.returnHash === RET));
+  ok("  ...and the pass is marked before it asks", one.log.marks.length === 1 && one.log.marks[0] === E_MS + HOUR);
+  const paced = retRig([confirmed({ homeBound: true })], { last: E_MS + HOUR - RETURN_PASS_INTERVAL_MS + 1 });
+  ok("a pass within ten minutes of the last asks nothing, and marks nothing",
+    (await returnOnce(paced.deps)).length === 0 && paced.log.asks.length === 0 && paced.log.marks.length === 0 && RETURN_PASS_INTERVAL_MS === 10 * MIN);
+  const many = retRig(Array.from({ length: MAX_RETURN_ASKS_PER_PASS + 3 }, () => confirmed({ homeBound: true })));
+  await returnOnce(many.deps);
+  ok(`at most ${MAX_RETURN_ASKS_PER_PASS} asks per pass`, many.log.asks.length === MAX_RETURN_ASKS_PER_PASS);
+  const down = retRig([confirmed({ homeBound: true }), confirmed({ homeBound: true })], { answer: () => ({ status: "unavailable" }) });
+  const downChanged = await returnOnce(down.deps);
+  ok("a sponsor that cannot answer stops the pass at the first ask, and changes nothing", down.log.asks.length === 1 && downChanged.length === 0 && down.log.puts.length === 0);
+  const racedRet = retRig([confirmed({ homeBound: true })], { answer: () => ({ status: "returned", hash: RET }) });
+  const racedId = [...racedRet.store.keys()][0]!;
+  const realAsk = racedRet.deps.ask;
+  racedRet.deps.ask = async (a) => {
+    // a take-back of ours lands while the sponsor is being asked
+    racedRet.store.set(racedId, { ...racedRet.store.get(racedId)!, status: "reclaimed", reclaimHash: HASH });
+    return realAsk(a);
+  };
+  await returnOnce(racedRet.deps);
+  ok("the answer is applied to the record as stored when it arrives: a take-back that landed meanwhile stays Reclaimed",
+    racedRet.store.get(racedId)!.status === "reclaimed" && racedRet.log.puts.length === 0);
+  const gone = retRig([confirmed({ homeBound: true })]);
+  gone.deps.get = async () => null;
+  ok("a link forgotten while it was asked about is skipped", (await returnOnce(gone.deps)).length === 0 && gone.log.puts.length === 0);
+  const boom = retRig([confirmed({ homeBound: true })]);
+  boom.deps.ask = async () => {
+    throw new Error("boom");
+  };
+  ok("an ask that throws reads as no answer, never a throw", same(await outcome(returnOnce(boom.deps)), { value: [] }));
+
+  const returnsSrc = readFileSync(new URL("../src/background/returns.ts", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+  const retImports = [...returnsSrc.matchAll(/^import\s+(?!type\b)[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
+  ok("by construction: returns.ts imports nothing at runtime but the pure state machine", same(retImports, ["../lib/links"]), show(retImports));
+  ok("  ...and never names a function that creates, sends, signs, takes back or beacons",
+    !/createV2Link|reclaimV2|sendEvent|sendBeacon|signer|getSigner|fetch\s*\(|XMLHttpRequest|\/v2-deposit|\/feebump/.test(returnsSrc));
 }
 
 run("LINKS", "link records (state machine, settle pass, take-back)", main);

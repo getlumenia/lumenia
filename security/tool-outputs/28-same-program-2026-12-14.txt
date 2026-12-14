@@ -1,0 +1,49 @@
+# Excerpts from CI's contract-pin job (.github/workflows/ci.yml), run 49310424834, job 151726395930, on 2026-12-14 at 14:34 UTC, pull
+# request #72 at commit a043667350099b12de935cbda9c58e0a8a2ba605. Runner ubuntu-24.04 (x86_64), rustc 1.96.0, stellar-cli 30.0.1.
+# https://github.com/getlumenia/lumenia/actions/runs/49310424834
+# Lines are copied verbatim (timestamps, colour codes, and what the compiler and the CLI print while they build left out).
+
+## The public builds of 0.4.0 (the branch) and 0.3.0 (commit 27215e0)
+LumenDrop 0.4.0 built to f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc (34602 bytes); release-pins.txt says f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc
+reproduced the pin for 0.4.0: f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc
+  ok    shuffled, seed 1: other bytes, the same program
+  ok    shuffled, seed 2: other bytes, the same program
+  ok    shuffled, seed 3: other bytes, the same program
+  ok    shuffled, seed 4: other bytes, the same program
+  ok    shuffled, seed 5: other bytes, the same program
+  ok    one bit changed in the code: 300 of 300 give another fingerprint
+  ok    __constructor and cancel_limits exchanged in the exports: another fingerprint
+target/wasm32v1-none/release/lumen_drop.wasm
+  sha256   f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc  34,602 bytes
+  program  801dce3c6b3d988417cdaff31854c5e8c2516a6ebb9962270e94af27c5d3036e  99 functions in any order
+  contractmetav0       d5ec71ea192861e6...  212 bytes
+  contractenvmetav0    cddc935d2876a1e9...  12 bytes
+  contractmetav0       eb9abc1a6cf8d39f...  68 bytes
+  contractspecv0       38ffe54face39c69...  15,608 bytes
+the expected program
+HEAD is now at 27215e0 fix(contract): pin 0.3.0 to the hash the public runner builds
+/home/runner/work/_temp/v0.3.0/contracts/lumen-drop/target/wasm32v1-none/release/lumen_drop.wasm: OK
+/home/runner/work/_temp/v0.3.0/contracts/lumen-drop/target/wasm32v1-none/release/lumen_drop.wasm
+  sha256   a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366  23,108 bytes
+  program  88e438a980939d15aa1635fa4e48c5ebd8fb348f41142b0b3794068805993e1b  80 functions in any order
+  contractmetav0       10e4977287706dff...  160 bytes
+  contractenvmetav0    cddc935d2876a1e9...  12 bytes
+  contractmetav0       eb9abc1a6cf8d39f...  68 bytes
+  contractspecv0       fa64e7201be63896...  9,144 bytes
+the expected program
+
+## The macOS arm64 builds of the same two versions, the ones testnet has, read with the same tool on 2026-12-14
+0.4.0-macos-arm64.wasm
+  sha256   29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  34,602 bytes
+  program  801dce3c6b3d988417cdaff31854c5e8c2516a6ebb9962270e94af27c5d3036e  99 functions in any order
+  contractmetav0       d5ec71ea192861e6...  212 bytes
+  contractenvmetav0    cddc935d2876a1e9...  12 bytes
+  contractmetav0       eb9abc1a6cf8d39f...  68 bytes
+  contractspecv0       38ffe54face39c69...  15,608 bytes
+0.3.0-macos-arm64.wasm
+  sha256   eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1  23,108 bytes
+  program  88e438a980939d15aa1635fa4e48c5ebd8fb348f41142b0b3794068805993e1b  80 functions in any order
+  contractmetav0       10e4977287706dff...  160 bytes
+  contractenvmetav0    cddc935d2876a1e9...  12 bytes
+  contractmetav0       eb9abc1a6cf8d39f...  68 bytes
+  contractspecv0       fa64e7201be63896...  9,144 bytes

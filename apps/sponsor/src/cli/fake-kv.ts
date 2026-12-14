@@ -5,7 +5,7 @@
  *
  * Speaks exactly the subset this service uses (lib/rate-limit.ts, caps.ts, pilot.ts, kill-switch.ts,
  * watchdog.ts, channels.ts, events.ts, waitlist.ts, feedback.ts, recovery-*.ts, handles.ts,
- * identity-links.ts): `POST /pipeline` with a two-dimensional command array, and the single-command
+ * identity-links.ts, return-index.ts): `POST /pipeline` with a two-dimensional command array, and the single-command
  * paths `/get/<key>`, `/set/<key>/<value>`, `/del/<key>`, `/sadd/<set>/<member>`, `/incr/<key>`,
  * `/rpush/<list>/<value>`, `/ltrim/<list>/<start>/<stop>`. Replies are shaped like Upstash's
  * (`{result}` or `[{result}, ...]`, `null` for a missing key, `"OK"` for SET, integers for the
@@ -14,8 +14,10 @@
  *
  * EVAL runs no Lua: it interprets the one family of scripts the service sends, a fenced update
  * `if redis.call('get', KEYS[1]) == ARGV[1] then <calls> else return 0 end` (the channel pool's
- * release in lib/channels.ts, and the onboarding slot's fenced release in lib/caps.ts, which also
- * gives back one slot on KEYS[2] and KEYS[3]). Any other script shape is UNSUPPORTED.
+ * release in lib/channels.ts, the onboarding slot's fenced release in lib/caps.ts, which also
+ * gives back one slot on KEYS[2] and KEYS[3], and the four fenced moves of the Worker's mint on Base
+ * in lib/cctp-base-mint.ts, two of which SET KEYS[1] to its next state). Any other script shape is
+ * UNSUPPORTED.
  *
  * Three operator endpoints, not part of Upstash: `GET /__dump` (the whole map, for a test to read
  * counters), `GET /__gross/<key>` (every positive increment the key ever took, never reduced: the
@@ -30,7 +32,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
 
-type Value = { kind: "string"; value: string } | { kind: "set"; value: Set<string> } | { kind: "list"; value: string[] };
+type Value =
+  | { kind: "string"; value: string }
+  | { kind: "set"; value: Set<string> }
+  | { kind: "list"; value: string[] }
+  /** A sorted set: member to score (lib/return-index.ts keeps the links waiting for their return in one). */
+  | { kind: "zset"; value: Map<string, number> };
 
 const store = new Map<string, Value>();
 const expiry = new Map<string, number>();
@@ -84,6 +91,40 @@ function getList(key: string): string[] {
   return l;
 }
 
+function getZset(key: string): Map<string, number> {
+  const v = live(key);
+  if (v && v.kind === "zset") return v.value;
+  const z = new Map<string, number>();
+  store.set(key, { kind: "zset", value: z });
+  return z;
+}
+
+/** A sorted set's members in Redis order: by score, then by member. */
+function zsetOrdered(z: Map<string, number>): Array<[string, number]> {
+  return [...z.entries()].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
+/** A ZRANGEBYSCORE / ZCOUNT bound: a number, "-inf", "+inf", or "(n" for an exclusive one. */
+function zsetBound(raw: unknown): { value: number; exclusive: boolean } {
+  const text = String(raw);
+  const exclusive = text.startsWith("(");
+  const body = exclusive ? text.slice(1) : text;
+  const value = body === "-inf" ? Number.NEGATIVE_INFINITY : body === "+inf" || body === "inf" ? Number.POSITIVE_INFINITY : Number(body);
+  if (Number.isNaN(value)) throw new Error("min or max is not a float");
+  return { value, exclusive };
+}
+
+function zsetInRange(score: number, min: { value: number; exclusive: boolean }, max: { value: number; exclusive: boolean }): boolean {
+  const above = min.exclusive ? score > min.value : score >= min.value;
+  const below = max.exclusive ? score < max.value : score <= max.value;
+  return above && below;
+}
+
+/** A score as Redis prints it: an integer without a fraction, anything else as JavaScript does. */
+function zsetScore(n: number): string {
+  return Number.isInteger(n) ? n.toFixed(0) : String(n);
+}
+
 function globToRegExp(glob: string): RegExp {
   return new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
 }
@@ -99,8 +140,12 @@ type Reply = { result: unknown } | { error: string };
  */
 const FENCED = /^if\s+redis\.call\(\s*['"](?:get|GET)['"]\s*,\s*KEYS\[1\]\s*\)\s*==\s*ARGV\[1\]\s+then\s+([\s\S]+?)\s+else\s+return\s+0\s+end$/;
 const CALL = /^redis\.call\(\s*['"]([A-Za-z]+)['"]\s*((?:,\s*(?:KEYS\[\d+\]|ARGV\[\d+\]|-?\d+)\s*)*)\)$/;
-/** The commands a fenced release may make; anything else in a script is UNSUPPORTED. */
-const SCRIPT_COMMANDS = new Set(["DEL", "INCRBY", "DECRBY", "INCR", "DECR", "EXPIRE", "PEXPIRE"]);
+/**
+ * The commands a fenced script may make; anything else in a script is UNSUPPORTED. SET is here for
+ * the Worker's mint on Base (lib/cctp-base-mint.ts), whose record moves from one state to the next
+ * inside the fence: a plain `SET key value`, its expiry set by the EXPIRE that follows it.
+ */
+const SCRIPT_COMMANDS = new Set(["DEL", "SET", "INCRBY", "DECRBY", "INCR", "DECR", "EXPIRE", "PEXPIRE"]);
 
 function evalFenced(script: string, keys: string[], argv: string[]): Reply {
   const unsupported: Reply = { error: `UNSUPPORTED EVAL ${script.slice(0, 60)}` };
@@ -306,6 +351,80 @@ function runOne(cmd: string[]): Reply {
       const end = stop < 0 ? l.length + stop + 1 : stop + 1;
       return { result: l.slice(start, end) };
     }
+    case "ZADD": {
+      // ZADD key [NX | XX] score member [score member ...]: the count of members that are NEW.
+      let i = 1;
+      let nx = false;
+      let xx = false;
+      for (; i < args.length; i++) {
+        const flag = String(args[i]).toUpperCase();
+        if (flag === "NX") nx = true;
+        else if (flag === "XX") xx = true;
+        else break;
+      }
+      if (nx && xx) return { error: "ERR XX and NX options at the same time are not compatible" };
+      const pairs = args.slice(i);
+      if (pairs.length === 0 || pairs.length % 2 !== 0) return { error: "ERR syntax error" };
+      const z = getZset(key);
+      let added = 0;
+      for (let j = 0; j < pairs.length; j += 2) {
+        const score = Number(pairs[j]);
+        if (Number.isNaN(score)) return { error: "ERR value is not a valid float" };
+        const member = String(pairs[j + 1]);
+        const has = z.has(member);
+        if ((has && nx) || (!has && xx)) continue;
+        if (!has) added++;
+        z.set(member, score);
+      }
+      return { result: added };
+    }
+    case "ZINCRBY": {
+      const z = getZset(key);
+      const by = Number(args[1]);
+      if (Number.isNaN(by)) return { error: "ERR value is not a valid float" };
+      const member = String(args[2]);
+      const next = (z.get(member) ?? 0) + by;
+      z.set(member, next);
+      return { result: zsetScore(next) };
+    }
+    case "ZREM": {
+      const z = getZset(key);
+      let removed = 0;
+      for (const m of args.slice(1)) if (z.delete(String(m))) removed++;
+      return { result: removed };
+    }
+    case "ZSCORE": {
+      const score = getZset(key).get(String(args[1]));
+      return { result: score === undefined ? null : zsetScore(score) };
+    }
+    case "ZCARD":
+      return { result: getZset(key).size };
+    case "ZCOUNT": {
+      const min = zsetBound(args[1]);
+      const max = zsetBound(args[2]);
+      return { result: zsetOrdered(getZset(key)).filter(([, score]) => zsetInRange(score, min, max)).length };
+    }
+    case "ZRANGEBYSCORE": {
+      // ZRANGEBYSCORE key min max [WITHSCORES] [LIMIT offset count]
+      const min = zsetBound(args[1]);
+      const max = zsetBound(args[2]);
+      let withScores = false;
+      let offset = 0;
+      let count = Number.POSITIVE_INFINITY;
+      for (let i = 3; i < args.length; i++) {
+        const flag = String(args[i]).toUpperCase();
+        if (flag === "WITHSCORES") withScores = true;
+        else if (flag === "LIMIT") {
+          offset = Number(args[i + 1]);
+          count = Number(args[i + 2]);
+          if (!Number.isInteger(offset) || !Number.isInteger(count)) return { error: "ERR value is not an integer or out of range" };
+          if (count < 0) count = Number.POSITIVE_INFINITY;
+          i += 2;
+        } else return { error: "ERR syntax error" };
+      }
+      const hits = zsetOrdered(getZset(key)).filter(([, score]) => zsetInRange(score, min, max)).slice(offset, offset + count);
+      return { result: withScores ? hits.flatMap(([member, score]) => [member, zsetScore(score)]) : hits.map(([member]) => member) };
+    }
     case "MGET":
       return { result: args.map((k) => getString(String(k))) };
     case "EVAL": {
@@ -359,7 +478,7 @@ const server = createServer(async (req, res) => {
     for (const r of reply as Reply[]) if ("error" in r) console.error(`[fake-kv] ${r.error}`);
   } else if (path === "/__dump") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of store) if (live(k) !== undefined) out[k] = v.kind === "string" ? v.value : v.kind === "set" ? [...v.value] : v.value;
+    for (const [k, v] of store) if (live(k) !== undefined) out[k] = v.kind === "string" ? v.value : v.kind === "set" ? [...v.value] : v.kind === "zset" ? Object.fromEntries(zsetOrdered(v.value)) : v.value;
     reply = out;
   } else if (path === "/__reset") {
     store.clear();
@@ -392,6 +511,14 @@ const server = createServer(async (req, res) => {
 /** The onboarding slot's fenced release (lib/caps.ts), exactly as the service sends it. */
 const ONBOARDING_RELEASE =
   "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); redis.call('incrby', KEYS[2], -1); redis.call('incrby', KEYS[3], -1); return 1 else return 0 end";
+
+/** The fenced moves of the Worker's mint on Base (lib/cctp-base-mint.ts), exactly as the service sends them. */
+const MINT_SET =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[1], ARGV[2]); redis.call('expire', KEYS[1], ARGV[3]); return 1 else return 0 end";
+const MINT_SETTLE =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[1], ARGV[2]); redis.call('expire', KEYS[1], ARGV[3]); redis.call('incrby', KEYS[2], ARGV[4]); redis.call('expire', KEYS[2], ARGV[5]); return 1 else return 0 end";
+const MINT_GIVE_BACK =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); redis.call('incrby', KEYS[2], -1); redis.call('incrby', KEYS[3], ARGV[2]); redis.call('expire', KEYS[2], ARGV[3]); redis.call('expire', KEYS[3], ARGV[3]); return 1 else return 0 end";
 
 /**
  * Offline: no port of anyone else's is touched (the one HTTP round trip binds an ephemeral port on
@@ -451,6 +578,38 @@ async function selftest(): Promise<number> {
   check("a second release answers 0 (the marker is gone) and gives back nothing", res(r(["EVAL", ONBOARDING_RELEASE, 3, "marker", "day", "src", "tok"])) === 0 && getString("day") === "4" && getString("src") === "1");
   check("too few keys for the script is an error, not a partial run", "error" in r(["EVAL", ONBOARDING_RELEASE, 1, "marker", "tok"]));
 
+  console.log("EVAL: the mint on Base's fenced moves (a record's next state, and the reservation that moves with it)");
+  fresh();
+  r(["SET", "rec", "minting", "EX", 60]);
+  check("a record that is not the one held answers 0 and is left alone", res(r(["EVAL", MINT_SET, 1, "rec", "other", "sent", 604800])) === 0 && getString("rec") === "minting");
+  check("the record as held becomes its next state, with the new expiry", res(r(["EVAL", MINT_SET, 1, "rec", "minting", "sent", 604800])) === 1 && getString("rec") === "sent" && Number(res(r(["TTL", "rec"]))) > 60);
+  check("...once: the old bytes no longer open the fence", res(r(["EVAL", MINT_SET, 1, "rec", "minting", "again", 60])) === 0 && getString("rec") === "sent");
+  r(["SET", "wei", "1000"]);
+  check(
+    "the settle moves the record and the day's wei together (a negative amount, an expiry on the counter)",
+    res(r(["EVAL", MINT_SETTLE, 2, "rec", "wei", "sent", "minted", 604800, -400, 172800])) === 1 && getString("rec") === "minted" && getString("wei") === "600" && Number(res(r(["TTL", "wei"]))) > 0,
+  );
+  check("...and a second settle on the old bytes changes neither", res(r(["EVAL", MINT_SETTLE, 2, "rec", "wei", "sent", "reverted", 60, -400, 60])) === 0 && getString("rec") === "minted" && getString("wei") === "600");
+  r(["SET", "rec2", "sent"]);
+  r(["SET", "mints", "3"]);
+  check(
+    "the give-back deletes the record and returns one mint and its wei",
+    res(r(["EVAL", MINT_GIVE_BACK, 3, "rec2", "mints", "wei", "sent", -600, 172800])) === 1 && getString("rec2") === null && getString("mints") === "2" && getString("wei") === "0",
+  );
+  check("...once: a second give-back answers 0 and returns nothing", res(r(["EVAL", MINT_GIVE_BACK, 3, "rec2", "mints", "wei", "sent", -600, 172800])) === 0 && getString("mints") === "2" && getString("wei") === "0");
+  fresh();
+  r(["SET", "rec3", "sent"]);
+  check(
+    "a give-back onto day counters that already expired leaves them with an expiry, not forever",
+    res(r(["EVAL", MINT_GIVE_BACK, 3, "rec3", "gone-mints", "gone-wei", "sent", -600, 172800])) === 1 &&
+      getString("gone-mints") === "-1" &&
+      getString("gone-wei") === "-600" &&
+      Number(res(r(["TTL", "gone-mints"]))) > 0 &&
+      Number(res(r(["TTL", "gone-wei"]))) > 0,
+  );
+  r(["SET", "rec4", "held"]);
+  check("a move sent without its new value is an error, and the record is left alone", "error" in r(["EVAL", MINT_SET, 1, "rec4", "held"]) && getString("rec4") === "held");
+
   console.log("EVAL: the same fence spelled the way Redis's own SET page spells its unlock script");
   // Double quotes, no spaces after commas, a statement per line (redis.io/docs/latest/commands/set).
   const DOCS_UNLOCK = 'if redis.call("get",KEYS[1]) == ARGV[1]\nthen\n    return redis.call("del",KEYS[1])\nelse\n    return 0\nend';
@@ -481,20 +640,46 @@ async function selftest(): Promise<number> {
     const src = readFileSync(new URL(file, libDir), "utf8");
     // A one-line double-quoted literal that starts like a script (the shape both releases use); a
     // comment that merely mentions redis.call is not one.
-    for (const m of src.matchAll(/"(\s*(?:if|return|local)\b(?:[^"\\\n]|\\.)*redis\.call\((?:[^"\\\n]|\\.)*)"/g)) {
+    const scripts = [...src.matchAll(/"(\s*(?:if|return|local)\b(?:[^"\\\n]|\\.)*redis\.call\((?:[^"\\\n]|\\.)*)"/g)];
+    for (const [n, m] of scripts.entries()) {
       const script = m[1]!.replace(/\\(["'\\])/g, "$1");
       found++;
+      const label = scripts.length > 1 ? `${file} (script ${n + 1} of ${scripts.length})` : file;
       const nKeys = Math.max(1, ...[...script.matchAll(/KEYS\[(\d+)\]/g)].map((k) => Number(k[1])));
       const keys = Array.from({ length: nKeys }, (_, i) => `k${i + 1}`);
+      // ARGV[1] is the fence; any further argument (a new value, an amount, a TTL) is "1", which is valid as each.
+      const nArgs = Math.max(1, ...[...script.matchAll(/ARGV\[(\d+)\]/g)].map((a) => Number(a[1])));
+      const more = Array.from({ length: nArgs - 1 }, () => "1");
+      // A script that moves KEYS[1] to a new value leaves that value there; a release leaves nothing.
+      const after = /redis\.call\(\s*['"]set['"]\s*,\s*KEYS\[1\]/i.test(script) ? "1" : null;
       fresh();
       keys.forEach((k, i) => r(["SET", k, i === 0 ? "tok" : "7"]));
-      const closed = r(["EVAL", script, nKeys, ...keys, "other"]);
-      check(`${file}: the fence holds for a wrong token`, res(closed) === 0 && getString("k1") === "tok", String(res(closed)));
-      const open = r(["EVAL", script, nKeys, ...keys, "tok"]);
-      check(`${file}: the holder's token runs it`, !("error" in open) && getString("k1") === null, String(res(open)));
+      const closed = r(["EVAL", script, nKeys, ...keys, "other", ...more]);
+      check(`${label}: the fence holds for a wrong token`, res(closed) === 0 && getString("k1") === "tok", String(res(closed)));
+      const open = r(["EVAL", script, nKeys, ...keys, "tok", ...more]);
+      check(`${label}: the holder's token runs it`, !("error" in open) && getString("k1") === after, String(res(open)));
     }
   }
   check("found the service's scripts (at least the channel pool's release)", found >= 1, `${found} found`);
+
+  console.log("sorted sets: the links waiting for their return (lib/return-index.ts)");
+  fresh();
+  check("ZADD answers the count of NEW members", res(r(["ZADD", "z", 300, "c", 100, "a", 200, "b"])) === 3 && res(r(["ZADD", "z", 150, "a"])) === 0);
+  check("...and without a flag it moved the score", res(r(["ZSCORE", "z", "a"])) === "150");
+  check("ZADD NX never moves a member that is there", res(r(["ZADD", "z", "NX", 999, "a", 400, "d"])) === 1 && res(r(["ZSCORE", "z", "a"])) === "150");
+  check("ZADD XX never adds a member that is not there", res(r(["ZADD", "z", "XX", 50, "zz", 175, "a"])) === 0 && res(r(["ZSCORE", "z", "zz"])) === null && res(r(["ZSCORE", "z", "a"])) === "175");
+  check("ZADD with NX and XX together is an error", "error" in r(["ZADD", "z", "NX", "XX", 1, "a"]));
+  check("ZADD with a score and no member is an error", "error" in r(["ZADD", "z", 1]));
+  check("ZRANGEBYSCORE answers members by score, lowest first", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "-inf", "+inf"]))) === JSON.stringify(["a", "b", "c", "d"]));
+  check("...bounded on both sides, inclusive", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", 175, 300]))) === JSON.stringify(["a", "b", "c"]));
+  check("...an open bound leaves its own score out", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "(175", "(400"]))) === JSON.stringify(["b", "c"]));
+  check("...LIMIT pages it", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "-inf", "+inf", "LIMIT", 1, 2]))) === JSON.stringify(["b", "c"]));
+  check("...WITHSCORES interleaves each score, as a string", JSON.stringify(res(r(["ZRANGEBYSCORE", "z", "-inf", 200, "WITHSCORES"]))) === JSON.stringify(["a", "175", "b", "200"]));
+  r(["ZADD", "tie", 5, "y", 5, "x"]);
+  check("...members with one score come out by name", JSON.stringify(res(r(["ZRANGEBYSCORE", "tie", "-inf", "+inf"]))) === JSON.stringify(["x", "y"]));
+  check("ZCOUNT counts a score range and ZCARD the whole set", res(r(["ZCOUNT", "z", "-inf", 200])) === 2 && res(r(["ZCARD", "z"])) === 4);
+  check("ZINCRBY adds to a score and answers it; a missing member starts at 0", res(r(["ZINCRBY", "z", 1, "a"])) === "176" && res(r(["ZINCRBY", "n", 1, "m"])) === "1" && res(r(["ZINCRBY", "n", 1, "m"])) === "2");
+  check("ZREM answers how many it removed", res(r(["ZREM", "z", "a", "nope"])) === 1 && res(r(["ZSCORE", "z", "a"])) === null && res(r(["ZCARD", "z"])) === 3);
 
   console.log("GETDEL: a recovery ticket is spent once");
   fresh();

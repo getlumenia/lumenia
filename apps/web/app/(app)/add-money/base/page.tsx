@@ -18,7 +18,7 @@
  * The EVM side is the person's own wallet: we never see a key, and the two Base transactions are
  * theirs to approve in their wallet. viem is loaded only when they tap Connect.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../../lib/wallet";
@@ -31,8 +31,12 @@ import {
   askRelay,
   BASE_SEPOLIA_CHAIN_ID,
   BASE_SEPOLIA_USDC,
+  BurnRevertedError,
   burnToStellar,
   ERC20_ABI,
+  forgetBurn,
+  keepBurn,
+  keptBurn,
   parseUsdc6,
 } from "../../../../lib/cctp";
 import { MoneyCard } from "../../../../components/brand/MoneyCard";
@@ -70,6 +74,21 @@ export default function BringFromBasePage() {
   const [mintConfirmed, setMintConfirmed] = useState(true);
   const [seconds, setSeconds] = useState<number | null>(null);
   const clients = useRef<{ wallet: WalletClient; pub: PublicClient } | null>(null);
+  /** One run at a time, whatever React has rendered (see `once`). */
+  const running = useRef(false);
+
+  /* A burn this account started and this device has not seen arrive: the page was reloaded, or the
+     browser closed, between Base and Stellar. Offered straight away, with no wallet to connect: the
+     Base side is done and only the relay is left. */
+  const address = account?.address;
+  const practice = !net.isMainnet;
+  useEffect(() => {
+    if (!address || !practice) return;
+    const kept = keptBurn(address);
+    if (!kept) return;
+    setBurnHash(kept.hash);
+    setStage((s) => (s === "idle" ? "stalled" : s));
+  }, [address, practice]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
   if (!account) {
@@ -151,6 +170,7 @@ export default function BringFromBasePage() {
           throw e;
         }
         if (r.status === "minted") {
+          forgetBurn(account!.address);
           setMintHash(r.hash);
           setMintConfirmed(r.confirmed !== false);
           setSeconds(Math.round((Date.now() - started) / 1000));
@@ -168,6 +188,20 @@ export default function BringFromBasePage() {
     }
   }
 
+  /**
+   * The button's own state arrives a render later, and the account check in `bring` waits on the
+   * network, so a second tap used to start a second approve and a second burn. This does not wait.
+   */
+  async function once(run: () => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
+    try {
+      await run();
+    } finally {
+      running.current = false;
+    }
+  }
+
   async function bring() {
     setError("");
     if (!clients.current || !evmAddress) return;
@@ -178,6 +212,8 @@ export default function BringFromBasePage() {
     } catch (e) {
       return setError((e as Error).message);
     }
+    setStage("approving");
+    setDetail("Checking your account…");
     try {
       // The mint goes to this account on its Circle USDC trustline. Every account the sponsor opens
       // has it; an older practice account gets it here first, on the sponsor's reserve. loadBalance
@@ -191,32 +227,44 @@ export default function BringFromBasePage() {
           signer = await getSigner({ movesMoney: false });
         } catch (e) {
           if (isNeedsPassword(e)) throw e;
+          setStage("idle");
           router.push(`/unlock?next=${encodeURIComponent("/add-money/base")}`);
           return;
         }
         await prepareAccount({ sponsorUrl: net.sponsorUrl, signer });
       }
 
-      setStage("approving");
+      setDetail("Preparing the transfer…");
       const burn = await burnToStellar({
         wallet: clients.current.wallet,
         publicClient: clients.current.pub,
         account: evmAddress,
         recipient: account!.address,
         units,
-        onProgress: (s) => {
+        onProgress: (s, hash) => {
           if (s === "approving") setDetail("Approve the USDC in your wallet (once).");
           if (s === "burning") {
             setStage("burning");
             setDetail("Confirm the transfer in your wallet.");
           }
+          if (s === "sent" && hash) {
+            // Kept BEFORE the wait for its block: from here on the money is on its way.
+            burned = hash;
+            keepBurn(account!.address, hash);
+            setBurnHash(hash);
+            setDetail("Waiting for Base to take it…");
+          }
         },
       });
-      burned = burn;
-      setBurnHash(burn);
       await relay(burn);
     } catch (e) {
       console.error("[add-money/base]", e);
+      if (e instanceof BurnRevertedError) {
+        // It reached a block and moved nothing: there is nothing to relay, and it can start again.
+        burned = null;
+        forgetBurn(account!.address);
+        setBurnHash(null);
+      }
       setStage(burned ? "stalled" : "idle");
       setError(e instanceof Error ? e.message.split("\n")[0] : "Something went wrong. Nothing left your wallet unless a burn is shown below.");
     }
@@ -277,6 +325,53 @@ export default function BringFromBasePage() {
 
   const working = stage === "approving" || stage === "burning" || stage === "attesting";
 
+  /* Where a transfer is, and what is left of one that stopped. Shown with or without a Base wallet
+     connected: a burn kept from an earlier visit needs none. */
+  const progress = (
+    <>
+      {working && (
+        <MoneyCard className="p-4">
+          <p className="text-sm text-ink">{detail || "Working…"}</p>
+          {burnHash && (
+            <a href={`https://sepolia.basescan.org/tx/${burnHash}`} target="_blank" rel="noreferrer" className="mt-2 block break-all font-mono text-xs text-money">
+              burn {burnHash}
+            </a>
+          )}
+        </MoneyCard>
+      )}
+      {stage === "stalled" && burnHash && (
+        <MoneyCard className="p-4">
+          <p className="text-sm text-ink">The burn is done on Base; only the Stellar side is left. Nothing burns again.</p>
+          <a href={`https://sepolia.basescan.org/tx/${burnHash}`} target="_blank" rel="noreferrer" className="mt-2 block break-all font-mono text-xs text-money">
+            burn {burnHash}
+          </a>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              onClick={() => void once(() => relay(burnHash))}
+              className="inline-flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"
+            >
+              Try the relay again
+            </button>
+            {/* A burn Base never took would otherwise hold this page for good. */}
+            <button
+              type="button"
+              onClick={() => {
+                forgetBurn(account.address);
+                setBurnHash(null);
+                setError("");
+                setStage("idle");
+              }}
+              className="text-sm text-ink-soft underline-offset-2 hover:underline"
+            >
+              Put it aside
+            </button>
+          </div>
+        </MoneyCard>
+      )}
+    </>
+  );
+
   return (
     <div className="flex flex-col gap-5 py-4">
       <header>
@@ -288,6 +383,7 @@ export default function BringFromBasePage() {
         </p>
       </header>
 
+      {!evmAddress && progress}
       {!evmAddress ? (
         <PrimaryButton onClick={() => void connect()}>Connect a Base wallet</PrimaryButton>
       ) : (
@@ -313,36 +409,11 @@ export default function BringFromBasePage() {
             </div>
           </label>
 
-          {working && (
-            <MoneyCard className="p-4">
-              <p className="text-sm text-ink">{detail || "Working…"}</p>
-              {burnHash && (
-                <a href={`https://sepolia.basescan.org/tx/${burnHash}`} target="_blank" rel="noreferrer" className="mt-2 block break-all font-mono text-xs text-money">
-                  burn {burnHash}
-                </a>
-              )}
-            </MoneyCard>
-          )}
+          {progress}
 
           {error && <p className="text-sm text-danger">{error}</p>}
 
-          {stage === "stalled" && burnHash && (
-            <MoneyCard className="p-4">
-              <p className="text-sm text-ink">The burn is done on Base; only the Stellar side is left. Nothing burns again.</p>
-              <a href={`https://sepolia.basescan.org/tx/${burnHash}`} target="_blank" rel="noreferrer" className="mt-2 block break-all font-mono text-xs text-money">
-                burn {burnHash}
-              </a>
-              <button
-                type="button"
-                onClick={() => void relay(burnHash)}
-                className="mt-3 inline-flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"
-              >
-                Try the relay again
-              </button>
-            </MoneyCard>
-          )}
-
-          <PrimaryButton loading={working} loadingLabel="Moving your USDC…" disabled={!(Number.parseFloat(amount) > 0) || stage === "stalled"} onClick={() => void bring()}>
+          <PrimaryButton loading={working} loadingLabel="Moving your USDC…" disabled={!(Number.parseFloat(amount) > 0) || stage === "stalled"} onClick={() => void once(bring)}>
             Bring it to Lumenia
           </PrimaryButton>
         </>

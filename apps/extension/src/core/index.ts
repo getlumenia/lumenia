@@ -39,6 +39,12 @@ export { savePhase2, unlockPhase2, getActive, clearKeystore } from "../../../web
 export { DEFAULT_ARGON } from "../../../web/lib/argon";
 export { formatUsd, sanitizeAmountInput } from "../../../web/lib/money";
 export { claimPasswordProblem } from "../../../web/lib/claim-password";
+// Which refusal of the escrow a failed simulation names (its limits, its pause), read the same way as on the web.
+export { depositRefusalOf, DepositRefusedError, type DepositRefusal } from "../../../web/lib/deposit-refusal";
 export { sendEvent } from "../../../web/lib/events";
 export { copy } from "../../../web/lib/copy";
 export { getTestMoney } from "../../../web/lib/receive";
+// LumenDrop 0.4.0: whether an escrow sends unclaimed links home (a read-only simulation), and the
+// sponsor's /v2-return, read strictly (lib/lumendrop.ts and lib/link-return.ts).
+export { askForReturn, type ReturnAnswer } from "../../../web/lib/link-return";
+export { escrowSendsLinksHome, type ReturnSupport } from "../../../web/lib/lumendrop";

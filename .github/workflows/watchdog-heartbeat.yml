@@ -15,15 +15,27 @@
 #   - the full-run stamp is missing or older than 3 hours: the cron fires, but some check has failed
 #     on every run since, so part of the sponsor is unobserved while the stamp looks alive;
 #   - on MAINNET, /health says alerting is not configured: no page can leave that Worker, so a fresh
-#     stamp proves nothing to a person. Testnet reports the same field and passes.
+#     stamp proves nothing to a person. Testnet reports the same field and passes;
+#   - /health says the mail provider refused the last mail to the owner (alerting.lastOwnerMail.accepted
+#     is false: a spent quota, a revoked key, an unverified sender), on either Worker: the settings can
+#     all be there and a page still never arrive. A Worker that has mailed nothing yet passes;
+#   - /health says the sponsor is HALTED (halt.halted is true): every value-moving route answers 503.
+#     The watchdog mails when IT halts the sponsor, but a halt set by hand, or by anybody who can
+#     write the store, mailed nothing and was only printed here until 2026-12-12. It is reported
+#     whether or not it was planned: a drill or a maintenance halt is closed by the next healthy run;
+#   - /health says the sponsor cannot sign (ok is false, or signer.available is false: a KMS outage
+#     or a key that was disabled): every value route fails while the stamps stay fresh.
+# A Worker too old to report ok, signer.available or lastOwnerMail reads "unknown" for them, which is
+# not a failure.
 #
 # Schedules run on the default branch only, and GitHub runs them at most every 5 minutes with no
 # guarantee of punctuality (docs.github.com/en/actions/reference/workflows-and-actions/events-that-
 # trigger-workflows#schedule), which is why the threshold is 45 minutes and not 16.
 #
 # One issue, updated by comment, rather than a new one every half hour: the pattern of
-# contract-security.yml and e2e.yml. The issue is closed again by this workflow when both
-# Workers are healthy.
+# contract-security.yml and e2e.yml. Its title says what kind of failure it is: the watchdog is not
+# observed, or (when the stamps are fine) the sponsor is halted or cannot sign. The issue is closed
+# again by this workflow when both Workers are healthy.
 #
 # THE ALERT DRILL. Run it by hand with test_alert = true to exercise the issue path once on
 # purpose: the probe reads both Workers as usual and then adds ONE synthetic failure line, so the
@@ -58,6 +70,11 @@ jobs:
       report: ${{ steps.probe.outputs.report }}
       # "1" when a REAL probe line failed (the drill's synthetic line does not count).
       real_failed: ${{ steps.probe.outputs.real_failed }}
+      # "1" when the watchdog itself is unobserved on a Worker (fetch, stamps, mainnet alerting, a refused owner mail).
+      watch_failed: ${{ steps.probe.outputs.watch_failed }}
+      # "1" when a Worker reports the kill switch set; "1" when one reports it cannot sign.
+      halted: ${{ steps.probe.outputs.halted }}
+      unsigned: ${{ steps.probe.outputs.unsigned }}
     steps:
       - name: Probe the two public /health endpoints
         id: probe
@@ -75,6 +92,9 @@ jobs:
           MAX_FULL_AGE=10800  # 3 hours since a run in which every check completed
           MAX_AHEAD=300       # a stamp more than 5 minutes in the future is a failure, not a fresh run
           failed=0
+          watch_failed=0   # the watchdog is unobserved somewhere: fetch, stamps, mainnet alerting, a refused owner mail
+          any_halted=0     # a Worker reports the kill switch set
+          any_unsigned=0   # a Worker reports it cannot sign
           report=""
           add() { report="$report$1"$'\n'; }
           bad() { echo "::error::$1"; add "$1"; failed=1; }
@@ -83,10 +103,15 @@ jobs:
           now_s=$(date -u +%s)
           # One line per field, in this order: network, lastRun, lastRun as epoch seconds (empty when
           # unreadable), lastFullRun ("absent" when /health lacks the field), lastFullRun as epoch,
-          # halted, alerting.configured. Booleans print as true/false/unknown: `//` would turn a false
-          # into its fallback, which is how an un-halted Worker used to read "halted=unknown".
+          # halted, alerting.configured, ok, signer.available, then where a halt came from and its
+          # reason, then the last mail to the owner: accepted, when, and the provider's HTTP status
+          # (empty when it did not answer). Booleans print as true/false/unknown: `//` would turn a
+          # false into its fallback, which is how an un-halted Worker used to read "halted=unknown".
+          # The halt reason is text whoever set the halt wrote, so it is cut to 160 characters and
+          # loses every character that could end a line, close a code fence or read as a workflow
+          # command (`str`).
           read_fields='
-            def str: if . == null then "" else (tostring | gsub("[\\r\\n\\t]"; " ")) end;
+            def str: if . == null then "" else (tostring | gsub("[\\r\\n\\t`%]"; " ") | .[0:160]) end;
             def epoch: if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$")
               then (try (sub("[.][0-9]+Z$"; "Z") | fromdateiso8601) catch null) else null end;
             def flag: if . == null then "unknown" else tostring end;
@@ -98,7 +123,14 @@ jobs:
               (if ($w | has("lastFullRun")) then ($w.lastFullRun | str) else "absent" end),
               ($w.lastFullRun | epoch | str),
               ([.halt.halted?][0] | flag),
-              ([.alerting.configured?][0] | flag)'
+              ([.alerting.configured?][0] | flag),
+              ([.ok?][0] | flag),
+              ([.signer.available?][0] | flag),
+              ([.halt.source?][0] | str),
+              ([.halt.reason?][0] | str),
+              ([.alerting.lastOwnerMail?.accepted?][0] | flag),
+              ([.alerting.lastOwnerMail?.at?][0] | str),
+              ([.alerting.lastOwnerMail?.status?][0] | str)'
           for target in \
             "testnet https://lumenia-sponsor.avakit.workers.dev/health" \
             "mainnet https://lumenia-sponsor-mainnet.avakit.workers.dev/health"; do
@@ -107,57 +139,79 @@ jobs:
             label="$expect ($url)"
             if ! body=$(curl -sS --max-time 20 --fail "$url" 2>"$err"); then
               bad "$label: fetch FAILED ($(tr -d '\r\n%' < "$err" | cut -c1-120))"
+              watch_failed=1
               continue
             fi
             # A body that is not a JSON object (a gateway page served with 200, an empty body) makes
             # jq fail; that is this Worker's failure line, never an abort of the step.
             if ! fields=$(printf '%s' "$body" | jq -e -r "$read_fields" 2>/dev/null); then
               bad "$label: /health is not a JSON object: $(printf '%s' "$body" | tr -d '\r\n%' | cut -c1-80)"
+              watch_failed=1
               continue
             fi
-            network="" last="" last_s="" full="" full_s="" halted="" alerting=""
-            { read -r network; read -r last; read -r last_s; read -r full; read -r full_s; read -r halted; read -r alerting; } <<< "$fields" || true
+            network="" last="" last_s="" full="" full_s="" halted="" alerting="" okflag="" signer="" hsource="" hreason="" mail="" mail_at="" mail_status=""
+            { read -r network; read -r last; read -r last_s; read -r full; read -r full_s; read -r halted; read -r alerting; read -r okflag; read -r signer; read -r hsource; read -r hreason; read -r mail; read -r mail_at; read -r mail_status; } <<< "$fields" || true
+            problems=""
+            addp() { if [ -z "$problems" ]; then problems="$1"; else problems="$problems; $1"; fi; }
+            # The sponsor's own state first: it is reported even when the stamps below end this Worker's probe early.
+            if [ "$halted" = true ]; then
+              any_halted=1
+              addp "HALTED: the kill switch is set (source ${hsource:-unknown}; reason: ${hreason:-none given}), so every value-moving route answers 503"
+            fi
+            if [ "$okflag" = false ] || [ "$signer" = false ]; then
+              any_unsigned=1
+              addp "the sponsor cannot sign (ok=$okflag, signer.available=$signer): every value route fails until the signer is back"
+            fi
+            if [ "$mail" = false ]; then
+              watch_failed=1
+              addp "the mail provider refused the last mail to the owner (${mail_status:+HTTP }${mail_status:-no answer}, at ${mail_at:-an unknown time}): a page may not have arrived"
+            fi
+            state="halted=$halted, ok=$okflag, signer=$signer"
             if [ -z "$last" ]; then
-              bad "$label: no watchdog stamp in /health (deploy the D3 Worker, or the watchdog has never completed a run)"
+              addp "no watchdog stamp in /health (deploy the D3 Worker, or the watchdog has never completed a run)"
+              watch_failed=1
+              bad "$label: $problems [$state]"
               continue
             fi
             if [ -z "$last_s" ]; then
-              bad "$label: watchdog stamp '$last' is not an ISO-8601 UTC time"
+              addp "watchdog stamp '$last' is not an ISO-8601 UTC time"
+              watch_failed=1
+              bad "$label: $problems [$state]"
               continue
             fi
-            problems=""
-            addp() { if [ -z "$problems" ]; then problems="$1"; else problems="$problems; $1"; fi; }
+            watch=0
             age=$(( now_s - last_s ))
             if [ "$age" -gt "$MAX_AGE" ]; then
-              addp "watchdog stamp $last is ${age}s old (limit ${MAX_AGE}s)"
+              addp "watchdog stamp $last is ${age}s old (limit ${MAX_AGE}s)"; watch=1
             fi
             if [ "$age" -lt "-$MAX_AHEAD" ]; then
-              addp "watchdog stamp $last is $(( -age ))s in the FUTURE (limit ${MAX_AHEAD}s): a skewed clock or a stamp no run wrote"
+              addp "watchdog stamp $last is $(( -age ))s in the FUTURE (limit ${MAX_AHEAD}s): a skewed clock or a stamp no run wrote"; watch=1
             fi
             full_note="none"
             case "$full" in
               absent)
-                addp "/health has no watchdog.lastFullRun (deploy the Worker that reports it)" ;;
+                addp "/health has no watchdog.lastFullRun (deploy the Worker that reports it)"; watch=1 ;;
               "")
-                addp "no run has completed every check yet (watchdog.lastFullRun is null)" ;;
+                addp "no run has completed every check yet (watchdog.lastFullRun is null)"; watch=1 ;;
               *)
                 if [ -z "$full_s" ]; then
-                  addp "full-run stamp '$full' is not an ISO-8601 UTC time"
+                  addp "full-run stamp '$full' is not an ISO-8601 UTC time"; watch=1
                 else
                   fage=$(( now_s - full_s ))
                   full_note="${fage}s ago"
                   if [ "$fage" -gt "$MAX_FULL_AGE" ]; then
-                    addp "no run has completed every check for ${fage}s (last $full, limit ${MAX_FULL_AGE}s): a check fails on every run"
+                    addp "no run has completed every check for ${fage}s (last $full, limit ${MAX_FULL_AGE}s): a check fails on every run"; watch=1
                   fi
                   if [ "$fage" -lt "-$MAX_AHEAD" ]; then
-                    addp "full-run stamp $full is $(( -fage ))s in the FUTURE (limit ${MAX_AHEAD}s)"
+                    addp "full-run stamp $full is $(( -fage ))s in the FUTURE (limit ${MAX_AHEAD}s)"; watch=1
                   fi
                 fi ;;
             esac
             if [ "$expect" = mainnet ] && [ "$alerting" != true ]; then
-              addp "alerting.configured is $alerting: no page can leave the mainnet Worker (set RESEND_API_KEY and ALERT_NOTIFY_TO)"
+              addp "alerting.configured is $alerting: no page can leave the mainnet Worker (set RESEND_API_KEY and ALERT_NOTIFY_TO)"; watch=1
             fi
-            summary="network=$network, watchdog ran ${age}s ago, last full run $full_note, halted=$halted, alerting=$alerting"
+            if [ "$watch" = 1 ]; then watch_failed=1; fi
+            summary="network=$network, watchdog ran ${age}s ago, last full run $full_note, $state, alerting=$alerting, owner mail accepted=$mail"
             if [ -n "$problems" ]; then
               bad "$label: $problems [$summary]"
             else
@@ -169,7 +223,12 @@ jobs:
           if [ "${TEST_ALERT:-false}" = "true" ]; then
             bad "TEST ALERT: a synthetic failure line from a manual run with test_alert=true, to exercise the issue path once on purpose. The lines above are the real probe of both Workers."
           fi
-          echo "real_failed=$real_failed" >> "$GITHUB_OUTPUT"
+          {
+            echo "real_failed=$real_failed"
+            echo "watch_failed=$watch_failed"
+            echo "halted=$any_halted"
+            echo "unsigned=$any_unsigned"
+          } >> "$GITHUB_OUTPUT"
           delim="HEARTBEAT_REPORT_$(date -u +%s)_$RANDOM"
           {
             echo "report<<$delim"
@@ -191,18 +250,30 @@ jobs:
           REPORT: ${{ needs.heartbeat.outputs.report }}
           TEST_ALERT: ${{ github.event_name == 'workflow_dispatch' && inputs.test_alert == true }}
           REAL_FAILED: ${{ needs.heartbeat.outputs.real_failed }}
+          WATCH_FAILED: ${{ needs.heartbeat.outputs.watch_failed }}
+          HALTED: ${{ needs.heartbeat.outputs.halted }}
+          UNSIGNED: ${{ needs.heartbeat.outputs.unsigned }}
         with:
           script: |
             // The drill (test_alert) says so in the title, but only when the probe recorded that no REAL
             // line failed: a real failure, or a probe that never got as far as saying, reads as real.
             const drill = process.env.TEST_ALERT === "true" && process.env.REAL_FAILED === "0";
+            // Which kind of failure: the watchdog unobserved (the stamps), or, with the stamps fine, the
+            // sponsor's own state. A probe that never got as far as writing its outputs reads as the first.
+            const stateOnly = process.env.REAL_FAILED === "1" && process.env.WATCH_FAILED === "0" && (process.env.HALTED === "1" || process.env.UNSIGNED === "1");
             const title = drill
               ? "TEST: watchdog heartbeat alert drill (a manual run with test_alert, not a real failure)"
-              : "Sponsor watchdog heartbeat check is failing";
+              : !stateOnly
+                ? "Sponsor watchdog heartbeat check is failing"
+                : process.env.HALTED === "1"
+                  ? "Sponsor is HALTED: every value-moving route answers 503"
+                  : "Sponsor cannot sign: every value route fails";
             const body = [
               drill
                 ? `TEST, not a real failure: a manual run with test_alert=true added one synthetic failure line on ${new Date().toISOString()}, to exercise this issue path once. The next green run of this workflow closes it.`
-                : `The sponsor watchdog heartbeat check failed on ${new Date().toISOString()}.`,
+                : stateOnly
+                  ? `The sponsor's /health reported a state that stops its value routes on ${new Date().toISOString()}. The watchdog's own stamps are fresh.`
+                  : `The sponsor watchdog heartbeat check failed on ${new Date().toISOString()}.`,
               "",
               `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
               "",
@@ -218,6 +289,22 @@ jobs:
               "Alerting not configured on mainnet means no page can reach a person. Check `wrangler tail`, the",
               "Worker's cron trigger and secrets, and the store it writes to (ops/RUNBOOK_SPONSOR_KEY.md",
               "section 4). While this is open the project may not describe the sponsor as monitored.",
+              "",
+              "A refused mail to the owner means the mail provider did not take it (a spent quota, a revoked",
+              "key, an unverified sender), so a page may not have arrived: read the watchdog's lines in",
+              "`wrangler tail` and fix the mail settings. The watchdog mails a page again on its next run while",
+              "the condition lasts. Any later mail to the owner that the provider accepts clears this, such as a",
+              "problem report sent to that Worker's /feedback with no contact address.",
+              "",
+              "HALTED means the kill switch is set on that Worker (the SPONSOR_HALT variable, or the store's",
+              "halt key): claims, sends, take-backs, returns and every other value route answer 503 until it",
+              "is cleared, so nothing moves through the app. Money already in escrow stays in escrow: the",
+              "contract does not depend on the sponsor, and whoever pays their own network fee can still call it.",
+              "If the watchdog set it, its CRITICAL mail says which tripwire fired. If it was a drill or",
+              "planned maintenance, this issue closes on the next healthy run. If nobody on the team set it,",
+              "somebody else can write the store: rotate its token before resuming (ops/RUNBOOK_SPONSOR_KEY.md).",
+              "Cannot sign means the signer is unavailable (a KMS outage, a disabled key): nothing is relayed",
+              "until it is back, and nothing is lost meanwhile.",
             ].join("\n");
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo,

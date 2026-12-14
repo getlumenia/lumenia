@@ -26,6 +26,8 @@ import {
   Asset,
   Claimant,
   Keypair,
+  LiquidityPoolAsset,
+  LiquidityPoolFeeV18,
   Memo,
   MuxedAccount,
   Networks,
@@ -64,6 +66,8 @@ const USDC = new Asset("USDC", issuer.publicKey());
 const WRONG = new Asset("DAI", issuer.publicKey());
 const BALANCE_ID = "00000000" + "ab".repeat(32); // valid CB id shape (8 + 64 hex)
 const OTHER_BALANCE_ID = "00000000" + "cd".repeat(32);
+/** What a changeTrust may name besides an asset: a pool, here of XLM and the very USDC that is expected. */
+const POOL = new LiquidityPoolAsset(Asset.native(), USDC, LiquidityPoolFeeV18);
 
 const basePolicy: InnerTxPolicy = {
   expectedSource: recipient.publicKey(),
@@ -229,6 +233,19 @@ check(
   ),
   false,
   "expected asset",
+);
+
+check(
+  "R8b changeTrust on a liquidity pool is refused for its asset, not by a TypeError",
+  validateInnerTransaction(
+    buildTx(recipient.publicKey(), [
+      Operation.changeTrust({ asset: POOL, source: recipient.publicKey() }),
+      Operation.claimClaimableBalance({ balanceId: BALANCE_ID }),
+    ]),
+    basePolicy,
+  ),
+  false,
+  "not the expected asset",
 );
 
 check(
@@ -563,7 +580,7 @@ function sweepOps(opts: {
   payDest?: string;
   payAsset?: Asset;
   payAmount?: string;
-  ctAsset?: Asset;
+  ctAsset?: Asset | LiquidityPoolAsset;
   ctLimit?: string;
   mergeDest?: string;
   sponsorSourcesPayment?: boolean;
@@ -595,6 +612,7 @@ function checkSweep(name: string, ops: xdr.Operation[], wantOk: boolean, reasonI
 checkSweep("SWEEP-G valid consolidation (claim/pay→home/changeTrust0/merge→home)", sweepOps(), true);
 checkSweep("SWEEP-R1 payment to a non-home destination (fund exfil attempt)", sweepOps({ payDest: attacker.publicKey() }), false, "destination");
 checkSweep("SWEEP-R2 changeTrust that ADDS trust (limit != 0)", sweepOps({ ctLimit: "1000" }), false, "limit 0");
+checkSweep("SWEEP-R2b changeTrust on a liquidity pool is refused for its asset, not by a TypeError", sweepOps({ ctAsset: POOL }), false, "not the expected usdc");
 checkSweep("SWEEP-R3 accountMerge to a non-home destination", sweepOps({ mergeDest: attacker.publicKey() }), false, "destination");
 checkSweep("SWEEP-R4 wrong claim balanceId", sweepOps({ balanceId: OTHER_BALANCE_ID }), false, "balanceid");
 checkSweep("SWEEP-R5 an op sourced by the sponsor (sponsor sources nothing here)", sweepOps({ sponsorSourcesPayment: true }), false, "sponsor");

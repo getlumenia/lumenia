@@ -33,6 +33,23 @@
   --muted: #e8e3f7;
   --accent: #e8e3f7;
   --ring: #6e5fce;
+  /* The shadcn tokens that follow a brand colour. A custom property takes its value where it is
+     declared, so the ones :root derives from its own --ink kept the LIGHT ink in here: in the dark
+     theme the theme switch on Settings and Account was near-black on near-black. Declared again in
+     this scope, they follow the values above in both themes. */
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--money);
+  --secondary-foreground: var(--ink);
+  --muted-foreground: var(--ink-soft);
+  --accent-foreground: var(--ink);
+  --destructive: var(--danger);
+  --border: var(--line);
+  --input: var(--line);
 
   background: var(--paper);
   color: var(--ink);

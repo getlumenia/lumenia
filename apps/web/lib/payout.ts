@@ -23,7 +23,6 @@
 import {
   Asset,
   BASE_FEE,
-  Horizon,
   Memo,
   MuxedAccount,
   Operation,
@@ -31,7 +30,9 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
-import { loadTransfer } from "./horizon";
+import { failoverFetch } from "./failover";
+import { failoverHorizon } from "./failover-clients";
+import { loadSubmitOutcome, loadTransfer } from "./horizon";
 import { activeNetwork } from "./network";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
 
@@ -185,7 +186,7 @@ export async function checkDestination(address: string, issuer: string): Promise
     ? MuxedAccount.fromAddress(address, "0").baseAccount().accountId()
     : address;
 
-  const res = await fetch(`${HORIZON_URL}/accounts/${underlying}`);
+  const res = await failoverFetch(`${HORIZON_URL}/accounts/${underlying}`);
   if (res.status === 404) return { exists: false, canHoldDollars: false, memoRequired: false };
   if (!res.ok) throw new Error(`could not read the destination account (${res.status})`);
   const acc = (await res.json()) as {
@@ -223,7 +224,7 @@ export interface PayoutInput {
    * never written down looks like an attempt never made, and on this screen that reading pays an
    * exchange twice.
    */
-  onHandedOver?: (payment: { hash: string; retrySafeAfter: number }) => void;
+  onHandedOver?: (payment: { hash: string; retrySafeAfter: number; source: string; sequence: string }) => void;
 }
 
 export interface PayoutResult {
@@ -257,6 +258,9 @@ export class PayoutUncertainError extends Error {
      * answer "not yet"; only past it may a caller offer to send again.
      */
     readonly retrySafeAfter: number,
+    /** The paying account and the payment's sequence number: what lets `payoutVerdict` rule on absence. */
+    readonly source?: string,
+    readonly sequence?: string,
   ) {
     super("payout submitted but not confirmed");
     this.name = "PayoutUncertainError";
@@ -316,6 +320,42 @@ export async function payoutRecord(hash: string): Promise<PayoutRecord> {
 }
 
 /**
+ * What became of a payment whose answer was lost, for the two callers that must decide whether a
+ * second one is safe:
+ *
+ *  - `confirmed`  included and successful: the money moved.
+ *  - `rejected`   included and failed: nothing moved. Final.
+ *  - `never`      it can no longer be included and never was: nothing moved. Final.
+ *  - `not-yet`    not seen, and it may still be included.
+ *  - `unknown`    the ledger could not be asked.
+ *
+ * `never` pays an exchange twice if it is wrong, so this device's clock does not decide it (a
+ * clock ten minutes fast used to call a payment dead ten minutes early). lib/horizon.ts
+ * loadSubmitOutcome does: the primary's own ledger time is past the payment's time bound, and the
+ * primary's copy of the paying account never used the payment's sequence number. A record written
+ * before the sequence number was kept (2026-12-12) has only the hash: for it absence is never
+ * final, and the person clears it by hand after reading the public record.
+ */
+export type PayoutVerdict = "confirmed" | "rejected" | "never" | "not-yet" | "unknown";
+
+export async function payoutVerdict(p: { hash: string; retrySafeAfter?: number; source?: string; sequence?: string }): Promise<PayoutVerdict> {
+  const maxTime = typeof p.retrySafeAfter === "number" && Number.isFinite(p.retrySafeAfter) ? Math.floor(p.retrySafeAfter / 1000) : 0;
+  if (!p.source || !p.sequence || maxTime <= 0) {
+    const record = await payoutRecord(p.hash);
+    if (record === "confirmed" || record === "rejected") return record;
+    return record === "absent" ? "not-yet" : "unknown";
+  }
+  const outcome = await loadSubmitOutcome({ hashes: [p.hash], source: p.source, sequence: p.sequence, maxTime }, activeNetwork());
+  if (outcome === "landed") return "confirmed";
+  if (outcome === "pending") return "not-yet";
+  if (outcome === "unknown") return "unknown";
+  // "failed" is a failed record or an absence that is final; a record that shows up after all wins.
+  const record = await payoutRecord(p.hash);
+  if (record === "confirmed") return "confirmed";
+  return record === "rejected" ? "rejected" : "never";
+}
+
+/**
  * Send dollars out: one sender-signed `payment` with the memo attached, fee-bumped by
  * the sponsor so a 0-XLM user can still move their own money. The sponsor's /payout
  * policy re-checks the destination and amount against what we declare here, so a
@@ -337,7 +377,7 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
   const USDC = new Asset("USDC", pinnedUsdcIssuer(net.id));
   const sender = opts.signer.publicKey();
 
-  const server = new Horizon.Server(HORIZON_URL);
+  const server = failoverHorizon(HORIZON_URL);
   const acc = await server.loadAccount(sender);
   const builder = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
     .addOperation(
@@ -359,18 +399,16 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
   /* The moment after which the ledger's silence stops being "not yet" and becomes proof. A
    * transaction with no upper bound would never reach it, so absence could never settle anything. */
   const retrySafeAfter = Number(inner.timeBounds?.maxTime ?? 0) * 1000 || Number.POSITIVE_INFINITY;
-  opts.onHandedOver?.({ hash, retrySafeAfter });
+  opts.onHandedOver?.({ hash, retrySafeAfter, source: sender, sequence: inner.sequence });
 
   /* An answer that decided nothing is not a verdict, and neither is a guess about it. Ask the one
    * authority that can rule — the same public record the screen tells people to check — and report
    * what it actually says. Only where it cannot yet rule does the payment stay undecided. */
   const settle = async (detail: string): Promise<PayoutResult> => {
-    const record = await payoutRecord(hash);
-    if (record === "confirmed") return { hash };
-    if (record === "rejected" || (record === "absent" && Date.now() >= retrySafeAfter)) {
-      throw new Error(detail);
-    }
-    throw new PayoutUncertainError(hash, retrySafeAfter);
+    const verdict = await payoutVerdict({ hash, retrySafeAfter, source: sender, sequence: inner.sequence });
+    if (verdict === "confirmed") return { hash };
+    if (verdict === "rejected" || verdict === "never") throw new Error(detail);
+    throw new PayoutUncertainError(hash, retrySafeAfter, sender, inner.sequence);
   };
 
   let res: Response;

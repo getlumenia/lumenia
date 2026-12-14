@@ -12,13 +12,19 @@
 #
 # NOT on every push, deliberately. It spends real testnet USDC from a rate-limited faucet and it
 # depends on Horizon, so a red run here can mean "upstream had a bad minute" rather than "the
-# product broke". Nightly plus on demand is the honest cadence for that, and it must never be the
-# thing that blocks a merge.
+# product broke". Nightly, after every production deploy of the site, and on demand is the honest
+# cadence for that, and it must never be the thing that blocks a merge.
+#
+# The sponsor is deployed by hand, so nothing here can hear about it: the step after that deploy is
+# `pnpm -C apps/sponsor deploy-check`, which names this workflow as the next thing to run.
 name: Live claim regression
 
 on:
   schedule:
     - cron: "23 5 * * *" # nightly, 05:23 UTC
+  # The host reports every deployment's progress to GitHub. The job below runs for one of them: a
+  # production deploy that is live. Previews and the steps before it are skipped.
+  deployment_status:
   workflow_dispatch:
     inputs:
       web:
@@ -26,15 +32,18 @@ on:
         required: false
         default: "https://getlumenia.com"
 
-concurrency:
-  group: e2e-live
-  cancel-in-progress: false
-
 jobs:
   claim:
     name: Claim a real testnet link in a real browser
+    if: >-
+      github.event_name != 'deployment_status' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
+    # On the job, not the workflow: a skipped preview event must never push a waiting run out of the queue.
+    concurrency:
+      group: e2e-live
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -48,9 +57,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install the browser
         run: pnpm --filter @lumenia/web exec playwright install --with-deps chromium
-      # Only the claim spec. The others drive flows that need a funded account or a password the
-      # suite would have to invent, and turning those on without thinking is how a nightly job
-      # becomes noise that gets muted.
+      # The claim spec first, and few others. Each one below drives the path a stranger takes, with
+      # nothing but a practice link, and says what it costs; turning the rest on without thinking is
+      # how a nightly job becomes noise that gets muted.
       - name: Live claim regression
         env:
           WEB_URL: ${{ inputs.web || 'https://getlumenia.com' }}
@@ -63,6 +72,26 @@ jobs:
         env:
           WEB_URL: ${{ inputs.web || 'https://getlumenia.com' }}
         run: pnpm --filter @lumenia/web exec playwright test e2e/preview.spec.ts --reporter=line
+      # The promise that money is not lost with the phone: claim, back up with a password, restore on a
+      # second device, and the same account with the same money is there. Only the mailed code and the
+      # store of sealed boxes are stubbed. One practice claim a night.
+      - name: Back up, then restore on another device
+        env:
+          WEB_URL: ${{ inputs.web || 'https://getlumenia.com' }}
+        run: pnpm --filter @lumenia/web exec playwright test e2e/recovery.spec.ts --reporter=line
+      # A claim that lands while the sponsor opens no more accounts for this connection: /home shows the
+      # money and gathers it once it can. The refusal is the only thing stubbed. One practice claim.
+      - name: A claim with no account to put it in
+        env:
+          WEB_URL: ${{ inputs.web || 'https://getlumenia.com' }}
+        run: pnpm --filter @lumenia/web exec playwright test e2e/claim-without-home.spec.ts --reporter=line
+      # A link with nothing to pay says which nothing it is, before and after a tap: cut short on its
+      # way, taken back by its sender, already claimed. One practice claim; the taken-back answer is
+      # the only thing stubbed.
+      - name: A link with nothing to pay
+        env:
+          WEB_URL: ${{ inputs.web || 'https://getlumenia.com' }}
+        run: pnpm --filter @lumenia/web exec playwright test e2e/spent-link.spec.ts --reporter=line
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -73,7 +102,8 @@ jobs:
           retention-days: 7
 
   # A nightly job nobody reads is the failure mode this repository already lived through with the
-  # weekly contract pass. One issue, updated, rather than a new one every morning.
+  # weekly contract pass. One issue, updated, rather than a new one every morning, and closed by the
+  # first run that passes: an issue that outlives its failure is the same silence in another form.
   notify:
     name: Report a broken claim path
     needs: [claim]
@@ -108,5 +138,33 @@ jobs:
               await github.rest.issues.create({
                 owner: context.repo.owner, repo: context.repo.repo,
                 title, body, labels: ["live-claim"],
+              });
+            }
+
+  resolve:
+    name: Close the issue once the claim path works again
+    needs: [claim]
+    # A run against another address (the `web` input) says nothing about the deployed product.
+    if: needs.claim.result == 'success' && (inputs.web || 'https://getlumenia.com') == 'https://getlumenia.com'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: "open", labels: "live-claim",
+            });
+            for (const issue of existing.data) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `The live claim run passes again (${new Date().toISOString()}): ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number, state: "closed",
               });
             }

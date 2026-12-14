@@ -19,6 +19,7 @@
 import {
   claimableAmountFrom,
   isUsdcMovement,
+  loadBalanceClaimer,
   loadClaimableAmount,
   loadSubmitOutcome,
   mergeActivity,
@@ -167,6 +168,8 @@ async function submitOutcomes(): Promise<void> {
   /** Horizon, answered per path: the latest ledger's close time, each hash, the source account. */
   const horizon = (o: {
     closedAt?: number | "error";
+    /** The newest ledger's number, when the answer names one. */
+    ledger?: number;
     tx?: Record<string, { status: number; successful?: boolean } | "throw">;
     account?: { status: number; sequence?: string } | "throw";
   }) => {
@@ -176,7 +179,7 @@ async function submitOutcomes(): Promise<void> {
       seen.push(url);
       if (url.includes("/ledgers?")) {
         if (o.closedAt === "error" || o.closedAt === undefined) return new Response("down", { status: 503 });
-        return new Response(JSON.stringify({ _embedded: { records: [{ closed_at: iso(o.closedAt) }] } }), { status: 200 });
+        return new Response(JSON.stringify({ _embedded: { records: [{ closed_at: iso(o.closedAt), ...(o.ledger ? { sequence: o.ledger } : {}) }] } }), { status: 200 });
       }
       const tx = url.match(/\/transactions\/([0-9a-f]+)$/);
       if (tx) {
@@ -232,7 +235,23 @@ async function submitOutcomes(): Promise<void> {
     (await outcome(horizon({ closedAt: MAX_TIME + 61, tx: { [OUTER]: "throw" }, account: { status: 200, sequence: "100" } }))) === "failed",
   );
   // The sweep merges its own source away (closesSource).
-  ok("a sweep whose account is gone: landed (that is the merge)", (await outcome(horizon({ account: { status: 404 } }), { closesSource: true })) === "landed");
+  // A throwaway made in ledger 5000 starts at sequence 5000 << 32, so its sweep carries that plus one.
+  const BORN = 5000;
+  const SWEEP_SEQ = ((BigInt(BORN) << 32n) + 1n).toString();
+  const sweep = { closesSource: true, sequence: SWEEP_SEQ };
+  ok(
+    "a sweep whose account is gone, on a Horizon twelve ledgers past the account's creation: landed (that is the merge)",
+    (await outcome(horizon({ closedAt: MAX_TIME - 100, ledger: BORN + 12, account: { status: 404 } }), sweep)) === "landed",
+  );
+  ok(
+    "...but a Horizon that may not have seen the account created yet says 404 for it too: pending, the key stays",
+    (await outcome(horizon({ closedAt: MAX_TIME - 100, ledger: BORN + 11, account: { status: 404 } }), sweep)) === "pending",
+  );
+  ok("...and with no ledger number to hold the 404 against: unknown", (await outcome(horizon({ account: { status: 404 } }), sweep)) === "unknown");
+  ok(
+    "...and a sequence number that names no creation ledger: unknown, never a guess",
+    (await outcome(horizon({ closedAt: MAX_TIME - 100, ledger: BORN + 500, account: { status: 404 } }), { closesSource: true })) === "unknown",
+  );
   ok(
     "a sweep whose account is still there with its sequence used: failed (it did not land)",
     (await outcome(horizon({ closedAt: MAX_TIME - 100, account: { status: 200, sequence: "101" } }), { closesSource: true })) === "failed",
@@ -243,6 +262,46 @@ async function submitOutcomes(): Promise<void> {
     ok("the ledger is read FIRST, then the hashes, then the account", h.seen[0]?.includes("/ledgers?order=desc&limit=1") === true && h.seen[h.seen.length - 1]?.includes(`/accounts/${SOURCE}`) === true, h.seen.join(" | "));
     ok("...against the network it was given, with no double slash", h.seen.every((u) => u.startsWith("https://horizon.invalid/") && !u.includes(".invalid//")));
   }
+
+  /* Two providers (lib/failover.ts rules 7 and 9). `any` is whichever provider answers a read with
+     failover; `primary` is the primary asked alone. "It did not happen" is the primary's to say. */
+  const outcome2 = (any: ReturnType<typeof horizon>, primary: ReturnType<typeof horizon>, c: Partial<typeof check> & { closesSource?: boolean } = {}) =>
+    loadSubmitOutcome({ ...check, ...c }, NET, { fetchImpl: any.impl, primaryFetchImpl: primary.impl });
+  {
+    const any = horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "100" } });
+    const primary = horizon({ closedAt: MAX_TIME + 61, account: { status: 200, sequence: "100" } });
+    const out = await outcome2(any, primary);
+    ok(
+      "the ledger time and the account are asked of the primary alone, the hashes of any provider",
+      out === "failed" &&
+        primary.seen.length === 2 &&
+        primary.seen[0]!.includes("/ledgers?") &&
+        primary.seen[1]!.includes("/accounts/") &&
+        any.seen.length === 2 &&
+        any.seen.every((u) => u.includes("/transactions/")),
+      `${out} | primary ${primary.seen.length} | any ${any.seen.length}`,
+    );
+  }
+  ok(
+    "a second provider that is ahead cannot make it 'failed': its clock is past the bound, the primary's is not",
+    (await outcome2(horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "100" } }), horizon({ closedAt: MAX_TIME - 10, account: { status: 200, sequence: "100" } }))) === "pending",
+  );
+  ok(
+    "a second provider that is behind cannot make it 'failed' either: the primary has the record",
+    (await outcome2(horizon({ closedAt: MAX_TIME + 999, tx: { [OUTER]: { status: 200, successful: true } } }), horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "101" } }))) === "landed",
+  );
+  ok(
+    "the primary down, the payment on a second provider's ledger: landed (a record is a fact)",
+    (await outcome2(horizon({ tx: { [INNER]: { status: 200, successful: true } } }), horizon({ closedAt: "error", account: "throw" }))) === "landed",
+  );
+  ok(
+    "the primary down, the payment on nobody's ledger: unknown, never 'failed' on a second provider's word",
+    (await outcome2(horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "100" } }), horizon({ closedAt: "error", account: "throw" }))) === "unknown",
+  );
+  ok(
+    "a sweep, the primary down, a second provider that has never seen the account: unknown, the key stays",
+    (await outcome2(horizon({ closedAt: MAX_TIME + 999, ledger: BORN + 500, account: { status: 404 } }), horizon({ closedAt: "error", account: "throw" }), sweep)) === "unknown",
+  );
 }
 
 /*
@@ -358,7 +417,8 @@ function settledCases(): void {
   console.log("\n[settled] what /sent may say once the held money is gone");
   const link = settledWords({});
   ok("a link with no take-back mark: Settled, never Received", link.pill.label === "Settled" && link.pill.status === "received");
-  ok("  ...and the sentence names both ways it can have gone", /claimed it/.test(link.body) && /took it back/.test(link.body));
+  ok("  ...and the sentence names both ways it can have gone", /claimed it/.test(link.body) && /it came back to you/.test(link.body));
+  ok("  ...without saying who brought it back: no mark here, and since 0.4.0 it can come back by itself", !/you took/i.test(link.body) && !/by itself/.test(link.body));
   const back = settledWords({ tookBackUsd: "5.0000000" });
   ok("a link this device took back: You took back $5.00, and the link is closed", back.body === "You took back $5.00. The link is closed.");
   ok("  ...under a pill that is not the green received one", back.pill.status === "returned" && back.pill.label === "Taken back");
@@ -441,6 +501,31 @@ async function main() {
       seen[0]?.endsWith("/claimable_balances/..%2Faccounts%2Fx%3Fy") === true,
       seen[0],
     );
+  }
+
+  console.log("\n[claimer] who emptied a balance that is gone: the history's answer, never a guess");
+  {
+    const SENDER = "GDZCSNRRGSIOE3BNUPVFCOOLNAWMD2LKDSNXRQY5U5NRBSMVDFZOZ6IL";
+    const made = { type: "create_claimable_balance", source_account: SENDER, transaction_successful: true };
+    const took = (claimant: string | undefined, extra: Record<string, unknown> = {}) => ({ type: "claim_claimable_balance", claimant, source_account: claimant ?? BEARER, transaction_successful: true, ...extra });
+    const page = (records: unknown[]) => ({ _embedded: { records } });
+    const ask = (status: number, body: unknown, seen?: string[]) => loadBalanceClaimer(BALANCE_ID, NET, { fetchImpl: fakeFetch(status, body, seen) });
+    const seen: string[] = [];
+    const used = await ask(200, page([took(BEARER), made]), seen);
+    ok("the link's own account took it: the link was used", used.state === "claimed" && used.by === BEARER);
+    ok("it asks the balance's own history, newest first, on the network it is given", seen[0] === `${NET.horizonUrl.replace(/\/$/, "")}/claimable_balances/${BALANCE_ID}/operations?order=desc&limit=10`, seen[0]);
+    const back = await ask(200, page([took(SENDER), made]));
+    ok("the sender took it: named as the sender's account", back.state === "claimed" && back.by === SENDER);
+    const noClaimant = await ask(200, page([took(undefined), made]));
+    ok("a claim record without the claimant field is read by its source", noClaimant.state === "claimed" && noClaimant.by === BEARER);
+    ok("only its creation in the history: nobody has taken it", (await ask(200, page([made]))).state === "waiting");
+    ok("a claim that FAILED took nothing", (await ask(200, page([took(BEARER, { transaction_successful: false }), made]))).state === "waiting");
+    ok("an empty history is unknown, not 'nobody took it'", (await ask(200, page([]))).state === "unknown");
+    ok("a history that names neither is unknown", (await ask(200, page([{ type: "payment" }]))).state === "unknown");
+    for (const status of [404, 429, 500]) ok(`${status} is unknown`, (await ask(status, {})).state === "unknown");
+    ok("a body of another shape is unknown", (await ask(200, { hello: 1 })).state === "unknown" && (await ask(200, "<html>oops</html>")).state === "unknown");
+    const unasked: string[] = [];
+    ok("no balance id is unknown, and nothing is asked", (await loadBalanceClaimer("", NET, { fetchImpl: fakeFetch(200, {}, unasked) })).state === "unknown" && unasked.length === 0);
   }
 
   await submitOutcomes();

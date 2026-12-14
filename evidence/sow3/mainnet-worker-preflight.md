@@ -1,0 +1,21 @@
+# Mainnet Worker: what the new code would do on its first run
+
+Read-only, 2026-12-14, the tree of commit `400525c`. Nothing was deployed, signed or written. The mainnet Worker
+still runs the 2026-10-10 build (`dd9408b4`).
+
+The new watchdog can halt the sponsor by itself, so the question before the deploy is whether
+anything already on the mainnet ledger would make it do so.
+
+| Question | How it was read | Answer |
+|---|---|---|
+| What does one full watchdog run of this commit raise on mainnet, with the settings `wrangler.toml` commits? | `pnpm -C apps/sponsor watchdog-preflight --network mainnet` | All nine checks complete. It would page nothing and would not halt. |
+| Does the sponsor account's history hold an operation the new rule forbids? | Every operation Horizon lists for `GBLBAKFV...YZZ2`, 2026-08-08 to 2026-12-13, judged with the watchdog's own rule (`forbiddenSponsorOp`) | 402 operations, 163 sourced by the sponsor (75 account openings, 82 reserve sponsorships, 5 contract calls, 1 rent extension), **0 forbidden** |
+| The same for its channel account | The account's own operations | 1 operation, 0 forbidden |
+| Is the owner account the pinned one? | The same run (`escrow-owner`) | Yes: `GBHB3NAY...BUK2`, 2 of 3, as `LUMENDROP_OWNER_PIN` says |
+| Does the escrow run the pinned code? | The same run (`escrow-wasm`) | Yes: `38941538...`, LumenDrop 0.2.0 |
+
+What the run cannot see: the Worker's secrets and the store. The mail settings are there, says
+`/health` (`alerting.configured`). The fee counter, the parked returns and the list of channel
+accounts live in the store and read as empty here; the channel account above was found on the ledger.
+
+Run it again right before the deploy: the ledger moves, this file does not.
