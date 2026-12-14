@@ -497,6 +497,11 @@ remains.
 - **Tamper.3.R.3**: a solvency fuzz target (`contracts/lumen-drop/fuzz/fuzz_targets/escrow_solvency.rs`)
   runs in the weekly CI. On 0.4.0 it has run twice for ten minutes: 77,488 runs on 2026-12-13 and
   95,781 on 2026-12-14, no crash.
+- **Tamper.3.R.4** (testnet since 2026-12-14): the watchdog keeps the escrow's books on every run
+  (`apps/sponsor/src/lib/escrow-books.ts`).
+  - The USDC in the escrow has to move by exactly what the escrow's own events say, and no link may be
+    paid more than was paid into it. Less money, or a second payment of one link, is paged CRITICAL.
+  - It finds such a loss within a run or two of fifteen minutes and undoes nothing.
 - **Residual (open):**
   - No third-party audit.
   - The comment above the `DropEmpty` guard of `claim_share` still calls one mutant equivalent. It
@@ -504,7 +509,9 @@ remains.
     version (P1-55).
   - Scout cannot run on any version (P1-52), so one scanner, OpenZeppelin's, has read 0.4.0.
   - Archive-then-restore of an unclaimed link is untested (P1-56).
-  - No live monitor compares the escrow's balance with its open links (PK-13).
+  - The books start on the balance they find, so a shortage from before the first run stays unseen, and
+    a payment to the wrong person looks like any other. On mainnet they start with that Worker's next
+    deploy.
 
 **Tamper.4, the web client signs RPC-returned claim bytes (High)**
 
@@ -1170,7 +1177,7 @@ Yes. These are logged in REMEDIATION_LOG.md:
 - the RPC-returned claim bytes (Tamper.4, PK-1);
 - the name registry's unverifiable reads (Tamper.5, PK-14);
 - the unmonitored owner account (PK-11) and issuer freeze (PK-12), both watched on testnet since 2026-12-12;
-- the missing live solvency check (PK-13);
+- the missing live solvency check (PK-13), in place on testnet since 2026-12-14;
 - the ineffective merge guard (DoS.8, PK-5);
 - the channel accounts outside the operation scan (Elevation.2, PK-16), scanned on testnet since
   2026-12-14.

@@ -126,13 +126,17 @@ for wallets that call the contract directly.
 | Escrow owner pin does not parse; Escrow owner could not be read | page | The comparison is not running. Print the line (`owner-pin`), fix the pin, deploy. For "could not be read", the page carries the command that asks the contract itself. |
 | Escrow USDC is FROZEN by the issuer | CRITICAL | Nothing on our side undoes it, and a halt adds nothing (every claim, take-back and return already fails at the asset contract, before any fee is paid). Confirm with the read-only command in the page, contact the issuer, and say so on the risk page. |
 | Escrow USDC balance is open to an issuer clawback | page | Read the issuer's flags on Horizon (the page names the account). A flag set on the balance means the issuer enabled clawback before this balance was first written. |
+| Escrow holds LESS USDC than its events account for | CRITICAL | Money left the escrow by a way its contract does not have; two readings of the events agree on it. `pnpm -C apps/sponsor escrow-books --network <net>` names the transaction. If the wasm hash changed too, it is an incident (`RUNBOOK_SPONSOR_KEY.md` section 4). Otherwise pause (section 6), so that no new link goes in, and work out what the open links are owed. It is mailed every six hours until the same amount is paid in to the escrow's address, or until somebody who has explained it deletes `watchdog:books:<escrow>` in the store, which starts the books again from the balance found. |
+| Escrow paid a link MORE than it held | CRITICAL | One link was paid twice, or more than was paid into it, and the difference came out of links that are still open. Pause (section 6), read the link's record with the command in the page, and find the fault before anything else: the contract marks a link paid before it pays. Then pay the difference in to the escrow's address, so that every open link can be opened. Mailed once for each such payment. |
+| Escrow USDC shortage seen once, not confirmed | page | The second reading of the events did not finish. The next run settles it, as the CRITICAL page above or as nothing; `escrow-books` answers now. |
+| Escrow money event could not be read | page | The escrow published an event that moves USDC in a shape the check does not know. After an upgrade of ours: teach `apps/sponsor/src/lib/escrow-books.ts` the new event and deploy. Otherwise read the transaction the page names as a sign of other code in the escrow. |
 | Expired links could not be returned and are PARKED; Expired links are overdue for their return | page | The page names the cause it sees and the store key that lists the links. The money is in the escrow for its sender throughout. `POST /v2-return {linkHex, kind}` tries a parked link at once. |
 
 One key cannot propose, install, pause or transfer anything: the account needs two signatures.
 If two keys were stolen, the seven-day notice is the guarantee that remains: no new code can run
 before every holder of a link has had seven days, and a page, to claim it or take it back.
 
-None of the owner, freeze or return pages halts the sponsor. Only two findings do, both CRITICAL:
+None of the owner, freeze, books or return pages halts the sponsor. Only two findings do, both CRITICAL:
 the sponsor account sourcing an operation outside its allowlist, and the escrow running code that
 was not announced. "Sponsor AUTO-HALTED by the watchdog" (or "auto-halt FAILED", when the store
 refused the write and the sponsor is still running) arrives in the same mail.
