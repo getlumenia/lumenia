@@ -47,9 +47,12 @@ export type Flow =
 /** How long after making a link the popup still opens straight onto it. */
 export const READY_WINDOW_MS = 10 * 60_000;
 
-/** A link that was made a moment ago, confirmed, and still waiting: the one to show again on reopen. */
-export function recentReady(records: LinkRecord[], now: number): LinkRecord | null {
-  const newest = records[0];
+/**
+ * The newest link on the money in use, when it was made a moment ago, is confirmed and still waits:
+ * the one to show again on reopen. A link on the other money never shows under this one's header.
+ */
+export function recentReady(records: LinkRecord[], now: number, net: NetId): LinkRecord | null {
+  const newest = records.find((r) => r.net === net);
   if (!newest) return null;
   if (newest.phase !== "confirmed" || newest.status !== "pending") return null;
   if (now - newest.createdAt > READY_WINDOW_MS || now >= newest.expiry * 1000) return null;

@@ -149,7 +149,7 @@ export function App() {
       void settleAfterSend(ws.sending.startedAt);
       return;
     }
-    const ready = recentReady(records, Date.now());
+    const ready = recentReady(records, Date.now(), ws.settings.net);
     if (ready && ready.linkHex !== readDismissed()) {
       setFlow({ kind: "ready", record: ready, link: null, inserted: Boolean(ready.insertedAt) });
     }

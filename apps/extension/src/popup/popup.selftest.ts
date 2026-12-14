@@ -364,11 +364,17 @@ const rec = (o: Partial<LinkRecord>): LinkRecord => ({
   status: "pending",
   ...o,
 });
-check("a link made a minute ago is offered again", recentReady([rec({})], NOW) !== null);
-check("a link made 11 minutes ago is not", recentReady([rec({ createdAt: NOW - 11 * 60_000 })], NOW) === null);
-check("a claimed link is not", recentReady([rec({ status: "claimed" })], NOW) === null);
-check("an uncertain link is not offered as ready", recentReady([rec({ phase: "uncertain", status: undefined })], NOW) === null);
-check("an empty list offers nothing", recentReady([], NOW) === null);
+check("a link made a minute ago is offered again", recentReady([rec({})], NOW, "testnet") !== null);
+check("a link made 11 minutes ago is not", recentReady([rec({ createdAt: NOW - 11 * 60_000 })], NOW, "testnet") === null);
+check("a claimed link is not", recentReady([rec({ status: "claimed" })], NOW, "testnet") === null);
+check("an uncertain link is not offered as ready", recentReady([rec({ phase: "uncertain", status: undefined })], NOW, "testnet") === null);
+check("an empty list offers nothing", recentReady([], NOW, "testnet") === null);
+check("a practice link is never offered as ready under the real-money header, nor the other way round", recentReady([rec({})], NOW, "public") === null && recentReady([rec({ net: "public" })], NOW, "testnet") === null);
+check(
+  "  ...and a newer link on the other money does not hide this money's",
+  recentReady([rec({ net: "public", linkHex: "ef".repeat(32), createdAt: NOW - 1_000 }), rec({})], NOW, "testnet")?.linkHex === "ab".repeat(32),
+);
+check("  ...while the newest one on this money decides: an older ready link is not brought up over it", recentReady([rec({ status: "claimed", createdAt: NOW - 1_000 }), rec({})], NOW, "testnet") === null);
 check("an uncertain link warns before a second send", openRecord([rec({ phase: "uncertain", status: undefined })], NOW, "testnet") !== null);
 check("  ...but not before a send on the other network", openRecord([rec({ phase: "uncertain", status: undefined })], NOW, "public") === null);
 check("a link still being made warns too", openRecord([rec({ phase: "submitted", status: undefined })], NOW, "testnet") !== null);
