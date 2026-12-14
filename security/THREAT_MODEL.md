@@ -419,7 +419,8 @@ remains.
   - The unsigned legacy `/pilot-request` stays open unless `PILOT_REQUIRE_PROOF=1`, and unsigned
     first backups are accepted unless `RECOVERY_REQUIRE_OWNER=1` (P1-13). Neither flag is set in
     `wrangler.toml`, and the live secret values were not checked.
-  - Approval tokens are not bound to a network (P2-33).
+  - Approval tokens are bound to their network in the code of the next release; the Workers that run
+    today do not check it (P2-33).
 
 ### Tampering
 
@@ -480,8 +481,8 @@ remains.
 - **Residual:**
   - Every value route depends on the one validator module, so a logic slip there is the main
     sponsor-side risk. Its tests are the only second check.
-  - The sponsor-signer check is skipped when a caller does not name the signer; every caller does
-    (P2-32).
+  - In the Workers that run today the sponsor-signer check is skipped when a caller does not name the
+    signer, and every caller names it. In the next release a policy without one refuses (P2-32).
 
 **Tamper.3, a flaw in the escrow's logic (Critical)**
 
@@ -508,7 +509,6 @@ remains.
     is not, and since 2026-12-13 a test catches it; the comment stays until the next contract
     version (P1-55).
   - Scout cannot run on any version (P1-52), so one scanner, OpenZeppelin's, has read 0.4.0.
-  - Archive-then-restore of an unclaimed link is untested (P1-56).
   - The books start on the balance they find, so a shortage from before the first run stays unseen, and
     a payment to the wrong person looks like any other. On mainnet they start with that Worker's next
     deploy.
@@ -587,10 +587,10 @@ remains.
 - **Tamper.6.R.4**: secret scanning and push protection are on (GitHub settings, read
   2026-12-11), and a gitleaks workflow runs on pushes.
 - **Residual (open):**
-  - 102 open Dependabot alerts, 41 of them high and 2 critical. One critical is in a
-    development-only dependency, the other in a crate outside this package.
-  - No Dependabot pull request has been merged since 2026-09-27, and `dependabot.yml` has no
-    cargo entry (P1-51).
+  - 104 open Dependabot alerts on 2026-12-14, 2 of them critical. One critical is in a
+    development-only dependency, the other in a crate outside this package. 88 still apply to the
+    branch that follows pull request #72.
+  - No Dependabot pull request has been merged since 2026-09-27; 13 are open (P1-51).
   - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
   - In the weekly contract-security workflow Scout still cannot build, and the fuzzer's nightly
     toolchain is unpinned. Since 2026-12-14 its mutation and scanner jobs fail when they find
@@ -737,7 +737,8 @@ remains.
   - Access to the store or the user's mailbox gives up the ciphertext, which allows offline guessing
     of the password copy.
   - The one-time-code budget can lock the owner out (DoS.3).
-  - The first box write has no set-if-absent (P2-33).
+  - In the Workers that run today two first backups of one email sent at the same moment can overwrite
+    each other; the next release writes the first one only where there is none (PK-30).
 
 **Info.4, personal data (Medium)**
 
@@ -747,10 +748,11 @@ remains.
   - Names are opt-in and releasable, and the product says what publishing one costs
     (`apps/sponsor/src/lib/handles.ts`).
 - **Residual (open):**
-  - The store holds email addresses: one-time codes, pilot requests, and a waitlist that grows
-    without a cap (P1-17).
+  - The store holds email addresses: one-time codes, pilot requests, and the notify-me lists, which
+    end at 5,000 each from the next release on (P1-17).
   - It also holds names linked to addresses.
-  - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string (P1-19).
+  - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string until the next
+    release, which sends it after the `#` (P1-19). Neither network offers a provider sign-in today.
   - A pending pilot status has no expiry (P1-13).
 
 **Info.5, ledger transparency (Low)**
@@ -887,7 +889,6 @@ remains.
   - **Status:** testnet Worker. The mainnet 2026-10-10 build reads only the instance and the code,
     and has no keeper.
 - **Residual:**
-  - Archive-then-restore of an unclaimed link is untested (P1-56).
   - A hostile upgrade is Elevation.1.
 
 **DoS.7, link-id griefing (Low)**
