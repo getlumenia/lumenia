@@ -65,12 +65,13 @@ export function depositedLink(calledFn: string, args: xdr.ScVal[]): { kind: Retu
  * List a link the deposit relay just carried in the return index, so the scheduled sweep can send
  * it back to its sender once it expires unclaimed (lib/return-index.ts, lib/return-sweep.ts).
  *
- * Called for a deposit that LANDED and for one whose outcome is undecided (it may still land; a
- * row for a link that never came to exist is dropped the first time the sweep reads the escrow).
- * Never for one that definitely did not happen. It is BEST EFFORT and never throws: the deposit is
- * already decided on the ledger, and a link that is not listed still comes home by its sender's own
- * `reclaim`. The link id and the expiry are read from the same XDR the ledger executed, as the
- * amount is.
+ * Called the moment the deposit may be on the network (`payAndSubmit`'s `onSent`), before the wait
+ * for the ledger: a sender who closes the app during that wait, or a ledger slower than the wait,
+ * would otherwise leave a funded link that nobody sends home. A row for a deposit that then failed
+ * or never landed is dropped the first time the sweep reads the escrow. It is BEST EFFORT and never
+ * throws: the transaction is already out, and a link that is not listed still comes home by its
+ * sender's own `reclaim`. The link id and the expiry are read from the same XDR the ledger executes,
+ * as the amount is.
  */
 async function listForReturn(config: SponsorConfig, calledFn: string, args: xdr.ScVal[]): Promise<void> {
   try {
@@ -943,12 +944,10 @@ export async function relayDepositHandler(
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
       reserve: 2,
+      onSent: () => listForReturn(config, calledFn, args),
     });
 
-    if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      await listForReturn(config, calledFn, args);
-      return { hash, confirmed: true };
-    }
+    if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
 
     // FAILED is a definitive on-ledger rejection — the deposit did not take effect, so the day's
     // budget goes back. (The fee does not: an included transaction pays its fee whatever it did.)
@@ -965,11 +964,7 @@ export async function relayDepositHandler(
      * mints a SECOND drop under a fresh link key — real money gone twice.
      *
      * So: say we could not confirm, hand back the hash, and keep the budget reserved. The caller
-     * settles it against the escrow, which is the only authority on whether the drop exists.
-     *
-     * The link is listed for its return all the same: if the deposit lands, it has to come home
-     * like any other; if it never does, the sweep's first read of the escrow drops the row. */
-    await listForReturn(config, calledFn, args);
+     * settles it against the escrow, which is the only authority on whether the drop exists. */
     return { hash, confirmed: false };
   } catch (e) {
     /* Everything that never reached the network (a fault before the send, a send refused outright,
@@ -977,8 +972,6 @@ export async function relayDepositHandler(
      * UNDECIDED submission keeps the reservation: a send that went unanswered, or an RPC that
      * stopped answering while the transaction was being watched, may still land. */
     if (!isSubmitUnconfirmed(e)) await releaseOnce();
-    // Undecided, so possibly on the ledger: listed for its return, as the unseen deposit above is.
-    else await listForReturn(config, calledFn, args);
     throw e;
   }
 }

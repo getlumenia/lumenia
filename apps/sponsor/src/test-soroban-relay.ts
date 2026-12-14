@@ -811,7 +811,7 @@ async function main() {
     check("on-ledger FAILED: the handler throws", /tx FAILED/.test(o.message), o.message);
     check("on-ledger FAILED: the day's budget is released exactly once (it used to be twice)", kv.dayReleases() === 1, `${kv.dayReleases()} released`);
     check("on-ledger FAILED: the fee is NOT given back whole, it is trued down to what the ledger charged", kv.feeTotal() === 31_000n, `${kv.feeTotal()} counted`);
-    check("on-ledger FAILED: the link is not listed (the deposit did not take effect)", kv.listed().length === 0);
+    check("on-ledger FAILED: the row written at the send stays (the sweep's first look finds no such link and drops it)", kv.listed().length === 1);
   }
   {
     const { o, calls } = await dep({ send: "PENDING", get: ["NOT_FOUND", "NOT_FOUND", "NOT_FOUND"] });
@@ -857,6 +857,25 @@ async function main() {
         /^d:[0-9a-f]{64}$/.test(row[4] ?? ""),
       JSON.stringify(row),
     );
+  }
+  {
+    // A sender who closes the app while the relay waits for the ledger, or a ledger slower than the
+    // wait, must not cost the link its way home: the row is written at the send.
+    kv.reset();
+    const { factory, calls } = fakeRpc({ send: "PENDING", get: ["NOT_FOUND", "SUCCESS"] });
+    let listedAtFirstLook = -1;
+    const watching = (url: string): RelayRpc => {
+      const inner = factory(url);
+      return {
+        ...inner,
+        async getTransaction(h) {
+          if (calls.get === 0) listedAtFirstLook = kv.listed().length;
+          return inner.getTransaction(h);
+        },
+      };
+    };
+    const o = await outcomeOf(() => relayDepositHandler(TESTNET, realSigner, { xdr: deposit("1000000").toXDR(), senderPublicKey: sender.publicKey() }, { rpc: watching, pollMs: 1, maxPolls: 2 }));
+    check("the link is listed before the first look at the ledger, and once", o.returned?.confirmed === true && listedAtFirstLook === 1 && kv.listed().length === 1, `${listedAtFirstLook} at the first look, ${kv.listed().length} in all`);
   }
   {
     kv.reset();
@@ -1271,8 +1290,8 @@ async function main() {
     const never = counted({ get: ["NOT_FOUND"] });
     const cut = await metered(() => relayDepositHandler(TESTNET, realSigner, { xdr: deposit("1000000").toXDR(), senderPublicKey: sender.publicKey() }, never.deps));
     check(
-      `a deposit the RPC never shows stops polling with three subrequests still free, and the one write after it (the link listed for its return) fits inside them (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
-      cut.used === LIMIT - 2 && never.calls.get > 0 && never.calls.get < 41,
+      `a deposit the RPC never shows stops polling with three subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
+      cut.used === LIMIT - 3 && never.calls.get > 0 && never.calls.get < 41,
       `${cut.used} used, ${never.calls.get} polls`,
     );
     check("and answers what a closed window answers: {confirmed:false} with the hash (the Worker's 202)", !!cut.out.returned && cut.out.returned.confirmed === false && /^[0-9a-f]{64}$/.test(cut.out.returned.hash), cut.out.message);
