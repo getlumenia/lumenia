@@ -23,9 +23,10 @@ grouped the same way; what is proven and what is still owed, row by row, is in
 ### SOW 3: where it runs (2026-12-14)
 
 The engineering was committed on 2026-12-13. The testnet Worker has run its sponsor code since
-2026-12-11, and since 2026-12-14 it runs a commit of it (version `e708fcd5`, tag `7356845`). The
-testnet escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **None of it is on mainnet yet:** the mainnet Worker still
-runs the 2026-10-10 deploy and the mainnet escrow still runs LumenDrop 0.2.0. Every mainnet step
+2026-12-11, and since 2026-12-14 it runs a commit of it (version `bf59be91`, tag `a1e0a6d`). The
+testnet escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC).
+**None of it is on mainnet yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
+escrow still runs LumenDrop 0.2.0. Every mainnet step
 (the Worker deploy, the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00 transfer to Base) is the
 owner's and is listed in the evidence index. On real money the new screens stay quiet until then:
 the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link comes back by
@@ -38,10 +39,11 @@ itself only when the escrow answers that it can.
 - **A claim can land on Base** through Circle's CCTP. The sponsor pays the fee for a burn towards
   Base under a policy of its own (`/cctp-burn`, `/cctp-burn/status`, `/cctp-burn/quote`), and the
   claim screen offers the choice with Circle's fee and the amount shown before confirming, then
-  follows burned, attested, minted. Thirteen timed testnet burns took 5 to 14 s from burn to mint
+  follows burned, attested, minted. Seventeen timed testnet burns took 5 to 14 s from burn to mint
   ([evidence/sow3/cctp-outbound-testnet.md](evidence/sow3/cctp-outbound-testnet.md)). The Worker's
-  own mint on Base stays off unless a minter key is set. The $1.00 mainnet transfer is the owner's
-  run; the tool that writes its proof is ready (`cctp-proof`).
+  own mint on Base stays off unless a minter key is set; the testnet Worker has one since 2026-12-14
+  and finishes the trip also when the recipient has closed the page. The $1.00 mainnet transfer is the
+  owner's run; the tool that writes its proof is ready (`cctp-proof`).
 - **A state-expiry keeper** in the Worker. It watches the escrow's instance, its running code, a
   pending upgrade's code and the escrow's USDC balance entry, and extends what falls under 28 days
   to 120, inside a monthly budget and a per-run cap; above them it pages instead of paying. The
@@ -64,8 +66,26 @@ itself only when the escrow answers that it can.
   page's own reads as JSON (a failed read keeps its reason; endpoints appear as hosts only).
 - **A security review package** in [`security/`](security/): a STRIDE threat model, the invariant
   specification with the code and the tests behind each of the 23 invariants, every tool run with
-  its raw output, and a remediation log of our own reviews (162 rows, 55 of them open). It is a
+  its raw output, and a remediation log of our own reviews (167 rows, 28 of them open). It is a
   self-review, written with AI assistance. No third-party audit has been done.
+
+#### Fixed
+
+- **Base's public endpoint turned the Worker away.** Its limit is per address and a Worker's addresses
+  are shared, so from Cloudflare's network the mainnet one served 2 requests in 30. Every read of Base
+  and the send of a mint now go on to a second and a third endpoint, also when a batch comes back with
+  only half its calls served. For real money an operator names their own (`CCTP_BASE_RPC_URL`).
+- **The 15-minute mint run knows its own signing key,** so a burn's fee bump is checked against it there
+  as it is on the status route.
+- **The watchdog reads on from where it stopped.** One read of the escrow's events looks through 10,000
+  ledgers, so after more than fourteen hours without a run an upgrade proposal or a pause in between was
+  skipped and nothing said so. It now catches up over a few runs, says that it is behind, and names any
+  ledgers the RPC no longer keeps. It also pages when the escrow's code entry is gone from the ledger,
+  which it used to leave out of its report.
+- **The weekly deep check of the contract can fail.** A mutant that survives the tests, or a scanner finding
+  nobody has read yet, now fails the run and opens an issue; both were ignored before.
+- **A refusal says what was wrong** where the relay used to answer with the text of a crash: a trustline on
+  a liquidity pool, and a fee bump sent in place of the transaction.
 
 ### SOW 3, D2: LumenDrop 0.4.0 (proposed on testnet on 2026-12-11, installable from 2026-12-18)
 
@@ -80,10 +100,22 @@ itself only when the escrow answers that it can.
 - **A 14-day window on every proposal.** An upgrade or a limits change can be applied only up to
   14 days after its notice ends, so whatever runs was announced between 7 and 21 days earlier.
 - **The sender's screens say when the money comes back**, on the web and in the extension
-  (0.1.6, in development, in neither store yet).
+  (0.1.6, in development, in neither store yet). Once it has, Home, Activity and Notifications say
+  "Came back", with the transaction, instead of showing it as money received; the app asks about
+  its links when it opens and when the sender comes back to an open tab.
+- **Plain words for the contract's own refusals** (more than one link can hold, more than all open
+  links can hold, new links paused), in the app, the extension and the agent tools. Nothing is
+  signed before they appear.
+- **`return-proof`**, a read-only tool: it reads one link's life from the ledger and checks that its
+  return made one call, paid the stored sender the whole amount and carries no signature of theirs.
 - **An upgrade rehearsal on a snapshot of the live escrow's state** (0.2.0 to 0.3.0, the seven-day
   notice, 0.4.0, then every open link returned). On the mainnet snapshot all three open links
   (1.50 USDC) went home (`contracts/lumen-drop/rehearsal/README.md`).
+- **A rehearsal of the whole product on 0.4.0** (2026-12-14): the proposed wasm on two private
+  testnet escrows, with this branch's sponsor and web app around one of them. Three browser
+  scenarios, 26 direct checks of the contract, the kill switch, a stranger's return and the backfill
+  all passed; what it found around the contract is fixed here
+  ([evidence/sow3/returns-rehearsal.md](evidence/sow3/returns-rehearsal.md), with a recording).
 
 #### Changed
 
@@ -94,6 +126,17 @@ itself only when the escrow answers that it can.
   mutants; until 2026-12-13 it missed one, which the source called equivalent and which is not
   (`security/REMEDIATION_LOG.md`, P1-55). The comment in the source is corrected with the next
   contract version.
+
+#### Fixed
+
+- **A return that landed late kept no trace.** When the sponsor had sent a return but not seen it
+  land in time, the link was later recorded as "nothing to return" and its sender never got the
+  transaction. The sponsor now keeps the hash it sent and looks it up.
+- **A return's time is the ledger's.** The RPC sends a transaction's close time as text where the
+  code expected a number, so the receipt carried the sponsor's own clock. The tool that writes the
+  $1.00 Base proof had the same mistake. Both were found by the rehearsal on 2026-12-14.
+- **Sentences that 0.4.0 makes untrue:** that an expired link "can still be claimed", and that the
+  rest of a closed group link is the sender's to take back.
 
 ### SOW 3, D1: keys and governance (testnet on 2026-12-11; the mainnet steps are the owner's)
 
@@ -126,6 +169,14 @@ itself only when the escrow answers that it can.
   for at least 19 minutes, and fixed and redeployed there the same morning. No money was at risk.
   **The mainnet Worker has the fault until its next deploy**
   ([evidence/sow3/incident-2026-12-14-cancelled-request.md](evidence/sow3/incident-2026-12-14-cancelled-request.md)).
+- **What a visitor had asked for is finished after they leave.** The platform stops the work of a
+  request whose connection drops. A sender who closed the app two seconds into making a link had a
+  funded link on no return list, and a claim screen closed at once left a burn unminted on Base until
+  the next 15-minute run. The Worker now carries every request's work to its end, and writes a link or a
+  burn on its list when the transaction is sent. Shown on the live testnet Worker before and after.
+- **The operator tools' store file has its own flag, `--store`.** `--env-file` is an option of Node
+  itself: the runbooks' command stopped from the repository root, and from `apps/sponsor` it loaded the
+  whole file, the signing key included. Only the store's four names are read from `--store`.
 
 #### Changed
 
@@ -134,6 +185,46 @@ itself only when the escrow answers that it can.
   `eaa7113b...`, 0.4.0 `f09e9f14...` against `29828751...`), so a pin written from a Mac build
   could never be reached by the release workflow. Testnet runs the macOS builds, which no public
   build reproduces; mainnet is to get only released files (`security/REMEDIATION_LOG.md`, PK-19).
+
+### SOW 3: the money screens, after our own reviews (2026-12-14)
+
+The web client's open rows of `security/REMEDIATION_LOG.md`, and one fault the browser tests found.
+They reach getlumenia.com with the merge of this branch.
+
+#### Fixed
+
+- **Claimed money is never shown as missing.** When a claim landed while no account could be opened for
+  the phone (the practice network opens 120 a day for one connection), the claim said the money was in
+  the person's account and Home then said "No money here yet". Home now shows it, and moves it into an
+  account as soon as one can be opened (PK-28).
+- **A link that cannot pay says why, and offers no button that can only fail:** cut off on its way,
+  already used, or taken back by its sender. A refused share of a group link settles the screen too, and
+  a phone that already holds an account is no longer told "You already took your share" because of other
+  money in it.
+- **One tap, one transfer** on the cash-out, the transfer from Base and the request to join. A transfer
+  from Base that was sent is kept on the device, so a reload goes on with it instead of sending another.
+- **Leaving a device takes the sent links' keys with it.** The list stays, because the account needs it
+  to take money back. A link the browser could not keep says that it shows only there.
+- **A new account is written down when it is opened, not before,** and the browser is asked to keep the
+  site's storage.
+- **An amount under a cent shows its digits** (`$0.002`, not `$0.00`).
+- **The theme switch can be seen in the dark theme.** Several colours kept their light value there, and it
+  was drawn near-black on near-black.
+- **A money request says that anyone can put a name on one,** and its title no longer states what a
+  person wants.
+- **The agent tool lists the links it can take back.** It looked for them in a browser's storage, and
+  always answered that there were none.
+
+#### Changed
+
+- **The live claim run starts after every production deploy of the site, not only at night.** It also
+  backs an account up and restores it on a second device, claims with no account to put the money in, and
+  opens links with nothing to pay; the first passing run closes the issue a failed one opened.
+- The secret scanner runs only if its archive matches a pinned hash.
+
+#### Removed
+
+- `mainnet-claim-test`, a script that paid real money into a key it never saved.
 
 ### 2026-10-11 to 2026-11-20: between the two sprints (on `main`)
 

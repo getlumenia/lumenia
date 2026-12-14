@@ -1,6 +1,6 @@
 # Instawards evidence: Lumenia
 
-Reviewer-facing evidence for both of Lumenia's Instawards. Each claim can be checked without trusting
+Reviewer-facing evidence for Lumenia's first two Instawards. Each claim can be checked without trusting
 us: open the explorer links, or re-run the commands.
 
 - **SOW 2, the follow-on (2026-09-17 to 2026-10-16), comes first.** It covers a sender-side browser
@@ -16,6 +16,8 @@ us: open the explorer links, or re-run the commands.
   a single key; 8.78 percent is the World Bank's Sub-Saharan Africa average for remittances and 6.49 percent
   the global one; the 109 mainnet transfers it counts moved about $4.4 in total; and 0.145 percent
   was the trading fee on the one cash-out walked by hand, not a ledger cost.
+- **SOW 3 (December 2026, in progress) has its own index:** [evidence/sow3/README.md](evidence/sow3/README.md),
+  every item its success criteria name, with what is proven and what is still owed.
 
 ---
 

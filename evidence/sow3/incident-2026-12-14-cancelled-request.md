@@ -4,6 +4,9 @@ Found while testing the web app against the live testnet Worker, fixed and redep
 same morning. The mainnet Worker has carried the same fault since its 2026-10-10 deploy and gets the
 fix with its next deploy, which is the owner's step. In the remediation log this is PK-21.
 
+A second fault of the same family was found and fixed later that morning: what the visitor who leaves
+had asked for was left half done (PK-27). It has its own section at the end.
+
 ## What a visitor saw
 
 Every request to `https://lumenia-sponsor.avakit.workers.dev` from one location answered HTTP 400,
@@ -51,8 +54,9 @@ Node has no such rule. Every offline suite runs in Node, so none of them could s
 - `test:shared-read` (23 checks, Node) holds the helper to that, and its last section reads the
   Worker's source with the TypeScript checker: no module variable and no class field outside
   `shared-read.ts` may hold a promise.
-- `test:cancelled-request` (20 checks) runs the Worker itself in a pinned `workerd`, Cloudflare's own
-  runtime, with a stand-in for the edge that cancels a request in the middle of a read. Both run in CI.
+- `test:cancelled-request` (20 checks then, 30 since the second fault) runs the Worker itself in a
+  pinned `workerd`, Cloudflare's own runtime, with a stand-in for the edge that cancels a request in the
+  middle of a read. Both run in CI.
 
 ## Where it stands
 
@@ -154,3 +158,60 @@ And the source scan of `test:shared-read` on the sources of `186a9fc`:
 
 ❌ SHARED READ SELF-TEST 22/23
 ```
+
+## The second fault, found later the same morning: the visitor's own work
+
+The fix above protects the requests after the one that was cancelled. It does nothing for the cancelled
+one. Cloudflare stops the work of a request whose connection drops, unless that work was handed to
+`ctx.waitUntil`, which carries it on for up to 30 seconds
+([the platform's documentation](https://developers.cloudflare.com/workers/runtime-apis/context/)). The
+Worker handed over two small pieces, and nothing else.
+
+**What that did to a sender.** Making a link takes the Worker about four seconds: it checks the signed
+deposit, sends it, waits for the ledger and then writes the link on its return list. A sender who closed
+the app two seconds in had a funded link, because the transaction was already out, and no row on the
+list. Once LumenDrop 0.4.0 runs, such a link would not have come home by itself. The money was never
+out of reach: the link worked, the sender could take it back, and anybody may call the contract's
+return.
+
+**What it did to a recipient on Base.** A claim screen closed a quarter of a second into its poll left
+an attested burn unminted until the Worker's own 15-minute run.
+
+**The fix (`a1e0a6d`)** is two rules:
+
+- every request's whole work is handed to `waitUntil` at the door of the Worker, so a visitor who leaves
+  no longer stops it;
+- what has to hold even past those 30 seconds is written down when a transaction is sent, not when it is
+  seen to land: the link on the return list, a plain burn on the mint list. A row for a deposit that never
+  landed is dropped the first time the sweep looks at it.
+
+`test:cancelled-request` (30 checks) cuts the connection in the real Workers runtime while a deposit is
+being sent, while the ledger is awaited, and while the kill switch or the KMS is being read. Without the
+first rule six of its checks fail; without the second, two of them and five of `test:soroban-relay`.
+
+**The same test on the live testnet Worker, before and after.** `spike15`
+(`apps/sponsor/src/spike15-closed-app-deposit.ts`) puts 0.1 practice USDC into the shared testnet escrow
+through `/v2-deposit`, drops the connection, and asks the escrow and the Worker what became of it:
+
+| | Before | After | After |
+|---|---|---|---|
+| Worker | `48a45609` (`3d0d4bb`) | `bf59be91` (`a1e0a6d`) | `bf59be91` (`a1e0a6d`) |
+| Connection dropped | 2,006 ms after the request | 2,006 ms | 708 ms |
+| The Worker's request | cancelled, stopped after 1,983 ms | cancelled, worked on for 4,411 ms | cancelled, worked on for 4,267 ms |
+| Link | `092c1adaff191f0c9b67157dba6a9fd80c2d919d5c41331c0f4bb74ca8743f0d` | `4904c59e7706d885f9792710007202aaad61ee00c7240e64697cf22d34b6952c` | `8c57b392fd8ac5bd90dc87ffaaead993bd62eb05ab6193baf44259dfff7d0173` |
+| In the escrow | yes, 0.1 USDC | yes | yes |
+| Asked about its return | `404 {"status":"not-listed",...}` | `200 {"status":"waiting",...}` | `200 {"status":"waiting",...}` |
+| Links on the return list | 44 before, 44 after | 44, then 45 | 45, then 46 |
+
+The first three were made with a scratch copy of the script. The one in the repository was run at 10:10
+UTC on the same version, dropped after 707 ms: link
+`a471e80a721971613482d7cbf93aa32d4f3afdc123151ca558664e92c8b68d5c` is on the list, with the expiry the
+escrow stores.
+
+The Base half of the same test, both sides of the fix, is run 6 of
+[cctp-outbound-testnet.md](cctp-outbound-testnet.md).
+
+| Network | State of the second fault |
+|---|---|
+| Testnet | Fixed. Version `bf59be91`, deployed 2026-12-14 09:51:54 UTC from commit `a1e0a6d`. The first of the three links above is not on the list: `return-backfill --apply`, which runs after the 0.4.0 install, reads the sponsor's history and lists it. |
+| Mainnet | **Open.** The running version keeps no return list at all, and its escrow does not return links yet. After the owner's Worker deploy and the 0.4.0 install, the backfill lists whatever is still open. |
