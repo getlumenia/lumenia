@@ -168,7 +168,7 @@ export default async function StatsPage() {
                   <div className="stat-tile">
                     <span className="stat-num">{nf.format(near.drops_reclaimed)}</span>
                     <span className="stat-label">Returned</span>
-                    <span className="stat-sub">taken back by the sender after the link expired</span>
+                    <span className="stat-sub">back with its sender after the link expired</span>
                   </div>
                 </div>
               )}
