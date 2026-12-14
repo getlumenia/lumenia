@@ -1341,8 +1341,8 @@ async function main() {
     const never = counted({ get: ["NOT_FOUND"] });
     const cut = await metered(() => relayDepositHandler(TESTNET, realSigner, { xdr: deposit("1000000").toXDR(), senderPublicKey: sender.publicKey() }, never.deps));
     check(
-      `a deposit the RPC never shows stops polling with four subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
-      cut.used === LIMIT - 4 && never.calls.get > 0 && never.calls.get < 41,
+      `a deposit the RPC never shows stops polling with five subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
+      cut.used === LIMIT - 5 && never.calls.get > 0 && never.calls.get < 41,
       `${cut.used} used, ${never.calls.get} polls`,
     );
     check("and answers what a closed window answers: {confirmed:false} with the hash (the Worker's 202)", !!cut.out.returned && cut.out.returned.confirmed === false && /^[0-9a-f]{64}$/.test(cut.out.returned.hash), cut.out.message);
@@ -1426,11 +1426,12 @@ async function main() {
       const claim = await post("/v2-claim", { ...claimInput(), payout: payee });
       check("/v2-claim refused at simulation: one clean line (no payout address)", claim.status === 400 && clean(claim.logged, [payee]), claim.logged);
 
-      // /payout and /sweep: anti-drain refusals, logged before any network call.
+      // /payout and /sweep: anti-drain refusals of signed transactions, logged before any network call.
       const payoutTx = new TransactionBuilder(new Account(from.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.PUBLIC })
         .addOperation(Operation.payment({ destination: payee, asset: new Asset("USDC", issuer.publicKey()), amount: "4.9876543", source: from.publicKey() }))
         .setTimeout(180)
         .build();
+      signed(payoutTx, from);
       const payout = await post("/payout", { xdr: payoutTx.toXDR(), senderPublicKey: from.publicKey(), destination: payee, amount: "1.2345678" });
       check(
         "/payout with an amount that is not the declared one: one line naming the rule, neither amount, no full address",
@@ -1449,6 +1450,7 @@ async function main() {
         .addOperation(Operation.accountMerge({ destination: home, source: throwaway.publicKey() }))
         .setTimeout(180)
         .build();
+      signed(sweepTx, throwaway);
       const sweep = await post("/sweep", { xdr: sweepTx.toXDR(), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home, amount: "2.2222222" });
       check(
         "/sweep with an amount that is not the expected one: one line naming the rule, neither amount, no full address",

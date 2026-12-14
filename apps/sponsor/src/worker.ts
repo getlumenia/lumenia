@@ -12,6 +12,7 @@
  * mailer code (which reads process.env) works unchanged. getService() is called lazily
  * (inside fetch), never at module top level — env isn't available at isolate startup.
  */
+import type { SponsorConfig } from "./lib/config.js";
 import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
 import { ChannelManager } from "./lib/channels.js";
 import { signerFromSecret } from "./lib/signer.js";
@@ -393,6 +394,14 @@ const MAX_BODY_BYTES = 16 * 1024;
 /** The routes whose body carries a transaction its own account has signed (`xdr`). */
 const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim"]);
 
+/**
+ * `handler` for a transaction that `account` signed, once: the same one posted again reserves nothing,
+ * is signed by nobody and is answered undecided (lib/posted-once.ts).
+ */
+async function signedOnce<T>(config: SponsorConfig, envelope: string, account: string, handler: () => Promise<T>): Promise<T> {
+  return postedOnce(refuseUnsignedEnvelope(envelope, config.networkPassphrase, account), config.network, handler);
+}
+
 /** A transaction that is, or may be, on the network and was not seen decided: its hash is what settles it. */
 const answerUndecided = (hash?: string): Response => json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
 
@@ -764,11 +773,8 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.recipientPublicKey)) return json(400, { error: "recipientPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.recipientPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await feebumpHandler(server, config, signer, {
-          xdr: body.xdr,
-          recipientPublicKey: body.recipientPublicKey,
-          balanceId: body.balanceId,
-        }));
+        const claim = { xdr: body.xdr, recipientPublicKey: body.recipientPublicKey, balanceId: body.balanceId };
+        return json(200, await signedOnce(config, claim.xdr, claim.recipientPublicKey, () => feebumpHandler(server, config, signer, claim)));
       }
 
       if (method === "POST" && url === "/send-link") {
@@ -777,11 +783,10 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        const tx = refuseUnsignedEnvelope(body.xdr, config.networkPassphrase, body.senderPublicKey); // before a pilot place is reserved
-        const out = await postedOnce(tx, config.network, () =>
-          withPilotSlot(body.senderPublicKey!, () =>
-            sendLinkHandler(server, config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
-          ),
+        const send = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
+        // Whose it is, and whether it was posted before, come before a pilot place is reserved.
+        const out = await signedOnce(config, send.xdr, send.senderPublicKey, () =>
+          withPilotSlot(send.senderPublicKey, () => sendLinkHandler(server, config, signer, send)),
         );
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         return json(200, out);
@@ -797,12 +802,8 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await payoutHandler(server, config, signer, {
-          xdr: body.xdr,
-          senderPublicKey: body.senderPublicKey,
-          destination: body.destination,
-          amount: body.amount,
-        }));
+        const payout = { xdr: body.xdr, senderPublicKey: body.senderPublicKey, destination: body.destination, amount: body.amount };
+        return json(200, await signedOnce(config, payout.xdr, payout.senderPublicKey, () => payoutHandler(server, config, signer, payout)));
       }
 
       if (method === "POST" && url === "/sweep") {
@@ -817,13 +818,14 @@ const handlers = {
         }
         const rl = await enforceRateLimit(clientIp(request), body.throwawayPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await sweepHandler(server, config, signer, {
+        const sweep = {
           xdr: body.xdr,
           throwawayPublicKey: body.throwawayPublicKey,
           homePublicKey: body.homePublicKey,
           balanceId: body.balanceId,
           amount: body.amount,
-        }));
+        };
+        return json(200, await signedOnce(config, sweep.xdr, sweep.throwawayPublicKey, () => sweepHandler(server, config, signer, sweep)));
       }
 
       /* Circle CCTP inbound (hackathon build, 2026-09-19): the sponsor pays the Soroban fee to mint
@@ -1023,11 +1025,10 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        const tx = refuseUnsignedEnvelope(body.xdr, config.networkPassphrase, body.senderPublicKey); // before a pilot place is reserved
-        const out = await postedOnce(tx, config.network, () =>
-          withPilotSlot(body.senderPublicKey!, () =>
-            relayDepositHandler(config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
-          ),
+        const deposit = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
+        // Whose it is, and whether it was posted before, come before a pilot place is reserved.
+        const out = await signedOnce(config, deposit.xdr, deposit.senderPublicKey, () =>
+          withPilotSlot(deposit.senderPublicKey, () => relayDepositHandler(config, signer, deposit)),
         );
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         /* 202, not 200, when the transaction is on the network but we could not observe it land.
@@ -1048,7 +1049,8 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        const out = await relayReclaimHandler(config, signer, { xdr: body.xdr, senderPublicKey: body.senderPublicKey });
+        const reclaim = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
+        const out = await signedOnce(config, reclaim.xdr, reclaim.senderPublicKey, () => relayReclaimHandler(config, signer, reclaim));
         // Same 202 contract as /v2-deposit and /v2-claim: accepted, undecided, here is the hash.
         return json(out.confirmed === false ? 202 : 200, out);
       }

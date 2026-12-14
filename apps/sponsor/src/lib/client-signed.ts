@@ -31,8 +31,7 @@ export function signedBy(tx: Transaction, account: string): boolean {
 export function refuseUnsigned(tx: Transaction, account: string, now = Date.now()): void {
   if (!signedBy(tx, account)) throw new PublicRefusal(NOT_SIGNED);
   // A signed transaction is public once it has landed. Its time window is what keeps an old one from
-  // being posted again in its account's name. Inside the window a copy is still accepted here, so
-  // what it could spend is counted once per transaction (lib/posted-once.ts, lib/exit-budget.ts).
+  // being posted again in its account's name; inside the window, lib/posted-once.ts does.
   const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
   if (maxTime !== 0 && maxTime * 1000 < now) throw new PublicRefusal(TOO_LATE);
 }

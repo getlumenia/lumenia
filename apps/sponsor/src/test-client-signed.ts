@@ -13,7 +13,7 @@
  * [3] the two routes that reserve a pilot place, through worker.fetch on the mainnet pilot's
  *     settings: nobody but the wallet can touch its places, not even while the store is dying.
  * [4] a COPY of a transaction the wallet did sign (lib/posted-once.ts): public once it is on the
- *     network, and it takes no second place, share of the day or signature, on either route.
+ *     network, and it takes no second place, share of the day or signature, on any of the six.
  * [5] the mark that tells a copy from a first post: whose it is, how long it stays, when it goes.
  * [6] a late repeat, which a browser can send by itself: never a refusal, whatever the reason.
  *
@@ -109,6 +109,13 @@ function installStore(failing: () => string | null = () => null, losing: () => s
       if (op === "INCR") return { result: add(1) };
       if (op === "DECR") return { result: add(-1) };
       if (op === "INCRBY") return { result: add(Number(value)) };
+      if (op === "SADD" || op === "SREM" || op === "SCARD") {
+        const names = new Set((store.get(key!) ?? "").split(" ").filter(Boolean));
+        if (op === "SCARD") return { result: names.size };
+        const moved = op === "SADD" ? !names.has(value!) && !!names.add(value!) : names.delete(value!);
+        store.set(key!, [...names].join(" "));
+        return { result: moved ? 1 : 0 };
+      }
       if (op === "EXPIRE" || op === "PEXPIRE") return { result: 1 };
       throw new Error(`unexpected store command ${op}`);
     });
@@ -373,6 +380,8 @@ async function localLedger() {
       return void send({ hash: hashOf.get(envelope), ledger: 7, successful: true });
     }
     if (url.startsWith("/claimable_balances")) return void send({ _links: {}, _embedded: { records: [{ id: BALANCE_ID }] } });
+    // The SDK asks whether an account that is paid wants a memo; these do not exist here.
+    if (url.startsWith("/accounts/")) return void res.writeHead(404, { "content-type": "application/problem+json" }).end(JSON.stringify({ status: 404, title: "Resource Missing" }));
     const { id, method } = JSON.parse(body) as { id: number; method: string };
     if (method !== "simulateTransaction") throw new Error(`unexpected RPC call ${method}`);
     if (rpc.hold) await new Promise<void>((go) => rpc.waiting.push(go));
@@ -391,9 +400,10 @@ async function copies(): Promise<void> {
     const { store, log } = installStore();
     onMainnetPilot({ HORIZON_URL: ledger.url, SOROBAN_RPC_URL: ledger.url, HORIZON_FALLBACK_URL: "none", SOROBAN_RPC_FALLBACK_URL: "none" });
     await approvePilot(wallet.publicKey());
-    const onMain = (ops: xdr.Operation[], opts: { fee?: string; sequence?: string } = {}) => signed(build(ops, { network: Networks.PUBLIC, ...opts }), wallet);
-    /** Everything counted in somebody's name: the pilot's places and the day's budgets. */
-    const counted = () => JSON.stringify([...store].filter(([k]) => /^(pilot:mainnet:tx|caps|sends):/.test(k)).sort());
+    const onMain = (ops: xdr.Operation[], opts: { fee?: string; sequence?: string; maxTime?: number } = {}) => signed(build(ops, { network: Networks.PUBLIC, ...opts }), wallet);
+    /** Everything counted in somebody's name: the pilot's places, the day's budgets and fees, the ways out. */
+    const counted = () => JSON.stringify([...store].filter(([k]) => /^(pilot:mainnet:tx|caps|sends|exits):/.test(k)).sort());
+    const undecided = (a: Answer, tx: Transaction) => a.status === 202 && a.error === "submit unconfirmed" && a.body.hash === tx.hash().toString("hex");
 
     const send = onMain(sendOps());
     const first = await post("/send-link", send);
@@ -405,7 +415,7 @@ async function copies(): Promise<void> {
     for (const tx of [send, sponsorSigned, send, sponsorSigned, send, send]) again.push(await post("/send-link", tx));
     check(
       "/send-link: six copies are answered undecided, with the hash to ask the ledger about",
-      again.every((a) => a.status === 202 && a.error === "submit unconfirmed" && a.body.hash === send.hash().toString("hex")),
+      again.every((a) => undecided(a, send)),
       [...new Set(again.map((a) => `${a.status} ${JSON.stringify(a.body)}`))].join(" | "),
     );
     check("/send-link: and take no place, no share of the day and no submission", counted() === before && ledger.posts.length === 1, `${ledger.posts.length} submitted`);
@@ -419,7 +429,7 @@ async function copies(): Promise<void> {
     for (let i = 0; i < 1_000 && ledger.rpc.waiting.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
     const during = counted();
     const copy = await post("/v2-deposit", deposit);
-    check("/v2-deposit: a copy posted while the first is on its way is undecided too, and takes no place", copy.status === 202 && copy.body.hash === deposit.hash().toString("hex") && counted() === during && store.get(placesKey) === "3", `${copy.status} ${JSON.stringify(copy.body)}, ${store.get(placesKey)} places`);
+    check("/v2-deposit: a copy posted while the first is on its way is undecided too, and takes no place", undecided(copy, deposit) && counted() === during && store.get(placesKey) === "3", `${copy.status} ${JSON.stringify(copy.body)}, ${store.get(placesKey)} places`);
     ledger.rpc.hold = false;
     ledger.rpc.waiting.forEach((go) => go());
     const refused = await onItsWay;
@@ -427,11 +437,42 @@ async function copies(): Promise<void> {
     log.length = 0;
     const retried = await post("/v2-deposit", deposit);
     check("/v2-deposit: one that did not happen may be posted again: its mark came back with the place", retried.status === 400 && log.some((c) => c[0] === "INCR" && c[1] === placesKey), `${retried.status}`);
+
+    // The ways out need no place, and each copy of one was a bid from the day's fees, a signature and a submission.
+    const me = wallet.publicKey();
+    const usdcHome = Operation.payment({ destination: home, asset: USDC, amount: "1", source: me });
+    const waysOut: Array<[path: string, ops: xdr.Operation[]]> = [
+      ["/feebump", [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]],
+      ["/payout", [Operation.payment({ destination: exchange, asset: USDC, amount: "1", source: me })]],
+      ["/sweep", [usdcHome, Operation.changeTrust({ asset: USDC, limit: "0", source: me }), Operation.accountMerge({ destination: home, source: me })]],
+    ];
+    for (const [i, [path, ops]] of waysOut.entries()) {
+      const tx = onMain(ops, { sequence: String(50 + i), maxTime: 0 }); // with no end: nothing but the mark stops a copy
+      const landed = await post(path, tx);
+      const [spent, submitted] = [counted(), ledger.posts.length];
+      const repeats = [await post(path, tx), await post(path, tx), await post(path, tx)];
+      check(
+        `${path}: lands once, and its copies are undecided, with no bid, count, signature or submission`,
+        landed.status === 200 && repeats.every((a) => undecided(a, tx)) && counted() === spent && ledger.posts.length === submitted,
+        `${landed.status}, then ${repeats.map((a) => a.status).join(",")}, ${ledger.posts.length - submitted} submitted again`,
+      );
+    }
+    const takeBack = onMain([new Contract(ESCROW).call("reclaim", key(wallet), link())], { fee: "1000000", sequence: "60" });
+    ledger.rpc.waiting.length = 0;
+    ledger.rpc.hold = true;
+    const going = post("/v2-reclaim", takeBack);
+    for (let i = 0; i < 1_000 && ledger.rpc.waiting.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    const second = await post("/v2-reclaim", takeBack);
+    check("/v2-reclaim: a copy posted while the first is on its way is undecided, and asks the RPC nothing", undecided(second, takeBack) && ledger.rpc.waiting.length === 1, `${second.status}, ${ledger.rpc.waiting.length} asked`);
+    ledger.rpc.hold = false;
+    ledger.rpc.waiting.forEach((go) => go());
+    const ended = await going;
+    const next = await post("/v2-reclaim", takeBack);
+    check("/v2-reclaim: one that was refused may be posted again", ended.status === 400 && next.status === 400, `${ended.status}, ${next.status}`);
   } finally {
     Object.assign(console, quiet);
     ledger.close();
   }
-
 }
 
 /** Every reason a signed route has for refusing, met by a transaction it already took. */

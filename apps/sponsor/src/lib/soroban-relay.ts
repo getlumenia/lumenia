@@ -969,13 +969,14 @@ export async function relayDepositHandler(
     /* Charge, sign, send and watch (`payAndSubmit`). It throws a plain Error, or RelayBusyError
      * (503), only when nothing reached the network: the fee budget refused, the signer threw, the
      * send was refused outright, ERROR, or TRY_AGAIN_LATER. Those are the branches that can
-     * honestly say the money did not move, and the catch below gives the cap back for them. Three
-     * subrequests are reserved after the window: the cap release below, the pilot slot's and the
-     * transaction's mark (worker.ts: withPilotSlot, postedOnce), all for an on-ledger FAILED. */
+     * honestly say the money did not move, and the catch below gives the cap back for them. Four
+     * subrequests are reserved after the window, all for an on-ledger FAILED: the cap release below,
+     * the pilot slot's, the transaction's mark and the last look at that mark before the refusal goes
+     * out (worker.ts: withPilotSlot, signedOnce, unlessPostedBefore). */
     const { hash, got } = await payAndSubmit(server, signer, feeBump, "v2-deposit", deps, {
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
-      reserve: 3,
+      reserve: 4,
       onSent: () => listForReturn(config, calledFn, args),
       feeBudget: valueInFeeBudget(),
     });
@@ -1089,10 +1090,12 @@ export async function relayReclaimHandler(
     config.networkPassphrase,
   );
   refuseInflatedBid(feeBump, inner, "v2-reclaim");
-  // Charge the bid, sign, send and watch: the same single step every relay uses (`payAndSubmit`).
+  // Charge the bid, sign, send and watch: the same single step every relay uses (`payAndSubmit`). Two
+  // subrequests are reserved for an on-ledger FAILED: the transaction's mark and the last look at it.
   const { hash, got } = await payAndSubmit(server, signer, feeBump, "v2-reclaim", deps, {
     pollMs: V2_SUBMIT_POLL_MS,
     maxPolls: V2_SUBMIT_MAX_POLLS,
+    reserve: 2,
   });
   if (got.status === rpc.Api.GetTransactionStatus.FAILED) throw new Error(`v2-reclaim tx ${got.status}`);
   if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
