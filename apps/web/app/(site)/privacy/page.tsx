@@ -191,7 +191,7 @@ export default function Privacy() {
               later, if the recipient already had a home account, the move from that new account into
               it. Both hops are public.
             </li>
-            <li>if nobody claims it and the sender takes it back: that return, too.</li>
+            <li>if nobody claims it and the money goes back to its sender: that return, too.</li>
           </ul>
           <p>
             The link&apos;s id is written next to both the sender and the account that claimed it, so
@@ -231,6 +231,19 @@ export default function Privacy() {
               sponsor sees what that transaction names.
             </li>
             <li>
+              <strong>So that unclaimed money can go back:</strong> the id of a link you sent and the date
+              it ends, until the link is settled. After that, for 90 days, only what became of it: sent
+              back, and by which transaction, or nothing left to send back. No name, amount or account is
+              kept beside it, and the ledger shows all of it too.
+            </li>
+            <li>
+              <strong>Daily counts for your account:</strong> how many payments, claims, moves home and
+              transfers out it asked the sponsor to pay for that day, and how often it took practice
+              dollars. Practice dollars are also counted for your IP address, or the block it belongs to.
+              These keep one person from using up what everybody shares, and each is deleted two days after
+              the last thing it counted.
+            </li>
+            <li>
               <strong>When someone claims:</strong> the link&apos;s id and the brand-new account that
               receives the money. The ledger already shows anyone which account claimed which link, so
               the sponsor learns nothing new about who claimed what, apart from the IP address of the
@@ -247,6 +260,13 @@ export default function Privacy() {
               <strong>Bringing dollars from Base</strong> (practice money only): the id of your Base
               transaction. The sponsor asks Circle for its attestation and pays the fee. Both public
               ledgers show your Base address and your Lumenia account.
+            </li>
+            <li>
+              <strong>Sending dollars to Base</strong> (practice money only): the transaction you signed,
+              with your account, the Base address you typed and the amount. The sponsor pays the fee, asks
+              Circle for its attestation and finishes the transfer on Base. For a week it keeps the ids of
+              the two transactions and how far the transfer got, and for two days how many such transfers
+              your account made. Both public ledgers show both addresses.
             </li>
             <li>
               <strong>Counters:</strong> a few named events, such as &quot;claim succeeded&quot; or
