@@ -283,8 +283,13 @@ export function classifyClaimError(err: unknown): ClaimErrorInfo {
   /* What is left: an operator halt (indefinite) and a counter the sponsor could not read. Only a
    * sentence that says "shortly" is worth a button - the screens hide the retry when `retryable`
    * is false, and on the claim route a reload is no substitute, because the bearer key was
-   * stripped from the address. */
-  if (status === 503 || /halt|paused|unavailable/i.test(blob)) {
+   * stripped from the address.
+   *
+   * In the SPONSOR's words only. An answer with a status and no `error` is a page of the platform's
+   * or Horizon's own ("Service Unavailable"): nobody paused anything, and a tap in a moment works, so
+   * it falls through to the retryable answer below. */
+  const sponsorSaid = status === null || /"error"\s*:\s*"/.test(blob);
+  if (sponsorSaid && (status === 503 || /halt|paused|unavailable/i.test(blob))) {
     const said = actionableRefusal(blob);
     return {
       kind: "paused",

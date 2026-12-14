@@ -502,6 +502,18 @@ async function main() {
   const operatorHalt = classifyClaimError(sponsorError("/v2-claim", 503, '{"error":"sponsor temporarily halted"}'));
   ok("the operator's halt reads as paused, with no button", operatorHalt.kind === "paused" && operatorHalt.retryable === false);
   ok("  ...and the three waits are three different kinds", new Set([feeBudget.kind, busyRelay.kind, operatorHalt.kind]).size === 3);
+  // A pause is the sponsor's to announce. The same status from the platform in front of it, or from
+  // Horizon, is nobody pausing anything, and a tap in a moment works.
+  const busyHorizon = Object.assign(new Error("Request failed with status code 503"), { response: { status: 503, data: { title: "Service Unavailable", status: 503 } } });
+  for (const [what, cause] of [
+    ["Cloudflare's page for a Worker out of its resources", sponsorError("/v2-claim", 503, "<html><title>Worker exceeded resource limits | Cloudflare</title>error code: 1102</html>")],
+    ["a proxy's 'Service Temporarily Unavailable'", sponsorError("/feebump", 503, "<html><h1>503 Service Temporarily Unavailable</h1></html>")],
+    ["a Worker replaced mid-request", sponsorError("/v2-claim", 503, "Your worker restarted mid-request. Please try sending the request again.")],
+    ["Horizon's own 503", busyHorizon],
+  ] as [string, unknown][]) {
+    const said = classifyClaimError(cause);
+    ok(`${what} is not read as a pause, and keeps its button`, said.kind === "unknown" && said.retryable === true);
+  }
 
   // --- the same causes when an account could not be OPENED (lib/open-account-failure.ts) ------
   const w = copy.openAccount;
@@ -515,6 +527,7 @@ async function main() {
     ["an answer this phone would not sign", new Error("The server returned a transaction this app did not ask for, so nothing was signed."), w.refused],
     ["no connection", new TypeError("Failed to fetch"), w.offline],
     ["a server error", sponsorError("/create-account", 500, '{"error":"request failed"}'), w.unknown],
+    ["a 503 page of the platform's", sponsorError("/create-account", 503, "<html><h1>503 Service Temporarily Unavailable</h1></html>"), w.unknown],
     ["nothing at all", undefined, w.unknown],
   ];
   for (const [what, cause, words] of said) ok(`opening an account, ${what}: its own sentence`, openAccountFailure(cause) === words);
