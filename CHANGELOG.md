@@ -189,8 +189,10 @@ itself only when the escrow answers that it can.
 - **The release pins are the public runner's hashes.** The same source, compiler and CLI build
   other bytes of the same size on the Linux runner than on macOS (0.3.0 `a51afdd3...` against
   `eaa7113b...`, 0.4.0 `f09e9f14...` against `29828751...`), so a pin written from a Mac build
-  could never be reached by the release workflow. Testnet runs the macOS builds, which no public
-  build reproduces; mainnet is to get only released files (`security/REMEDIATION_LOG.md`, PK-19).
+  could never be reached by the release workflow. Mainnet is to get only released files.
+- **What testnet runs is the program a release publishes.** Both builds of a version have the same
+  functions in another order; `ops/wasm-program.py` shows it, and CI checks it for 0.3.0 and 0.4.0 on
+  every push (`security/REMEDIATION_LOG.md`, PK-19).
 
 ### SOW 3: the money screens, after our own reviews (2026-12-14)
 

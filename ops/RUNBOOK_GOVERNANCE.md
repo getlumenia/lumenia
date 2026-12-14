@@ -22,9 +22,10 @@ the build (SEP-55) and publishes `lumen_drop-<version>.wasm` on the release.
 
 The pins are the public runner's hashes (Linux x86_64). The two builds testnet runs are macOS
 builds of the same source, made before the public build existed: the Linux runner gives other
-bytes for the same commit (CI, 2026-12-13), so they are not pins and carry no attestation. On
-mainnet, propose and install only a file that `ops/mainnet-owner.sh fetch` downloaded and
-checked.
+bytes for the same commit (CI, 2026-12-13), so they are not pins and carry no attestation. They are
+the same programs, with their functions in another order (`ops/wasm-program.py`, checked by CI since
+2026-12-14). On mainnet, propose and install only a file that `ops/mainnet-owner.sh fetch`
+downloaded and checked.
 
 ## 2. The tools
 

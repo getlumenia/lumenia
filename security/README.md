@@ -87,8 +87,13 @@ The pins are the public runner's hashes. They were first written from macOS arm6
 2026-12-13 CI's `contract-pin` job ran the release's build on the Linux runner and got other
 bytes of the same size for the same source, rustc and CLI: 0.3.0 `a51afdd3...` (two runs) against
 `eaa7113b...` on macOS, and 0.4.0 `f09e9f14...` against `29828751...`. The pins were corrected to
-the runner's hashes that day (REMEDIATION_LOG.md, PK-19). Testnet runs the macOS builds, which no
-public build reproduces and which carry no attestation; mainnet is to get only released files.
+the runner's hashes that day (REMEDIATION_LOG.md, PK-19). Testnet has the macOS builds, which carry no
+attestation; mainnet is to get only released files.
+
+**Both builds of a version are the same program.** `ops/wasm-program.py` gives a wasm one fingerprint
+whatever order its functions are in, and since 2026-12-14 CI checks on every push that the public
+builds of 0.3.0 and 0.4.0 have the fingerprints of the files testnet has (TOOL_OUTPUTS.md, row 24).
+What was tested and rehearsed on testnet is what mainnet will get, its functions in another order.
 
 ### Hashes
 

@@ -371,4 +371,6 @@ x86_64), where macOS arm64 gives `eaa7113b...` and `29828751...` for the same co
 CLI: the same sizes (23,108 and 34,602 bytes), other bytes. [`release-pins.txt`](release-pins.txt)
 therefore pins what the public runner builds, which is what the release workflow attests and
 the only wasm proposed on mainnet; to reproduce a pin, build on Linux x86_64. Testnet runs the
-two macOS builds, installed and proposed before the public build existed.
+two macOS builds, installed and proposed before the public build existed. They are the same programs
+with their functions in another order: `python3 ops/wasm-program.py A.wasm B.wasm` compares two
+builds that way, and CI does it on every push.

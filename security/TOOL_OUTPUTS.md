@@ -66,6 +66,7 @@ wasm: row 21 rebuilds the contract with the third file in the tree and gets the 
 
 | 22 | The mutation run and Scout on the public Linux runner (the same CI run, 2026-12-13) | Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 14 min, the result of row 20. Scout **could not run** (its detector library does not build, as in row 9) | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
 | 23 | The whole workflow again, now that a surviving mutant and an unread finding fail it (CI run 49284789437 on `3d2a305`, 2026-12-14) | Fuzzing: **95,781 runs, no crash**, coverage 9,417. Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 8 min. Scanner: `errors: []`, the same findings as in row 15 and no other. Scout **could not run** | [27](tool-outputs/27-ci-contract-security-2026-12-14-v0.4.0.txt) |
+| 24 | `ops/wasm-program.py` on the public builds and on the files testnet has (CI run 49310424834 on `a043667`, 2026-12-14) | **The same program**, for 0.4.0 (`f09e9f14...` and `29828751...`) and for 0.3.0 (`a51afdd3...` and `eaa7113b...`): other bytes, the functions in another order, every other section equal | [28](tool-outputs/28-same-program-2026-12-14.txt) |
 
 The 0.4.0 source was committed on 2026-12-13 (`591efb3` to `0dee5f1`), after rows 1 to 13. CI's `contract-pin`
 job has built it since (see below), and the `contract-security` workflow, which carries the fuzzer
@@ -76,7 +77,7 @@ the branch was cut into small commits is in [commit-map.md](../evidence/sow3/com
 
 ## Details
 
-### Build and reproducibility (rows 1, 2 and 21)
+### Build and reproducibility (rows 1, 2, 21 and 24)
 
 The built wasm carries this contract metadata (raw output 00): `binver: 0.4.0`,
 `source_repo: github:getlumenia/lumenia`, `rsver: 1.96.0`, `rssdkver: 26.1.1#8ac18efb...` and
@@ -93,6 +94,15 @@ same rustc and CLI) and got other bytes of the same size: 0.3.0 `a51afdd3...` ag
 first), and 0.4.0 `f09e9f14...` against `29828751...` (34,602 bytes; run 49162706681). The pins
 were corrected to the runner's hashes that day. The runner printed the same `binver`,
 `source_repo`, `rsver` and `cliver` entries as above.
+
+What differs is the order of the functions, and with it the number every call names (row 24).
+`ops/wasm-program.py` gives each function a value made of its own instructions and of the values of
+the functions it calls, whatever their numbers, and hashes all of them with the exports, the imports,
+the memory, the globals and the data. The public build and the Mac build of each version have the same
+result, and their spec and metadata sections are byte for byte the same. The tool's self-test runs in
+the same job: five random orders of the same functions keep the value, and 300 single-bit changes in
+the code each move it. The order also moves with `Cargo.lock`, so a dependency update of this crate
+changes the hash even when the compiled code stays the same (`release-pins.txt`).
 
 Row 21 repeats row 2 on 2026-12-13 with the added test in the tree: an empty target directory, the
 same macOS machine, and the hash of row 1 again. The runner has built `f09e9f14...` three times

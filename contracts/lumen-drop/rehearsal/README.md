@@ -55,9 +55,10 @@ interface), and with the CLI or rustc version, so what is proposed must be the f
 workflow builds and attests (`.github/workflows/contract-release.yml`).
 
 Both files above are macOS arm64 builds. The release workflow builds the same two versions to
-other hashes ([`../release-pins.txt`](../release-pins.txt): the platform is part of the build),
-and the rehearsal has not been run on those files yet. Before the mainnet install, download
-them (`ops/mainnet-owner.sh fetch 0.3.0`, then `fetch 0.4.0`) and run step 4 of `run.sh` with
+other hashes: the same programs with their functions in another order, which CI checks on every push
+([`../release-pins.txt`](../release-pins.txt), `ops/wasm-program.py`). The rehearsal has not been run
+on those files themselves yet. Before the mainnet install, download them
+(`ops/mainnet-owner.sh fetch 0.3.0`, then `fetch 0.4.0`) and run step 4 of `run.sh` with
 `LUMENDROP_WASM_FROM` and `LUMENDROP_WASM_TO` pointing at them.
 
 What the mainnet run found: the 1.50 USDC the escrow has held is three 0.50 USDC links deposited
