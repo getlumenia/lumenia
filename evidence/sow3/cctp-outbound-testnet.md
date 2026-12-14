@@ -259,10 +259,10 @@ never sees this, which is why runs 3 and 4 looked clean. Asked from Cloudflare's
 | `base-public.nodies.app` | 23 of 23 |
 
 So the quote offered the Worker's own mint on and off: with the key just set, 1 of 29 quotes said it
-would mint. Two fixes followed. A refused request now goes to the next endpoint (`1bf2ac8`). And the
+would mint. Two fixes followed. A refused request now goes to the next endpoint (`e8ca35e`). And the
 endpoint counts calls, not requests, so it can serve half a batch and refuse the rest inside an HTTP
 200: of 120 batches of five, 74 came back whole, 31 as HTTP 429 and 15 half refused. That counts as a
-refusal too (`3d0d4bb`). Measured on the deployed Worker after the first fix, 14 of 16 quotes said
+refusal too (`be31f84`). Measured on the deployed Worker after the first fix, 14 of 16 quotes said
 `workerMints: true`; after the second, 30 of 30.
 
 **5. The recipient closes the claim screen.** `spike14` (`apps/sponsor/src/spike14-closed-tab-mint.ts`)
@@ -283,7 +283,7 @@ read from Base Sepolia. Every mint was sent by the Worker's minter key and cost 
 
 The second column is a fault this run found. The Worker handed a mint to `waitUntil` once it had begun
 one, but the reads before it died with the connection, so a screen closed in the first instant left
-the money to the 15-minute run. Since `a1e0a6d` the whole of every request is handed over, and the two
+the money to the 15-minute run. Since `9476cda` the whole of every request is handed over, and the two
 columns after it are the same test on the fixed version. The same fault, on the sender's side, is in
 [incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md).
 

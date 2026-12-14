@@ -45,7 +45,7 @@ bootstrap and the signer probe never did.
 
 Node has no such rule. Every offline suite runs in Node, so none of them could show it.
 
-## The fix (`bb9c132`)
+## The fix (`58850ad` to `6b4cd48`)
 
 - `apps/sponsor/src/lib/shared-read.ts`: between requests the Worker keeps answers, never promises. A
   read in flight may be joined and is never needed: when its request is gone, the first request to
@@ -62,7 +62,7 @@ Node has no such rule. Every offline suite runs in Node, so none of them could s
 
 | Network | State |
 |---|---|
-| Testnet | Fixed. Version `06a5727e`, deployed 2026-12-14 04:54:35 UTC from commit `bb9c132`; `/health` answered 200 four times out of four right after, and the checks are in [deploy-check.md](deploy-check.md). |
+| Testnet | Fixed. Version `06a5727e`, deployed 2026-12-14 04:54:35 UTC from the tree of `6b4cd48` (`/health` named it `bb9c132`); `/health` answered 200 four times out of four right after, and the checks are in [deploy-check.md](deploy-check.md). |
 | Mainnet | **Open.** The running version still shares the kill switch's read. `/health` answered 200 when it was checked that morning; a visitor who leaves at the wrong moment can stop a copy of it at any time, until the copy is recycled. The fix goes live with the next mainnet deploy. |
 
 **A limit that stays:** the outside checks ask from one place. A fault in one copy of the Worker shows
@@ -72,9 +72,9 @@ visitor is served.
 ## The same test on the old and on the new code
 
 Both runs: `workerd 1.20261208.1` on the same machine, 2026-12-14. The first uses the sources of
-`186a9fc` with the new test file added.
+`5043819` with the new test file added.
 
-Before (`186a9fc`):
+Before (`5043819`):
 
 ```
 workerd 1.20261208.1 (WORKERD_BIN), the Worker is 1971 KB
@@ -107,7 +107,7 @@ the suite could not run to its end: Error: waited 15 s for: a read to replace it
 exit 1
 ```
 
-After (`bb9c132`):
+After (`6b4cd48`):
 
 ```
 workerd 1.20261208.1 (WORKERD_BIN), the Worker is 1945 KB
@@ -148,7 +148,7 @@ workerd 1.20261208.1 (WORKERD_BIN), the Worker is 1945 KB
 exit 0
 ```
 
-And the source scan of `test:shared-read` on the sources of `186a9fc`:
+And the source scan of `test:shared-read` on the sources of `5043819`:
 
 ```
 [5] the rule: nothing else in the Worker keeps a promise between requests
@@ -177,7 +177,7 @@ return.
 **What it did to a recipient on Base.** A claim screen closed a quarter of a second into its poll left
 an attested burn unminted until the Worker's own 15-minute run.
 
-**The fix (`a1e0a6d`)** is two rules:
+**The fix (`4167f2d` to `9476cda`)** is two rules:
 
 - every request's whole work is handed to `waitUntil` at the door of the Worker, so a visitor who leaves
   no longer stops it;
@@ -195,7 +195,7 @@ through `/v2-deposit`, drops the connection, and asks the escrow and the Worker 
 
 | | Before | After | After |
 |---|---|---|---|
-| Worker | `48a45609` (`3d0d4bb`) | `bf59be91` (`a1e0a6d`) | `bf59be91` (`a1e0a6d`) |
+| Worker, and the commit behind it | `48a45609`, `be31f84` | `bf59be91`, `9476cda` | `bf59be91`, `9476cda` |
 | Connection dropped | 2,006 ms after the request | 2,006 ms | 708 ms |
 | The Worker's request | cancelled, stopped after 1,983 ms | cancelled, worked on for 4,411 ms | cancelled, worked on for 4,267 ms |
 | Link | `092c1adaff191f0c9b67157dba6a9fd80c2d919d5c41331c0f4bb74ca8743f0d` | `4904c59e7706d885f9792710007202aaad61ee00c7240e64697cf22d34b6952c` | `8c57b392fd8ac5bd90dc87ffaaead993bd62eb05ab6193baf44259dfff7d0173` |
@@ -213,5 +213,5 @@ The Base half of the same test, both sides of the fix, is run 6 of
 
 | Network | State of the second fault |
 |---|---|
-| Testnet | Fixed. Version `bf59be91`, deployed 2026-12-14 09:51:54 UTC from commit `a1e0a6d`. The first of the three links above is not on the list: `return-backfill --apply`, which runs after the 0.4.0 install, reads the sponsor's history and lists it. |
+| Testnet | Fixed. Version `bf59be91`, deployed 2026-12-14 09:51:54 UTC from the tree of `9476cda`. The first of the three links above is not on the list: `return-backfill --apply`, which runs after the 0.4.0 install, reads the sponsor's history and lists it. |
 | Mainnet | **Open.** The running version keeps no return list at all, and its escrow does not return links yet. After the owner's Worker deploy and the 0.4.0 install, the backfill lists whatever is still open. |
