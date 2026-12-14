@@ -32,6 +32,8 @@ import {
 } from "@stellar/stellar-sdk";
 import { FEE_BUDGET_REFUSAL, isPublicRefusal } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
+import { CLAIM_LOCK_SECONDS } from "./lib/claim-lock.js";
+import { claimMessageBytes } from "./lib/claim-message.js";
 import { makeConfig, type SponsorConfig } from "./lib/config.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import {
@@ -305,6 +307,9 @@ function installFakeKv() {
   const log: Array<{ key: string; delta: bigint }> = [];
   /** Every ZADD: the rows the deposit relay wrote to the return index (lib/return-index.ts). */
   const listed: string[][] = [];
+  /** The claim locks (lib/claim-lock.ts), each with the TTL it was given, and how many were taken. */
+  const locks = new Map<string, { value: string; ttl: number }>();
+  let locksTaken = 0;
   process.env.KV_REST_API_URL = "https://fake-kv.test";
   process.env.KV_REST_API_TOKEN = "t";
   globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
@@ -315,6 +320,21 @@ function installFakeKv() {
         if (op === "EXPIRE") return { result: 1 };
         if (op === "ZADD") {
           listed.push(cmds[i]!);
+          return { result: 1 };
+        }
+        // SET <key> <value> NX EX <ttl>, GET, and EVAL <script> 1 <key> <held> [<next> <ttl>]: all the lock uses.
+        if (op === "SET") {
+          if (locks.has(key!)) return { result: null };
+          locksTaken++;
+          locks.set(key!, { value: arg!, ttl: Number(cmds[i]![5]) });
+          return { result: "OK" };
+        }
+        if (op === "GET") return { result: locks.get(key!)?.value ?? null };
+        if (op === "EVAL") {
+          const [name, held, next, ttl] = cmds[i]!.slice(3);
+          if (locks.get(name!)?.value !== held) return { result: 0 };
+          if (next === undefined) locks.delete(name!);
+          else locks.set(name!, { value: next, ttl: Number(ttl) });
           return { result: 1 };
         }
         if (op !== "INCRBY") throw new Error(`unexpected command ${op}`);
@@ -345,7 +365,11 @@ function installFakeKv() {
       store.clear();
       log.length = 0;
       listed.length = 0;
+      locks.clear();
+      locksTaken = 0;
     },
+    locks,
+    locksTaken: () => locksTaken,
     /** The return-index rows written since the last reset, each as its ZADD command. */
     listed: () => listed,
     dayReleases: () => count(":day:", -1),
@@ -458,6 +482,12 @@ const claimInput = () => ({
   payout: stranger.publicKey(),
   sigHex: "cd".repeat(64),
 });
+
+/** A claim the link key really signed, as the browser sends it. */
+function signedClaim(linkKey: Keypair, payout: string, method: "claim" | "claim_share" = "claim") {
+  const message = claimMessageBytes({ group: method === "claim_share", passphrase: Networks.TESTNET, contract: CONTRACT, linkPublicKey: linkKey.rawPublicKey(), payout });
+  return { method, linkHex: Buffer.from(linkKey.rawPublicKey()).toString("hex"), payout, sigHex: Buffer.from(linkKey.sign(message)).toString("hex") };
+}
 
 /** A diagnostic event shaped like the one the host records when a call reverts. */
 function errorEvent(err: xdr.ScError): xdr.DiagnosticEvent {
@@ -1450,6 +1480,82 @@ async function main() {
         Object.assign(proto, saved);
       }
     }
+  }
+
+  console.log("\n[19] one sponsor-paid claim at a time for one link: the second call never pays for a claim that can only fail");
+  {
+    const kv = installFakeKv();
+    const [mine, theirs] = [Keypair.random().publicKey(), Keypair.random().publicKey()];
+    /** A ledger on which every claim still simulates, because none has landed, until `get` says one did. */
+    const plan: { get: GetPlan[] } = { get: ["NOT_FOUND"] };
+    const net = fakeRpc(plan);
+    const claim = (input: ReturnType<typeof signedClaim>) =>
+      outcomeOf(() => relayClaimHandler(TESTNET, realSigner, input, undefined, { rpc: net.factory, pollMs: 1, maxPolls: 2_000 }));
+    const until = async (ready: () => boolean) => {
+      for (let i = 0; i < 5_000 && !ready(); i++) await new Promise((r) => setTimeout(r, 1));
+    };
+
+    const single = Keypair.random();
+    const first = claim(signedClaim(single, mine));
+    await until(() => net.calls.get > 0); // sent, and being watched
+    const key = `v2claim:testnet:${CONTRACT}:${Buffer.from(single.rawPublicKey()).toString("hex")}`;
+    check("the lock is per network, escrow and link, and outlives the claim's 60 s time bound by itself", kv.locks.get(key)?.ttl === CLAIM_LOCK_SECONDS && CLAIM_LOCK_SECONDS > 60, [...kv.locks.keys()].join(" "));
+    const again = await claim(signedClaim(single, mine));
+    const other = await claim(signedClaim(single, theirs));
+    check("two more calls for a link whose claim is under way send nothing and pay nothing", net.calls.send === 1 && kv.feeCharges() === 1, `${net.calls.send} sent, ${kv.feeCharges()} fees charged`);
+    check(
+      "another payout is asked to try again in the words the claim screen offers its retry on, and is given no hash",
+      other.busy && /network is busy/i.test(other.message) && /try again shortly/.test(other.message) && other.hash === undefined,
+      other.message || JSON.stringify(other.returned),
+    );
+    plan.get = ["SUCCESS"];
+    const landed = await first;
+    check(
+      "the same claim again is answered with the first one's hash, undecided (the Worker's 202)",
+      again.returned?.confirmed === false && landed.returned?.confirmed === true && again.hash === landed.hash,
+      again.message || JSON.stringify(again.returned),
+    );
+    check("once the first one's outcome is known the lock is gone", kv.locks.size === 0, [...kv.locks.keys()].join(" "));
+
+    plan.get = ["NOT_FOUND"];
+    net.calls.send = 0;
+    const pool = Keypair.random();
+    const shares = [claim(signedClaim(pool, mine, "claim_share")), claim(signedClaim(pool, theirs, "claim_share"))];
+    await until(() => net.calls.send === 2 && [...kv.locks.values()].every((l) => /[0-9a-f]{64}$/.test(l.value)));
+    const shareAgain = await claim(signedClaim(pool, mine, "claim_share"));
+    plan.get = ["SUCCESS"];
+    const [share] = await Promise.all(shares);
+    check("a group link: two payouts at once both go out, and only the same payout twice does not", net.calls.send === 2 && shareAgain.hash === share!.hash && shareAgain.returned?.confirmed === false, `${net.calls.send} sent, ${shareAgain.message}`);
+
+    kv.reset();
+    const onPublicId = Keypair.random();
+    const simulated = net.calls.simulate;
+    await claim({ ...signedClaim(onPublicId, mine), sigHex: "cd".repeat(64) });
+    await claim({ ...signedClaim(onPublicId, mine), payout: theirs });
+    check("a call the link key did not sign for that payout goes to the simulation without a lock, so a stranger cannot hold a link", kv.locksTaken() === 0 && net.calls.simulate === simulated + 2, `${kv.locksTaken()} locks taken`);
+
+    const unanswered = signedClaim(Keypair.random(), mine);
+    const lost = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, unanswered, undefined, depsFor({ send: "THROW_UNANSWERED" }).deps));
+    const retried = depsFor({ get: ["SUCCESS"] });
+    const retry = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, unanswered, undefined, retried.deps));
+    check("a claim whose send went unanswered keeps the lock, and a retry is handed its hash instead of paying twice", lost.unconfirmed && retry.returned?.confirmed === false && retry.hash === lost.hash && retried.calls.send === 0, retry.message);
+    const late = signedClaim(Keypair.random(), mine);
+    await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, late, undefined, depsFor({ get: ["NOT_FOUND"] }).deps));
+    check("so does one the ledger had not shown when the window closed", [...kv.locks.keys()].some((k) => k.endsWith(late.linkHex)));
+    const refused = signedClaim(Keypair.random(), mine);
+    for (const refusal of [{ sim: { error: "HostError: Error(Contract, #4)" } }, { send: "TRY_AGAIN_LATER" }, { get: ["FAILED"] }] as Array<Parameters<typeof fakeRpc>[0]>) {
+      await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, refused, undefined, depsFor(refusal).deps));
+    }
+    check("a claim refused, never queued or failed on the ledger frees it at once", kv.locksTaken() === 5 && ![...kv.locks.keys()].some((k) => k.endsWith(refused.linkHex)), `${kv.locksTaken()} locks taken`);
+
+    globalThis.fetch = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    net.calls.send = 0;
+    const blind = signedClaim(Keypair.random(), mine);
+    await Promise.all([claim(blind), claim(blind)]);
+    check("with the store down both go out, as before the lock: the escrow decides", net.calls.send === 2, `${net.calls.send} sent`);
+    clearKv();
   }
 
   console.log("\n============================================================");

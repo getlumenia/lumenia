@@ -16,6 +16,7 @@ import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-i
 import type { SponsorSigner } from "./signer.js";
 import { feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
+import { CLAIM_LOCK_SECONDS, takeClaimTurn } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverRpc } from "./failover.js";
 
@@ -187,11 +188,15 @@ const defaultRpc = (url: string): RelayRpc => failoverRpc(url);
  * is busy and nothing was accepted, so nothing can land. The worker answers 503 with this sentence,
  * which the claim screen reads as a short wait worth a retry (apps/web/lib/claim-error.ts keys on
  * "shortly"). It is a public sentence on purpose: it names no policy and no internals.
+ *
+ * A claim that finds another claim of its link still under way ends here too, for the same reason:
+ * this call put nothing on the network. Its sentence keeps "the network is busy", the words the
+ * clients offer the retry on.
  */
 export class RelayBusyError extends Error {
   readonly relayBusy = true;
-  constructor() {
-    super("the network is busy; try again shortly");
+  constructor(message = "the network is busy; try again shortly") {
+    super(message);
     this.name = "RelayBusyError";
   }
 }
@@ -413,7 +418,9 @@ function describeThrow(e: unknown): string {
  *   - TRY_AGAIN_LATER raises RelayBusyError: 503, nothing queued;
  *   - the poll window is also bounded by the invocation's subrequest budget (lib/subrequests.ts):
  *     `window.reserve` is what the CALLER still fetches after this returns (a cap, pilot or channel
- *     release), and the settle here is reserved on top of it.
+ *     release), and the settle here is reserved on top of it;
+ *   - `window.onSent` is told the hash as soon as the transaction may be on the network (accepted, or
+ *     sent without an answer), before the wait.
  *
  * Returns the hash, the last poll answer (SUCCESS, FAILED, or NOT_FOUND after the window) and `cut`,
  * true when the budget ended the window before the network decided (the transaction may then still
@@ -426,7 +433,7 @@ export async function payAndSubmit(
   tx: Transaction | FeeBumpTransaction,
   label: string,
   deps: RelayDeps,
-  window: { pollMs: number; maxPolls: number; reserve?: number },
+  window: { pollMs: number; maxPolls: number; reserve?: number; onSent?: (hash: string) => Promise<void> },
 ): Promise<{ hash: string; got: rpc.Api.GetTransactionResponse; cut: boolean }> {
   const charge = await chargeSponsorFee(tx.fee);
   await signCharged(charge, () => signer.sign(tx));
@@ -440,6 +447,7 @@ export async function payAndSubmit(
       await charge.notIncluded();
       throw new Error(`${label} send refused: ${describeThrow(e)}`);
     }
+    await window.onSent?.(hash);
     throw new SubmitUnconfirmedError(`${label}: the RPC did not answer the send (${describeThrow(e)})`, hash);
   }
   // A send ERROR is stellar-core refusing the transaction outright: it "will not be included in the
@@ -454,6 +462,7 @@ export async function payAndSubmit(
     throw new RelayBusyError();
   }
   // PENDING, or DUPLICATE: a transaction the RPC already holds is on the network just the same.
+  await window.onSent?.(sent.hash);
   // One subrequest is held back for the settle below, on top of what the caller asked for.
   const { got, cut } = await pollUntilDecided(server, sent.hash, deps, { ...window, reserve: (window.reserve ?? 0) + 1 });
   if (got.status === rpc.Api.GetTransactionStatus.SUCCESS || got.status === rpc.Api.GetTransactionStatus.FAILED) {
@@ -521,8 +530,8 @@ function notFoundYet(hash: string): rpc.Api.GetMissingTransactionResponse {
  */
 const V2_CLAIM_TIMEOUT_SECONDS = 60;
 const V2_CLAIM_POLL_MS = 1500;
-if (V2_CLAIM_TIMEOUT_SECONDS >= CHANNEL_LEASE_TTL_SECONDS) {
-  throw new Error("v2-claim timeout must be < channel lease TTL");
+if (V2_CLAIM_TIMEOUT_SECONDS >= CHANNEL_LEASE_TTL_SECONDS || V2_CLAIM_TIMEOUT_SECONDS >= CLAIM_LOCK_SECONDS) {
+  throw new Error("v2-claim timeout must be < channel lease TTL and < claim lock TTL");
 }
 
 export interface RelayClaimInput {
@@ -643,6 +652,18 @@ export async function relayClaimHandler(
 
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
+  // One sponsor-paid claim at a time for this link (lib/claim-lock.ts), or both would pay a fee.
+  const turn = await takeClaimTurn({ network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig });
+  if (turn.heldBy) {
+    /* The same claim again (a double tap, a retry after a lost answer) whose transaction is already
+     * out: answered as any undecided claim, with that transaction's hash. Never to ANOTHER payout: the
+     * web settles a 202 by that transaction's own status, and would tell this caller that money paid
+     * to somebody else had arrived. Everybody else is asked to try again, and the claim screen's retry
+     * reads the escrow before it claims. */
+    if (turn.heldBy.hash && turn.heldBy.payout === input.payout) return { hash: turn.heldBy.hash, confirmed: false };
+    throw new RelayBusyError("the network is busy with another claim of this link; try again shortly");
+  }
+
   // C1: like /create-account, the sponsor-sourced submit serializes concurrent v2 claims
   // on the sponsor's ONE sequence. Lease a CHANNEL to source the tx (its own sequence)
   // and FEE-BUMP with the sponsor — the sponsor stays the fee source, the channel only
@@ -654,6 +675,9 @@ export async function relayClaimHandler(
    * lapse (150 s TTL) instead of being freed at once: the next claim would otherwise build on the
    * same sequence and collide with it (TRY_AGAIN_LATER or tx_bad_seq, and another fee bid). */
   let keepLease = false;
+  /* The link's lock stays for EVERY undecided outcome, a window the clock closed included: an RPC a
+   * ledger behind has not seen a claim that landed. It lapses CLAIM_LOCK_SECONDS after the send. */
+  let keepLock = false;
   try {
     const sourcePub = lease ? lease.publicKey : config.sponsorAccountId;
     const source = await server.getAccount(sourcePub);
@@ -715,12 +739,13 @@ export async function relayClaimHandler(
 
     // Charge the bid, sign, send and watch (D3 items b, c, g). The confirm-wait is bounded to
     // V2_CLAIM_TIMEOUT_SECONDS (= the tx timebound), so a tx not yet in a ledger by then is already
-    // tx_too_late; the lease is freed only after this, and only for a decided outcome. One
-    // subrequest is reserved for that release (lib/subrequests.ts).
+    // tx_too_late; the lease is freed only after this, and only for a decided outcome. Two
+    // subrequests are reserved, for that release and the lock's (lib/subrequests.ts).
     const { hash, got, cut } = await payAndSubmit(server, signer, submitTx, "v2-claim", deps, {
       pollMs: V2_CLAIM_POLL_MS,
       maxPolls: Math.ceil((V2_CLAIM_TIMEOUT_SECONDS * 1000) / V2_CLAIM_POLL_MS),
-      reserve: 1,
+      reserve: 2,
+      onSent: turn.sent,
     });
     /* A window the subrequest budget closed early ended BEFORE the timebound: the claim may still land
      * on this channel's sequence, so its lease is kept and left to lapse, as for a send that went
@@ -740,13 +765,15 @@ export async function relayClaimHandler(
      * account. Say what is true instead: accepted, undecided, here is the hash. The web settles it
      * against the ledger (the transaction's own status, then the payout's balance) before it says
      * anything. */
+    keepLock = true;
     return { hash, confirmed: false };
   } catch (e) {
-    if (isSubmitUnconfirmed(e)) keepLease = true;
+    if (isSubmitUnconfirmed(e)) keepLease = keepLock = true;
     throw e;
   } finally {
     // Server-submit path: the channel is free the instant this claim is DECIDED (or never sent).
     if (lease && !keepLease) await lease.release();
+    if (!keepLock) await turn.release();
   }
 }
 
