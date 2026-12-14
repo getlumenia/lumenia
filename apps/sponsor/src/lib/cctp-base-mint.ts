@@ -88,8 +88,9 @@
  * (the record names it, so a replaced minter key is not mistaken for it) and for `usedNonces`.
  * Nothing is decided unless the receipt call itself answered. A receipt decides it: minted or
  * reverted, the day's wei settled to the real cost. No receipt, and the signer's nonce slot taken by
- * another transaction two minutes after the send: ours is dead, the reservation goes back, and the
- * next read tries afresh (or finds the burn minted by somebody else). The burn minted by somebody
+ * another transaction two minutes after the send: every endpoint is asked for the receipt by itself,
+ * and when none has one, ours is dead, the reservation goes back, and the next read tries afresh (or
+ * finds the burn minted by somebody else). The burn minted by somebody
  * else while our slot is still free: ours may still sit in a pool and would revert at this Worker's
  * cost, so the reservation stays and nothing is sent again. The slot free and the burn unminted
  * after a minute: the transaction never reached a node, and the same signed bytes are broadcast again
@@ -159,7 +160,7 @@ import {
   type ParsedBurnMessage,
   type WorkerMintView,
 } from "./cctp-outbound.js";
-import { failoverFetch, failoverRpc } from "./failover.js";
+import { endpointsFor, failoverFetch, failoverRpc } from "./failover.js";
 import { HALT_KEY, haltKey, isHalted } from "./kill-switch.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { SharedReads } from "./shared-read.js";
@@ -1361,6 +1362,25 @@ function signerOf(rec: Extract<MintRecord, { s: "sent" }>, ctx: Ctx): string {
   return typeof rec.a === "string" && /^0x[0-9a-fA-F]{40}$/.test(rec.a) ? rec.a : ctx.account.address;
 }
 
+/**
+ * The receipt of one transaction, asked of every Base endpoint by itself: what a transaction is called
+ * dead on. Behind one address there can be several nodes, so one batch can carry a fresh nonce count
+ * and a "no receipt" from a node that is behind; on that alone a mined mint of ours would be written
+ * off, and its gas would be missing from the day's count. "none" needs an endpoint that answered; one
+ * that did not is passed over, and "no answer" at all decides nothing.
+ */
+async function receiptFromAnyEndpoint(ctx: Ctx, txHash: Hex): Promise<Record<string, unknown> | "none" | "no answer"> {
+  let heard = false;
+  for (const url of endpointsFor(ctx.cfg.rpcUrl)) {
+    if (subrequestsLeft() < 2) break;
+    const [r] = await baseRpc(url, [{ method: "eth_getTransactionReceipt", params: [txHash] }]).catch((): RpcAnswer[] => []);
+    if (!r?.ok) continue;
+    if (r.result && typeof r.result === "object") return r.result as Record<string, unknown>;
+    heard = true;
+  }
+  return heard ? "none" : "no answer";
+}
+
 /** `raw` is the record exactly as stored: the settle and the give-back act only while it is still that record. */
 async function settleSent(ctx: Ctx, keys: MintKeys, plain: PlainBurn, rec: Extract<MintRecord, { s: "sent" }>, raw: string): Promise<BaseMintOutcome> {
   const mt = ctx.cfg.pins.base.messageTransmitterV2;
@@ -1386,6 +1406,10 @@ async function settleSent(ctx: Ctx, keys: MintKeys, plain: PlainBurn, rec: Extra
   const used = usedA?.ok ? big(usedA.result) : null;
   const latest = countA?.ok ? big(countA.result) : null;
   if (latest !== null && latest > BigInt(rec.n) && age > DEAD_AFTER_MS) {
+    // The slot is taken. By another transaction, or by ours behind a node that has not seen it yet?
+    const mined = await receiptFromAnyEndpoint(ctx, rec.tx);
+    if (mined === "no answer") return { kind: "submitted", txHash: rec.tx };
+    if (mined !== "none") return finalize(ctx, keys, raw, held, rec.tx, mined, L1_FEE_FALLBACK_WEI, plain.nonce);
     // No receipt, and our EVM nonce went to another transaction of its signer: ours can never land,
     // so nothing more can be charged for it. With the burn minted meanwhile, somebody else did it.
     if (await giveBack(ctx, keys, raw, held)) console.warn(`[base-mint] ${plain.nonce.slice(0, 10)}: ${rec.tx} was dropped (evm nonce ${rec.n} taken)`);
