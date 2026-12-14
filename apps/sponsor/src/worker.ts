@@ -1653,7 +1653,6 @@ const handlers = {
           address,
           config.network,
           b.box,
-          typeof b.passkeyProof === "string" ? b.passkeyProof : undefined,
           accountProof,
         );
         return attached.ok ? json(200, attached) : json(409, { error: attached.reason, conflict: attached.conflict });

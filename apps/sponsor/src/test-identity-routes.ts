@@ -214,7 +214,6 @@ async function main(): Promise<void> {
   const attach = await call("POST", "/identity-attach", {
     proof: { kind: "passkey", id: hex("c"), proof: hex("9") },
     address: alice.publicKey(),
-    passkeyProof: hex("9"),
     accountProof: accountProof(alice),
   });
   ok(
@@ -226,6 +225,8 @@ async function main(): Promise<void> {
   const check = await call("POST", "/identity-check", { proof: { kind: "passkey", id: hex("c"), proof: hex("9") } });
   ok("checking it reports connected", check.status === 200 && check.json.taken === true);
   ok("and names the account by handle", check.json.handle === "meric", String(check.json.handle));
+  const impostor = await call("POST", "/identity-check", { proof: { kind: "passkey", id: hex("c"), proof: hex("8") } });
+  ok("another proof for the same passkey is refused: the attach bound the row to the one it checked", impostor.status === 401, String(impostor.status));
 
   // Bob signs for his OWN account, so this gets past the authorization gate and reaches the case
   // that matters: an identity already leading somewhere is not re-pointed. `conflict.handle` is

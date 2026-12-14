@@ -268,36 +268,36 @@ async function main(): Promise<void> {
   );
   ok(
     "another account's signature does not authorize it",
-    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(bob))).ok === false,
+    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(bob))).ok === false,
   );
   ok(
     "nor one old enough to have been scraped from somewhere",
-    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(alice, Math.floor(Date.now() / 1000) - 4000)))
+    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(alice, Math.floor(Date.now() / 1000) - 4000)))
       .ok === false,
   );
   ok("and none of that connected anything", (await checkIdentity(emailIdentity, NET)).taken === false);
 
   console.log("\n[9b] connecting, and the warning that makes it useful");
-  const attached = await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(alice));
+  const attached = await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(alice));
   ok("alice connects her email", attached.ok === true);
   const check = await checkIdentity(emailIdentity, NET);
   ok("it now reports as connected", check.taken === true);
   ok("and names the account it opens", check.handle === "meric", check.handle ?? "no handle");
   // Bob signs for his OWN account here — the attach is authorized, and still refused, because the
   // identity already leads somewhere else. Authorization and ownership are separate refusals.
-  const stolen = await attachIdentity(emailIdentity, bob.publicKey(), NET, BOX, undefined, accountProof(bob));
+  const stolen = await attachIdentity(emailIdentity, bob.publicKey(), NET, BOX, accountProof(bob));
   ok("it refuses to re-point at another account", stolen.ok === false);
   ok("and the refusal carries the name", stolen.ok === false && stolen.conflict?.handle === "meric");
   ok(
     "alice's own re-attach still works",
-    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(alice))).ok === true,
+    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(alice))).ok === true,
   );
 
   console.log("\n[10] a passkey row is bound to its own PRF proof");
   const passkeyProof = { kind: "passkey" as const, id: hex("c"), proof: hex("9") };
   const pk = await resolveProof(passkeyProof, { verifyEmailOtp: async () => false });
   ok("an unclaimed passkey id resolves", pk?.provider === "passkey");
-  await attachIdentity(pk!, alice.publicKey(), NET, BOX, passkeyProof.proof, accountProof(alice));
+  await attachIdentity(pk!, alice.publicKey(), NET, BOX, accountProof(alice));
   const impostor = await resolveProof({ kind: "passkey", id: hex("c"), proof: hex("8") }, { verifyEmailOtp: async () => false });
   ok("a different proof for the same id is refused", impostor === null);
   const rightful = await resolveProof(passkeyProof, { verifyEmailOtp: async () => false });
@@ -362,7 +362,7 @@ async function main(): Promise<void> {
     answer = (c) => (c[0] === "SET" ? full : { result: null });
     ok("claiming a name fails when the store refused the write", await refuses(() => claimHandle(proofFor(alice, "claim", "storetest"))));
     const passkey = { provider: "passkey" as const, id: hex("d") };
-    ok("so does connecting a way back in", await refuses(() => attachIdentity(passkey, alice.publicKey(), NET, BOX, undefined, accountProof(alice))));
+    ok("so does connecting a way back in", await refuses(() => attachIdentity(passkey, alice.publicKey(), NET, BOX, accountProof(alice))));
     answer = () => full;
     ok("and a read the store refused is an error, not 'nobody has that name'", await refuses(() => lookupHandle("storetest")));
     globalThis.fetch = realFetch;

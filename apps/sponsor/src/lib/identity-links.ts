@@ -204,6 +204,8 @@ export interface ResolvedIdentity {
   id: string;
   /** Human-readable, for the UI only — never stored. e.g. the email or the provider account name. */
   label?: string;
+  /** Passkeys only: the hash of the proof that was just presented, which the row is bound to. */
+  proofHash?: string;
 }
 
 export interface OAuthTicket {
@@ -237,12 +239,11 @@ export async function resolveProof(
   if (proof.kind === "passkey") {
     if (!ID_RE.test(proof.id) || !ID_RE.test(proof.proof)) return null;
     const row = await readRow(proof.id);
-    if (row?.proofHash) {
-      // Bound on first write; a later caller must present the same PRF proof (the write-IDOR fix
-      // that recovery-store.ts documents for alias rows — same reasoning, same store shape).
-      if ((await sha256Hex(proof.proof)) !== row.proofHash) return null;
-    }
-    return { provider: "passkey", id: proof.id };
+    const proofHash = await sha256Hex(proof.proof);
+    // Bound on first write; a later caller must present the same PRF proof (the write-IDOR fix
+    // that recovery-store.ts documents for alias rows — same reasoning, same store shape).
+    if (row?.proofHash && proofHash !== row.proofHash) return null;
+    return { provider: "passkey", id: proof.id, proofHash };
   }
   if (proof.kind === "email") {
     const email = proof.email.trim().toLowerCase();
@@ -321,7 +322,6 @@ export async function attachIdentity(
   address: string,
   network: NetworkId,
   box: unknown,
-  passkeyProof?: string,
   accountProof?: AccountProof,
 ): Promise<AttachResult> {
   if (!StrKey.isValidEd25519PublicKey(address)) return { ok: false, reason: "invalid account address" };
@@ -358,11 +358,9 @@ export async function attachIdentity(
     network,
     createdAt: existing?.createdAt ?? Date.now(),
     ...(box !== undefined && box !== null ? { box: validateBox(box) } : existing?.box ? { box: existing.box } : {}),
-    ...(existing?.proofHash
-      ? { proofHash: existing.proofHash }
-      : resolved.provider === "passkey" && passkeyProof && ID_RE.test(passkeyProof)
-        ? { proofHash: await sha256Hex(passkeyProof) }
-        : {}),
+    // A passkey's row is bound to the proof that was just checked. It used to be bound to a second
+    // copy of it that the client could leave out, and a row without one accepted any proof later.
+    ...((existing?.proofHash ?? resolved.proofHash) ? { proofHash: existing?.proofHash ?? resolved.proofHash } : {}),
   };
   await kvSet(KEY_IDENTITY + resolved.id, JSON.stringify(row));
 
