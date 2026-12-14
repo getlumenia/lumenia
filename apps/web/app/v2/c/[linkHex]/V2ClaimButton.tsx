@@ -41,11 +41,10 @@ import {
   splitGroupHint,
   type PoolState,
   type ResumeDecision,
-  type V2ClaimOutcome,
-  type V2LinkKind,
 } from "../../../../lib/lumendrop";
 import { readClaimQuery } from "../../../../lib/link-fragment";
-import { afterPatience, afterSettled, decideDrop, keepAnswer, withAnswer, type LedgerRead } from "../../../../lib/claim-ledger";
+import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, withAnswer, type LedgerRead } from "../../../../lib/claim-ledger";
+import { senderFirst, senderIn, settledCopy, type SettledAnswer } from "../../../../lib/claim-words";
 import { parseLinkFragment, unlockLink } from "../../../../lib/claim-password";
 import { classifyClaimError, type ClaimErrorInfo } from "../../../../lib/claim-error";
 import { copy } from "../../../../lib/copy";
@@ -82,112 +81,6 @@ const LEDGER_RETRY_MS = 3_000;
    answer still replaces the line. */
 const LEDGER_PATIENCE_MS = 10_000;
 
-/** A settled drop is not a failed claim, so it gets its own words and no way to try again. */
-type SettledKind = Exclude<V2ClaimOutcome["kind"], "claimed">;
-
-function settledCopy(
-  kind: SettledKind,
-  sender: string,
-  /** Which escrow answered. A pool and a one-to-one link settle for different reasons. */
-  link: V2LinkKind,
-  /** The drop's amount as the escrow reported it, when the screen read it before anyone tapped. */
-  amount?: string,
-  /** already-yours only: whether this device still holds the key of the account the escrow paid. */
-  held = true,
-): { title: string; body: string; home: boolean; restore?: boolean } {
-  switch (kind) {
-    case "already-yours":
-      if (!held) {
-        /* The escrow's record names an account this device no longer holds a key for ("Leave this
-           device" clears the keystore; the latch outlives it, review P0-8). The money is there, and
-           only a backup of that account brings it back, so this must not say "on this phone". */
-        return {
-          title: "You already took your share",
-          body: "It went into an account that has since been removed from this phone. If you backed that account up, bring it back to see the money.",
-          home: false,
-          restore: true,
-        };
-      }
-      /* The ONE settled answer that may say where the money is. The escrow keyed a share to this
-         device's own payout address, and no other device has it, so this is not the convenient
-         guess, it is the contract's own record of an earlier attempt whose answer was lost. */
-      return {
-        title: "You already took your share",
-        body: "It's in your account on this phone.",
-        home: true,
-      };
-    case "already-claimed":
-      if (link === "group") {
-        /* A pool, not a used link: nobody "used" it, the shares ran out. The one-to-one wording
-           below ("this link has already been used") would tell a whole queue of people that they
-           are looking at their own earlier claim. */
-        return {
-          title: "Every share has been taken",
-          body: `All the shares on this link are gone. Ask ${sender} to open another one.`,
-          home: false,
-        };
-      }
-      /* Deliberately not "it's in your account". The escrow keeps ONE flag and both exits set it:
-         a recipient's `claim` and the sender's post-expiry `reclaim` leave a drop in the identical
-         state, and `get_drop` returns no payout address to separate them. The only thing that
-         would — `reclaim` is refused before expiry, so a drop settled early can only have been
-         claimed — is not carried on the claim result this screen receives. So the words name both
-         outcomes and /home answers which, honestly empty if the money went back. */
-      if (amount) {
-        /* Read up front, before anyone tapped: the escrow still holds the record and marks it
-           claimed, so the figure is the ledger's own. Same two outcomes, same honesty. */
-        return {
-          title: "This link has already been used",
-          body: `The ${formatUsd(amount)} on it is no longer waiting here. It was claimed, or ${sender} took it back after the link expired. If you claimed it on this phone, it's in your account.`,
-          home: true,
-        };
-      }
-      return {
-        title: "This link has already been used",
-        body: `This money is no longer waiting here — it was claimed, or ${sender} took it back after the link expired. If you claimed it on this phone, it's in your account.`,
-        home: true,
-      };
-    case "expired":
-      if (link === "group") {
-        /* The closing time is the gate that keeps a take-back and a claim from both being paid out
-           of the same escrow balance, so it is refused from the second it passes, seats left or
-           not. The money is not lost: it is the sender's to take back, and only theirs. */
-        return {
-          title: "This link has closed",
-          body: `Shares stopped at the closing time, and whatever was left is ${sender}'s to take back. Ask them to open another one.`,
-          home: false,
-        };
-      }
-      /* A one-to-one link lands here only on an escrow that sends links home (LumenDrop 0.4.0): it
-         refuses the claim from the link's expiry on, and the money goes back to its sender by itself,
-         with nobody signing anything. An older escrow keeps a one-to-one link claimable until its
-         sender takes it back, and never says "expired" for one, so these words are never shown there. */
-      return {
-        title: "This link has expired",
-        body: `This one can't be claimed any more. The money is going back to ${sender} by itself. Ask them to send it again.`,
-        home: false,
-      };
-    case "no-such-drop":
-      /* No escrow holds a record for this link. That covers a drop that settled and was later
-         cleared AND one that was never funded at all, and nothing on chain says which — so this
-         says neither. Naming a claim or a take-back here would be a history the ledger never
-         reported. */
-      return {
-        title: "There's nothing on this link",
-        body: `We can't find any money held for this link — it may already have been paid out, or this link may never have carried any. Ask ${sender} for a new one.`,
-        home: false,
-      };
-    default:
-      /* A settled answer this screen has no words for yet. Say only what every settled answer has
-         in common, never the convenient guess about where the money went. */
-      return {
-        title: "This link isn't paying out",
-        body: `Nothing can be claimed from this link. Ask ${sender} for a new one.`,
-        home: false,
-      };
-  }
-}
-
 export default function V2ClaimButton({
   linkHex,
   slots,
@@ -204,10 +97,13 @@ export default function V2ClaimButton({
   real: boolean;
 }) {
   const [state, setState] = useState<State>("idle");
-  /* WHO SENT IT, read in the browser only (see the note at the top). "Someone" until the fragment is
-     read, and the line stays invisible until then, so a name never flickers in over a placeholder
-     and the server's HTML, which every preview bot receives, never carries one. */
-  const [sender, setSender] = useState("Someone");
+  /* WHO SENT IT, read in the browser only (see the note at the top). Null while the fragment is
+     unread and for a link that carries no name: the header then says "Someone", and a sentence says
+     "the sender" (lib/claim-words.ts). The line stays invisible until the link is read, so a name
+     never flickers in over a placeholder and the server's HTML, which every preview bot receives,
+     never carries one. */
+  const [name, setName] = useState<string | null>(null);
+  const sender = senderIn(name);
   const [mounted, setMounted] = useState(false);
   /** The link says it is locked (`p=1` after the '#', or in a legacy/rich query). Display only. */
   const [lockMarked, setLockMarked] = useState(false);
@@ -228,7 +124,7 @@ export default function V2ClaimButton({
   const [hash, setHash] = useState("");
   const [noKey, setNoKey] = useState(false);
   /** The escrow's settled answer about this drop, and which escrow gave it. Null until one does. */
-  const [settled, setSettled] = useState<{ kind: SettledKind; link: V2LinkKind; amount?: string; held?: boolean } | null>(null);
+  const [settled, setSettled] = useState<SettledAnswer | null>(null);
   /**
    * Whether this link is a POT, decided before anything is spent: the `g` hint from the query, the
    * copy of it that rides in the fragment (chat apps trim queries and keep fragments), or this
@@ -310,13 +206,13 @@ export default function V2ClaimButton({
        with no hint at all is still known to be a pool on the phone that already asked about it. */
     isGroup.current = hinted !== null || readClaimLatch(linkHex)?.link === "group";
     /* The name: the fragment's (a private link), else the query's (believed only on a legacy or a
-       rich link, see readClaimQuery), else "Someone". The query's `a` is never read for anything.
+       rich link, see readClaimQuery), else none. The query's `a` is never read for anything.
        Skipped on a second run that finds the fragment already stripped (StrictMode in development),
        which would otherwise overwrite what the first run read with the fallback. */
     const firstRun = !readStarted.current;
     if (frag || firstRun) {
       const query = readClaimQuery(window.location.search);
-      setSender(carried.from ?? query.queryName ?? "Someone");
+      setName(carried.from ?? query.queryName ?? null);
       setLockMarked(carried.passwordLocked || query.queryLocked);
       setGroup(isGroup.current);
     }
@@ -428,8 +324,7 @@ export default function V2ClaimButton({
         if (p) {
           isGroup.current = true;
           setGroup(true);
-          setPool(p);
-          setLedger(asAnswer({ phase: "amount", amount: p.perShare }));
+          await showPool(p, on);
           return true;
         }
       } catch {
@@ -458,6 +353,26 @@ export default function V2ClaimButton({
   }
 
   /**
+   * What a pot's own record puts on the screen (lib/claim-ledger.ts decidePool): one share and the
+   * button, or, past its closing time or with no share left, the settled screen up front. Where
+   * what nobody took goes is asked of the escrow that holds it; only its "yes" says "by itself".
+   */
+  async function showPool(p: PoolState, on: NetworkConfig) {
+    const past = p.status === "expired" || p.status === "closed";
+    const comesBack = past && (await escrowSendsLinksHome(on, p.contract)) === "yes";
+    const decision = decidePool(p, { touched: touched.current, asked: readClaimLatch(linkHex) !== null });
+    setPool(p);
+    if (!decision.settle) {
+      setLedger(asAnswer(decision.ledger));
+      return;
+    }
+    dropKey(); // it opens nothing any more
+    setLedger(decision.ledger);
+    setSettled({ kind: decision.settle, link: "group", comesBack });
+    setState((s) => (s === "idle" ? "settled" : s));
+  }
+
+  /**
    * The live share count and the per-share figure, straight from the escrow. A read we could not
    * finish shows no count. True when the escrow gave an answer.
    */
@@ -465,8 +380,7 @@ export default function V2ClaimButton({
     try {
       const p = await loadPool(linkHex, { net: on });
       if (p) {
-        setPool(p);
-        setLedger(asAnswer({ phase: "amount", amount: p.perShare }));
+        await showPool(p, on);
         return true;
       }
       setLedger(unlessAnswered({ phase: "none" }));
@@ -541,7 +455,8 @@ export default function V2ClaimButton({
         setSettled({
           kind: outcome.kind,
           link: outcome.link,
-          held: outcome.kind === "already-yours" ? outcome.held !== false : undefined,
+          held: outcome.kind === "already-yours" ? outcome.held : undefined,
+          comesBack: outcome.kind === "expired" ? outcome.comesBack : undefined,
         });
         setLedger(afterSettled());
         setState("settled");
@@ -594,12 +509,14 @@ export default function V2ClaimButton({
       // The classifier redacts bearer material; the raw error must never reach a console on this
       // route, because the link secret is one string substitution away from anything built here.
       console.warn("[v2-claim] failed:", info.kind, "—", info.detail);
-      if (info.kind === "expired" && !isGroup.current) {
-        /* LumenDrop 0.4.0 refused a one-to-one claim at its expiry (the relayer's `link-expired`), a
-           race the up-front read could not see. A settled answer, not a failure to retry: the money
-           is going back to its sender. */
+      if (info.kind === "expired") {
+        /* The escrow refused it at the link's expiry, a race the reads before it could not see: a
+           pot's closing time, on every version, or a one-to-one link where links go home (the
+           relayer's `link-expired`). A settled answer, not a failure to retry. */
+        const pot = isGroup.current;
+        const comesBack = net !== null && (await escrowSendsLinksHome(net, pool?.contract)) === "yes";
         dropKey();
-        setSettled({ kind: "expired", link: "single" });
+        setSettled({ kind: "expired", link: pot ? "group" : "single", comesBack });
         setLedger(afterSettled());
         setState("settled");
         return;
@@ -726,7 +643,7 @@ export default function V2ClaimButton({
       {/* Invisible, not absent, until the link is read: the line keeps its height, so nothing jumps
           when the name arrives, and "Someone" never flashes in front of the real one. */}
       <p className={mounted ? "text-ink-soft" : "invisible text-ink-soft"}>
-        {group ? `${sender} sent money to a group` : `${sender} sent you money`}
+        {group ? `${name ?? "Someone"} sent money to a group` : `${name ?? "Someone"} sent you money`}
       </p>
       {ledger.phase === "amount" ? (
         <>
@@ -891,7 +808,7 @@ export default function V2ClaimButton({
     );
 
   if (state === "settled" && settled) {
-    return settledScreen(settledCopy(settled.kind, sender, settled.link, settled.amount, settled.held));
+    return settledScreen(settledCopy(settled, name));
   }
 
   /* A latch whose payout key is gone from this phone (P0-8): the money that landed is in an account
@@ -899,7 +816,7 @@ export default function V2ClaimButton({
      be read, nothing is offered: resuming into a keyless account loses the money, and a fresh claim
      on a pool whose earlier attempt did land would be a second share. */
   if (state === "idle" && resume?.say === "unheld" && resume.landed === true) {
-    return settledScreen(settledCopy("already-yours", sender, "group", undefined, false));
+    return settledScreen(settledCopy({ kind: "already-yours", link: "group", held: false }, name));
   }
   if (state === "idle" && resume?.say === "unheld" && resume.landed === null) {
     return withHeader(
@@ -1023,8 +940,6 @@ export default function V2ClaimButton({
         return `Someone took the last share while you were opening this one. Ask ${sender} for another link.`;
       case "already-yours":
         return "Your share is already in the account this phone made for it. Open your money to see it.";
-      case "expired":
-        return `This link closed, so it can't pay out any more. Whatever was left is ${sender}'s to take back.`;
       case "link-mismatch":
         return `This link doesn't match the money it points at. Ask ${sender} for a new one.`;
       case "group-failed":
@@ -1063,14 +978,14 @@ export default function V2ClaimButton({
                person. Built as a single string so the spacing cannot break the way the one below
                once did. */
             <p className="text-sm text-ink-soft">
-              {`${sender} put a word on this one. Ask anyone in the group if you don't have it - it was said separately, not in this link.`}
+              {`${senderFirst(name)} put a word on this one. Ask anyone in the group if you don't have it - it was said separately, not in this link.`}
             </p>
           ) : (
             <p className="text-sm text-ink-soft">
               {/* Explicit {" "}: the text block below contains an entity (&apos;), which splits it
                   into fragments and drops the leading space, this shipped as "Mericput a password"
                   and was caught by watching the demo film rather than by reading the code. */}
-              {sender}
+              {senderFirst(name)}
               {" "}put a password on this one. Ask them for it if you don&apos;t have it. They sent it
               separately, not in this link.
             </p>

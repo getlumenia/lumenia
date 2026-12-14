@@ -8,11 +8,16 @@
  *   [b] which readings may replace which: a non-answer never replaces an answer, and nothing replaces
  *       a settled screen
  *   [c] the patience timer and the settled screen
+ *   [d] one look at a pot: the figure and the button, or the settled screen up front
+ *   [e] the settled screens' own sentences (lib/claim-words.ts): what each answer licenses and no
+ *       more, "by itself" only where the escrow sends links home, and nobody called "Someone" in the
+ *       middle of a sentence
  *   [f] an escrow that would not take a deposit, in words (lib/deposit-refusal.ts)
  *
  * RUN: pnpm --filter @lumenia/web test:claimledger   (offline, no keys, no network)
  */
-import { afterPatience, afterSettled, decideDrop, keepAnswer, withAnswer, type LedgerRead } from "./claim-ledger";
+import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, withAnswer, type LedgerRead, type PoolLook } from "./claim-ledger";
+import { senderFirst, senderIn, settledCopy, type SettledAnswer } from "./claim-words";
 import { copy } from "./copy";
 import { DepositRefusedError, depositRefusalOf, depositRefusalWords, type DepositRefusal } from "./deposit-refusal";
 
@@ -71,7 +76,61 @@ ok("...and leaves every other state alone", [AMOUNT, UNREAD, NONE, SPENT, OFF].e
 ok("a settled claim hides the figure", same(afterSettled(), SPENT));
 ok("the decisions return fresh objects (no caller can change what the next one gets)", decideDrop({ kind: "none" }, false).ledger !== decideDrop({ kind: "none" }, false).ledger);
 
+console.log("\n[d] one look at a pot");
+const pot = (status: PoolLook["status"]): PoolLook => ({ perShare: "1.5000000", status });
+const FRESH = { touched: false, asked: false };
+const openPot = decidePool(pot("open"), FRESH);
+ok("an open pot shows one share and the button", same(openPot.ledger, { phase: "amount", amount: "1.5000000" }) && openPot.settle === null);
+for (const status of ["expired", "closed"] as const) {
+  const d = decidePool(pot(status), FRESH);
+  ok(`a pot that is ${status} settles up front, as expired: nobody has to tap to be told`, same(d.ledger, SPENT) && d.settle === "expired");
+}
+const fullPot = decidePool(pot("full"), FRESH);
+ok("a pot with no share left settles up front, as every share taken", same(fullPot.ledger, SPENT) && fullPot.settle === "already-claimed");
+for (const status of ["open", "full", "expired", "closed"] as const) {
+  for (const [who, opts] of [["after a tap", { touched: true, asked: false }], ["on a phone that asked for a share before", { touched: false, asked: true }]] as const) {
+    const d = decidePool(pot(status), opts);
+    ok(`${status}, ${who}: the figure stays, the claim's own answer speaks`, same(d.ledger, { phase: "amount", amount: "1.5000000" }) && d.settle === null);
+  }
+}
+
+console.log("\n[e] the settled screens' own sentences");
+ok("a name stands where the sender is named, and a link without one says 'the sender'", senderIn("Ayse") === "Ayse" && senderFirst("Ayse") === "Ayse" && senderIn(null) === "the sender" && senderFirst(null) === "The sender");
+const ANSWERS: SettledAnswer[] = [
+  { kind: "already-claimed", link: "single" },
+  { kind: "already-claimed", link: "single", amount: "5.0000000" },
+  { kind: "already-claimed", link: "group" },
+  { kind: "already-yours", link: "group" },
+  { kind: "already-yours", link: "group", held: false },
+  { kind: "expired", link: "single" },
+  { kind: "expired", link: "group" },
+  { kind: "expired", link: "group", comesBack: true },
+  { kind: "expired", link: "group", comesBack: false },
+  { kind: "no-such-drop", link: "single" },
+  { kind: "no-such-drop", link: "group" },
+];
 const CHAIN_WORDS = /\b(wallet|crypto|usdc|stellar|blockchain|gas|on-chain|ledger|escrow|contract|transaction)\b/i;
+for (const a of ANSWERS) {
+  for (const name of ["Ayse", null]) {
+    const s = settledCopy(a, name);
+    const what = `${a.kind} ${a.link}${a.amount ? " with its amount" : ""}${a.comesBack === undefined ? "" : ` comesBack ${a.comesBack}`}${a.held === false ? " not held" : ""}, ${name ?? "no name"}`;
+    ok(`${what}: a title and whole sentences`, s.title.length > 0 && /\.$/.test(s.body) && /^[A-Z]/.test(s.body));
+    ok("  ...nobody is called Someone, and nothing is 'undefined' or 'null'", !/someone|undefined|null/i.test(`${s.title} ${s.body}`), s.body);
+    ok("  ...plain words and plain punctuation", !CHAIN_WORDS.test(`${s.title} ${s.body}`) && /^[\x20-\x7e]*$/.test(`${s.title} ${s.body}`), s.body);
+  }
+}
+const body = (a: SettledAnswer, name: string | null = null) => settledCopy(a, name).body;
+ok("a used link names both ways the money can have gone, whoever moved it", ["5.0000000", undefined].every((amount) => /was claimed, or it went back to Ayse/.test(body({ kind: "already-claimed", link: "single", amount }, "Ayse"))));
+ok("  ...and never says the sender TOOK it back: since 0.4.0 it can have gone back by itself", !/took it back/.test(body({ kind: "already-claimed", link: "single" })));
+ok("  ...with the figure only when the escrow gave one", /\$5\.00/.test(body({ kind: "already-claimed", link: "single", amount: "5.0000000" })) && !/\$/.test(body({ kind: "already-claimed", link: "single" })));
+const BY_ITSELF = /by itself/;
+ok("a closed pot goes back by itself only where its escrow said so", BY_ITSELF.test(body({ kind: "expired", link: "group", comesBack: true })) && !BY_ITSELF.test(body({ kind: "expired", link: "group", comesBack: false })) && !BY_ITSELF.test(body({ kind: "expired", link: "group" })));
+ok("  ...and everywhere else it is the sender's to take back", /the sender's to take back/.test(body({ kind: "expired", link: "group" })));
+ok("an expired one-to-one link exists only on an escrow that sends links home, and says so", BY_ITSELF.test(body({ kind: "expired", link: "single" })));
+ok("no other answer promises that anything moves by itself", ANSWERS.filter((a) => a.kind !== "expired").every((a) => !BY_ITSELF.test(body(a))));
+ok("the way home is offered only where there may be money on this phone", ANSWERS.every((a) => settledCopy(a, null).home === ((a.kind === "already-claimed" && a.link === "single") || (a.kind === "already-yours" && a.held !== false))));
+ok("bringing an account back is offered only when its key has left this phone", ANSWERS.every((a) => Boolean(settledCopy(a, null).restore) === (a.kind === "already-yours" && a.held === false)));
+
 console.log("\n[f] an escrow that would not take a deposit, in words");
 const sim = (n: number) => `HostError: Error(Contract, #${n})\n\nEvent log (newest first):\n   0: [Diagnostic Event] topics:[error, Error(Contract, #10)]`;
 const REFUSALS: [number, DepositRefusal, string | null][] = [

@@ -416,7 +416,8 @@ function settledCases(): void {
   console.log("\n[settled] what /sent may say once the held money is gone");
   const link = settledWords({});
   ok("a link with no take-back mark: Settled, never Received", link.pill.label === "Settled" && link.pill.status === "received");
-  ok("  ...and the sentence names both ways it can have gone", /claimed it/.test(link.body) && /took it back/.test(link.body));
+  ok("  ...and the sentence names both ways it can have gone", /claimed it/.test(link.body) && /it came back to you/.test(link.body));
+  ok("  ...without saying who brought it back: no mark here, and since 0.4.0 it can come back by itself", !/you took/i.test(link.body) && !/by itself/.test(link.body));
   const back = settledWords({ tookBackUsd: "5.0000000" });
   ok("a link this device took back: You took back $5.00, and the link is closed", back.body === "You took back $5.00. The link is closed.");
   ok("  ...under a pill that is not the green received one", back.pill.status === "returned" && back.pill.label === "Taken back");

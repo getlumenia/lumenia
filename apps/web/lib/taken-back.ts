@@ -94,6 +94,7 @@ export function settledWords(rec: { toName?: string; tookBackUsd?: string }): Se
   }
   return {
     pill: { status: "received", label: "Settled" },
-    body: "This is settled. Whoever had the link claimed it, or you took it back. Nothing more to do.",
+    // "Came back" is true of a take-back made on another device and of a return (LumenDrop 0.4.0) alike.
+    body: "This is settled. Whoever had the link claimed it, or it came back to you. Nothing more to do.",
   };
 }
