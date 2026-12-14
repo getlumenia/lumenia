@@ -1,0 +1,143 @@
+# Sponsor deploy checks (SOW 3 D1)
+
+Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and one full watchdog run on the new version.
+
+## testnet, version f30c0ad0-b19f-4f8a-8fe3-c03ae399c4aa, checked 2026-12-12 00:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=f30c0ad0-b19f-4f8a-8fe3-c03ae399c4aa |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| the signer is env | pass | kind=env |
+| alerting is configured | pass | configured |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-12T00:00:21.366Z, deploy 2026-12-11T23:59:42Z |
+
+## testnet, version 06a5727e-bdcd-4721-a1a5-98eb4f1019ec, checked 2026-12-14 05:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=06a5727e-bdcd-4721-a1a5-98eb4f1019ec |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| the signer is env | pass | kind=env |
+| alerting is configured | pass | configured |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T05:00:21.327Z, deploy 2026-12-14T04:54:35Z |
+
+## testnet, version e708fcd5-5af9-43b8-b899-a32c22a79a74, checked 2026-12-14 06:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=e708fcd5-5af9-43b8-b899-a32c22a79a74 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T06:00:21.317Z, deploy 2026-12-14T05:47:20Z |
+
+## testnet, version d3126498-94b4-4df3-87a9-40118491f557, checked 2026-12-14 08:45 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=d3126498-94b4-4df3-87a9-40118491f557 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T08:45:21.307Z, deploy 2026-12-14T08:33:13Z |
+
+## testnet, version 69bccc3e-d940-4263-b8b1-64585b1efc67, checked 2026-12-14 09:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=69bccc3e-d940-4263-b8b1-64585b1efc67 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T09:00:21.615Z, deploy 2026-12-14T08:46:21Z |
+
+## testnet, version 259f5190-43a2-45a7-a3d4-4f5a6805090d, checked 2026-12-14 09:30 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=259f5190-43a2-45a7-a3d4-4f5a6805090d |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T09:30:21.305Z, deploy 2026-12-14T09:21:39Z |
+
+## testnet, version 48a45609-f2ad-4e70-ab58-fbb682457be1, checked 2026-12-14 09:45 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=48a45609-f2ad-4e70-ab58-fbb682457be1 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T09:45:21.417Z, deploy 2026-12-14T09:35:16Z |
+
+## testnet, version bf59be91-d698-4b38-ae3e-451303a5d70e, checked 2026-12-14 10:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=bf59be91-d698-4b38-ae3e-451303a5d70e |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T10:00:21.517Z, deploy 2026-12-14T09:51:54Z |
+
+## testnet, version 1cc40be5-6ffb-4510-bc8f-e8507f44034f, checked 2026-12-14 12:30 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=1cc40be5-6ffb-4510-bc8f-e8507f44034f |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T12:30:21.307Z, deploy 2026-12-14T12:20:44Z |
+
+## testnet, version f088cd20-680d-4457-99ca-9fc9e8a7dfb2, checked 2026-12-14 14:30 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=f088cd20-680d-4457-99ca-9fc9e8a7dfb2 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T14:30:21.768Z, deploy 2026-12-14T14:25:08Z |

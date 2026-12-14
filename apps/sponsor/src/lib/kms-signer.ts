@@ -10,10 +10,11 @@
  *
  * Transport: aws4fetch (SigV4 over SubtleCrypto) straight to the KMS JSON API —
  * `@aws-sdk/client-kms` breaks on workerd (fs config loading, DOMParser), aws4fetch is the
- * Cloudflare-documented path. FAIL CLOSED: any KMS error throws, and there is deliberately NO
- * fallback to an env hot-key. The Worker answers that throw as HTTP 400: redacted to
- * "request failed" plus a log reference on mainnet, verbatim on testnet. "Verbatim" is why the
- * thrown message carries only the operation, the HTTP status and the AWS error type: a KMS error
+ * Cloudflare-documented path. FAIL CLOSED: any KMS error throws a SignerUnavailableError
+ * (lib/signer-health.ts), and there is deliberately NO fallback to an env hot-key. The Worker
+ * answers it with 503 and the code `signer-unavailable` on every network (SOW 3 D1); until
+ * 2026-12-11 it was a 400, redacted on mainnet. The thrown message carries only the operation,
+ * the HTTP status and the AWS error type, because messages can reach a log a caller sees: a KMS error
  * body names the IAM principal and the key ARN, which is the AWS account id, so the body goes to
  * the Worker's own log and never into an answer. Each call is bounded too (one retry, one
  * deadline): aws4fetch retries ten times by default, about 25 s for a call that keeps failing,
@@ -28,6 +29,7 @@
 import { AwsClient } from "aws4fetch";
 import { StrKey, xdr, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import type { SponsorSigner } from "./signer.js";
+import { SignerUnavailableError } from "./signer-health.js";
 
 /** The two KMS operations the sponsor's IAM identity is allowed (plus DescribeKey). */
 type KmsTarget = "TrentService.Sign" | "TrentService.GetPublicKey";
@@ -100,7 +102,7 @@ async function withDeadline<T>(target: KmsTarget, ms: number, work: (signal: Abo
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       ctrl.abort();
-      reject(new Error(`KMS ${target} failed: no answer within ${ms} ms`));
+      reject(new SignerUnavailableError(`KMS ${target} failed: no answer within ${ms} ms`));
     }, ms);
   });
   try {
@@ -134,7 +136,7 @@ function realKmsFetch(opts: KmsSignerOptions): KmsFetch {
         // A transport failure (DNS, a reset): the detail is for the log only. An abort is the
         // deadline above, which has already answered the caller with its own message.
         if (!signal.aborted) console.error(`[kms] ${target}: transport error: ${(e as Error).message}`);
-        throw new Error(`KMS ${target} failed: network error`);
+        throw new SignerUnavailableError(`KMS ${target} failed: network error`);
       }
       const text = await res.text().catch(() => "");
       if (!res.ok) {
@@ -142,12 +144,12 @@ function realKmsFetch(opts: KmsSignerOptions): KmsFetch {
         // KMSInvalidStateException: the incident signal) and the body kept in the Worker's log.
         const type = kmsErrorType(res.headers.get("x-amzn-errortype"), text);
         console.error(`[kms] ${target}: HTTP ${res.status} ${type}: ${text.slice(0, 500)}`);
-        throw new Error(`KMS ${target} failed: HTTP ${res.status} ${type}`);
+        throw new SignerUnavailableError(`KMS ${target} failed: HTTP ${res.status} ${type}`);
       }
       try {
         return JSON.parse(text) as Record<string, unknown>;
       } catch {
-        throw new Error(`KMS ${target} failed: unreadable response (HTTP ${res.status})`);
+        throw new SignerUnavailableError(`KMS ${target} failed: unreadable response (HTTP ${res.status})`);
       }
     });
 }
@@ -174,13 +176,28 @@ export class KmsSponsorSigner implements SponsorSigner {
       // The key id names the AWS account, and this message can reach a caller (verbatim on testnet):
       // it stays in the log, as the AWS error bodies do.
       console.error(`[kms] the configured key ${opts.keyId} is not an Ed25519 key (${der.length} bytes)`);
-      throw new Error(`the configured KMS key is not an Ed25519 key (want a 44-byte RFC 8410 SPKI, got ${der.length} bytes)`);
+      throw new SignerUnavailableError(`the configured KMS key is not an Ed25519 key (want a 44-byte RFC 8410 SPKI, got ${der.length} bytes)`);
     }
     return new KmsSponsorSigner(opts.keyId, opts.region, kms, der.subarray(12));
   }
 
   publicKey(): string {
     return StrKey.encodeEd25519PublicKey(this.rawPub);
+  }
+
+  /**
+   * Can this key sign right now? One GetPublicKey under the usual deadline, true only when KMS
+   * answers with the same key this signer was built with. Never throws: /health reads it
+   * (through a SignerProbe, which caches it) and a probe that fails is the answer "no".
+   */
+  async probe(): Promise<boolean> {
+    try {
+      const res = await this.kms("TrentService.GetPublicKey", { KeyId: this.keyId });
+      const der = Buffer.from(String(res.PublicKey ?? ""), "base64");
+      return der.length === 44 && der.subarray(12).equals(this.rawPub);
+    } catch {
+      return false;
+    }
   }
 
   async sign(tx: Transaction | FeeBumpTransaction): Promise<void> {
@@ -192,7 +209,7 @@ export class KmsSponsorSigner implements SponsorSigner {
       SigningAlgorithm: "ED25519_SHA_512",
     });
     const sig = Buffer.from(String(res.Signature ?? ""), "base64");
-    if (sig.length !== 64) throw new Error(`KMS returned a ${sig.length}-byte signature (want 64)`);
+    if (sig.length !== 64) throw new SignerUnavailableError(`KMS returned a ${sig.length}-byte signature (want 64)`);
     tx.signatures.push(
       new xdr.DecoratedSignature({ hint: this.rawPub.subarray(28), signature: sig }),
     );

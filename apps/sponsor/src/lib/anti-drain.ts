@@ -93,6 +93,16 @@ interface SignerAware {
   sponsorSigner?: string;
 }
 
+/**
+ * Is `value` exactly the asset `expected`? `Asset.equals` asks the other one for its code and its
+ * issuer, and what a changeTrust names is not always an asset: a liquidity-pool trustline has neither,
+ * so the comparison threw a TypeError out of the validator where a refusal with its reason belongs.
+ */
+function isExactly(expected: Asset, value: unknown): boolean {
+  const asset = value as Partial<Asset> | null | undefined;
+  return typeof asset?.getCode === "function" && typeof asset.getIssuer === "function" && expected.equals(asset as Asset);
+}
+
 /** Refuse a transaction that names the sponsor's separate signing address anywhere it could act. */
 function signerRefusal(tx: Transaction, policy: SignerAware, roles: Array<[string, string | undefined]>): ValidationResult | null {
   const key = policy.sponsorSigner;
@@ -283,7 +293,7 @@ export function validateInnerTransaction(
         // Reject liquidity-pool trustlines and any asset other than the expected one.
         if (policy.expectedAsset) {
           const line = o.line;
-          if (!line || typeof (line as Asset).equals !== "function" || !policy.expectedAsset.equals(line as Asset)) {
+          if (!isExactly(policy.expectedAsset, line)) {
             return { ok: false, reason: "changeTrust asset is not the expected asset" };
           }
         } else if (!policy.allowUncheckedAsset) {
@@ -317,7 +327,7 @@ export function validateInnerTransaction(
         // asset must be the expected one (strict fail-closed, like changeTrust)
         if (policy.expectedAsset) {
           const asset = o.asset;
-          if (!asset || typeof (asset as Asset).equals !== "function" || !policy.expectedAsset.equals(asset as Asset)) {
+          if (!isExactly(policy.expectedAsset, asset)) {
             return { ok: false, reason: "createClaimableBalance asset is not the expected asset" };
           }
         } else if (!policy.allowUncheckedAsset) {
@@ -468,7 +478,7 @@ export function validatePayoutTransaction(tx: Transaction, policy: PayoutPolicy)
   if (!pay.destination || pay.destination !== policy.expectedDestination) {
     return { ok: false, reason: `payout destination ${short(pay.destination)} != declared destination` };
   }
-  if (!pay.asset || typeof (pay.asset as Asset).equals !== "function" || !policy.usdc.equals(pay.asset as Asset)) {
+  if (!isExactly(policy.usdc, pay.asset)) {
     return { ok: false, reason: "payout asset is not the expected USDC" };
   }
   // The amounts stay out of both reasons (see `short`): the rule is what the log needs.
@@ -600,7 +610,7 @@ export function validateSweepTransaction(tx: Transaction, policy: SweepPolicy): 
   if (pay.destination !== policy.home) {
     return { ok: false, reason: `sweep payment destination ${short(pay.destination)} != home` };
   }
-  if (!pay.asset || typeof (pay.asset as Asset).equals !== "function" || !policy.usdc.equals(pay.asset as Asset)) {
+  if (!isExactly(policy.usdc, pay.asset)) {
     return { ok: false, reason: "sweep payment asset is not the expected USDC" };
   }
   // A zero payment is malformed too (core refuses it while validating), whatever the client declared.
@@ -613,7 +623,7 @@ export function validateSweepTransaction(tx: Transaction, policy: SweepPolicy): 
   }
 
   const ct = ops[off + 1] as { line?: Asset; limit?: string };
-  if (!ct.line || typeof (ct.line as Asset).equals !== "function" || !policy.usdc.equals(ct.line as Asset)) {
+  if (!isExactly(policy.usdc, ct.line)) {
     return { ok: false, reason: "sweep changeTrust asset is not the expected USDC" };
   }
   // limit MUST be 0 — the sweep only REMOVES the throwaway's trustline, never adds trust.

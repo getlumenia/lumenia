@@ -19,7 +19,9 @@ import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
 import { isUnconfirmedSubmit } from "../../../lib/unconfirmed";
 import { formatUsd } from "../../../lib/money";
 import { netKey } from "../../../lib/scoped-store";
+import { sentIdOf } from "../../../lib/sent-links";
 import { markTakenBack } from "../../../lib/taken-back";
+import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { copy } from "../../../lib/copy";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
@@ -107,6 +109,7 @@ export default function NotificationsPage() {
       live = false;
     };
   }, [account, reload]);
+  useReturnsLearned(reload);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
 
@@ -244,7 +247,10 @@ export default function NotificationsPage() {
             /* A group link is not "money nobody claimed": people may well have taken their shares,
                and what is left over is a different sentence. Only this device's own record knows
                which links are pools, and it only changes the WORDS. */
-            const pool = n.kind === "reclaimable" && n.via === "v2" && !!n.balanceId && pools.has(n.balanceId);
+            const pool =
+              n.kind === "returned"
+                ? !!n.link && pools.has(n.link)
+                : n.kind === "reclaimable" && n.via === "v2" && !!n.balanceId && pools.has(n.balanceId);
             return (
             <MoneyCard key={n.id} className="flex items-center gap-3 p-4">
               <div className="flex-1">
@@ -253,14 +259,37 @@ export default function NotificationsPage() {
                     ? copy.waiting.row(formatUsd(n.usd))
                     : n.kind === "reclaimable"
                       ? pool
-                        ? `${formatUsd(n.usd)} is still on your group link`
+                        ? copy.recover.groupRow(formatUsd(n.usd))
                         : copy.recover.row(formatUsd(n.usd))
-                      : `You received ${formatUsd(n.usd)}`}
+                      : n.kind === "returned"
+                        ? copy.recover.returnedRow(formatUsd(n.usd))
+                        : `You received ${formatUsd(n.usd)}`}
                 </p>
                 {n.kind === "reclaimable" ? (
+                  /* Where the escrow sends links home, the link has stopped paying out and the money
+                     is already on its way: "until you do, it can still be claimed" is false there. */
                   <p className="text-xs text-ink-soft">
-                    {pool ? "The link has closed. Whatever nobody took is yours to take back." : copy.recover.hint}
+                    {n.comesBack
+                      ? pool
+                        ? copy.recover.groupComesBackHint
+                        : copy.recover.comesBackHint
+                      : pool
+                        ? copy.recover.groupHint
+                        : copy.recover.hint}
                   </p>
+                ) : n.kind === "returned" && n.link ? (
+                  <>
+                    <p className="text-xs text-ink-soft">
+                      {pool ? copy.recover.groupReturnedHint : copy.recover.returnedHint}
+                      {n.at ? <span className="ml-2">{whenText(n.at)}</span> : null}
+                    </p>
+                    <Link
+                      href={`/sent/${sentIdOf(n.link)}`}
+                      className="mt-1 inline-block text-xs font-semibold text-money underline-offset-2 hover:underline"
+                    >
+                      {copy.recover.seeReturn}
+                    </Link>
+                  </>
                 ) : n.at ? (
                   <p className="text-xs text-ink-soft">{whenText(n.at)}</p>
                 ) : null}

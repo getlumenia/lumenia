@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext } from "@playwright/test";
 import { expectMoneyLanded } from "./landed";
 import { cents, mintClaimLink, usd } from "./mintLink";
+import { rewriteSponsor } from "./sponsorRewrite";
 
 /**
  * Request money — the pull loop, both §5.1 paths (REQUEST_MONEY.md §10). All real
@@ -12,15 +13,11 @@ import { cents, mintClaimLink, usd } from "./mintLink";
  *      gets a normal bearer claim link with "send it back to <name>" framing → the
  *      asker claims it walletless, like any claim link.
  *
- * Local runs: the web build bakes the LIVE sponsor origin, whose CORS allowlist
- * pins the deployed web origin — so when SPONSOR_URL points elsewhere (a local
- * sponsor), browser calls to the baked origin are REWRITTEN to it. That is a URL
- * rewrite, not a stub: every byte still comes from the real sponsor code + the
- * real testnet.
+ * Local runs: see sponsorRewrite.ts (a local sponsor with SPONSOR_URL, or the deployed
+ * one from a local web build with SPONSOR_REISSUE=1). A URL rewrite, not a stub.
  */
 const SPONSOR = process.env.SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
 const WEB = process.env.WEB_URL ?? "https://getlumenia.com";
-const BAKED_SPONSOR = "https://lumenia-sponsor.avakit.workers.dev";
 
 /**
  * What each asker asks for. It has to stay BELOW what one claim holds (0.50 from /demo-link today).
@@ -34,24 +31,6 @@ function expectAskFits(payerHas: string): void {
   expect(cents(ASK), `the ${usd(ASK)} ask must fit inside the payer's claimed ${usd(payerHas)}`).toBeLessThan(
     cents(payerHas),
   );
-}
-
-async function rewriteSponsor(context: BrowserContext) {
-  if (SPONSOR === BAKED_SPONSOR) return;
-  await context.route(`${BAKED_SPONSOR}/**`, async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const res = await fetch(`${SPONSOR}${url.pathname}${url.search}`, {
-      method: req.method(),
-      headers: req.postData() ? { "content-type": "application/json" } : undefined,
-      body: req.postData() ?? undefined,
-    });
-    await route.fulfill({
-      status: res.status,
-      body: await res.text(),
-      contentType: res.headers.get("content-type") ?? "application/json",
-    });
-  });
 }
 
 /** Claim a fresh real testnet link in this context → a funded local account. Returns what it held. */

@@ -27,11 +27,13 @@
  * because a counter store had a bad minute): the env flag is the guaranteed hard stop that needs no
  * store. This is a decided, disclosed posture (evidence/SOW2_READINESS_REPORT.md, the honest list),
  * not an oversight. The verdict is cached for a few seconds per isolate so the steady-state
- * per-request cost is ~zero, and a read already in flight is SHARED: a burst of requests that
- * finds the cache stale costs one store read per isolate and network, not one per request.
+ * per-request cost is ~zero, and a read already in flight is SHARED (lib/shared-read.ts): a burst of
+ * requests that finds the cache stale costs one store read per isolate and network, not one per
+ * request, and a visitor who leaves during that read takes nobody else down with them.
  */
 import type { StellarNetwork } from "./config.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { SharedRead } from "./shared-read.js";
 import { STORE_TIMEOUT_MS, storeFetch } from "./store-fetch.js";
 
 const CACHE_MS = 5_000;
@@ -47,16 +49,15 @@ export interface HaltVerdict {
   reason: string | null;
 }
 
-/* Cached per network, so a process that reads both halts (a test, an operator's script) can never
- * answer one network's question with the other network's verdict. */
-const cache = new Map<StellarNetwork, HaltVerdict & { at: number }>();
-/** The store read in flight per network, which every caller arriving meanwhile awaits. */
-const inflight = new Map<StellarNetwork, Promise<HaltVerdict>>();
-/** Bumped by every write of a verdict (setHalt, clearHalt, a reset): a read that started before
- *  the bump is older than what was written and must not replace it in the cache. Timestamps could
- *  not tell: the watchdog stamps its halt with the time its RUN started, seconds before a read
- *  that left during the run, which then overwrote the halt with "not halted" (a review showed it). */
-let generation = 0;
+/* One per network, so a process that reads both halts (a test, an operator's script) can never
+ * answer one network's question with the other network's verdict. A verdict this isolate writes
+ * (setHalt, clearHalt) beats every read that was still out: timestamps could not tell, because the
+ * watchdog stamps its halt with the time its RUN started, seconds before a read that left during the
+ * run, which then overwrote the halt with "not halted" (a review showed it). */
+const verdicts: Record<StellarNetwork, SharedRead<HaltVerdict>> = {
+  testnet: new SharedRead<HaltVerdict>(CACHE_MS, STORE_TIMEOUT_MS + 500),
+  mainnet: new SharedRead<HaltVerdict>(CACHE_MS, STORE_TIMEOUT_MS + 500),
+};
 /** A halt read that does not answer within STORE_TIMEOUT_MS (lib/store-fetch.ts, the deadline every
  *  store request shares) fails open like any other store error, instead of holding every value
  *  request of the isolate behind it. The halt WRITE has the same deadline, so a stalled store makes
@@ -115,24 +116,13 @@ export async function haltStatus(now = Date.now(), network: StellarNetwork = env
   if (process.env.SPONSOR_HALT === "1") return { halted: true, source: "env", reason: "SPONSOR_HALT=1 in the Worker environment" };
   const kv = kvConfigFromEnv();
   if (!kv) return { halted: false, source: null, reason: null };
-  const hit = cache.get(network);
-  if (hit && now - hit.at < CACHE_MS) return { halted: hit.halted, source: hit.source, reason: hit.reason };
-  const pending = inflight.get(network);
-  if (pending) return pending;
-  const startedAt = generation;
-  const read = (async (): Promise<HaltVerdict> => {
-    let verdict: HaltVerdict;
+  return verdicts[network].get(async () => {
     try {
-      verdict = await readHalt(kv, network);
+      return await readHalt(kv, network);
     } catch {
-      verdict = { halted: false, source: null, reason: null }; // fail open: SPONSOR_HALT=1 is the hard stop
+      return { halted: false, source: null, reason: null }; // fail open: SPONSOR_HALT=1 is the hard stop
     }
-    // A verdict written by this isolate while the read was out (setHalt, clearHalt) wins.
-    if (generation === startedAt) cache.set(network, { ...verdict, at: now });
-    return verdict;
-  })().finally(() => inflight.delete(network));
-  inflight.set(network, read);
-  return read;
+  }, now);
 }
 
 /**
@@ -167,8 +157,7 @@ export async function setHalt(network: StellarNetwork, reason: string, now = Dat
     ["SET", haltKey(network), "1"],
     ["SET", haltReasonKey(network), stamped],
   ]);
-  generation++;
-  cache.set(network, { halted: true, source: "store", reason: stamped, at: Date.now() });
+  verdicts[network].put({ halted: true, source: "store", reason: stamped });
   return true;
 }
 
@@ -180,14 +169,11 @@ export async function clearHalt(network: StellarNetwork): Promise<boolean> {
     ["DEL", haltKey(network)],
     ["DEL", haltReasonKey(network)],
   ]);
-  generation++;
-  cache.delete(network);
+  verdicts[network].forget();
   return true;
 }
 
 /** Test seam: forget the cached verdicts so the next read hits the store. */
 export function resetHaltCache(): void {
-  generation++;
-  cache.clear();
-  inflight.clear();
+  for (const v of Object.values(verdicts)) v.forget();
 }

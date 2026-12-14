@@ -53,6 +53,7 @@ import {
   MIN_POOL_SLOTS,
 } from "../../../lib/lumendrop";
 import { claimPasswordProblem } from "../../../lib/claim-password";
+import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
@@ -74,6 +75,7 @@ import {
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
+import { useLinksComeHome } from "../../../lib/use-links-come-home";
 
 /** The sponsor for the network this device is ACTUALLY on, read at call time, never at import. */
 function sponsorUrl(): string {
@@ -146,6 +148,8 @@ export default function GroupPage() {
   const [perShare, setPerShare] = useState("");
   const [slots, setSlots] = useState(6);
   const [closing, setClosing] = useState<Closing>("day");
+  // Whether this network's escrow sends what nobody takes home by itself (LumenDrop 0.4.0).
+  const comesHome = useLinksComeHome();
   const [from, setFrom] = useState("");
   /** Off on practice money, ON on real money: set after mount, with `now`, see the effect below. */
   const [wantWord, setWantWord] = useState(false);
@@ -173,6 +177,8 @@ export default function GroupPage() {
     total: string;
     expiry: number;
     locked: boolean;
+    /** This browser could not keep the link, so this screen is the only place it shows. */
+    onlyHere?: boolean;
   } | null>(null);
   /* A deposit that was submitted and could not be confirmed. Its own state, never `error`: an error
      screen invites the retry, and on a pot the retry escrows the WHOLE amount a second time. It
@@ -193,6 +199,8 @@ export default function GroupPage() {
     locked: boolean;
     /** before this, an empty escrow is not evidence: the signed deposit is still includable */
     safeAt: number;
+    /** This browser could not keep the link (see `ready`). */
+    onlyHere?: boolean;
   } | null>(null);
   const [rechecking, setRechecking] = useState(false);
   const [notYet, setNotYet] = useState("");
@@ -338,7 +346,7 @@ export default function GroupPage() {
     setBusy(true);
     /* What the deposit wrote before its POST, for the catch below. An object rather than a let: the
        hook assigns it inside a closure, and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null } = { id: "", record: null };
+    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
     try {
       let signer;
       try {
@@ -383,8 +391,8 @@ export default function GroupPage() {
            point of no return, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
           kept.id = sentIdOf(p.linkHex);
-          await rememberLink(kept.id, p.link);
-          kept.record = pendingSentRecord(p, { from: senderName, locked: wantWord, now: Date.now() });
+          kept.stored = await rememberLink(kept.id, p.link);
+          kept.record = pendingSentRecord(p, { from: senderName, locked: wantWord, now: Date.now(), stored: kept.stored });
           saveSent(kept.id, kept.record);
         },
       });
@@ -401,6 +409,7 @@ export default function GroupPage() {
         total: result.total,
         expiry: at,
         locked: wantWord,
+        onlyHere: !kept.stored,
       });
     } catch (e) {
       /* Only the failure's class and the record id reach the console (lib/lumendrop.ts errorName):
@@ -424,6 +433,7 @@ export default function GroupPage() {
           expiry: at,
           locked: wantWord,
           safeAt: Number.isFinite(e.retrySafeAfter) ? e.retrySafeAfter : Date.now() + RETRY_SAFE_AFTER_MS,
+          onlyHere: !kept.stored,
         });
         return;
       }
@@ -431,6 +441,12 @@ export default function GroupPage() {
          the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
          record goes, or /sent would list a pot that holds nothing. */
       if (kept.record) forgetSent(kept.id);
+      /* The escrow refused the pot in its simulation: its limits and its pause have their own words,
+         and anything else it can say is a contract error, which is machinery too. */
+      if (e instanceof DepositRefusedError) {
+        setError(depositRefusalWords(e) ?? copy.errors.linkNotMade);
+        return;
+      }
       const msg = (e as Error).message ?? "";
       /* The refusals worth repeating verbatim are the ones written for the person who hit them -
          the network scope, the share count, the per-share floor. Anything with a status code or an
@@ -441,7 +457,7 @@ export default function GroupPage() {
          filter what is left. */
       const clean = msg.replace(/^\/[\w-]+\s*(?:->|→)\s*\d{3}:\s*/, "");
       setError(
-        clean && !/^\/|xdr|\d{3}:/i.test(clean) ? clean : "We couldn't make that link. Your money hasn't moved.",
+        clean && !/^\/|xdr|\d{3}:/i.test(clean) ? clean : copy.errors.linkNotMade,
       );
     } finally {
       setBusy(false);
@@ -495,6 +511,7 @@ export default function GroupPage() {
             total: u.total,
             expiry: u.expiry,
             locked: u.locked,
+            onlyHere: u.onlyHere,
           });
           setUncertain(null);
         } else {
@@ -581,6 +598,7 @@ export default function GroupPage() {
           account={account.address}
           seeded={seeded}
           group
+          onlyHere={ready.onlyHere}
         />
         <p className="text-xs text-ink-soft">
           What the ledger holds you to: at most {ready.slots} shares, exactly {formatUsd(ready.perShare)}{" "}
@@ -696,7 +714,8 @@ export default function GroupPage() {
             the person deciding is the one who needs to see which. */}
         {expiry > 0 && (
           <p className="mt-1 text-xs text-ink-soft">
-            The link closes at {closingLabel(expiry)}. {copy.link.groupTakeBack}
+            The link closes at {closingLabel(expiry)}.{" "}
+            {comesHome ? copy.link.groupComesBack : copy.link.groupTakeBack}
           </p>
         )}
       </fieldset>

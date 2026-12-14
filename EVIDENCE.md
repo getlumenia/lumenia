@@ -1,6 +1,6 @@
 # Instawards evidence: Lumenia
 
-Reviewer-facing evidence for both of Lumenia's Instawards. Each claim can be checked without trusting
+Reviewer-facing evidence for Lumenia's first two Instawards. Each claim can be checked without trusting
 us: open the explorer links, or re-run the commands.
 
 - **SOW 2, the follow-on (2026-09-17 to 2026-10-16), comes first.** It covers a sender-side browser
@@ -16,6 +16,8 @@ us: open the explorer links, or re-run the commands.
   a single key; 8.78 percent is the World Bank's Sub-Saharan Africa average for remittances and 6.49 percent
   the global one; the 109 mainnet transfers it counts moved about $4.4 in total; and 0.145 percent
   was the trading fee on the one cash-out walked by hand, not a ledger cost.
+- **SOW 3 (December 2026, in progress) has its own index:** [evidence/sow3/README.md](evidence/sow3/README.md),
+  every item its success criteria name, with what is proven and what is still owed.
 
 ---
 
@@ -424,14 +426,14 @@ wasm in this table (`38941538...ec6a`, the hash the mainnet watchdog pins).
 
 | Proof | Result | How to re-run |
 |---|---|---|
-| Escrow, on-chain (deposit -> late-bound claim -> relayer cannot redirect) | **7/7** real testnet txs | `USDC_ISSUER_SECRET=S... pnpm --filter @lumenia/sponsor exec tsx src/lumendrop-onchain-proof.ts` |
-| Relayer handler (the same code the deployed `/v2-claim` runs) | **5/5** real testnet txs | `SPONSOR_SECRET=S... USDC_ISSUER_SECRET=S... pnpm --filter @lumenia/sponsor exec tsx src/lumendrop-relay-test.ts` |
+| Escrow, on-chain (deposit -> late-bound claim -> relayer cannot redirect) | **7/7** real testnet txs | Ran 2026-07-25 (`src/lumendrop-onchain-proof.ts`). It minted test USDC with our own issuer key, which the escrow on Circle's testnet USDC (since 2026-09-06) does not take; today `test:legacy` and the live claim regression (`e2e.yml`) cover it |
+| Relayer handler (the same code the deployed `/v2-claim` runs) | **5/5** real testnet txs | The same (`src/lumendrop-relay-test.ts`); today `test:v2-concurrency` and the live claim regression cover it |
 | **Governance, on-chain (new)** | **10/10** real testnet txs | `USDC_ISSUER_SECRET=S... OWNER_SECRET=S... LUMENDROP_CONTRACT=C... WASM_HASH=... pnpm --filter @lumenia/sponsor exec tsx src/lumendrop-governance-proof.ts` |
 | Anti-drain validator | **60/60** then, **71/71** at `24d0f4e`, **82/82** on the merged tree of 2026-10-09 (offline) | `pnpm --filter @lumenia/sponsor test:antidrain` |
 | Sponsor integration (real HTTP) | **6/6** (testnet) | `pnpm --filter @lumenia/sponsor test:integration` |
 | KMS Ed25519 signer (offline; byte-parity with the SDK's own signing) | **13/13** then, **142/142** at `24d0f4e`, **153/153** on the merged tree of 2026-10-09 | `pnpm --filter @lumenia/sponsor test:kms` |
 | **Canary caps (new)**: per-drop + rolling-UTC-day escrow ceiling on both escrow-creating paths | **28/28** then, **274/274** at `24d0f4e` and on the merged tree of 2026-10-09 (offline) | `pnpm --filter @lumenia/sponsor test:caps` |
-| **Legacy-contract fallback (new)**: claim/reclaim a drop held by a superseded contract | **9/9** real testnet txs | `SPONSOR_SECRET=S... USDC_ISSUER_SECRET=S... pnpm --filter @lumenia/sponsor test:legacy` |
+| **Legacy-contract fallback (new)**: claim/reclaim a drop held by a superseded contract | **9/9** real testnet txs | `pnpm --filter @lumenia/sponsor test:legacy` (makes its own keys since 2026-12-14) |
 | **Watchdog (new)**: cron tripwire smoke test | **3/3** (testnet) | `pnpm --filter @lumenia/sponsor test:watchdog` |
 
 **What the caps proof establishes.** The cap is read from the **transaction XDR** (the Claimable
@@ -468,7 +470,7 @@ claimable** (versioned storage survives). The owner has **no path that moves esc
 | Check | Result | Command |
 |---|---|---|
 | Unit + invariant property tests | **29** (11 before the pass), over a written **14-invariant** spec | `cargo test` |
-| Mutation testing | 58 mutants: **51 caught**, 1 missed (a deliberately redundant defense-in-depth guard, documented in the source), 6 unviable | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` |
+| Mutation testing | 58 mutants: **51 caught**, 1 missed (a deliberately redundant defense-in-depth guard, documented in the source), 6 unviable. Corrected 2026-12-13: that mutant is not equivalent, and a test now catches it (`security/REMEDIATION_LOG.md`, P1-55) | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` |
 | Coverage | **99.16%** lines overall (95.2% on the contract library) | `cargo llvm-cov --summary-only` |
 | CoinFabrik Scout | **0 findings** (was 2 Critical + 1 Medium) | `cargo scout-audit` |
 | Strict clippy, cargo-deny, cargo-geiger | 0 warnings, ok, **0 `unsafe`** in the contract crate | `cargo clippy --all-targets -- -D warnings ...`, `cargo deny check` |
@@ -541,7 +543,7 @@ pnpm --filter @lumenia/sponsor test:antidrain     # 82/82, no network
 pnpm --filter @lumenia/sponsor test:integration   # 6/6, testnet (friendbot; can be slow if friendbot rate-limits)
 pnpm --filter @lumenia/sponsor test:kms           # 153/153 KMS signer tests, no network, no AWS
 pnpm --filter @lumenia/sponsor test:caps          # 274/274 canary caps and budgets, no network
-pnpm --filter @lumenia/sponsor test:legacy        # 9/9 legacy-contract fallback, testnet (needs SPONSOR_SECRET + USDC_ISSUER_SECRET)
+pnpm --filter @lumenia/sponsor test:legacy        # 9/9 legacy-contract fallback, testnet
 pnpm --filter @lumenia/sponsor test:watchdog      # 3/3 watchdog smoke test, testnet
 curl https://lumenia-sponsor.avakit.workers.dev/health   # live service (Cloudflare Worker)
 

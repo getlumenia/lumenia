@@ -4,6 +4,7 @@
 import { Horizon, xdr } from "@stellar/stellar-sdk";
 import type { FeeCharge } from "./caps.js";
 import type { SponsorConfig } from "./config";
+import { failoverHorizon } from "./failover.js";
 
 /**
  * The Claimable Balance id created by a transaction, read from ITS OWN result XDR
@@ -164,7 +165,7 @@ async function settleRefusal(
 }
 
 export function horizon(config: SponsorConfig): Horizon.Server {
-  return new Horizon.Server(config.horizonUrl);
+  return failoverHorizon(config.horizonUrl);
 }
 
 /**

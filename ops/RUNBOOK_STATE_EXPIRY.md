@@ -3,9 +3,11 @@
 Soroban ledger entries expire. When the LumenDrop contract's **instance** entry or its **code**
 (wasm) entry passes its `liveUntilLedgerSeq`, the contract is archived: the escrowed USDC is not
 destroyed, but every `claim`, `claim_share`, `reclaim` and `reclaim_pool` fails until someone pays
-to restore the entries. Nothing in the product extends these two entries on its own: the contract's
-`extend_ttl` calls only touch the per-drop entries, and on mainnet the network minimum
-(`minPersistentTtl` = 2,073,600 ledgers) already exceeds the contract's bump, so it is a no-op there.
+to restore the entries. The contract does not extend these two entries itself: its `extend_ttl`
+calls only touch the per-drop entries, and on mainnet the network minimum (`minPersistentTtl` =
+2,073,600 ledgers) already exceeds the contract's bump, so it is a no-op there. Since 2026-12-11 the
+Worker's keeper does it (section "The keeper extends this on its own"); until that code runs on a
+network, the commands below are the only way.
 
 There is a **third entry with rent of its own**: the escrow's **USDC balance on the USDC Stellar
 Asset Contract** (contract data on the SAC, key `["Balance", <escrow address>]`, persistent). It was
@@ -25,8 +27,8 @@ minimum and outlive it.
 | mainnet | same | code `38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a` | 65,729,642 | **extended 2026-09-09 to 66,952,291** (tx `e10204e9…`, 2,600,000 ledgers, ~150 days at 5s, about 2027-02-06). The watchdog will page again around mid-January 2027; a short top-up then costs a few XLM |
 | testnet | the three legacy ids in `LUMENDROP_LEGACY_CONTRACTS` | instance + code | 0 | **already archived**; an exit through one auto-restores at the sponsor's cost (about 1.1 to 1.5 XLM each) |
 
-Both mainnet values are exactly the deploy-time minimum: no extension has ever been submitted by
-the owner or the sponsor.
+When this was found, both mainnet values were still the deploy-time minimum: nobody had ever
+extended them. The first extensions are the two of 2026-09-09 in the table.
 
 ## What was found on 2026-11-08 (the USDC balance entries)
 
@@ -44,8 +46,37 @@ Until 2026-11-10 the watchdog did not read this entry at all.
 USDC asset exactly as the apps build it) and pages when the soonest of the three is fewer than
 `SPONSOR_MIN_TTL_DAYS` days away (default 21, set explicitly in both `wrangler.toml` blocks). The
 page carries the three commands below, each labelled; a balance entry the RPC has no live copy of
-is its own page ("Escrow USDC balance entry not found") with the restore command. Deploy both
+is its own page ("Escrow USDC balance entry not found") with the restore command, and so is a code
+entry since 2026-12-14 ("Escrow contract code entry not found"). Deploy both
 Workers for it to take effect: `npx wrangler deploy` (testnet) and `npx wrangler deploy --env mainnet`.
+
+## The keeper extends this on its own (SOW 3 D3, 2026-12-11)
+
+`apps/sponsor/src/lib/expiry-keeper.ts` runs four times a day, at 03:48, 09:48, 15:48 and 21:48 UTC
+(the return sweep's slot at those hours, on the sweep cron; `lib/schedule.ts`). It reads the same
+three entries the watchdog reads, plus the code of a pending upgrade when one is proposed (an
+upgrade that is installed after its code archived would fail), and:
+
+1. does nothing while every entry has more than 28 days left (`KEEPER_ACT_DAYS`);
+2. otherwise simulates ONE `extendFootprintTtl` transaction that takes every entry under 28 days,
+   and every other entry it can carry for free, to 120 days (`KEEPER_TARGET_DAYS`, never past the
+   network's `maxEntryTtl`);
+3. pays it from the sponsor (a channel account plus a fee bump when the channel pool is on) only if
+   the cost fits all three of: what is left of this month's `KEEPER_MONTHLY_BUDGET_XLM`, the
+   per-transaction `KEEPER_MAX_RUN_XLM`, and what is left of today's sponsor fee budget
+   (`MAX_DAY_FEE_XLM`);
+4. above any of them it pays nothing and pages **"Escrow state extension needs approval"** with the
+   measured cost and the reason; then the three commands below are the way, from any funded key.
+
+| Network | `KEEPER_MONTHLY_BUDGET_XLM` | `KEEPER_MAX_RUN_XLM` | Meaning |
+|---|---|---|---|
+| testnet | 250 | 250 | pays on its own (157.34 XLM simulated 2026-12-11 for both code entries, the instance and the balance) |
+| mainnet | 0 | 50 | dry run: simulates at every slot and pages with the cost; the owner raises the budget to let it pay |
+
+Each page is mailed at most once per 24 hours for the same thing; a successful extension mails
+"Escrow state extended by the keeper" with the transaction hash. One run at a time (a store lock).
+A read-only dry run from a laptop, any time: `pnpm -C apps/sponsor expiry-keeper --network testnet`
+(add `--all` to price extending every entry, not only the due ones).
 
 ## The procedure: three commands, any funded key
 

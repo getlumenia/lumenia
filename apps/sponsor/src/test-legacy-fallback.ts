@@ -13,7 +13,14 @@
  *   4. NEW escrow (/v2-deposit) into a superseded contract is REJECTED — old escrows are
  *      exit-only, so the population there can only shrink.
  *
- * RUN: SPONSOR_SECRET=S… USDC_ISSUER_SECRET=S… pnpm --filter @lumenia/sponsor test:legacy
+ * The escrows the testnet Worker lists as superseded take the practice USDC it left on 2026-09-06,
+ * which nobody hands out any more, so a run cannot put a link in one. It makes a superseded escrow of
+ * its own instead: a second instance of the code the live escrow runs, on the same USDC.
+ * LUMENDROP_LEGACY names a real one, once there is one on today's USDC.
+ *
+ * RUN: pnpm --filter @lumenia/sponsor test:legacy
+ * NEEDS: internet (Horizon + Soroban RPC + friendbot, and the testnet sponsor's /faucet for one test
+ * dollar). No secret: the relay under test runs in this process, so its sponsor is a throwaway account.
  */
 import {
   rpc,
@@ -34,31 +41,16 @@ import { makeConfig } from "./lib/config.js";
 import { signerFromSecret } from "./lib/signer.js";
 import { relayClaimHandler, relayDepositHandler } from "./lib/soroban-relay.js";
 import { USDC_ISSUERS } from "./lib/config.js";
+import { instanceKey, readInstance } from "./lib/escrow-snapshot.js";
+import { SPONSOR_URL, wranglerVar } from "./cli/deployment.js";
 
 const NET = Networks.TESTNET;
 const RPC = new rpc.Server("https://soroban-testnet.stellar.org");
 const HZ = new Horizon.Server("https://horizon-testnet.stellar.org");
 
-const CURRENT = process.env.LUMENDROP_CONTRACT ?? "CDVZN53VEPNE4IFGOUBHOFDYF4N5XJXI5L7LWSN72HPB6ITJCHY4ST6S";
-/** The interim hardened build — a real superseded escrow with the same interface. */
-const LEGACY = process.env.LUMENDROP_LEGACY ?? "CAKEJAGCATVMJB6CMB6LM736DHUJ37YOTOER23SWRNDHPLTU2ZJUDIAB";
+const CURRENT = process.env.LUMENDROP_CONTRACT ?? wranglerVar("testnet", "LUMENDROP_CONTRACT")!;
 const USDC = new Asset("USDC", USDC_ISSUERS.testnet);
-const UNIT = 10_000_000n;
-
-function need(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`set ${name}`);
-  return v;
-}
-const ISSUER = Keypair.fromSecret(need("USDC_ISSUER_SECRET"));
-const config = makeConfig({
-  network: "testnet",
-  sponsorSecret: need("SPONSOR_SECRET"),
-  usdcIssuer: USDC.getIssuer() ?? "",
-  lumendropContract: CURRENT,
-  lumendropLegacyContracts: [LEGACY],
-});
-const signer = signerFromSecret(config.sponsorSecret);
+const SPONSOR = Keypair.random();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let pass = 0,
@@ -85,26 +77,26 @@ async function usdcBalance(pub: string): Promise<string> {
   const l = acc.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === USDC.getIssuer());
   return l ? l.balance : "0";
 }
-/** Build + sign a contract invoke as `source`, and submit it directly (no relayer). */
-async function invoke(source: Keypair, contract: string, method: string, args: xdr.ScVal[]) {
+/** Build + sign one contract operation as `source`, and submit it directly (no relayer). */
+async function invoke(source: Keypair, label: string, op: xdr.Operation) {
   const acc = await RPC.getAccount(source.publicKey());
   const tx = new TransactionBuilder(acc, { fee: "1000000", networkPassphrase: NET })
-    .addOperation(new Contract(contract).call(method, ...args))
+    .addOperation(op)
     .setTimeout(60)
     .build();
   const sim = await RPC.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`sim ${method}: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(`sim ${label}: ${sim.error}`);
   const prepared = rpc.assembleTransaction(tx, sim).build();
   prepared.sign(source);
   const sent = await RPC.sendTransaction(prepared);
-  if (sent.status === "ERROR") throw new Error(`send ${method}: ${JSON.stringify(sent.errorResult)}`);
+  if (sent.status === "ERROR") throw new Error(`send ${label}: ${JSON.stringify(sent.errorResult)}`);
   let g = await RPC.getTransaction(sent.hash);
   for (let i = 0; i < 30 && g.status === "NOT_FOUND"; i++) {
     await sleep(1500);
     g = await RPC.getTransaction(sent.hash);
   }
-  if (g.status !== "SUCCESS") throw new Error(`${method} tx ${g.status}`);
-  return sent.hash;
+  if (g.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error(`${label} tx ${g.status}`);
+  return g.returnValue;
 }
 /** Read the exact message the link key must sign, from a specific contract. */
 async function claimMessage(contract: string, source: string, linkPub: Uint8Array, payout: string) {
@@ -129,16 +121,30 @@ const B = (b: Uint8Array) => xdr.ScVal.scvBytes(Buffer.from(b));
 const addr = (p: string) => Address.fromString(p).toScVal();
 const expiry7d = () => nativeToScVal(BigInt(Math.floor(Date.now() / 1000) + 7 * 24 * 3600), { type: "u64" });
 
-/** Deposit `usdcAmount` behind a fresh link key in `contract`; returns the link keypair. */
-async function depositInto(contract: string, sender: Keypair, usdcAmount: bigint) {
+/** Deposit `stroops` of USDC behind a fresh link key in `contract`; returns the link keypair. */
+async function depositInto(contract: string, sender: Keypair, stroops: bigint) {
   const link = Keypair.random();
-  await invoke(sender, contract, "deposit", [
+  await invoke(sender, "deposit", new Contract(contract).call(
+    "deposit",
     addr(sender.publicKey()),
     B(link.rawPublicKey()),
-    nativeToScVal(usdcAmount * UNIT, { type: "i128" }),
+    nativeToScVal(stroops, { type: "i128" }),
     expiry7d(),
-  ]);
+  ));
   return link;
+}
+
+/** This run's superseded escrow: the live escrow's code again, on the same USDC, owned by a throwaway account. */
+async function standInEscrow(owner: Keypair): Promise<string> {
+  const entry = (await RPC.getLedgerEntries(instanceKey(CURRENT))).entries[0];
+  const wasmHash = entry ? readInstance(entry.val).wasmHash : null;
+  if (!wasmHash) throw new Error(`no live escrow at ${CURRENT}`);
+  const created = await invoke(owner, "create the superseded escrow", Operation.createCustomContract({
+    address: Address.fromString(owner.publicKey()),
+    wasmHash,
+    constructorArgs: [addr(USDC.contractId(NET)), addr(owner.publicKey())],
+  }));
+  return Address.fromScVal(created!).toString();
 }
 
 /** A payout account that can hold USDC (fresh, trustlined). */
@@ -152,18 +158,35 @@ async function newPayout(): Promise<Keypair> {
 async function main() {
   console.log("============================================================");
   console.log(" LEGACY-CONTRACT FALLBACK PROOF (testnet)");
-  console.log(`  current: ${CURRENT.slice(0, 10)}…   superseded: ${LEGACY.slice(0, 10)}…`);
   console.log("============================================================\n");
 
-  console.log("[1] fund a sender with USDC");
+  console.log("[1] fund the relay's sponsor, and a sender with the faucet's one test dollar");
+  await friendbot(SPONSOR.publicKey());
   const sender = Keypair.random();
   await friendbot(sender.publicKey());
   await classicTx(sender, Operation.changeTrust({ asset: USDC }));
-  await classicTx(ISSUER, Operation.payment({ destination: sender.publicKey(), asset: USDC, amount: "20" }));
+  const paid = await fetch(`${SPONSOR_URL.testnet}/faucet`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ recipientPublicKey: sender.publicKey() }),
+  });
+  if (!paid.ok) throw new Error(`the testnet faucet answered HTTP ${paid.status}: ${(await paid.text()).slice(0, 160)}`);
+  for (let i = 0; i < 20 && Number(await usdcBalance(sender.publicKey())) === 0; i++) await sleep(1500);
+
+  const LEGACY = process.env.LUMENDROP_LEGACY ?? (await standInEscrow(SPONSOR));
+  console.log(`  current: ${CURRENT.slice(0, 10)}...   superseded: ${LEGACY.slice(0, 10)}...`);
+  const config = makeConfig({
+    network: "testnet",
+    sponsorSecret: SPONSOR.secret(),
+    usdcIssuer: USDC.getIssuer() ?? "",
+    lumendropContract: CURRENT,
+    lumendropLegacyContracts: [LEGACY],
+  });
+  const signer = signerFromSecret(config.sponsorSecret);
 
   console.log("[2] a drop in the SUPERSEDED contract — the 'link already sent' case");
-  const oldLink = await depositInto(LEGACY, sender, 3n);
-  check("3 USDC escrowed in the superseded contract", (await usdcBalance(sender.publicKey())) === "17.0000000");
+  const oldLink = await depositInto(LEGACY, sender, 3_000_000n);
+  check("0.3 USDC escrowed in the superseded contract", (await usdcBalance(sender.publicKey())) === "0.7000000");
 
   const payoutA = await newPayout();
   const msgA = await claimMessage(LEGACY, payoutA.publicKey(), oldLink.rawPublicKey(), payoutA.publicKey());
@@ -175,10 +198,10 @@ async function main() {
     contract: LEGACY,
   });
   check("the relayer claimed it from the superseded contract", !!resA.hash, resA.hash.slice(0, 12) + "…");
-  check("the payout received the 3 USDC", (await usdcBalance(payoutA.publicKey())) === "3.0000000");
+  check("the payout received the 0.3 USDC", (await usdcBalance(payoutA.publicKey())) === "0.3000000");
 
   console.log("[3] a drop in the CURRENT contract — the default path, no `contract` argument");
-  const newLink = await depositInto(CURRENT, sender, 4n);
+  const newLink = await depositInto(CURRENT, sender, 4_000_000n);
   const payoutB = await newPayout();
   const msgB = await claimMessage(CURRENT, payoutB.publicKey(), newLink.rawPublicKey(), payoutB.publicKey());
   const resB = await relayClaimHandler(config, signer, {
@@ -188,10 +211,10 @@ async function main() {
     sigHex: Buffer.from(newLink.sign(Buffer.from(msgB))).toString("hex"),
   });
   check("the relayer claimed it from the current contract", !!resB.hash, resB.hash.slice(0, 12) + "…");
-  check("the payout received the 4 USDC", (await usdcBalance(payoutB.publicKey())) === "4.0000000");
+  check("the payout received the 0.4 USDC", (await usdcBalance(payoutB.publicKey())) === "0.4000000");
 
   console.log("[4] the fallback is an ALLOWLIST — a foreign contract is refused");
-  const foreign = "CDUL6GQBQKJYG26YZDJHTZF7G73EKUAWA3LTPK7LXODHPCUPK5AU76KF"; // the USDC SAC, not an escrow
+  const foreign = USDC.contractId(NET); // the USDC SAC, not an escrow
   let refused = false;
   let reason = "";
   try {
@@ -218,7 +241,7 @@ async function main() {
         "deposit",
         addr(sender.publicKey()),
         B(strayLink.rawPublicKey()),
-        nativeToScVal(1n * UNIT, { type: "i128" }),
+        nativeToScVal(1_000_000n, { type: "i128" }),
         expiry7d(),
       ),
     )

@@ -91,6 +91,12 @@ const ENV = {
   NEXT_PUBLIC_SOROBAN_RPC: "https://soroban-testnet.stellar.org",
   NEXT_PUBLIC_HORIZON_MAINNET: "https://horizon.stellar.org",
   NEXT_PUBLIC_SOROBAN_RPC_MAINNET: "https://mainnet.sorobanrpc.com",
+  // No second Horizon or RPC provider in the extension (apps/web/lib/failover.ts): the manifests
+  // allow exactly the six HOSTS above, and one more host is a store release, so failover is off.
+  NEXT_PUBLIC_HORIZON_FALLBACK: "none",
+  NEXT_PUBLIC_SOROBAN_RPC_FALLBACK: "none",
+  NEXT_PUBLIC_HORIZON_FALLBACK_MAINNET: "none",
+  NEXT_PUBLIC_SOROBAN_RPC_FALLBACK_MAINNET: "none",
   NEXT_PUBLIC_FEDERATION_DOMAIN: "getlumenia.com",
   NEXT_PUBLIC_STELLAR_NETWORK: undefined,
   NEXT_PUBLIC_REQUIRE_PHASE2: undefined,

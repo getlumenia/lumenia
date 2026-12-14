@@ -26,11 +26,13 @@
  *
  * RUN: pnpm --filter @lumenia/web exec tsx lib/lumendrop.selftest.ts   (offline, no keys, no network)
  */
-import { Account, Keypair, rpc, xdr } from "@stellar/stellar-sdk";
+import { Account, Keypair, Networks, rpc, xdr } from "@stellar/stellar-sdk";
+import { readFileSync } from "node:fs";
 import { makeLinkSeed, parseLinkFragment, passwordFragment } from "./claim-password";
 import { testnetConfig, type NetworkConfig } from "./network";
 import {
   CLAIM_SETTLE,
+  claimMessageBytes,
   claimV2,
   readRelayReply,
   settleUnconfirmedClaim,
@@ -193,10 +195,15 @@ async function main() {
 
   ok("no latch → say nothing, this is an ordinary first claim", resumeDecision({ latch: null, payoutUsd: "0", claimable: true }).say === "nothing");
 
-  const looked = resumeDecision({ latch, payoutUsd: "2.5000000", claimable: null });
-  ok("the money is in the account → say it is taken", looked.say === "taken");
-  ok("  ...and say how much, from the read, not from the link", looked.say === "taken" && looked.usd === "2.5000000");
-  ok("even a dust balance is money", resumeDecision({ latch, payoutUsd: "0.0000001", claimable: null }).say === "taken");
+  // Only a confirmed claim writes "taken" (review P1-1, P1-2). The payout may be this phone's home, which
+  // every later link pays into, so its balance is evidence of nothing while the link can still pay.
+  const taken: ClaimLatch = { ...latch, state: "taken" };
+  const everyRead = ([null, "0", "2.5000000"] as const).flatMap((payoutUsd) => ([true, false, null] as const).map((claimable) => ({ payoutUsd, claimable })));
+  ok("a confirmed claim is taken whatever the account holds now, a share swept on to another account included", everyRead.every((r) => resumeDecision({ latch: taken, ...r }).say === "taken"));
+  ok("an unanswered one is never called taken, whatever the account holds", everyRead.every((r) => resumeDecision({ latch, ...r }).say !== "taken"));
+  ok("money in the account, link can still pay → the share is offered, not refused over somebody else's money", resumeDecision({ latch, payoutUsd: "2.5000000", claimable: true }).say === "resume");
+  ok("money in the account, link cannot pay → it is over, and the words leave open whose money that is", resumeDecision({ latch, payoutUsd: "0.0000001", claimable: false }).say === "over");
+  ok("money in the account, link unreadable → say we are unsure", resumeDecision({ latch, payoutUsd: "2.5000000", claimable: null }).say === "unsure");
 
   ok("empty account, link can still pay → offer one resume", resumeDecision({ latch, payoutUsd: "0", claimable: true }).say === "resume");
   ok("empty account, link cannot pay → say it was missed", resumeDecision({ latch, payoutUsd: "0", claimable: false }).say === "missed");
@@ -276,9 +283,11 @@ function sentRecords(): void {
   console.log("\n[9] the sent record: written before the POST, confirmed after, and a second send refused meanwhile");
   const t = now * 1000;
   const linkHex = "ab".repeat(32);
+  const funder = Keypair.random().publicKey();
   const single: PreparedDeposit = {
     link: `https://getlumenia.com/v2/c/${linkHex}#SECRETKEY`,
     linkHex,
+    sender: funder,
     retrySafeAfter: t + 120_000,
     innerHash: "cd".repeat(32),
     expiry: now + 7 * 24 * HOUR,
@@ -295,6 +304,7 @@ function sentRecords(): void {
       pending.retrySafeAfter === single.retrySafeAfter &&
       pending.expiry === single.expiry &&
       pending.from === "Ayse" &&
+      pending.fromAddress === funder &&
       pending.locked === true &&
       pending.slots === undefined &&
       pending.perShare === undefined &&
@@ -459,14 +469,23 @@ async function unconfirmedClaims(): Promise<void> {
   const realSim = proto.simulateTransaction;
   const realFetch = globalThis.fetch;
   proto.getAccount = async (id: string) => new Account(id, "1");
-  proto.simulateTransaction = async () => ({ result: { auth: [], retval: xdr.ScVal.scvBytes(Buffer.from("claim message")) } });
+  // Every simulation answers with the same bytes: enough for "this escrow holds the link", and a
+  // message a dishonest RPC would like signed.
+  const RPC_SAYS = Buffer.from("claim message");
+  proto.simulateTransaction = async () => {
+    simulated += 1;
+    return { result: { auth: [], retval: xdr.ScVal.scvBytes(RPC_SAYS) } };
+  };
   const NET: NetworkConfig = { ...testnetConfig(), legacyContracts: [] };
   const payout = Keypair.random().publicKey();
   const linkKey = Keypair.random();
+  let lastBody = "";
+  let simulated = 0;
   const answer = async (status: number, body: string) => {
     const posted: string[] = [];
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       posted.push(String(input));
+      lastBody = typeof init?.body === "string" ? init.body : "";
       return new Response(body, { status });
     }) as typeof fetch;
     try {
@@ -487,6 +506,53 @@ async function unconfirmedClaims(): Promise<void> {
     ok("claimV2: a 200 is confirmed", "value" in r200 && r200.value?.confirmed === true);
     const r400 = await answer(400, JSON.stringify({ error: "group-claim-failed: drop-empty" }));
     ok("claimV2: a 400 is thrown with its body, for the classifier", "error" in r400 && /v2-claim .* 400: .*drop-empty/.test(r400.error!.message));
+
+    /* What the link key signs (PK-1, Tamper.4). The vectors are what the deployed escrows themselves
+       returned from `claim_message` on 2026-12-11 for link key 01..20: the current testnet escrow and
+       the mainnet one, a single link, a group share, and a payout that is a contract. */
+    console.log("\n[8b] the claim message is built here, never read from a server (claimMessageBytes)");
+    const VECTORS: { net: string; contract: string; group: boolean; payout: string; hex: string }[] = [
+      { net: "testnet", contract: "CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3", group: false, payout: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", hex: "01cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd4720000001200000001182476af8ae145f8fc82979f5fe092ea226038b4beddc0df4d5c0d74e2c6a6dd0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200000001200000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      { net: "testnet", contract: "CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3", group: true, payout: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", hex: "02cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd4720000001200000001182476af8ae145f8fc82979f5fe092ea226038b4beddc0df4d5c0d74e2c6a6dd0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200000001200000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      { net: "testnet", contract: "CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3", group: false, payout: "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4", hex: "01cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd4720000001200000001182476af8ae145f8fc82979f5fe092ea226038b4beddc0df4d5c0d74e2c6a6dd0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20000000120000000105d4e21ab90954f784b8bea11bcc9822ee8a5486acd549ccf140b10a9da4c88b" },
+      { net: "public", contract: "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4", group: false, payout: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", hex: "017ac33997544e3175d266bd022439b22cdb16508c01163f26e5cb2a3e1045a979000000120000000105d4e21ab90954f784b8bea11bcc9822ee8a5486acd549ccf140b10a9da4c88b0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200000001200000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      { net: "public", contract: "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4", group: true, payout: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", hex: "027ac33997544e3175d266bd022439b22cdb16508c01163f26e5cb2a3e1045a979000000120000000105d4e21ab90954f784b8bea11bcc9822ee8a5486acd549ccf140b10a9da4c88b0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200000001200000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      { net: "public", contract: "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4", group: false, payout: "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4", hex: "017ac33997544e3175d266bd022439b22cdb16508c01163f26e5cb2a3e1045a979000000120000000105d4e21ab90954f784b8bea11bcc9822ee8a5486acd549ccf140b10a9da4c88b0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20000000120000000105d4e21ab90954f784b8bea11bcc9822ee8a5486acd549ccf140b10a9da4c88b" },
+    ];
+    const LINK_01_20 = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+    for (const v of VECTORS) {
+      const built = claimMessageBytes({ group: v.group, passphrase: v.net === "public" ? Networks.PUBLIC : Networks.TESTNET, contract: v.contract, linkPublicKey: LINK_01_20, payout: v.payout });
+      ok(`${v.net} ${v.group ? "group share" : "single link"}, payout ${v.payout[0]}...: the bytes the escrow itself returns (${built.length} bytes)`, built.toString("hex") === v.hex);
+    }
+    const base = { group: false, passphrase: Networks.TESTNET, contract: NET.contract, linkPublicKey: linkKey.rawPublicKey(), payout };
+    const mine = claimMessageBytes(base);
+    const differs = (o: Partial<typeof base>) => !claimMessageBytes({ ...base, ...o }).equals(mine);
+    ok(
+      "every input is bound: another payout, link, escrow, network or kind gives other bytes",
+      differs({ payout: Keypair.random().publicKey() }) &&
+        differs({ linkPublicKey: Keypair.random().rawPublicKey() }) &&
+        differs({ contract: VECTORS[3]!.contract }) &&
+        differs({ passphrase: Networks.PUBLIC }) &&
+        differs({ group: true }),
+    );
+    let shortKey = false;
+    try {
+      claimMessageBytes({ ...base, linkPublicKey: new Uint8Array(31) });
+    } catch {
+      shortKey = true;
+    }
+    ok("a link key that is not 32 bytes is refused, not padded", shortKey);
+
+    simulated = 0;
+    const signedRun = await answer(200, JSON.stringify({ hash: HASH }));
+    const sent = JSON.parse(lastBody) as { method?: string; linkHex?: string; payout?: string; sigHex?: string; contract?: string };
+    const sig = Buffer.from(sent.sigHex ?? "", "hex");
+    ok("claimV2 signs the bytes built here for the payout it was given", "value" in signedRun && sig.length === 64 && linkKey.verify(mine, sig));
+    ok("  ...and not the bytes the RPC answered with", !linkKey.verify(RPC_SAYS, sig));
+    ok("  ...with one escrow configured the RPC is asked nothing at all before the post (no simulation)", simulated === 0);
+    ok("  ...the post names the same payout, link and escrow the message binds", sent.payout === payout && sent.linkHex === Buffer.from(linkKey.rawPublicKey()).toString("hex") && sent.contract === NET.contract && sent.method === "claim");
+    const src = readFileSync(new URL("./lumendrop.ts", import.meta.url), "utf8");
+    ok("lib/lumendrop.ts no longer calls claim_message over RPC", !/\.call\(\s*"claim_message"/.test(src) && !src.includes('"claim_message",'));
   } finally {
     proto.getAccount = realGet;
     proto.simulateTransaction = realSim;

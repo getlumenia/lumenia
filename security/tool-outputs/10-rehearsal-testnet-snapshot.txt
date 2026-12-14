@@ -1,0 +1,39 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: LUMENDROP_SNAPSHOT=rehearsal/testnet.snap LUMENDROP_WASM_FROM=rehearsal/lumen_drop-0.3.0.wasm LUMENDROP_WASM_TO=rehearsal/lumen_drop-next.wasm cargo test --quiet --lib rehearsal::upgrade_rehearsal_on_the_live_escrow -- --ignored --nocapture
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T19:00:28Z
+
+
+running 1 test
+rehearsal on testnet at ledger 6197435 (network protocol 30, host protocol 26): escrow CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3, live code 4b5780ebf4848913c4f1557df1468391e3c26f4106ef0ff23ec1e3caf79cb68b
+  250 records (20 open, owing 121000000 stroops); the escrow holds 121000000 stroops; paused false
+  0.3.0 installed in one step (eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1); every record, the owner and the pause flag unchanged
+  next version installed after the notice (29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06); refused one second early; every record unchanged
+  returned drop 1e3d534cea8d..: 2000000 stroops to its sender
+  BLOCKED drop 2ec39dd281e4..: 10000000 stroops stay; its sender can no longer hold USDC (account or trustline gone)
+  returned drop 32e680d8ba68..: 2000000 stroops to its sender
+  returned drop 38756086f8d6..: 1000000 stroops to its sender
+  returned drop 455865325d63..: 1000000 stroops to its sender
+  returned drop 709cb27e00dd..: 10000000 stroops to its sender
+  returned drop 8903f5a0c432..: 15000000 stroops to its sender
+  returned drop 8c7ad5f300e6..: 10000000 stroops to its sender
+  returned drop a19531fd8973..: 1000000 stroops to its sender
+  returned drop b1deb82bea5b..: 10000000 stroops to its sender
+  returned drop be2553ec1ecf..: 10000000 stroops to its sender
+  returned drop c3bc1bd13740..: 2000000 stroops to its sender
+  returned drop d2b206d5efb6..: 10000000 stroops to its sender
+  returned drop d62cf3f4b56b..: 3000000 stroops to its sender
+  returned drop df4b3fc2e819..: 10000000 stroops to its sender
+  returned drop eb8d9d5da5db..: 1000000 stroops to its sender
+  returned drop fee4a33d2588..: 20000000 stroops to its sender
+  returned pool 87c514fd24c9..: 1000000 stroops to its sender
+  returned pool d3b5da6f4f76..: 1000000 stroops to its sender
+  returned pool edddf5afca6b..: 1000000 stroops to its sender
+  19 returned, 1 blocked; 111000000 stroops went home; the escrow holds 10000000
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 62 filtered out; finished in 0.61s
+
+
+# finished: 2026-12-11T19:00:29Z
+# exit code: 0
+# wall time: 1 s

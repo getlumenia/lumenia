@@ -6,10 +6,13 @@
  * money, send, receive, claim, link, held in dollars, "we cover the network cost",
  * "public record" / "publicly verifiable", "take it back" (see `link.takeBack`).
  *
- * NOT approved any more: "comes back to you after 7 days". Unclaimed money never moves by
- * itself. After 7 days the sender MAY take it back, from the browser or extension they sent it
- * from, and until they do the link can still be claimed (the escrow has no expiry on a one-to-one
- * claim). Every screen says it with the sentences in `link` below.
+ * "Comes back to you by itself" is approved ONLY where the escrow holding the link says it sends
+ * links home (LumenDrop 0.4.0; lib/lumendrop.ts `escrowSendsLinksHome`, a read-only simulation,
+ * never a setting): there a link nobody claims goes back to its sender at its expiry with nobody
+ * signing anything, and `link.comesBack` / `link.groupComesBack` say so. Everywhere else, on every
+ * older escrow, unclaimed money never moves by itself: after 7 days the sender MAY take it back,
+ * from the browser or extension they sent it from, and until they do the link can still be claimed.
+ * Those screens say it with `link.takeBack` / `link.groupTakeBack`.
  */
 
 /**
@@ -25,6 +28,21 @@ const LINK_COPY = {
   /** A group link stops paying out when it closes; what is left waits for its sender. */
   groupTakeBack:
     "Whatever nobody takes is yours to take back after it closes, from the browser you made it in. It does not come back by itself.",
+  /**
+   * A one-to-one link on an escrow that sends links home (0.4.0 only, see the note above). `when` is
+   * the link's expiry in this device's own words.
+   */
+  comesBack: (when: string) =>
+    `If nobody claims it by ${when}, it comes back to you by itself, and nobody has to sign anything. Until then, whoever holds the link can claim it.`,
+  /** The same promise before the link exists, when its expiry is still the default week (lib/lumendrop.ts). */
+  comesBackInAWeek:
+    "If nobody claims it within 7 days, it comes back to you by itself, and nobody has to sign anything.",
+  /** A one-to-one link past its expiry, money still on it, on an escrow that sends links home. */
+  onItsWayBack: "Nobody claimed it in time, so it's on its way back to you by itself. Nobody has to sign anything.",
+  /** What is left on a closed group link, on an escrow that sends links home. */
+  groupOnItsWayBack: "That part is on its way back to you by itself, and nobody has to sign anything.",
+  /** A group link on an escrow that sends links home (0.4.0 only). */
+  groupComesBack: "Whatever nobody takes comes back to you by itself after it closes, and nobody has to sign anything.",
   /** A payment straight to someone's account: found again from the account, on any device. */
   directTakeBack:
     "If they don't collect it in 7 days, you can take it back. It does not happen by itself: until you take it back, they can still collect it.",
@@ -52,8 +70,6 @@ export const copy = {
     /* Failure messages that tell the truth per case. The generic `error` above stays as the
      * fallback for a cause we could not identify — "try again" is safe advice only when we
      * genuinely do not know. See lib/claim-error.ts for why this list exists. */
-    errAlreadyTitle: "You already have this money",
-    errAlreadyBody: "This link was claimed — it's in your account already. Nothing more to do here.",
     errBusyBody: "A lot of people are claiming right now. Wait a moment and tap again.",
     /* Three waits, three sentences (lib/claim-error.ts): they used to share "a short while", which
        was false for two of them. The operator's pause is open-ended; a day limit ends at midnight
@@ -124,8 +140,10 @@ export const copy = {
     copyPageLink: "Copy this page's link",
     tryDemo: "Try it out first",
     invalid: "This request link is incomplete. Ask them to send it again.",
-    // Double payment is possible by design (no server state) — say so once, honestly.
-    doublePayNote: (name: string) => `If someone else may have paid this already, check with ${name} first.`,
+    // A request link is a name and an amount in an address: nobody signs it and no server keeps it. So
+    // anyone can write a name on one, and two people can pay the same one. Said once, before the tap.
+    checkFirstNote: (name: string) =>
+      `Anyone can put a name on a request link, and the same one can be paid twice. If you weren't expecting it, check with ${name} first.`,
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
@@ -137,6 +155,17 @@ export const copy = {
       `${name} will find it waiting the next time they open Lumenia. ${LINK_COPY.directTakeBack}`,
     sendBackTitle: (name: string) => `Now send this link back to ${name}`,
     sendBackWaText: (link: string) => `Here's the money you asked for 💸 Tap to receive it: ${link}`,
+  },
+  /**
+   * /home on a device that holds claimed money and has no account yet to hold it in
+   * (components/brand/ClaimedMoney.tsx). Says where the money is before it says what is missing.
+   */
+  claimedMoney: {
+    opening: "It's here. We're setting up your account, which takes a few seconds.",
+    refused: "It's safe on this phone. We couldn't set up your account just now, so you can't send it yet.",
+    dayLimit:
+      "It's safe on this phone. We've reached today's limit on new accounts, so yours isn't set up yet. Please come back tomorrow: the limit resets at midnight UTC.",
+    retry: "Try again",
   },
   /** /home — money waiting to be collected (a paid request, or any direct transfer). */
   waiting: {
@@ -155,6 +184,17 @@ export const copy = {
     hint: "It's yours to take back. Until you do, it can still be claimed.",
     take: "Take it back",
     taking: "Taking it back…",
+    /** The same money where the escrow sends links home (0.4.0 only, see the note at the top). */
+    comesBackHint: "It can't be claimed any more, and it's on its way back to you by itself. You can also take it back now.",
+    groupRow: (amount: string) => `${amount} is still on your group link`,
+    groupHint: "The link has closed. Whatever nobody took is yours to take back.",
+    groupComesBackHint: "The link has closed. What nobody took is on its way back to you by itself. You can also take it back now.",
+    /** Money in that this device holds the return of (lib/link-return.ts): licensed by that receipt. */
+    returnedLabel: "Came back",
+    returnedRow: (amount: string) => `${amount} came back to you`,
+    returnedHint: "Nobody claimed it in time.",
+    groupReturnedHint: "Nobody took that part in time.",
+    seeReturn: "See the return",
   },
   link: LINK_COPY,
   /**
@@ -229,6 +269,14 @@ export const copy = {
     // never reach a money surface (vocabulary law). Honest: a rejected inner tx
     // means nothing moved.
     moneySafe: "We couldn't finish. Your money hasn't moved. Try again.",
+    // What the escrow itself refused before anything was signed (lib/deposit-refusal.ts). "Try again"
+    // is said only where trying again can work.
+    linkLimit: "That's more than one link can hold right now. Your money hasn't moved. Try a smaller amount.",
+    escrowLimit:
+      "All open links together can hold only so much, and this one would go over it. Your money hasn't moved. Try a smaller amount, or try again later.",
+    linksPaused: "New links are paused right now. Your money hasn't moved, and links already out keep working. Please try again later.",
+    notEnough: "That's more than you have. Your money hasn't moved.",
+    linkNotMade: "We couldn't make that link. Your money hasn't moved.",
     // Collect: the waiting money is already GONE (collected earlier, or the sender
     // reclaimed it after 7 days). Terminal, not retryable — the list refreshes so
     // the stale item disappears. Told calmly, never as "try again forever".

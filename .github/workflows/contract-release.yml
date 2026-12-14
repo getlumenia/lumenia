@@ -1,0 +1,177 @@
+name: Contract release
+
+# The ONLY wasm the escrow's owner may propose or install: the file this workflow builds from a
+# lumen-drop-v<version> tag, published as a GitHub release with a build attestation (SEP-55,
+# https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0055.md). From 0.4.0 the
+# contract also carries `source_repo=github:getlumenia/lumenia` in its metadata, so an explorer
+# or Stellar Lab can go from the hash running on chain to this repository, this workflow run
+# and the tagged commit.
+#
+# The build is pinned end to end so that anyone can reproduce the bytes: the stellar-cli release
+# binary (sha256-checked) and rustc are both stamped into the wasm meta, so a different version
+# of either gives a different hash. contracts/lumen-drop/release-pins.txt lists the hash each
+# version must reach; a mismatch fails the run before anything is attested or published.
+# The platform matters too: the same source, rustc and CLI gave different bytes on macOS arm64
+# than on this runner (2026-12-13), so the pins are this runner's hashes and a rebuild has to
+# run on Linux x86_64.
+#
+# Release a version: tag the commit whose contracts/lumen-drop/Cargo.toml carries it and push the
+# tag (git tag lumen-drop-v0.4.0 && git push origin lumen-drop-v0.4.0). A failed run can be
+# re-run from the Actions tab with "Run workflow" on the same tag.
+on:
+  push:
+    tags:
+      - "lumen-drop-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write # the GitHub release and its assets
+  id-token: write # the short-lived Sigstore certificate the attestation is signed with
+  attestations: write # the attestation itself
+
+concurrency:
+  group: contract-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The same release binary .github/workflows/ci.yml builds with: Linux x86_64 tarball of
+  # https://github.com/stellar/stellar-cli/releases/tag/v30.0.1 (tag commit f2a7b741...).
+  STELLAR_CLI_VERSION: "30.0.1"
+  STELLAR_CLI_SHA256: "48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f"
+  RUST_TOOLCHAIN: "1.96.0"
+
+jobs:
+  release:
+    name: Build, check against the pin, attest and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts/lumen-drop
+    steps:
+      # Third-party actions are pinned to a commit here (not a moving tag): this job can write
+      # releases and sign attestations in the repository's name.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse anything but a lumen-drop-v<version> tag that names this crate's version
+        id: version
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/tags/lumen-drop-v*) ;;
+            *) echo "::error::run this workflow on a lumen-drop-v<version> tag, not $GITHUB_REF"; exit 1 ;;
+          esac
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          tag="${GITHUB_REF#refs/tags/}"
+          if [ "$tag" != "lumen-drop-v$version" ]; then
+            echo "::error::the tag is $tag but contracts/lumen-drop/Cargo.toml says $version"
+            exit 1
+          fi
+          binver="$(grep -o 'key = "binver", val = "[^"]*"' src/lib.rs | sed 's/.*val = "//;s/"//')"
+          if [ "$binver" != "$version" ]; then
+            echo "::error::src/lib.rs stamps binver $binver but Cargo.toml says $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@9681addb66443584de5037dd6593c03758c0f8d0 # the 1.96.0 branch
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32v1-none
+
+      - name: Install stellar-cli (the release binary pinned in env, sha256-checked)
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -sSfL -o stellar-cli.tar.gz "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${STELLAR_CLI_SHA256}  stellar-cli.tar.gz" | sha256sum -c -
+          mkdir -p stellar-cli && tar -xzf stellar-cli.tar.gz -C stellar-cli stellar
+          echo "${RUNNER_TEMP}/stellar-cli" >> "$GITHUB_PATH"
+          ./stellar-cli/stellar --version
+
+      - name: The tests this version ships with
+        run: |
+          rustc --version
+          cargo test --locked
+
+      - name: Build the wasm (stellar contract build --locked)
+        id: build
+        run: |
+          set -euo pipefail
+          stellar contract build --locked
+          version="${{ steps.version.outputs.version }}"
+          mkdir -p dist
+          cp target/wasm32v1-none/release/lumen_drop.wasm "dist/lumen_drop-${version}.wasm"
+          sha="$(sha256sum "dist/lumen_drop-${version}.wasm" | cut -d' ' -f1)"
+          echo "${sha}  lumen_drop-${version}.wasm" > "dist/lumen_drop-${version}.wasm.sha256"
+          stellar contract info meta --wasm "dist/lumen_drop-${version}.wasm" | tee dist/meta.txt
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "built lumen_drop-${version}.wasm: $sha ($(stat -c %s "dist/lumen_drop-${version}.wasm") bytes)"
+
+      - name: The build reproduces the pinned hash (release-pins.txt)
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          built="${{ steps.build.outputs.sha256 }}"
+          pin="$(awk -v v="$version" '$1 == v { print $2 }' release-pins.txt)"
+          if [ -z "$pin" ]; then
+            echo "::error::release-pins.txt has no line for $version: add the hash this version must build to"
+            exit 1
+          fi
+          if [ "$pin" != "$built" ]; then
+            echo "::error::$version built to $built, but release-pins.txt pins $pin. Do not propose either until they agree."
+            exit 1
+          fi
+          echo "reproduced the pin for $version: $built"
+
+      - name: The contract names its source (SEP-55 source_repo), from 0.4.0 on
+        run: |
+          set -euo pipefail
+          if grep -q "source_repo: github:${GITHUB_REPOSITORY}" dist/meta.txt; then
+            echo "source_repo: github:${GITHUB_REPOSITORY}"
+          elif [ "${{ steps.version.outputs.version }}" = "0.3.0" ]; then
+            echo "0.3.0 predates the source_repo meta; its attestation is found by hash"
+          else
+            echo "::error::the wasm does not carry source_repo=github:${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+
+      - name: Attest the build (SEP-55)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: contracts/lumen-drop/dist/lumen_drop-${{ steps.version.outputs.version }}.wasm
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA256: ${{ steps.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          {
+            echo "LumenDrop ${VERSION}, built by this workflow from ${GITHUB_SHA} with stellar-cli ${STELLAR_CLI_VERSION} and rustc ${RUST_TOOLCHAIN}."
+            echo
+            echo "wasm sha256: \`${SHA256}\`"
+            echo
+            echo "Verify the attestation: \`gh attestation verify lumen_drop-${VERSION}.wasm --repo ${GITHUB_REPOSITORY}\`,"
+            echo "or read it by hash: https://api.github.com/repos/${GITHUB_REPOSITORY}/attestations/sha256:${SHA256}"
+            echo
+            echo "Rebuild it yourself on Linux x86_64 (this build ran on ubuntu-24.04): check out this tag, install"
+            echo "the same stellar-cli and rustc, run \`stellar contract build --locked\` in contracts/lumen-drop and"
+            echo "compare the sha256. A build on a Mac has other bytes; \`python3 ops/wasm-program.py A.wasm B.wasm\`"
+            echo "shows that it is the same program with its functions in another order."
+            echo
+            echo '```'
+            cat dist/meta.txt
+            echo '```'
+          } > dist/notes.md
+          files=("dist/lumen_drop-${VERSION}.wasm" "dist/lumen_drop-${VERSION}.wasm.sha256")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "LumenDrop ${VERSION}" --notes-file dist/notes.md --latest=false
+          fi

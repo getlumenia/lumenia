@@ -14,12 +14,17 @@
  * key nobody has. That has cost real money on this project before, and it is why the write comes
  * first here even though it makes the failure path slightly noisier.
  *
+ * A failure BEFORE the opening transaction leaves this device is the other case, and there the record
+ * is taken back (2026-12-14): no such account exists or ever will. It used to stay, as the home
+ * account of a phone whose account was not on the ledger, and the next try made a second one beside
+ * it.
+ *
  * The new account lands at Phase 1 (device key, no password), exactly like a Face-ID restore, and
  * the caller is expected to offer the password step immediately. Real money cannot be sent from a
  * Phase-1 account at all — getSigner() refuses on mainnet — so the prompt is not cosmetic.
  */
 import { Keypair } from "@stellar/stellar-sdk";
-import { savePhase1, setActive, listAccounts } from "./keystore";
+import { savePhase1, setActive, listAccounts, dropNeverOpened } from "./keystore";
 import { localSignerFromSeed } from "./signer";
 import { prepareAccount } from "./sponsor";
 
@@ -35,9 +40,12 @@ export interface CreateAccountResult {
 export async function createUserAccount({
   sponsorUrl,
   makeActive = true,
+  open = prepareAccount,
 }: {
   sponsorUrl: string;
   makeActive?: boolean;
+  /** Opens the account on chain; the self-test passes its own. */
+  open?: typeof prepareAccount;
 }): Promise<CreateAccountResult> {
   const existing = (await listAccounts()).filter((a) => a.kind === "user");
   if (existing.length >= MAX_USER_ACCOUNTS) {
@@ -63,9 +71,17 @@ export async function createUserAccount({
     seed.fill(0);
   }
 
-  // The keystore is the source of truth for "this account is mine", so a failure here leaves a
-  // recoverable state: the key is safe, and the account simply does not exist on chain yet.
-  const { hash } = await prepareAccount({ sponsorUrl, signer });
+  /* Once the opening transaction is out, the account may exist whatever the error says, so its key
+     stays: the keystore is the source of truth for "this account is mine", and the app shell opens an
+     account that turns out not to be there (components/brand/AppShell.tsx KeepAccountReceivable). */
+  let sent = false;
+  let hash: string;
+  try {
+    ({ hash } = await open({ sponsorUrl, signer, onSubmitting: () => (sent = true) }));
+  } catch (e) {
+    if (!sent) await dropNeverOpened(address);
+    throw e;
+  }
 
   if (makeActive) await setActive(address);
   return { address, hash };

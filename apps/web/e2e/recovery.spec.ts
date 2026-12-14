@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext } from "@playwright/test";
 import { expectMoneyLanded } from "./landed";
 import { mintClaimLink, usd } from "./mintLink";
+import { rewriteSponsor } from "./sponsorRewrite";
 
 /**
  * Recovery live-flow regression (Stage 3) — the funds-permanence promise end to end in a real
@@ -20,10 +21,13 @@ const CODE = "123456"; // the stub accepts any 6 digits (OTP is faked)
 // Shared across the two contexts — context A stores the box; context B fetches it (the "server").
 let storedBox: unknown = null;
 
-/** Stub ONLY the recovery endpoints on `sponsorOrigin`; let everything else hit the real Worker. */
-async function stubRecovery(context: BrowserContext, sponsorOrigin: string): Promise<void> {
+/**
+ * Stub ONLY the recovery endpoints; let everything else hit the real Worker. Matched on the path and
+ * not on SPONSOR_URL: the page calls the origin its build baked, whatever this run is pointed at.
+ */
+async function stubRecovery(context: BrowserContext): Promise<void> {
   await context.route(
-    (url) => url.href.startsWith(sponsorOrigin) && /\/recovery(-otp|-fetch)?$/.test(url.pathname),
+    (url) => /^\/recovery(-otp|-fetch)?$/.test(url.pathname),
     async (route) => {
       const p = new URL(route.request().url()).pathname;
       if (p.endsWith("/recovery-otp")) {
@@ -44,7 +48,7 @@ async function stubRecovery(context: BrowserContext, sponsorOrigin: string): Pro
   );
 }
 
-/** The short address the /account page prints (G6chars…6chars) — our "same account" fingerprint. */
+/** The short address the /account page prints (six characters, three dots, six), our "same account" fingerprint. */
 async function readAccountShort(page: import("@playwright/test").Page): Promise<string> {
   await page.goto(`${WEB}/account`, { waitUntil: "domcontentloaded" });
   const mono = page.locator("p.font-mono").first();
@@ -65,7 +69,9 @@ test("recovery: back up with a password → restore on a fresh device → same a
 
   // ---- Context A: a real device that claims money + backs it up ----
   const ctxA = await browser.newContext();
-  await stubRecovery(ctxA, SPONSOR);
+  // The stub is registered after the rewrite on purpose: Playwright asks the newest route first.
+  await rewriteSponsor(ctxA);
+  await stubRecovery(ctxA);
   const a = await ctxA.newPage();
   a.on("pageerror", (e) => console.log("[A pageerror]", e.message));
 
@@ -78,7 +84,7 @@ test("recovery: back up with a password → restore on a fresh device → same a
   await expectMoneyLanded(a);
 
   const shortA = await readAccountShort(a);
-  expect(shortA).toMatch(/^G.{5}….{6}$/);
+  expect(shortA).toMatch(/^G.{5}\.{3}.{6}$/);
 
   // Back up: email → code → password. (The "Send me a code" step, then the code+password step.)
   /* The "Back up your money" line is a HEADING, not a button — /account was restructured and this
@@ -100,13 +106,16 @@ test("recovery: back up with a password → restore on a fresh device → same a
   // Name the real cause in seconds if this form ever grows another required field.
   await expect(backUp).toBeEnabled({ timeout: 10_000 });
   await backUp.click();
-  await expect(a.getByText(/backed up/i)).toBeVisible({ timeout: 30_000 });
+  /* The whole success sentence. "backed up" alone is also part of the line that says the account is
+     NOT backed up yet, so the step used to pass before anything had been stored. */
+  await expect(a.getByText(/your money is backed up/i)).toBeVisible({ timeout: 30_000 });
   expect(storedBox, "the sealed box reached the (stubbed) server").toBeTruthy();
   await ctxA.close();
 
   // ---- Context B: a FRESH device (no keystore) that restores ----
   const ctxB = await browser.newContext();
-  await stubRecovery(ctxB, SPONSOR);
+  await rewriteSponsor(ctxB);
+  await stubRecovery(ctxB);
   const b = await ctxB.newPage();
   b.on("pageerror", (e) => console.log("[B pageerror]", e.message));
   await b.goto(`${WEB}/account`, { waitUntil: "domcontentloaded" });

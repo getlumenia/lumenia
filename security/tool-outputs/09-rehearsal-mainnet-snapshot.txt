@@ -1,0 +1,22 @@
+# Raw output, recorded 2026-12-11 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# command: LUMENDROP_SNAPSHOT=rehearsal/mainnet.snap LUMENDROP_WASM_FROM=rehearsal/lumen_drop-0.3.0.wasm LUMENDROP_WASM_TO=rehearsal/lumen_drop-next.wasm cargo test --quiet --lib rehearsal::upgrade_rehearsal_on_the_live_escrow -- --ignored --nocapture
+# cwd: contracts/lumen-drop
+# started: 2026-12-11T19:00:28Z
+
+
+running 1 test
+rehearsal on mainnet at ledger 65943801 (network protocol 30, host protocol 26): escrow CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4, live code 38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a
+  9 records (3 open, owing 15000000 stroops); the escrow holds 15000000 stroops; paused false
+  0.3.0 installed in one step (eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1); every record, the owner and the pause flag unchanged
+  next version installed after the notice (29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06); refused one second early; every record unchanged
+  returned drop 41a30aa82e6d..: 5000000 stroops to its sender
+  returned drop a0086ff606ec..: 5000000 stroops to its sender
+  returned drop c01067e1cf43..: 5000000 stroops to its sender
+  3 returned, 0 blocked; 15000000 stroops went home; the escrow holds 0
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 62 filtered out; finished in 0.06s
+
+
+# finished: 2026-12-11T19:00:28Z
+# exit code: 0
+# wall time: 0 s

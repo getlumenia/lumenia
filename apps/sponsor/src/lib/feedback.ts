@@ -113,6 +113,7 @@ async function notifyByEmail(category: string, message: string, contact: string,
   }
   try {
     const { html, text } = renderEmail(category, message, contact, at);
+    const replyTo = contact && EMAIL_RE.test(contact) ? contact : null;
     await postResend(
       key,
       {
@@ -122,9 +123,12 @@ async function notifyByEmail(category: string, message: string, contact: string,
         html,
         text,
         // "Reply" in the owner's inbox answers the reporter directly.
-        ...(contact && EMAIL_RE.test(contact) ? { reply_to: contact } : {}),
+        ...(replyTo ? { reply_to: replyTo } : {}),
       },
       "feedback:notify", // a refusal is logged there, with its status
+      /* Kept as an owner mail only without a visitor's address in its headers: one Resend will not
+         take there refuses this mail alone, and must not turn the heartbeats red. */
+      { owner: !replyTo },
     );
   } catch {
     /* the report is stored below either way */

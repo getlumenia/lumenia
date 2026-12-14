@@ -13,7 +13,7 @@ import { ext } from "../lib/browser";
 import { K, dropLegacyDefaultName, session } from "../lib/storage";
 import { AUTOLOCK_ALARM, isUnlockedNow, lock } from "./account";
 import { createMenus, onMenuClicked } from "./insert";
-import { ensureSettleAlarm, route, runSettle } from "./router";
+import { ensureSettleAlarm, route, runReturns, runSettle } from "./router";
 import { SETTLE_ALARM } from "./settle";
 
 ext.runtime.onInstalled.addListener(() => {
@@ -31,7 +31,8 @@ ext.contextMenus?.onClicked.addListener((info, tab) => {
 
 ext.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === AUTOLOCK_ALARM) void lock();
-  if (alarm.name === SETTLE_ALARM) void runSettle();
+  // The return pass is paced on its own (every ten minutes at most), so a minute's alarm is enough.
+  if (alarm.name === SETTLE_ALARM) void runSettle().then(() => runReturns());
 });
 
 ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {

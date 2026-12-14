@@ -16,8 +16,10 @@
  *
  * The counter uses the same reserve-then-release pattern as caps: INCR reserves a slot on
  * check, and the caller releases (DECR) if the transaction fails — so only a LEDGER-CONFIRMED
- * value op permanently burns one of the wallet's slots.
+ * value op permanently burns one of the wallet's slots. The canary's two accounts are counted per
+ * UTC day instead of for life (`budgetOf`).
  */
+import { isCanaryAccount } from "./canary-accounts.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { storeFetch } from "./store-fetch.js";
 
@@ -102,6 +104,16 @@ export function pilotLimit(): number {
   return maxTx();
 }
 
+/**
+ * How many value ops one of the canary's accounts gets per UTC day. Six covers the day's one deposit,
+ * its retries and a run by hand, and still stops a loop. `PILOT_CANARY_TX_PER_DAY` overrides it; a
+ * value that is not a positive number leaves the default.
+ */
+function canaryTxPerDay(): number {
+  const n = Number.parseInt(process.env.PILOT_CANARY_TX_PER_DAY ?? "6", 10);
+  return Number.isFinite(n) && n > 0 ? n : 6;
+}
+
 /** short(G): the first 6 characters, "...", the last 6. How every mail and owner page names an account. */
 export function shortAddress(pubkey: string): string {
   return pubkey.length > 12 ? `${pubkey.slice(0, 6)}...${pubkey.slice(-6)}` : pubkey;
@@ -114,6 +126,8 @@ function net(): string {
 // approval flag + spend counter, namespaced by network.
 const apprKey = (pk: string) => `pilot:${net()}:appr:${pk}`;
 const txKey = (pk: string) => `pilot:${net()}:tx:${pk}`;
+/** A canary day's counter is kept two days: past the end of its own UTC day wherever that falls. */
+const CANARY_DAY_KEY_SECONDS = 2 * 24 * 60 * 60;
 const statusKey = (pk: string) => `pilot:${net()}:status:${pk}`;
 /**
  * The applicant's contact address, keyed by the wallet it applied with.
@@ -177,6 +191,20 @@ async function pipe(kv: Kv, commands: (string | number)[][]): Promise<unknown[]>
   return rows.map((r) => r.result);
 }
 
+/**
+ * The counter a wallet's value ops are held against, and how many fit under it.
+ *
+ * For an account listed in CANARY_ACCOUNTS that counter is the UTC day's. The canary (lib/canary.ts)
+ * deposits once a day from each of its two accounts for as long as it runs, so a budget for life
+ * stopped it on the sixth day. Nothing else is relaxed for them: the allowlist check comes first and
+ * every cap still applies.
+ */
+function budgetOf(pubkey: string, now: number): { key: string; limit: number; perDay: boolean } {
+  if (!isCanaryAccount(pubkey)) return { key: txKey(pubkey), limit: maxTx(), perDay: false };
+  const day = new Date(now).toISOString().slice(0, 10);
+  return { key: `pilot:${net()}:canary:${day}:${pubkey}`, limit: canaryTxPerDay(), perDay: true };
+}
+
 export interface PilotVerdict {
   ok: boolean;
   reason?: string;
@@ -189,7 +217,7 @@ export interface PilotVerdict {
  * caller MUST invoke `release()` if the transaction ends up failing. Fail-closed: any store
  * problem rejects.
  */
-export async function enforcePilot(pubkey: string): Promise<PilotVerdict> {
+export async function enforcePilot(pubkey: string, now = Date.now()): Promise<PilotVerdict> {
   const kv = kvConfigFromEnv();
   if (!kv) return { ok: false, reason: "pilot allowlist unavailable (fail-closed)" };
 
@@ -204,25 +232,29 @@ export async function enforcePilot(pubkey: string): Promise<PilotVerdict> {
   }
 
   // Reserve a slot atomically. INCR is the single source of truth against concurrent requests.
+  const { key, limit, perDay } = budgetOf(pubkey, now);
   let used: number;
   try {
-    const [count] = await pipe(kv, [["INCR", txKey(pubkey)]]);
-    used = Number(count);
+    const [count] = await pipe(kv, [["INCR", key], ...(perDay ? [["EXPIRE", key, CANARY_DAY_KEY_SECONDS]] : [])]);
+    // `NaN > limit` is false: an answer that is not a count must refuse, not admit. (Digits in a
+    // string are a count: that is how some Redis proxies write an integer.)
+    used = typeof count === "string" && /^-?\d+$/.test(count) ? Number(count) : (count as number);
+    if (!Number.isInteger(used)) throw new Error("the store answered without a count");
   } catch (e) {
     return { ok: false, reason: `pilot counter unavailable (fail-closed): ${(e as Error).message}` };
   }
 
-  const limit = maxTx();
   if (used > limit) {
     // Over budget: give the slot back so a rejected request doesn't permanently consume one.
-    await pipe(kv, [["DECR", txKey(pubkey)]]).catch(() => {});
-    return { ok: false, reason: `pilot limit reached: ${limit} transactions used` };
+    await pipe(kv, [["DECR", key]]).catch(() => {});
+    return { ok: false, reason: `pilot limit reached: ${limit} transactions used${perDay ? " today" : ""}` };
   }
 
   return {
     ok: true,
+    // The counter the slot came from, so a release after midnight does not hand one to the next day.
     release: async () => {
-      await pipe(kv, [["DECR", txKey(pubkey)]]).catch(() => {});
+      await pipe(kv, [["DECR", key]]).catch(() => {});
     },
   };
 }
@@ -618,12 +650,14 @@ export async function pilotStatus(
 ): Promise<{ state: PilotState; approved: boolean; used: number; limit: number; revoked: boolean }> {
   const kv = kvConfigFromEnv();
   if (!kv) throw new Error("pilot store not configured (KV_REST_API_URL / KV_REST_API_TOKEN)");
+  // The budget the gate counts this wallet against (a canary account's is today's).
+  const { key, limit } = budgetOf(pubkey, Date.now());
   const [appr, tx, st, revoked] = await pipe(kv, [
     ["GET", apprKey(pubkey)],
-    ["GET", txKey(pubkey)],
+    ["GET", key],
     ["GET", statusKey(pubkey)],
     ["GET", revokedKey(pubkey)],
   ]);
   const view = readState(st, appr, revoked);
-  return { state: view.state, approved: view.approved, used: Number(tx ?? 0), limit: maxTx(), revoked: view.revoked };
+  return { state: view.state, approved: view.approved, used: Number(tx ?? 0), limit, revoked: view.revoked };
 }

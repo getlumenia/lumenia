@@ -1,0 +1,133 @@
+# Is heapless (or stellar-strkey) code in the contract's wasm?
+# Run 2026-12-12 00:15 UTC, contracts/lumen-drop at LumenDrop 0.4.0, soroban-sdk 26.1.1, rustc 1.96.0, stellar-cli 30.0.1.
+# Registry paths are shown relative to the cargo registry source directory.
+
+## 1. The target's family
+$ rustc --print cfg --target wasm32v1-none | grep target_family
+target_family="wasm"
+
+## 2. Every line of soroban-sdk 26.1.1's source that names stellar_strkey or heapless
+$ grep -rn -E "stellar_strkey|heapless" soroban-sdk-26.1.1/src
+soroban-sdk-26.1.1/src/address.rs:45:            use stellar_strkey::{ed25519, Contract, Strkey};
+soroban-sdk-26.1.1/src/alloc/mod.rs:12://! like [`heapless`](https://crates.io/crates/heapless). Turning on the `alloc`
+soroban-sdk-26.1.1/src/muxed_address.rs:62:            use stellar_strkey::Strkey;
+soroban-sdk-26.1.1/src/muxed_address.rs:76:                                    stellar_strkey::ed25519::MuxedAccount {
+
+## 3. The two call sites, with the cfg that encloses them
+$ sed -n "38,46p" soroban-sdk-26.1.1/src/address.rs
+impl Debug for Address {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        write!(f, "Address(..)")?;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use crate::env::internal::xdr;
+            use stellar_strkey::{ed25519, Contract, Strkey};
+            let sc_val = ScVal::try_from(self).map_err(|_| core::fmt::Error)?;
+$ sed -n "52,100p" soroban-sdk-26.1.1/src/muxed_address.rs
+impl Debug for MuxedAddress {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        match &self.obj {
+            AddressObjectWrapper::Address(_) => write!(f, "Address(..)"),
+            AddressObjectWrapper::MuxedAddress(_) => write!(f, "MuxedAddress(..)"),
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use crate::env::internal::xdr;
+            use stellar_strkey::Strkey;
+            match &self.obj {
+                AddressObjectWrapper::Address(address_object) => {
+                    Address::try_from_val(self.env(), address_object)
+                        .map_err(|_| core::fmt::Error)?
+                        .fmt(f)
+                }
+                AddressObjectWrapper::MuxedAddress(muxed_address_object) => {
+                    let sc_val = ScVal::try_from_val(self.env(), &muxed_address_object.to_val())
+                        .map_err(|_| core::fmt::Error)?;
+                    if let ScVal::Address(addr) = sc_val {
+                        match addr {
+                            xdr::ScAddress::MuxedAccount(muxed_account) => {
+                                let strkey = Strkey::MuxedAccountEd25519(
+                                    stellar_strkey::ed25519::MuxedAccount {
+                                        ed25519: muxed_account.ed25519.0,
+                                        id: muxed_account.id,
+                                    },
+                                );
+                                write!(f, "MuxedAccount({})", strkey.to_string())
+                            }
+                            _ => Err(core::fmt::Error),
+                        }
+                    } else {
+                        Err(core::fmt::Error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Eq for MuxedAddress {}
+
+impl PartialEq for MuxedAddress {
+    fn eq(&self, other: &Self) -> bool {
+        self.partial_cmp(other) == Some(Ordering::Equal)
+    }
+}
+
+## 4. Why stellar-strkey is in the wasm graph at all: soroban-sdk declares it without a target condition
+$ grep -n -A2 "dependencies.stellar-strkey" soroban-sdk-26.1.1/Cargo.toml
+73:[dependencies.stellar-strkey]
+74-version = "=0.0.16"
+75-
+--
+201:[target.'cfg(not(target_family="wasm"))'.dependencies.stellar-strkey]
+202-version = "=0.0.16"
+203-
+
+## 5. Who depends on heapless in the wasm graph
+$ cargo tree --target wasm32v1-none -e normal -i heapless
+heapless v0.8.0
+└── stellar-strkey v0.0.16
+    └── soroban-sdk v26.1.1
+        ├── lumen-drop v0.4.0 (~/faceid-wallet/contracts/lumen-drop)
+        ├── stellar-access v0.7.2
+        │   └── lumen-drop v0.4.0 (~/faceid-wallet/contracts/lumen-drop)
+        └── stellar-contract-utils v0.7.2
+            └── lumen-drop v0.4.0 (~/faceid-wallet/contracts/lumen-drop)
+
+## 6. Direct references in this crate and in the three OpenZeppelin crates
+$ grep -rn -E "heapless|stellar_strkey" <crate>/src | wc -l
+lumen-drop (src/): 0
+stellar-access-0.7.2: 0
+stellar-contract-utils-0.7.2: 0
+stellar-macros-0.7.2: 0
+
+## 7. A build of the same source with full debug information, compared with the shipped wasm
+$ CARGO_TARGET_DIR=<scratch> CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=2 stellar contract build --locked --out-dir <scratch>/debug-out
+$ python3 wasm_sections.py target/wasm32v1-none/release/lumen_drop.wasm <scratch>/debug-out/lumen_drop.wasm
+shipped wasm sha256: 29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06
+Code      shipped  16295 bytes cb9e13b99b8be10c | debug build  16804 bytes 1da06a30c5a364c3 | DIFFERENT
+Function  shipped    100 bytes d3a6018980f78267 | debug build    100 bytes ef669fdaddd1f207 | DIFFERENT
+Data      shipped   1309 bytes d2122365480b1520 | debug build   1309 bytes d2122365480b1520 | IDENTICAL
+Export    shipped    446 bytes 454829421bda34a2 | debug build    446 bytes 454829421bda34a2 | IDENTICAL
+Import    shipped    217 bytes 8c585ed44c4d1573 | debug build    217 bytes 8c585ed44c4d1573 | IDENTICAL
+Type      shipped    194 bytes 60d4df0622e7a5b0 | debug build    194 bytes 60d4df0622e7a5b0 | IDENTICAL
+custom sections, shipped: [('contractmetav0', 212), ('contractenvmetav0', 12), ('contractmetav0', 68), ('contractspecv0', 15608)]
+custom sections, debug  : [('.debug_loc', 18202), ('.debug_abbrev', 3596), ('.debug_info', 153253), ('.debug_ranges', 8488), ('.debug_str', 163917), ('contractmetav0', 212), ('contractenvmetav0', 12), ('.debug_line', 9278), ('producers', 67), ('contractmetav0', 68), ('contractspecv0', 15608), ('target_features', 41)]
+  debug sections mention heapless                : 0
+  debug sections mention strkey                  : 0
+  debug sections mention lumen_drop              : 506
+  debug sections mention soroban_sdk             : 659
+  debug sections mention stellar_access          : 112
+  debug sections mention stellar_contract_utils  : 70
+  debug sections mention soroban_env             : 729
+  whole debug wasm mentions heapless: 0 | strkey: 0
+  shipped wasm mentions heapless: 0 | strkey: 0
+
+## Reading
+No code compiled for wasm32v1-none refers to stellar-strkey (sections 1 to 3), nothing else in the
+wasm graph depends on it or on heapless (sections 5 and 6), and a build with full debug information
+names neither while it names every crate that is linked (section 7). That build's code section is
+not byte-identical to the shipped one, so section 7 corroborates sections 1 to 6; it does not
+replace them. The reading rests on where soroban-sdk calls stellar-strkey: repeat it on every SDK bump.

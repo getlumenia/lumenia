@@ -16,6 +16,7 @@ import { usePathname } from "next/navigation";
 import { Bell, LifeBuoy, Send, HandCoins } from "lucide-react";
 import { useWallet } from "../../lib/wallet";
 import { ensureCanReceive } from "../../lib/receivable";
+import { returnExpiredOnOpen } from "../../lib/link-return";
 import { backupBlocksRealMoney } from "../../lib/pilot-access";
 import { hasBackup } from "../../lib/recovery-api";
 import { loadUnreadCount } from "../../lib/notifications";
@@ -71,17 +72,49 @@ const NAV: { href: string; label: string; optional?: boolean }[] = [
  * /add-money where there is room to explain them, plus one line in the account menu at the moment
  * an address is copied. `ensureCanReceive` shares one guard between every caller so the sponsor is
  * never asked for two reserves.
+ *
+ * On practice money too, since 2026-12-14. An account whose opening was sent and never confirmed kept
+ * its key and stayed this device's home whether or not it was on the ledger (lib/new-account.ts), and
+ * nothing on practice money opened it later: money could not be gathered into it or sent from it.
  */
 function KeepAccountReceivable() {
   const { network, account, getSigner, unlocked } = useWallet();
   useEffect(() => {
-    if (network !== "public" || !account) return;
+    if (!account) return;
     // Opening the account's own dollar line moves no money (lib/wallet.tsx getSigner).
     void ensureCanReceive(account.address, () => getSigner({ movesMoney: false })).catch(() => {
       /* the account menu says so, at the point the address is handed out */
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [network, account, unlocked]);
+  return null;
+}
+
+/**
+ * The sender's side of "a link nobody claims comes back by itself" (LumenDrop 0.4.0, SOW 3 D2): when
+ * the app opens with an account on this device, its own expired, unclaimed links are asked to go
+ * home through the sponsor's /v2-return. No signature, nothing to approve, nothing on screen: the
+ * sponsor's 15-minute sweep does the same on its own, and this covers the time it is behind or down.
+ * It also asks what became of links that ended while the app was closed, which is how a return the
+ * sweep made is told as one instead of as money from nobody.
+ *
+ * `returnExpiredOnOpen` (lib/link-return.ts) decides everything else: only on an escrow that says it
+ * sends links home, at most every ten minutes per device, a few links per opening, and never a throw.
+ * Renders nothing, ever. Home, Activity and Notifications read again when it learns of a return
+ * (lib/use-returns-learned.ts), and /sent shows the transaction that did it.
+ */
+function SendLinksHome() {
+  const { account, network } = useWallet();
+  useEffect(() => {
+    if (!account) return;
+    // An app kept on the home screen is opened by coming back into view far more often than by a load.
+    const opened = () => {
+      if (document.visibilityState === "visible") void returnExpiredOnOpen(account.address);
+    };
+    opened();
+    document.addEventListener("visibilitychange", opened);
+    return () => document.removeEventListener("visibilitychange", opened);
+  }, [account, network]);
   return null;
 }
 
@@ -276,6 +309,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 have been for a product whose keys live on the phone. */}
             <AccountMenu />
             <KeepAccountReceivable />
+            <SendLinksHome />
             {/* The theme switch used to sit here and no longer does. Measured, not guessed: the row
                 needs 257px for its links and has 193px even on a 430px phone, so something had to
                 leave, and this was the only control that is (a) a preference rather than something

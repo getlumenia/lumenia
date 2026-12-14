@@ -27,6 +27,10 @@
   may say otherwise.
 - Kill-switch: `apps/sponsor/src/lib/kill-switch.ts` - see section 4. The watchdog
   (`lib/watchdog.ts`) halts the sponsor on its own on exactly two tripwires - see section 4.
+- Halt drill: `apps/sponsor/src/lib/halt-drill.ts` + `pnpm -C apps/sponsor halt-drill` time the
+  kill-switch end to end on a live Worker (section 4, step 1). Last measured on the testnet Worker
+  2026-12-11: every value and grant route answered the halt **3.61 s** after the decision, and the
+  Worker was back **4.94 s** after the resume (`evidence/sow3/halt-drill.md`).
 
 ## 2. KMS cutover: add the KMS key as a signer of the EXISTING sponsor account (HUMAN step)
 
@@ -145,18 +149,33 @@ Steps 2 to 4 run in `apps/sponsor`.
    way round, the Worker would run with neither key between the two commands, since step 7
    removed the hot one. `SPONSOR_ACCOUNT_ID` can stay: it names the same account. After the week, lowering the master weight to 0 is a separate decision (section 3);
    it is not part of the cutover, `add-signer` does not offer it, and section 3 step 0 comes first.
-9. **Fail-closed check:** a KMS error reaches the client as HTTP 400 `{"error":"request failed","ref":...}`
-   on mainnet (the Worker's generic redaction; the reference is in `wrangler tail`) and on testnet
-   as `KMS <operation> failed: HTTP <status> <AWS error type>` (for example
-   `DisabledException`). The AWS error body, which names the IAM principal and the AWS account, is
-   only ever in `wrangler tail`. There is deliberately no silent fallback to an env key; do not
-   add one. A KMS outage is therefore an outage of every route that signs, which the watchdog's
-   float check does not see. `/health` shows it: it keeps answering, with `"ok": false` and
-   `"signer": {"available": false}`, and the read and recovery routes stay up. A signature that
-   fails gives its fee charge back, so retries during the outage do not spend the day's fee
-   budget. The watchdog itself needs no KMS call and keeps running. Each KMS call gives up after one
-   retry and five seconds, so a fresh isolate's first request (one GetPublicKey) fails in seconds
-   rather than holding for most of a minute.
+9. **Fail-closed check:** a KMS error (a disabled key, denied access, throttling, a missed
+   deadline, a malformed answer) is a `SignerUnavailableError` (`lib/signer-health.ts`), and every
+   route that signs answers it with **HTTP 503**
+   `{"error":"The sponsor cannot sign right now. Nothing was sent; try again in a few minutes.","code":"signer-unavailable"}`
+   on both networks (until 2026-12-11 it was a 400, redacted on mainnet). The operation, HTTP status
+   and AWS error type go to `wrangler tail` as `[signer] <route>: KMS <operation> failed: HTTP
+   <status> <type>`; the AWS error body, which names the IAM principal and the AWS account, is only
+   ever in the log. There is deliberately no silent fallback to an env key; do not add one. A KMS
+   outage is therefore an outage of every route that signs, which the watchdog's float check does
+   not see. `/health` shows it: in KMS mode `signer.available` is a probe (one GetPublicKey, cached
+   30 s), and a failed signature in that isolate flips it to `false` at once; while the signer
+   cannot even be built, `/health` answers `"ok": false` with the signer unavailable, and the read
+   and recovery routes stay up. A signature that fails gives its fee charge back, so retries during
+   the outage do not spend the day's fee budget. The watchdog itself needs no KMS call and keeps
+   running. Each KMS call gives up after one retry and five seconds, so a fresh isolate's first
+   request (one GetPublicKey) fails in seconds rather than holding for most of a minute.
+   **Drill it on testnet** after the cutover: disable the key for one minute (`aws kms
+   disable-key`), see a value route answer 503 and `/health` report `available: false`, then
+   `aws kms enable-key` and see both recover.
+10. **The 48-hour latency record (before mainnet):** every sponsor signature is timed
+   (`lib/sign-latency.ts`) and counted per UTC day and hour in the store
+   (`sponsor:signlat:<network>:<env|kms>:<day>`). After 48 hours on KMS,
+   `pnpm -C apps/sponsor sign-latency --network testnet --store .dev.vars --days 3 --write`
+   appends the table (signatures, failures, mean, median and 95th-percentile buckets, the hourly
+   series) to `evidence/sow3/kms-latency.md`, next to the hot key's baseline days. The hot key reads
+   0 ms because the Workers clock moves only across I/O; a KMS signature is one HTTPS call and is
+   measured end to end.
 
 Real-money rules for the mainnet pass (section A4.10 of the sprint plan, repeated here): write
 the file BEFORE submitting; never print `SPONSOR_SECRET`, `KV_REST_API_TOKEN`,
@@ -212,9 +231,16 @@ each rotation's `SetOptions`, and the drain in step 3.
 1. **HALT - instant, no deploy:**
    `curl -H "authorization: Bearer $KV_REST_API_TOKEN" "$KV_REST_API_URL/set/sponsor:halt:mainnet/1"`
    (use `sponsor:halt:testnet` for the testnet Worker). Every value-moving endpoint
-   (`/create-account /feebump /send-link /payout /sweep /v2-claim /v2-deposit /v2-reclaim /faucet
-   /demo-link /cctp-relay`) and both grant routes (`/pilot-approve /pilot-reject`) return 503
-   within ~5 s (cache TTL). The legacy bare key `sponsor:halt` still works and halts BOTH
+   (`/create-account /feebump /send-link /payout /sweep /v2-claim /v2-deposit /v2-reclaim
+   /v2-return /faucet /demo-link /cctp-relay /near/relay /near/practice-link`) returns 503
+   `{"error":"sponsor temporarily halted"}` and both grant routes (`/pilot-approve
+   /pilot-reject`) answer a page saying approvals are paused, within ~5 s (the per-isolate cache).
+   **Rehearse it, timed:** `pnpm -C apps/sponsor halt-drill --network testnet --store .dev.vars`
+   writes the halt, polls every route in parallel until each answers the halt, resumes, polls
+   until each answers normally again, and appends the timings to `evidence/sow3/halt-drill.md`. It
+   refuses to start on a Worker that is already halted, always resumes (even when the write's
+   answer is lost), and on mainnet needs `--yes-halt-mainnet`: a mainnet drill stops real users
+   for a few seconds, so run it at a quiet hour and say so in the evidence. The legacy bare key `sponsor:halt` still works and halts BOTH
    networks when the store is shared, which is right for "stop everything" and wrong for a
    rehearsal. Belt-and-suspenders: set the Worker var `SPONSOR_HALT=1` + `wrangler deploy` (hard
    stop that needs no store). **Resume:** `.../del/sponsor:halt:<network>` and
@@ -242,8 +268,9 @@ each rotation's `SetOptions`, and the drain in step 3.
    operation; expected, the sponsor is halted already.
 4. **Rotate** per section 3 into a NEW key; re-fund with a LOW float; unhalt only after the
    watchdog has scanned the rotation's last SetOptions (step 1): a halt deleted before that is
-   written again by the next run. The page for that last SetOptions may never be EMAILED (the halt
-   is already set and the alert cooldown holds the mail), so confirm the scan from `/health`
+   written again by the next run. Every forbidden operation is its own page (one per
+   operation, mailed even inside the alert cooldown since 2026-12-11), so the mail naming that
+   last SetOptions is the signal; when mail is down, confirm the scan from `/health`
    (`watchdog.lastRun` later than the SetOptions), `wrangler tail`, or the account's newest
    operations. When the Worker's AWS access key pair may have leaked too, a new KMS key is not
    enough (its policy names the same IAM user): create a new access key pair for that user,
@@ -269,7 +296,7 @@ each rotation's `SetOptions`, and the drain in step 3.
   scheduled runs hours late or skip them, so detection can take longer), which opens one issue when
   a Worker's run stamp is missing, older than 45 minutes or more than 5 minutes in the future, when
   its full-run stamp (`watchdog:<network>:lastfull`, written only when every check completed) is
-  older than 3 hours, or when the mainnet Worker reports `alerting.configured` other than true: the
-  watchdog's liveness, its coverage and, on mainnet, its delivery configuration are monitored from
-  a schedule that can run late.
+  older than 3 hours, when the mainnet Worker reports `alerting.configured` other than true, or when
+  a Worker is halted, cannot sign, or says the mail provider refused the last mail to the owner: the
+  watchdog's liveness, its coverage and its delivery are monitored from a schedule that can run late.
 - OZ Monitor configs (ops/monitor) remain a documented, not-deployed richer alternative.

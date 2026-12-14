@@ -107,7 +107,7 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
               {copy.pay.payCta(shortName(ask.name))} {formatUsd(ask.amount)}
             </PrimaryButton>
           </div>
-          <p className="max-w-xs text-xs text-ink-soft">{copy.pay.doublePayNote(shortName(ask.name))}</p>
+          <p className="max-w-xs text-xs text-ink-soft">{copy.pay.checkFirstNote(shortName(ask.name))}</p>
         </>
       ) : (
         <>

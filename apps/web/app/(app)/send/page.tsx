@@ -30,6 +30,7 @@ import type { Signer } from "../../../lib/signer";
 import { payToAddress, SendUnconfirmedError } from "../../../lib/send";
 import { submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
 import { createV2Link, DepositUncertainError, errorName, linkOrigin, v2DepositLanded } from "../../../lib/lumendrop";
+import { depositRefusalWords } from "../../../lib/deposit-refusal";
 import { claimPasswordProblem } from "../../../lib/claim-password";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
@@ -56,6 +57,7 @@ import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { AmountDisplay } from "../../../components/brand/AmountDisplay";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
+import { useLinksComeHome } from "../../../lib/use-links-come-home";
 
 /**
  * The sponsor for the network this device is ACTUALLY on.
@@ -133,7 +135,8 @@ interface RequestCtx {
 }
 
 type Ready =
-  | { kind: "link"; link: string; balanceId: string; locked: boolean; seeded: boolean }
+  /** `onlyHere`: this browser could not keep the link, so this screen is the only place it shows. */
+  | { kind: "link"; link: string; balanceId: string; locked: boolean; seeded: boolean; expiry?: number; onlyHere?: boolean }
   | { kind: "direct"; balanceId: string; toName: string };
 
 /** First name, capped — the submit button is nowrap and must survive 40-char names. */
@@ -142,7 +145,8 @@ function shortName(name: string): string {
 }
 
 export default function SendPage() {
-  const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot } = useWallet();
+  const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot, network } =
+    useWallet();
   const router = useRouter();
   const [balance, setBalance] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
@@ -188,8 +192,13 @@ export default function SendPage() {
     safeAt: number;
     /** carried so a drop that turns up later is still described as the one that was made. */
     locked: boolean;
+    /** This browser could not keep the link (see `Ready`). */
+    onlyHere?: boolean;
   } | null>(null);
   const [rechecking, setRechecking] = useState(false);
+  // Whether this network's escrow sends unclaimed links home (LumenDrop 0.4.0): it decides which
+  // sentence the password note says, before any link exists.
+  const comesHome = useLinksComeHome({ network });
   /* What a re-check found when it could not conclude. The window is minutes long, so most taps
      land there — and with nothing to show for one, the screen is identical before and after. */
   const [notYet, setNotYet] = useState("");
@@ -516,7 +525,7 @@ export default function SendPage() {
     /* What the deposit wrote before its POST, for the catch below: a failure after this ran is
        judged differently from one before it. An object rather than a let, because the hook assigns
        it inside a closure and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null } = { id: "", record: null };
+    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
     try {
       let signer: Signer;
       if (external) {
@@ -571,6 +580,8 @@ export default function SendPage() {
           hasLink: false, // no bearer link exists — the money is already the asker's to collect
           amount: amt.toFixed(2),
           from: "",
+          // The account that funded it: the balance's reclaim claimant, which /home must never close.
+          fromAddress: signer.publicKey(),
           toName: request!.name,
           toAddress: directTo,
           at: new Date().toISOString(),
@@ -597,8 +608,8 @@ export default function SendPage() {
            lost with the tab, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
           kept.id = sentIdOf(p.linkHex);
-          await rememberLink(kept.id, p.link);
-          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now() });
+          kept.stored = await rememberLink(kept.id, p.link);
+          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored });
           saveSent(kept.id, kept.record);
         },
       });
@@ -612,7 +623,15 @@ export default function SendPage() {
       if (external) void sendEvent("wallet_funded", result.linkHex, external.address);
       if (request?.nonce) void sendEvent("request_paid", request.nonce);
       setPassword(""); // it lives in the link's derivation now; keep it out of memory
-      setReady({ kind: "link", link: result.link, balanceId: result.linkHex, locked: Boolean(lockWith), seeded });
+      setReady({
+        kind: "link",
+        link: result.link,
+        balanceId: result.linkHex,
+        locked: Boolean(lockWith),
+        seeded,
+        expiry: kept.record?.expiry,
+        onlyHere: !kept.stored,
+      });
     } catch (e) {
       // Technical reasons (status codes, ledger result codes) must never reach a money surface
       // (vocabulary law); a rejected inner tx means nothing moved.
@@ -645,6 +664,7 @@ export default function SendPage() {
           amount: amt.toFixed(2),
           safeAt: retrySafeAt(e),
           locked: Boolean(lockWith),
+          onlyHere: !kept.stored,
         });
         return; // deliberately skips setError: this is not an error screen
       }
@@ -667,6 +687,15 @@ export default function SendPage() {
           hashes: submitHashes(e),
           signed: e.signed,
         });
+        return;
+      }
+
+      /* The escrow's own answer to this amount, read before anything was signed: the most one link
+         may hold, the most all of them may hold together, or its pause (LumenDrop 0.4.0). "Try
+         again" would be false for the first, so each says what can be done about it. */
+      const refused = depositRefusalWords(e);
+      if (refused) {
+        setError(refused);
         return;
       }
 
@@ -731,7 +760,7 @@ export default function SendPage() {
       if (landed === true) {
         markSentConfirmed(u.id);
         if (!u.group && u.link) {
-          setReady({ kind: "link", link: u.link, balanceId: u.linkHex, locked: u.locked, seeded });
+          setReady({ kind: "link", link: u.link, balanceId: u.linkHex, locked: u.locked, seeded, onlyHere: u.onlyHere });
           setUncertain(null);
         } else {
           // A pot, or a link this device could not recall: /sent/[id] draws both from the record.
@@ -830,6 +859,7 @@ export default function SendPage() {
             hasLink: false,
             amount: p.amount,
             from: "",
+            fromAddress: p.signed.source,
             toName: p.toName,
             toAddress: p.toAddress,
             at: new Date().toISOString(),
@@ -906,6 +936,8 @@ export default function SendPage() {
           locked={ready.locked}
           account={account?.address}
           seeded={ready.seeded}
+          expiry={ready.expiry}
+          onlyHere={ready.onlyHere}
         />
       </div>
     );
@@ -1166,7 +1198,8 @@ export default function SendPage() {
                     wouldn&apos;t guess: whoever gets hold of the link can keep trying.
                   </p>
                   <p className="text-xs text-ink-soft">
-                    Forget it and the money isn&apos;t stuck. {copy.link.takeBack}
+                    Forget it and the money isn&apos;t stuck.{" "}
+                    {comesHome ? copy.link.comesBackInAWeek : copy.link.takeBack}
                   </p>
                 </>
               )}

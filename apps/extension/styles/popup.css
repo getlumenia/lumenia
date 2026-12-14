@@ -1198,6 +1198,16 @@ input {
   color: var(--pw-muted);
 }
 
+/* Sent home by itself (LumenDrop 0.4.0), with the transaction to show for it: settled, and the money is the sender's again. */
+.pill--returned {
+  border-color: color-mix(in srgb, var(--pw-accent) 40%, var(--pw-line));
+  color: var(--pw-ink);
+}
+
+.pill--returned .pill__dot {
+  background: var(--pw-accent);
+}
+
 /* Claimed or taken back, and we cannot tell which: settled like the two above, worded for neither. */
 .pill--closed {
   border-color: var(--pw-line);

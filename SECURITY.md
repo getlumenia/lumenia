@@ -75,15 +75,14 @@ these levels describe **real dollars**, bounded by the caps above.
 
 - **No professional audit has been performed yet.** What we run ourselves, and what that is
   worth, stated exactly: strict clippy, `cargo-audit`, `cargo-deny`, an OpenZeppelin
-  soroban-scanner pass, 29 unit and property tests including the fund-conservation invariant, and
-  mutation testing. All of it is self-assessment, not an audit.
-- **Two of those tools are not currently running, and we would rather say so than let this page
-  imply otherwise.** Scout's detector build has failed upstream since 2026-07-27, and our fuzz
-  target had never executed in CI because it was being built against a target the sanitizer
-  cannot use. The fuzz target is fixed as of 2026-09-06; Scout is an upstream breakage we cannot
-  fix, so the weekly job now records plainly when it could not run. A tool that fails to start
-  reports no findings, which is not the same as finding none. The same solvency invariant the
-  fuzzer targets also runs as a property test in `cargo test`, which does pass on every push.
+  soroban-scanner pass, 62 unit and property tests over 23 written invariants including fund
+  conservation, mutation testing and a weekly fuzz run. All of it is self-assessment, not an audit.
+  Our own review package, with a threat model, the raw output of every tool and a log of every
+  finding including the open ones, is in [`security/`](security/README.md).
+- **One more tool does not run, and we would rather say so than let this page imply otherwise.**
+  Scout's detector build has failed upstream since 2026-07-27. It is a breakage we cannot fix, so the
+  weekly job records plainly when it could not run. A tool that fails to start reports no findings,
+  which is not the same as finding none.
 - A professional audit is planned via the Stellar/Soroban security audit support program, which
   requires an SCF award first. The mainnet pilot runs **ahead** of that audit, which is why it is
   allowlisted and capped.
@@ -105,6 +104,23 @@ these levels describe **real dollars**, bounded by the caps above.
   can always exit.
 - The link secret that authorizes a claim lives only in the URL fragment and is never sent to
   any server.
+
+### New on testnet since December 2026, not on mainnet until its next release
+
+Row by row, with the evidence, in [`evidence/sow3/README.md`](evidence/sow3/README.md). Which version
+runs where right now is read live on the risk page, <https://getlumenia.com/safety>.
+
+- **A seven-day notice in front of every change of the escrow's code** (LumenDrop 0.3.0). An upgrade is
+  proposed on the ledger with the hash of the new code, waits seven days and can be withdrawn. Mainnet
+  gets this with its first install of 0.3.0; until then the "no timelock" above is the truth there.
+- **An expired link goes home with nobody signing, and limits are kept in the contract** (0.4.0,
+  proposed on testnet). Raising a limit needs the same seven days; lowering one is instant.
+- **More that the watchdog reads:** the escrow's owner account and its signers against a pinned line,
+  the issuer's freeze and clawback flags, the escrow's balance against its own events and every link's
+  payments against what was paid into it, expired links that did not go home, and the accounts that
+  submit the claims. A keeper extends the escrow's storage before it runs out.
+- **A second source for every read** of Horizon and of the Soroban RPC, in the Worker and the browser.
+  A second source may say what is there, never what is not.
 
 ### Operational controls that are live today
 

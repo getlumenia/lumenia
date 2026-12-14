@@ -7,6 +7,7 @@
  * `SponsorSigner` seam (see lib/signer.ts, proven mechanically by Spike #1b).
  */
 import { Asset, Keypair, Networks, StrKey } from "@stellar/stellar-sdk";
+import { fallbacksFor, registerEndpoints } from "./failover.js";
 
 export type StellarNetwork = "testnet" | "mainnet";
 
@@ -41,6 +42,8 @@ export interface SponsorConfig {
   network: StellarNetwork;
   networkPassphrase: string;
   horizonUrl: string;
+  /** Horizon endpoints tried in order when the primary fails (HORIZON_FALLBACK_URL, lib/failover.ts). */
+  horizonFallbackUrls?: string[];
   /** Hot sponsor secret (S...). KMS key id replaces this later — see lib/signer.ts. */
   sponsorSecret: string;
   /**
@@ -71,6 +74,8 @@ export interface SponsorConfig {
   feeBumpMaxStroops: string;
   /** Soroban RPC url (v2 relayer). */
   sorobanRpcUrl: string;
+  /** Soroban RPC endpoints tried in order when the primary fails (SOROBAN_RPC_FALLBACK_URL, lib/failover.ts). */
+  sorobanRpcFallbackUrls?: string[];
   /** The deployed v2 LumenDrop escrow contract id (C...). Unset = the v2 relayer is disabled. */
   lumendropContract?: string;
   /**
@@ -121,24 +126,32 @@ export function makeConfig(parts: {
   usdcIssuer: string;
   usdcCode?: string;
   horizonUrl?: string;
+  /** Raw HORIZON_FALLBACK_URL: unset = the researched endpoint behind a default primary, "none" = no failover. */
+  horizonFallback?: string;
   feeBumpMaxStroops?: string;
   sorobanRpcUrl?: string;
+  /** Raw SOROBAN_RPC_FALLBACK_URL, read the same way. */
+  sorobanRpcFallback?: string;
   lumendropContract?: string;
   lumendropLegacyContracts?: string[];
   channelSecrets?: string[];
   port?: number;
 }): SponsorConfig {
   const network = parts.network;
+  const horizonUrl = parts.horizonUrl ?? defaultHorizon(network);
+  const sorobanRpcUrl = parts.sorobanRpcUrl ?? defaultSorobanRpc(network);
   return {
     network,
     networkPassphrase: passphraseFor(network),
-    horizonUrl: parts.horizonUrl ?? defaultHorizon(network),
+    horizonUrl,
+    horizonFallbackUrls: registerEndpoints(horizonUrl, fallbacksFor(horizonUrl, parts.horizonFallback)),
     sponsorSecret: parts.sponsorSecret,
     sponsorAccountId: resolveSponsorAccountId(parts.sponsorAccountId, parts.sponsorSecret),
     faucetSecret: parts.faucetSecret,
     usdc: new Asset(parts.usdcCode ?? "USDC", parts.usdcIssuer),
     feeBumpMaxStroops: parts.feeBumpMaxStroops ?? "10000", // 0.001 XLM per tx
-    sorobanRpcUrl: parts.sorobanRpcUrl ?? defaultSorobanRpc(network),
+    sorobanRpcUrl,
+    sorobanRpcFallbackUrls: registerEndpoints(sorobanRpcUrl, fallbacksFor(sorobanRpcUrl, parts.sorobanRpcFallback)),
     lumendropContract: parts.lumendropContract,
     lumendropLegacyContracts: parts.lumendropLegacyContracts ?? [],
     channelSecrets: parts.channelSecrets ?? [],
@@ -194,8 +207,10 @@ export function loadConfig(): SponsorConfig {
     usdcIssuer: required("USDC_ISSUER"),
     usdcCode: process.env.USDC_CODE,
     horizonUrl: process.env.HORIZON_URL,
+    horizonFallback: process.env.HORIZON_FALLBACK_URL,
     feeBumpMaxStroops: process.env.FEE_BUMP_MAX_STROOPS,
     sorobanRpcUrl: process.env.SOROBAN_RPC_URL,
+    sorobanRpcFallback: process.env.SOROBAN_RPC_FALLBACK_URL,
     lumendropContract: process.env.LUMENDROP_CONTRACT,
     lumendropLegacyContracts: parseContractList(process.env.LUMENDROP_LEGACY_CONTRACTS),
     channelSecrets: parseChannelSecrets(process.env.CHANNEL_SECRETS),

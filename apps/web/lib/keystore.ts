@@ -366,6 +366,18 @@ export async function removeAccount(pubkey: string, force = false): Promise<void
 }
 
 /**
+ * Take back the record of an account that was never opened (lib/new-account.ts): its key was written
+ * first, and then the sponsor refused before anything was sent. Unlike removeAccount this does drop the
+ * active record, pointer first: an active account that is not on the ledger is exactly what is being
+ * taken back, and with no account left the app is at its beginning again.
+ */
+export async function dropNeverOpened(pubkey: string): Promise<void> {
+  const ptr = await getHomePointer();
+  if (ptr?.pubkey === pubkey) await idbDelete(HOME_ID);
+  await idbDelete(pubkey);
+}
+
+/**
  * Backward-compat: returns the HOME account's meta (the WalletProvider reads this).
  * Same shape as before the multi-account change; callers are unaffected.
  */
@@ -387,6 +399,30 @@ export function adoptsHome(kind: AccountKind | undefined): boolean {
 async function adoptHomeIfUnset(pubkey: string): Promise<void> {
   const ptr = await getHomePointer();
   if (!ptr) await setActive(pubkey);
+}
+
+type StorageAsker = { userAgent?: string; storage?: { persist?: () => Promise<boolean>; persisted?: () => Promise<boolean> } };
+
+/**
+ * Ask the browser to KEEP this site's storage. Until an account is backed up its only key is here, and
+ * storage a site never asked to keep may be cleared when the device runs short (DoS.11 in
+ * security/THREAT_MODEL.md, review P1-21). Called whenever a key is saved.
+ *
+ * Chrome and Safari decide by themselves and ask nobody. Firefox puts a permission question on the
+ * screen, which has no place in the middle of a claim, so it is not asked there. A "no", a browser
+ * without the call, and an error all leave everything as it was: nothing waits for the answer.
+ */
+export function askToKeepStorage(nav: StorageAsker | undefined = typeof navigator === "undefined" ? undefined : (navigator as StorageAsker)): void {
+  try {
+    const storage = nav?.storage;
+    if (!storage?.persist || /\bFirefox\//.test(nav?.userAgent ?? "")) return;
+    void (async () => {
+      if (await storage.persisted?.()) return;
+      await storage.persist?.();
+    })().catch(() => undefined);
+  } catch {
+    /* a browser that refuses even to be asked: the key is saved either way */
+  }
 }
 
 /* --------------------------- Phase 1 (device key) --------------------------- */
@@ -415,6 +451,7 @@ export async function savePhase1(pubkey: string, seed: Uint8Array, kind?: Accoun
     ...(resolvedKind ? { kind: resolvedKind } : {}),
   });
   if (adoptsHome(resolvedKind)) await adoptHomeIfUnset(pubkey);
+  askToKeepStorage();
 }
 
 export async function unlockPhase1(pubkey?: string): Promise<Uint8Array> {
@@ -468,6 +505,7 @@ export async function savePhase2(
     ...(resolvedKind ? { kind: resolvedKind } : {}),
   });
   if (adoptsHome(resolvedKind)) await adoptHomeIfUnset(pubkey);
+  askToKeepStorage();
   return { deriveMs };
 }
 

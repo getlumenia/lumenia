@@ -23,7 +23,7 @@ export type LinkPhase = "submitted" | "confirmed" | "uncertain" | "failed";
  * When one was asked for and its outcome never became known, a settled link is `closed`: claimed or
  * taken back, and we say we cannot tell which rather than pick one.
  */
-export type LinkStatus = "pending" | "claimed" | "reclaimed" | "closed";
+export type LinkStatus = "pending" | "claimed" | "reclaimed" | "closed" | "returned";
 
 export interface LinkRecord {
   v: 1;
@@ -70,10 +70,21 @@ export interface LinkRecord {
   contract?: string;
   /** unix ms the link was pasted into a page for the user */
   insertedAt?: number;
+  /**
+   * The escrow holding it sends an unclaimed link home by itself at its expiry (LumenDrop 0.4.0),
+   * asked of that escrow by the settle loop. Undefined until it answered; false on an older escrow,
+   * where every sentence stays the take-back one.
+   */
+  homeBound?: boolean;
+  /** The transaction that sent it home, and when (unix seconds): what licenses "Came back". */
+  returnHash?: string;
+  returnedAt?: number;
+  /** unix ms the sponsor gave a definite answer about sending it home; it is not asked again */
+  returnAskedAt?: number;
 }
 
 /** The pill a record shows, derived (never stored). */
-export type Pill = "waiting" | "reclaimable" | "claimed" | "reclaimed" | "closed" | "uncertain" | "checking" | "failed";
+export type Pill = "waiting" | "reclaimable" | "claimed" | "reclaimed" | "returned" | "closed" | "uncertain" | "checking" | "failed";
 
 export interface Settings {
   net: NetId;
@@ -158,6 +169,10 @@ export type ErrorCode =
   | "backup-not-mine"
   | "slots-used"
   | "over-cap"
+  /** the escrow itself will not hold that much on one link (LumenDrop 0.4.0): nothing was signed */
+  | "link-limit"
+  /** all open links together would go over what the escrow holds: nothing was signed */
+  | "escrow-limit"
   | "rate-limited"
   | "halted"
   /** the network declined to queue it: nothing moved, try again shortly */

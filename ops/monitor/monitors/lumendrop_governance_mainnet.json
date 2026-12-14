@@ -1,0 +1,105 @@
+{
+  "name": "LumenDrop governance (mainnet)",
+  "networks": [
+    "stellar_mainnet"
+  ],
+  "paused": false,
+  "addresses": [
+    {
+      "address": "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4",
+      "contract_spec": [
+        {
+          "function_v0": {
+            "doc": "",
+            "name": "upgrade",
+            "inputs": [
+              {
+                "doc": "",
+                "name": "new_wasm_hash",
+                "type_": {
+                  "bytes_n": {
+                    "n": 32
+                  }
+                }
+              },
+              {
+                "doc": "",
+                "name": "operator",
+                "type_": "address"
+              }
+            ],
+            "outputs": []
+          }
+        }
+      ]
+    }
+  ],
+  "match_conditions": {
+    "functions": [
+      {
+        "signature": "upgrade(Bytes32,Address)",
+        "expression": null
+      }
+    ],
+    "events": [
+      {
+        "signature": "paused(Map<String,Void>)",
+        "expression": null
+      },
+      {
+        "signature": "unpaused(Map<String,Void>)",
+        "expression": null
+      },
+      {
+        "signature": "ownership_transfer(Map<String,U32,Address>)",
+        "expression": null
+      },
+      {
+        "signature": "ownership_transfer_completed(Map<String,Address>)",
+        "expression": null
+      },
+      {
+        "signature": "ownership_renounced(Map<String,Address>)",
+        "expression": null
+      },
+      {
+        "signature": "upgrade_proposed(Bytes32,Map<String,U64>)",
+        "expression": null
+      },
+      {
+        "signature": "upgrade_cancelled(Bytes32,Map<String,Void>)",
+        "expression": null
+      },
+      {
+        "signature": "upgraded(Bytes32,Map<String,Void>)",
+        "expression": null
+      },
+      {
+        "signature": "limits_lowered(Map<String,I128>)",
+        "expression": null
+      },
+      {
+        "signature": "limits_proposed(Map<String,U64,I128>)",
+        "expression": null
+      },
+      {
+        "signature": "limits_cancelled(Map<String,I128>)",
+        "expression": null
+      },
+      {
+        "signature": "limits_applied(Map<String,I128>)",
+        "expression": null
+      }
+    ],
+    "transactions": [
+      {
+        "status": "Success",
+        "expression": null
+      }
+    ]
+  },
+  "trigger_conditions": [],
+  "triggers": [
+    "lumenia_page_mainnet"
+  ]
+}

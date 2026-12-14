@@ -8,10 +8,13 @@
  *   FIX     — N concurrent v2 claims through the channel pool → N/N succeed, 0 tx_bad_seq,
  *             every payout receives its USDC (walletless + gasless).
  *   CONTROL — the SAME handler with channels off → the sponsor's single sequence
- *             serializes → ≤1 succeeds (the bug the pool removes).
+ *             serializes: at most one succeeds (the bug the pool removes) and every other
+ *             one fails on that sequence. A run that breaks for another reason is a FAIL.
  *
- * RUN: SPONSOR_SECRET=S… USDC_ISSUER_SECRET=S… pnpm --filter @lumenia/sponsor test:v2-concurrency
- * NEEDS: internet (Horizon + Soroban RPC + friendbot). Testnet only, no real money.
+ * RUN: pnpm --filter @lumenia/sponsor test:v2-concurrency
+ * NEEDS: internet (Horizon + Soroban RPC + friendbot, and the testnet sponsor's /faucet for the one
+ * test dollar the links share). No secret: the relay under test runs in this process, so its
+ * sponsor is a throwaway account. Testnet only, no real money.
  */
 import {
   rpc,
@@ -31,22 +34,24 @@ import {
 import { makeConfig } from "./lib/config.js";
 import { signerFromSecret } from "./lib/signer.js";
 import { ChannelManager, memoryLeaseStore } from "./lib/channels.js";
-import { relayClaimHandler } from "./lib/soroban-relay.js";
+import { isRelayBusy, relayClaimHandler } from "./lib/soroban-relay.js";
 import { USDC_ISSUERS } from "./lib/config.js";
+import { SPONSOR_URL, wranglerVar } from "./cli/deployment.js";
 
 const NET = Networks.TESTNET;
 const RPC = new rpc.Server("https://soroban-testnet.stellar.org");
 const HZ = new Horizon.Server("https://horizon-testnet.stellar.org");
-// Overridable so the same proof can gate a redeploy (hardening passes deploy NEW contract ids).
-const CONTRACT =
-  process.env.LUMENDROP_CONTRACT ?? "CDVZN53VEPNE4IFGOUBHOFDYF4N5XJXI5L7LWSN72HPB6ITJCHY4ST6S";
+// The escrow the testnet Worker runs. Overridable so the same proof can gate a redeploy (hardening
+// passes deploy NEW contract ids).
+const CONTRACT = process.env.LUMENDROP_CONTRACT ?? wranglerVar("testnet", "LUMENDROP_CONTRACT")!;
 const USDC = new Asset("USDC", USDC_ISSUERS.testnet);
-const need = (n: string) => process.env[n] ?? (() => { throw new Error(`set ${n}`); })();
-const ISSUER = Keypair.fromSecret(need("USDC_ISSUER_SECRET"));
-const SPONSOR = Keypair.fromSecret(need("SPONSOR_SECRET"));
+const SPONSOR = Keypair.random();
 
 const N = 6; // concurrent claims (enough that the single-sequence control collides)
 const POOL = 8;
+// Twelve links out of the faucet's one dollar, small enough that a setup payment sent twice still fits.
+const AMOUNT = "0.0400000";
+const AMOUNT_STROOPS = 400_000n;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function friendbot(pub: string) {
@@ -61,17 +66,26 @@ async function classic(source: Keypair, ...ops: xdr.Operation[]) {
   tx.sign(source);
   await HZ.submitTransaction(tx);
 }
-async function usdcHolder(kp: Keypair, receive?: string) {
-  await friendbot(kp.publicKey());
-  await classic(kp, Operation.changeTrust({ asset: USDC }));
-  if (receive) await classic(ISSUER, Operation.payment({ destination: kp.publicKey(), asset: USDC, amount: receive }));
-}
 async function usdcBal(pub: string) {
   const a = await HZ.loadAccount(pub);
   const l = a.balances.find(
     (b) => "asset_code" in b && b.asset_code === "USDC" && "asset_issuer" in b && b.asset_issuer === USDC.getIssuer(),
   );
   return l ? l.balance : "0";
+}
+/** A throwaway account holding the faucet's one test dollar. */
+async function fundedHolder(): Promise<Keypair> {
+  const kp = Keypair.random();
+  await withRetry(() => friendbot(kp.publicKey()));
+  await withRetry(() => classic(kp, Operation.changeTrust({ asset: USDC })));
+  const r = await fetch(`${SPONSOR_URL.testnet}/faucet`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ recipientPublicKey: kp.publicKey() }),
+  });
+  if (!r.ok) throw new Error(`the testnet faucet answered HTTP ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  for (let i = 0; i < 20 && Number(await usdcBal(kp.publicKey())) === 0; i++) await sleep(1500);
+  return kp;
 }
 async function sorobanSubmit(tx: Parameters<typeof RPC.sendTransaction>[0]) {
   const sent = await RPC.sendTransaction(tx);
@@ -87,7 +101,7 @@ async function deposit(sender: Keypair, linkPub: Buffer, amountStroops: bigint) 
       Address.fromString(sender.publicKey()).toScVal(),
       xdr.ScVal.scvBytes(linkPub),
       nativeToScVal(amountStroops, { type: "i128" }),
-      nativeToScVal(4_000_000_000n, { type: "u64" }),
+      nativeToScVal(BigInt(Math.floor(Date.now() / 1000) + 7 * 24 * 3600), { type: "u64" }), // the escrow takes at most 7 days and an hour
     )).setTimeout(60).build();
   const sim = await RPC.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
@@ -133,10 +147,10 @@ async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
 type ClaimSetup = { link: Keypair; payout: Keypair; sigHex: string };
 
 /**
- * total funded drops, set up in phases that avoid the issuer's OWN single-sequence
- * collision: friendbot (independent) → trustlines (each own seq) → ONE issuer tx that
- * mints to every sender (no issuer-seq contention) → deposits (each sender own seq) →
- * link signatures. The concurrency under test is the CLAIM, not this setup.
+ * total funded drops, set up in phases that avoid a single-sequence collision of their OWN:
+ * friendbot (independent), trustlines (each own seq), ONE tx that pays every sender out of the
+ * faucet's dollar, deposits (each sender own seq), link signatures. The concurrency under test
+ * is the CLAIM, not this setup.
  */
 async function setupDrops(total: number): Promise<ClaimSetup[]> {
   const items = Array.from({ length: total }, () => ({
@@ -149,12 +163,13 @@ async function setupDrops(total: number): Promise<ClaimSetup[]> {
   await mapPooled(accounts, 5, (kp) => withRetry(() => friendbot(kp.publicKey())));
   // 2. open the USDC trustline on each (each account sources its own tx → no collision)
   await mapPooled(accounts, 6, (kp) => withRetry(() => classic(kp, Operation.changeTrust({ asset: USDC }))));
-  // 3. issuer mints 20 USDC to every sender in ONE tx — avoids the issuer-sequence collision
+  // 3. one holder takes the faucet's dollar and pays every sender in ONE tx
+  const holder = await fundedHolder();
   await withRetry(() =>
-    classic(ISSUER, ...items.map((x) => Operation.payment({ destination: x.sender.publicKey(), asset: USDC, amount: "20" }))),
+    classic(holder, ...items.map((x) => Operation.payment({ destination: x.sender.publicKey(), asset: USDC, amount: AMOUNT }))),
   );
-  // 4. each sender deposits 5 USDC behind its link (sender-sourced Soroban invoke)
-  await mapPooled(items, 4, (x) => withRetry(() => deposit(x.sender, Buffer.from(x.link.rawPublicKey()), 50_000_000n)));
+  // 4. each sender deposits it behind its link (sender-sourced Soroban invoke)
+  await mapPooled(items, 4, (x) => withRetry(() => deposit(x.sender, Buffer.from(x.link.rawPublicKey()), AMOUNT_STROOPS)));
   // 5. read claim_message + link-key sign the chosen payout
   return mapPooled(items, 6, async (x) => ({
     link: x.link,
@@ -163,19 +178,24 @@ async function setupDrops(total: number): Promise<ClaimSetup[]> {
   }));
 }
 
-type Outcome = { ok: true } | { ok: false; badSeq: boolean; code: string };
+/**
+ * `collided`: lost to the SEQUENCE. Refused as tx_bad_seq; not queued because the account has a
+ * transaction waiting; or queued and never on the ledger inside its time bound, as a second
+ * transaction with the same sequence number on another RPC node is.
+ */
+type Outcome = { ok: true } | { ok: false; collided: boolean; code: string };
 async function claimVia(setup: ClaimSetup, config: ReturnType<typeof makeConfig>, signer: ReturnType<typeof signerFromSecret>, channels?: ChannelManager): Promise<Outcome> {
   try {
-    await relayClaimHandler(config, signer, {
+    const { confirmed } = await relayClaimHandler(config, signer, {
       method: "claim",
       linkHex: Buffer.from(setup.link.rawPublicKey()).toString("hex"),
       payout: setup.payout.publicKey(),
       sigHex: setup.sigHex,
     }, channels);
-    return { ok: true };
+    return confirmed ? { ok: true } : { ok: false, collided: true, code: "queued, and never landed" };
   } catch (e) {
     const msg = (e as Error).message ?? "";
-    return { ok: false, badSeq: /txBadSeq|tx_bad_seq|bad_seq/i.test(msg), code: msg.slice(0, 80) };
+    return { ok: false, collided: /txBadSeq|tx_bad_seq|bad_seq/i.test(msg) || isRelayBusy(e), code: msg.slice(0, 80) };
   }
 }
 
@@ -185,8 +205,8 @@ async function main() {
   console.log("============================================================");
 
   const channelKps = Array.from({ length: POOL }, () => Keypair.random());
-  console.log(`\n[1] provision ${POOL} channels (friendbot)`);
-  await mapPooled(channelKps, 5, (kp) => friendbot(kp.publicKey()));
+  console.log(`\n[1] provision the sponsor and ${POOL} channels (friendbot)`);
+  await mapPooled([SPONSOR, ...channelKps], 5, (kp) => withRetry(() => friendbot(kp.publicKey())));
 
   const config = makeConfig({
     network: "testnet",
@@ -208,28 +228,32 @@ async function main() {
   console.log(`\n[FIX] ${N} concurrent v2 claims through the channel pool`);
   const fix = await Promise.all(fixDrops.map((d) => claimVia(d, config, signer, channels)));
   const fixOk = fix.filter((o) => o.ok).length;
-  const fixBadSeq = fix.filter((o) => !o.ok && o.badSeq).length;
-  const paid = (await mapPooled(fixDrops, 6, async (d) => (await usdcBal(d.payout.publicKey())) === "5.0000000")).filter(Boolean).length;
+  const fixCollided = fix.filter((o) => !o.ok && o.collided).length;
+  const paid = (await mapPooled(fixDrops, 6, async (d) => (await usdcBal(d.payout.publicKey())) === AMOUNT)).filter(Boolean).length;
   const fixFail = fix.find((o) => !o.ok) as Extract<Outcome, { ok: false }> | undefined;
   console.log(`   succeeded:  ${fixOk}/${N}`);
-  console.log(`   tx_bad_seq: ${fixBadSeq}  (expect 0)`);
-  console.log(`   payouts paid 5 USDC: ${paid}/${N}`);
+  console.log(`   sequence collisions: ${fixCollided}  (expect 0)`);
+  console.log(`   payouts paid ${AMOUNT} USDC: ${paid}/${N}`);
   if (fixFail) console.log(`   first fail: ${fixFail.code}`);
-  const fixPass = fixOk === N && fixBadSeq === 0 && paid === N;
+  const fixPass = fixOk === N && fixCollided === 0 && paid === N;
 
   /* --------------- CONTROL: same relayer, channels OFF --------------- */
   console.log(`\n[CONTROL] ${N} concurrent with channels DISABLED (sponsor-sourced)`);
   const ctl = await Promise.all(ctlDrops.map((d) => claimVia(d, config, signer, undefined)));
   const ctlOk = ctl.filter((o) => o.ok).length;
+  const ctlCollided = ctl.filter((o) => !o.ok && o.collided).length;
   console.log(`   succeeded: ${ctlOk}/${N}  (single sequence → at most one lands per round)`);
-  const ctlProvesBug = ctlOk < N; // sponsor's single sequence cannot serve N concurrent
+  console.log(`   sequence collisions: ${ctlCollided}  (expect every other one)`);
+  const ctlOther = ctl.find((o) => !o.ok && !o.collided) as Extract<Outcome, { ok: false }> | undefined;
+  if (ctlOther) console.log(`   failed otherwise: ${ctlOther.code}`);
+  const ctlProvesBug = ctlOk <= 1 && ctlOk + ctlCollided === N; // the sponsor's single sequence cannot serve N concurrent
 
   const pass = fixPass && ctlProvesBug;
   console.log("\n============================================================");
   console.log(pass ? " ✅ V2-CLAIM CONCURRENCY PROOF PASS" : " ❌ V2-CLAIM CONCURRENCY PROOF FAIL");
   console.log("============================================================");
-  console.log(` FIX     channel pool: ${fixOk}/${N}, 0 bad_seq, all paid : ${fixPass}`);
-  console.log(` CONTROL channels off serializes (${ctlOk}/${N} < ${N})     : ${ctlProvesBug}`);
+  console.log(` FIX     channel pool: ${fixOk}/${N}, no collision, all paid : ${fixPass}`);
+  console.log(` CONTROL channels off serializes (${ctlOk}/${N}, the rest collide) : ${ctlProvesBug}`);
   if (!pass) process.exit(1);
 }
 

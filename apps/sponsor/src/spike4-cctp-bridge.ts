@@ -3,6 +3,10 @@
  *  SPIKE #4 — CCTP V2 off-ramp bridge: Stellar-side interface (testnet)
  * ============================================================================
  *
+ *  HISTORY, not evidence for what runs today. It shows the burn's interface and never burns
+ *  anything. Real burns on Stellar with the USDC minted on Base, and the other way round, are
+ *  spikes 7, 13, 14 and 15 and evidence/sow3/cctp-outbound-testnet.md.
+ *
  *  GOAL (off-ramp track; adversarial review round #1): prove the STELLAR-SPECIFIC half of the
  *  CCTP bridge leg is real and we can build on it — the part the code review flagged as the
  *  only uncertain risk (ScVal i128 / BytesN<32> mint_recipient, SAC `approve`,
@@ -207,10 +211,15 @@ async function main() {
   console.log(` • approve (SAC → TMM) real tx SUCCESS      : ${approveOk}`);
   console.log(` • deposit_for_burn reaches contract logic  : ${burnVerdict.startsWith("INTERFACE-OK") || burnVerdict.startsWith("SIMULATION-SUCCESS")}`);
   console.log(` • Iris sandbox endpoint reachable          : ${irisOk}`);
-  console.log("\n PROVEN: the Stellar-specific CCTP interface (SAC approve, deposit_for_burn");
-  console.log(" arg types/order/auth, recipient signs) is correct on live testnet.");
-  console.log(" REMAINING [YOU]: fund USDC via faucet.circle.com (web/captcha), then the");
-  console.log(" same deposit_for_burn + Iris poll completes a real burn→attestation.");
+  if (!interfaceProven) {
+    // Until 2026-12-14 the lines below were printed whatever happened above, with exit code 0.
+    console.log("\n NOT PROVEN by this run: the interface did not answer as expected.");
+    process.exitCode = 1;
+    return;
+  }
+  console.log("\n Shown by this run: SAC approve lands, and deposit_for_burn takes these argument types");
+  console.log(" and this order on the live testnet contract. It was SIMULATED: nothing was burned or minted.");
+  console.log(" Real burns and mints: spikes 13 and 14, evidence/sow3/cctp-outbound-testnet.md.");
 }
 
 main().catch((e) => {

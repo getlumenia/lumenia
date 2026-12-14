@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import path from "node:path";
+import { connectSources, fallbacksFor } from "./lib/failover";
 
 // PWA service worker (Serwist) is deferred (not in the NOW scope).
 const nextConfig: NextConfig = {
@@ -87,6 +88,18 @@ const nextConfig: NextConfig = {
       ...origin(process.env.NEXT_PUBLIC_HORIZON_MAINNET ?? "https://horizon.stellar.org"),
       ...origin(process.env.NEXT_PUBLIC_SOROBAN_RPC ?? "https://soroban-testnet.stellar.org"),
       ...origin(process.env.NEXT_PUBLIC_SOROBAN_RPC_MAINNET ?? "https://mainnet.sorobanrpc.com"),
+      // The second Horizon and RPC provider behind each primary (lib/failover.ts), from the same
+      // variables and defaults lib/network.ts registers. An endpoint under a path is allowed for
+      // that path only: rpc.ankr.com serves many chains, and only its two Stellar paths are open.
+      ...connectSources([
+        ...fallbacksFor(process.env.NEXT_PUBLIC_HORIZON ?? "https://horizon-testnet.stellar.org", process.env.NEXT_PUBLIC_HORIZON_FALLBACK),
+        ...fallbacksFor(process.env.NEXT_PUBLIC_HORIZON_MAINNET ?? "https://horizon.stellar.org", process.env.NEXT_PUBLIC_HORIZON_FALLBACK_MAINNET),
+        ...fallbacksFor(process.env.NEXT_PUBLIC_SOROBAN_RPC ?? "https://soroban-testnet.stellar.org", process.env.NEXT_PUBLIC_SOROBAN_RPC_FALLBACK),
+        ...fallbacksFor(
+          process.env.NEXT_PUBLIC_SOROBAN_RPC_MAINNET ?? "https://mainnet.sorobanrpc.com",
+          process.env.NEXT_PUBLIC_SOROBAN_RPC_FALLBACK_MAINNET,
+        ),
+      ]),
       // Only reachable from the spike harness, which is build-gated off in production.
       ...(dev ? ["https://friendbot.stellar.org"] : []),
       // The NEAR rail (lib/near/config.ts): its RPC (one URL or several, comma-separated), the

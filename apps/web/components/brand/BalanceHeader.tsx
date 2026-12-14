@@ -36,13 +36,7 @@ export function BalanceHeader({
           Reading your balance
         </p>
       ) : (
-        <div className="flex flex-col items-center gap-2 py-2">
-          <p className="text-lg font-semibold text-ink">We couldn&apos;t read your balance just now</p>
-          <p className="max-w-xs text-sm text-ink-soft">
-            That&apos;s about the connection, not your money. Nothing about it has changed.
-          </p>
-          {onRetry && <RetryButton onClick={onRetry} />}
-        </div>
+        <UnreadableBalance onRetry={onRetry} />
       )}
       {phase === 1 ? (
         <p className="mt-2 rounded-full bg-secondary px-3 py-1 text-xs text-ink-soft">
@@ -57,7 +51,20 @@ export function BalanceHeader({
   );
 }
 
-function RetryButton({ onClick }: { onClick: () => void }) {
+/** The ledger could not be read: said in words, never as $0.00. */
+export function UnreadableBalance({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-2 py-2">
+      <p className="text-lg font-semibold text-ink">We couldn&apos;t read your balance just now</p>
+      <p className="max-w-xs text-sm text-ink-soft">
+        That&apos;s about the connection, not your money. Nothing about it has changed.
+      </p>
+      {onRetry && <RetryButton onClick={onRetry} />}
+    </div>
+  );
+}
+
+export function RetryButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"

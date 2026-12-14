@@ -82,7 +82,7 @@ export default function Privacy() {
             and keep.
           </p>
           <p>
-            Last updated: <time dateTime="2026-10-10">10 October 2026</time>.
+            Last updated: <time dateTime="2026-12-14">14 December 2026</time>.
           </p>
 
           <h2 id="link">What a link carries</h2>
@@ -511,8 +511,9 @@ export default function Privacy() {
           <p>
             <strong>The links you send are listed only in the browser you sent them from.</strong> The
             list (amount, name and link id) sits in that browser&apos;s storage, and each full link, key
-            included, is kept there encrypted, so the page can show it again. Nothing of it is on our
-            servers. Your backup brings back your account, not that list: if nobody claims a link in 7
+            included, is kept there encrypted, so the page can show it again. Removing your account from
+            that browser deletes the full links and leaves the list. Nothing of it is on our servers.
+            Your backup brings back your account, not that list: if nobody claims a link in 7
             days, take it back from the browser you sent it from. It does not come back by itself.
           </p>
           <p>

@@ -1,7 +1,7 @@
 /**
  * The link exists. The whole job of this screen is to get it to the other person: copy it, paste it
- * into the box on the page, or let them scan it. It says plainly what happens next, and what the
- * sender can do if nobody claims it.
+ * into the box on the page, or let them scan it. It says plainly what happens next: whether an
+ * unclaimed link comes back by itself or has to be taken back, and, once the link has settled, how.
  *
  * Clipboard rule: navigator.clipboard.writeText is only ever called directly inside a click handler.
  */
@@ -9,11 +9,12 @@ import { useEffect, useState } from "preact/hooks";
 import { formatUsd } from "../../core";
 import type { LinkRecord } from "../../lib/types";
 import { ask } from "../api";
-import { isReclaimable, pillOf } from "../../lib/links";
+import { pillOf } from "../../lib/links";
 import { useApp } from "../context";
-import { dayWords, plainSentence } from "../format";
+import { plainSentence } from "../format";
 import { useAlive, useFlash } from "../hooks";
 import { IconCheck, IconCopy, IconPaste } from "../icons";
+import { ifNobodyClaims, noteFor } from "../notes";
 import { QrCode } from "../qr";
 import { Button, Heading, Mascot, Notice } from "../ui";
 
@@ -169,21 +170,16 @@ export function LinkReady({
       ) : null}
 
       <div class="ready__notes">
-        {standing === "claimed" ? (
-          <p>It was claimed.</p>
-        ) : standing === "reclaimed" ? (
-          <p>You took it back.</p>
-        ) : standing === "closed" ? (
-          <p>It was claimed, or your take-back went through.</p>
-        ) : (
+        {standing === "waiting" ? (
           <>
             <p>Waiting to be claimed. The recipient pays no gas.</p>
-            <p>
-              {isReclaimable(latest, Date.now())
-                ? "Nobody claimed it. You can take it back from Links."
-                : `If nobody claims it by ${dayWords(record.expiry)}, you can take it back.`}
-            </p>
+            <p>{ifNobodyClaims(latest)}</p>
             {record.locked ? <p>They'll need the password you set.</p> : null}
+          </>
+        ) : (
+          <>
+            <p>{noteFor(latest, standing)}</p>
+            {standing === "reclaimable" ? <p>You take a link back in Links.</p> : null}
           </>
         )}
       </div>

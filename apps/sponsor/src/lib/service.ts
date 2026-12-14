@@ -6,7 +6,10 @@
 import type { Horizon } from "@stellar/stellar-sdk";
 import { loadConfig, type SponsorConfig } from "./config.js";
 import { signerFromSecret, type SponsorSigner } from "./signer.js";
-import { kmsSignerFromEnv } from "./kms-signer.js";
+import { KMS_TIMEOUT_MS, kmsSignerFromEnv } from "./kms-signer.js";
+import { SignLatencyRecorder, recordSignLatency } from "./sign-latency.js";
+import { SharedRead } from "./shared-read.js";
+import { SignerProbe } from "./signer-health.js";
 import { horizon } from "./stellar.js";
 import { ChannelManager } from "./channels.js";
 import {
@@ -38,11 +41,19 @@ export interface Service {
   server: Horizon.Server;
   /** Channel-account pool (C1 fix). Disabled (enabled=false) when CHANNEL_SECRETS is unset. */
   channels: ChannelManager;
+  /** Every sponsor signature, timed and counted per isolate; the Worker flushes it after the response (lib/sign-latency.ts). */
+  latency?: SignLatencyRecorder;
+  /** KMS mode only: whether the key can sign right now, cached, for /health (lib/signer-health.ts). */
+  probe?: SignerProbe;
 }
 
 let cached: Service | null = null;
-/** The KMS bootstrap in flight, so a burst of requests on a fresh isolate makes one GetPublicKey. */
-let pending: Promise<Service> | null = null;
+/**
+ * The KMS bootstrap in flight, so a burst of requests on a fresh isolate makes one GetPublicKey.
+ * Joined, never depended on (lib/shared-read.ts): the first visitor of a fresh isolate may leave
+ * before KMS answers, and the isolate has to start all the same.
+ */
+const bootstrap = new SharedRead<Service>(0, KMS_TIMEOUT_MS + 1_000);
 
 /**
  * Env-key mode only: an empty account id is filled from the env signer's own address, which is
@@ -89,11 +100,13 @@ export function getService(): Service {
       // Signing through KMS is async; this sync path could only ever sign with the hot key.
       throw new Error("KMS_KEY_ID is set: the sponsor signs through KMS, which only getServiceAsync() builds");
     }
-    const signer = signerFromSecret(base.sponsorSecret);
+    const latency = new SignLatencyRecorder(base.network, "env");
+    const signer = recordSignLatency(signerFromSecret(base.sponsorSecret), latency);
     const config = withAccount(base, signer);
     cached = {
       config,
       signer,
+      latency,
       signerKind: "env",
       accountSource,
       faucet: config.faucetSecret ? signerFromSecret(config.faucetSecret) : null,
@@ -117,29 +130,38 @@ export async function getServiceAsync(): Promise<Service> {
   // The config is checked before KMS is asked anything: a missing SPONSOR_ACCOUNT_ID costs no call.
   const { config, accountSource, kms: kmsMode } = serviceConfigFromEnv();
   if (!kmsMode) return getService();
-  pending ??= (async () => {
+  return bootstrap.get(async () => {
     const kms = await kmsSignerFromEnv();
     if (!kms) throw new Error("KMS_KEY_ID is set but no KMS signer was built");
-    cached = {
+    // /health asks the probe; every signature's outcome updates it at once (a failed claim flips it).
+    const probe = new SignerProbe(() => kms.probe());
+    probe.noteSuccess(); // the boot GetPublicKey has just answered: that is the first probe
+    const latency = new SignLatencyRecorder(config.network, "kms", (s) => (s.ok ? probe.noteSuccess() : probe.noteFailure()));
+    // Two bootstraps only ever overlap when the first one's visitor left; whichever finishes first is the service.
+    cached ??= {
       config,
-      signer: kms, // the env hot-key is never constructed in KMS mode
+      signer: recordSignLatency(kms, latency), // the env hot-key is never constructed in KMS mode
+      latency,
+      probe,
       signerKind: "kms",
       accountSource,
       faucet: config.faucetSecret ? signerFromSecret(config.faucetSecret) : null,
       server: horizon(config),
       channels: new ChannelManager(config.channelSecrets),
     };
-    return cached;
-  })().finally(() => {
-    pending = null; // a failed bootstrap is retried by the next request, never cached
+    return cached; // a failed bootstrap is retried by the next request, never kept
   });
-  return pending;
+}
+
+/** The built service's signing-latency recorder, if a service has been built in this isolate. */
+export function serviceLatency(): SignLatencyRecorder | undefined {
+  return cached?.latency;
 }
 
 /** Test seam: forget the built service so the next call reads the environment again. */
 export function resetServiceCache(): void {
   cached = null;
-  pending = null;
+  bootstrap.forget();
 }
 
 /**

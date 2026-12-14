@@ -586,6 +586,15 @@ async function sectionC() {
       "https://horizon.stellar.org",
       "https://soroban-testnet.stellar.org",
       "https://mainnet.sorobanrpc.com",
+      // The second provider behind each default primary (lib/failover.ts). rpc.ankr.com serves many
+      // chains, so it is allowed for its two Stellar paths only (the path exactly, and below it),
+      // never as a whole host; the other two sit at a host's root.
+      "https://rpc.ankr.com/http/stellar_testnet_horizon",
+      "https://rpc.ankr.com/http/stellar_testnet_horizon/",
+      "https://rpc.ankr.com/stellar_testnet_soroban",
+      "https://rpc.ankr.com/stellar_testnet_soroban/",
+      "https://horizon.stellar.lobstr.co",
+      "https://soroban-rpc.mainnet.stellar.gateway.fm",
       // The NEAR rail (lib/near/config.ts): its RPC (one URL or a comma-separated list), the relayer
       // that pays a pay-forward link's gas, and the 1Click quote service the claim screen asks for a
       // dry cross-chain quote. Derived from the same env next.config.ts reads, defaults included.
@@ -603,6 +612,20 @@ async function sectionC() {
             return v; // not a URL: left as written, so the check below names it
           }
         }),
+      // A deployment that picks its own second providers (comma-separated, "none" for none): an
+      // endpoint at a host's root is that origin, one under a path is that path and below it.
+      ...["NEXT_PUBLIC_HORIZON_FALLBACK", "NEXT_PUBLIC_HORIZON_FALLBACK_MAINNET", "NEXT_PUBLIC_SOROBAN_RPC_FALLBACK", "NEXT_PUBLIC_SOROBAN_RPC_FALLBACK_MAINNET"]
+        .flatMap((k) => (process.env[k] ?? "").split(/[\s,]+/))
+        .filter((v) => v && v.toLowerCase() !== "none")
+        .flatMap((v) => {
+          try {
+            const u = new URL(v);
+            const path = u.pathname.replace(/\/+$/, "");
+            return path === "" ? [u.origin] : [`${u.origin}${path}`, `${u.origin}${path}/`];
+          } catch {
+            return [];
+          }
+        }),
     ],
   );
   for (const mode of ["production", "development"] as const) {
@@ -612,7 +635,7 @@ async function sectionC() {
     ok(`${mode}: script-src is exactly 'self' 'unsafe-inline' 'wasm-unsafe-eval' (no remote script origin, no eval)`, script.join(" ") === "'self' 'unsafe-inline' 'wasm-unsafe-eval'", script.join(" "));
     const connect = dir("connect-src") ?? [];
     const extra = connect.filter((t) => !allowedConnect.has(t) && !(mode === "development" && t === "https://friendbot.stellar.org"));
-    ok(`${mode}: connect-src is only our two Workers, the public Stellar servers (Horizon and RPC, both networks) and the NEAR rail's RPC, relayer and 1Click`, connect.length > 1 && extra.length === 0, extra.join(" ") || connect.join(" "));
+    ok(`${mode}: connect-src is only our two Workers, the public Stellar servers (Horizon and RPC, both networks), their second providers (path-scoped) and the NEAR rail's RPC, relayer and 1Click`, connect.length > 1 && extra.length === 0, extra.join(" ") || connect.join(" "));
     ok(`${mode}: img-src names no remote host ('self', data: and blob: only)`, (dir("img-src") ?? []).every((t) => ["'self'", "data:", "blob:"].includes(t)) && (dir("img-src") ?? []).length > 0);
     ok(
       `${mode}: default-src 'self'; object-src, base-uri and frame-ancestors 'none'; no 'unsafe-eval' anywhere`,

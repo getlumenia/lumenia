@@ -1,0 +1,11 @@
+# Every 15 minutes, at 11, 26, 41 and 56 past the hour.
+[Unit]
+Description=Lumenia second watcher: OpenZeppelin Monitor liveness every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:11/15:00
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -25,6 +25,10 @@
  * so the way back to an unclaimed link is this account, on this browser. When there are links, the
  * sheet says so before anything is removed.
  *
+ * THE LINKS THEMSELVES GO (lib/sent-links.ts forgetAllLinks). A link is cash to whoever opens it, and
+ * leaving used to hand every unclaimed one to the next person who opened /sent here (review P1-5).
+ * The list that stays holds no key. The sheet says this too, for the link nobody has been sent yet.
+ *
  * WHAT ELSE GOES: the claim screen's attempted latches (lib/lumendrop.ts forgetAttemptedClaims). A
  * latch names the account a claim was asked into; with the keystore gone that account's key is gone
  * too, and the one thing a stale attempted latch could still do is resume a claim into it (review
@@ -34,6 +38,7 @@
 import { useState } from "react";
 import { clearKeystore } from "../../lib/keystore";
 import { forgetAttemptedClaims } from "../../lib/lumendrop";
+import { forgetAllLinks } from "../../lib/sent-links";
 import { useWallet } from "../../lib/wallet";
 import { backupRecords, forgetAllBackupRecords, markBackedUp } from "../../lib/backup-record";
 import { checkMine } from "../../lib/recovery-client";
@@ -117,6 +122,8 @@ export function DisconnectButton() {
       // The keys are gone, so a claim this browser asked for and never saw answered must not be
       // resumed into the account it named (see the header).
       forgetAttemptedClaims();
+      // Every link sent from here, key included: cash to the next person who opens this browser.
+      await forgetAllLinks();
       // The email each account was backed up with goes with the accounts (see /privacy).
       forgetAllBackupRecords();
     } finally {
@@ -149,7 +156,8 @@ export function DisconnectButton() {
       {hasLinks && (
         <p className="text-sm text-ink-soft">
           Links you sent from this browser can only be taken back from this browser. If any are still
-          unclaimed, bring this account back here, not on another phone, to take them back.
+          unclaimed, bring this account back here, not on another phone, to take them back. This
+          browser will not show the links themselves again, so first copy any you still have to share.
         </p>
       )}
       {tier === "one-tap" ? (

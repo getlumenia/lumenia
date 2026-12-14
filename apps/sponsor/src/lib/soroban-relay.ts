@@ -9,13 +9,16 @@
  * two claim methods, valid 32-byte link + 64-byte sig. The sponsor sources the tx (pays fees) and
  * can never lose value — it holds no USDC in this path.
  */
-import { rpc, Address, Contract, TransactionBuilder, scValToNative, xdr, type Account, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
+import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
 import type { SponsorConfig } from "./config.js";
+import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
 import { feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
+import { CLAIM_LOCK_SECONDS, takeClaimTurn } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
+import { failoverRpc } from "./failover.js";
 
 const ALLOWED_METHODS = new Set<string>(["claim", "claim_share"]);
 /**
@@ -32,6 +35,55 @@ const ALLOWED_METHODS = new Set<string>(["claim", "claim_share"]);
 export const ALLOWED_DEPOSIT_METHODS = new Set<string>(["deposit", "create_drop"]);
 /** Argument count per method: deposit(from,link,amount,expiry) / create_drop(+slots). */
 const DEPOSIT_ARITY: Record<string, number> = { deposit: 4, create_drop: 5 };
+/** Where each method carries the link's expiry, and which kind of link it makes (lib/return-index.ts). */
+const DEPOSIT_EXPIRY_ARG: Record<string, number> = { deposit: 3, create_drop: 4 };
+const DEPOSIT_KIND: Record<string, ReturnKind> = { deposit: "drop", create_drop: "pool" };
+
+/**
+ * The link one deposit call makes, read from the call's own arguments: its kind, its id and its
+ * expiry (unix seconds), or null when the call is not a deposit or its arguments do not read as one.
+ * Shared by the relay's listing below and the backfill of links deposited before the index existed
+ * (lib/return-backfill.ts), so both read a deposit the same way.
+ */
+export function depositedLink(calledFn: string, args: xdr.ScVal[]): { kind: ReturnKind; linkHex: string; expiry: number } | null {
+  const kind = DEPOSIT_KIND[calledFn];
+  const expiryArg = DEPOSIT_EXPIRY_ARG[calledFn];
+  if (!kind || expiryArg === undefined || args.length !== DEPOSIT_ARITY[calledFn]) return null;
+  try {
+    const link = scValToNative(args[1]!) as unknown;
+    const expiry = scValToNative(args[expiryArg]!) as unknown;
+    if (!(link instanceof Uint8Array) || link.length !== 32) return null;
+    const expirySeconds = typeof expiry === "bigint" ? Number(expiry) : typeof expiry === "number" ? expiry : Number.NaN;
+    if (!Number.isSafeInteger(expirySeconds) || expirySeconds <= 0) return null;
+    return { kind, linkHex: Buffer.from(link).toString("hex"), expiry: expirySeconds };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * List a link the deposit relay just carried in the return index, so the scheduled sweep can send
+ * it back to its sender once it expires unclaimed (lib/return-index.ts, lib/return-sweep.ts).
+ *
+ * Called the moment the deposit may be on the network (`payAndSubmit`'s `onSent`), before the wait
+ * for the ledger: a sender who closes the app during that wait, or a ledger slower than the wait,
+ * would otherwise leave a funded link that nobody sends home. A row for a deposit that then failed
+ * or never landed is dropped the first time the sweep reads the escrow. It is BEST EFFORT and never
+ * throws: the transaction is already out, and a link that is not listed still comes home by its
+ * sender's own `reclaim`. The link id and the expiry are read from the same XDR the ledger executes,
+ * as the amount is.
+ */
+async function listForReturn(config: SponsorConfig, calledFn: string, args: xdr.ScVal[]): Promise<void> {
+  try {
+    const made = depositedLink(calledFn, args);
+    if (!made || !config.lumendropContract) return;
+    await recordLink({ network: config.network, contract: config.lumendropContract }, { kind: made.kind, linkHex: made.linkHex }, made.expiry);
+  } catch (e) {
+    // A deployment without a store has no index at all (a local run, a suite): not a fault to report.
+    if (e instanceof ReturnIndexMissingError) return;
+    console.warn(`[v2-deposit] the link was not listed for its return: ${(e as Error).message}`);
+  }
+}
 
 /**
  * How many shares one group link may hold. Nothing else bounds this: the contract asks only that
@@ -81,6 +133,14 @@ const GROUP_CLAIM_ERROR_TOKENS: Record<number, string> = {
   9: "expired",
 };
 
+/**
+ * A ONE-TO-ONE claim LumenDrop 0.4.0 refuses at the link's expiry (Expired, 9): the money is going
+ * back to its sender by itself. Said as a public refusal, so the claim screen can name it on every
+ * network (the mainnet redaction keeps only these), and terminal: asking again cannot change it.
+ * An escrow older than 0.4.0 never refuses a one-to-one claim for this reason.
+ */
+export const LINK_EXPIRED_REFUSAL = "link-expired: this link expired and can no longer be claimed; its money goes back to its sender";
+
 /** The two reclaim methods a sender may relay to recover their OWN unclaimed drop after expiry. */
 const ALLOWED_RECLAIM_METHODS = new Set<string>(["reclaim", "reclaim_pool"]);
 /** Max fee (stroops) the sponsor will fee-bump a v2 deposit to (~2 XLM; a deposit costs ~0.2). */
@@ -115,25 +175,29 @@ export interface RelayRpc {
 }
 
 export interface RelayDeps {
-  /** Builds the RPC client for a url. Defaults to `new rpc.Server(url)`. */
+  /** Builds the RPC client for a url. Defaults to `failoverRpc(url)` (lib/failover.ts). */
   rpc?: (url: string) => RelayRpc;
   /** Confirm-wait tuning for tests only; production keeps the values below. */
   pollMs?: number;
   maxPolls?: number;
 }
 
-const defaultRpc = (url: string): RelayRpc => new rpc.Server(url);
+const defaultRpc = (url: string): RelayRpc => failoverRpc(url);
 
 /**
  * The RPC declined to QUEUE a transaction (`sendTransaction` status TRY_AGAIN_LATER): the network
  * is busy and nothing was accepted, so nothing can land. The worker answers 503 with this sentence,
  * which the claim screen reads as a short wait worth a retry (apps/web/lib/claim-error.ts keys on
  * "shortly"). It is a public sentence on purpose: it names no policy and no internals.
+ *
+ * A claim that finds another claim of its link still under way ends here too, for the same reason:
+ * this call put nothing on the network. Its sentence keeps "the network is busy", the words the
+ * clients offer the retry on.
  */
 export class RelayBusyError extends Error {
   readonly relayBusy = true;
-  constructor() {
-    super("the network is busy; try again shortly");
+  constructor(message = "the network is busy; try again shortly") {
+    super(message);
     this.name = "RelayBusyError";
   }
 }
@@ -355,7 +419,9 @@ function describeThrow(e: unknown): string {
  *   - TRY_AGAIN_LATER raises RelayBusyError: 503, nothing queued;
  *   - the poll window is also bounded by the invocation's subrequest budget (lib/subrequests.ts):
  *     `window.reserve` is what the CALLER still fetches after this returns (a cap, pilot or channel
- *     release), and the settle here is reserved on top of it.
+ *     release), and the settle here is reserved on top of it;
+ *   - `window.onSent` is told the hash as soon as the transaction may be on the network (accepted, or
+ *     sent without an answer), before the wait.
  *
  * Returns the hash, the last poll answer (SUCCESS, FAILED, or NOT_FOUND after the window) and `cut`,
  * true when the budget ended the window before the network decided (the transaction may then still
@@ -368,7 +434,7 @@ export async function payAndSubmit(
   tx: Transaction | FeeBumpTransaction,
   label: string,
   deps: RelayDeps,
-  window: { pollMs: number; maxPolls: number; reserve?: number },
+  window: { pollMs: number; maxPolls: number; reserve?: number; onSent?: (hash: string) => Promise<void> },
 ): Promise<{ hash: string; got: rpc.Api.GetTransactionResponse; cut: boolean }> {
   const charge = await chargeSponsorFee(tx.fee);
   await signCharged(charge, () => signer.sign(tx));
@@ -382,6 +448,7 @@ export async function payAndSubmit(
       await charge.notIncluded();
       throw new Error(`${label} send refused: ${describeThrow(e)}`);
     }
+    await window.onSent?.(hash);
     throw new SubmitUnconfirmedError(`${label}: the RPC did not answer the send (${describeThrow(e)})`, hash);
   }
   // A send ERROR is stellar-core refusing the transaction outright: it "will not be included in the
@@ -396,6 +463,7 @@ export async function payAndSubmit(
     throw new RelayBusyError();
   }
   // PENDING, or DUPLICATE: a transaction the RPC already holds is on the network just the same.
+  await window.onSent?.(sent.hash);
   // One subrequest is held back for the settle below, on top of what the caller asked for.
   const { got, cut } = await pollUntilDecided(server, sent.hash, deps, { ...window, reserve: (window.reserve ?? 0) + 1 });
   if (got.status === rpc.Api.GetTransactionStatus.SUCCESS || got.status === rpc.Api.GetTransactionStatus.FAILED) {
@@ -463,8 +531,8 @@ function notFoundYet(hash: string): rpc.Api.GetMissingTransactionResponse {
  */
 const V2_CLAIM_TIMEOUT_SECONDS = 60;
 const V2_CLAIM_POLL_MS = 1500;
-if (V2_CLAIM_TIMEOUT_SECONDS >= CHANNEL_LEASE_TTL_SECONDS) {
-  throw new Error("v2-claim timeout must be < channel lease TTL");
+if (V2_CLAIM_TIMEOUT_SECONDS >= CHANNEL_LEASE_TTL_SECONDS || V2_CLAIM_TIMEOUT_SECONDS >= CLAIM_LOCK_SECONDS) {
+  throw new Error("v2-claim timeout must be < channel lease TTL and < claim lock TTL");
 }
 
 export interface RelayClaimInput {
@@ -565,6 +633,18 @@ export function groupClaimFailureToken(events: readonly xdr.DiagnosticEvent[] | 
   return "unknown";
 }
 
+/**
+ * The same refusals read off a SIMULATION, where the host puts the failing error in the first line of
+ * the message ("HostError: Error(Contract, #8)"). Null for anything that is not one of them: an
+ * unreadable or temporary answer must stay a plain failure, because the claim screen shows these
+ * tokens as final.
+ */
+export function groupRefusalFromSimulation(head: string): string | null {
+  if (/^HostError: Error\(Crypto, /.test(head)) return "bad-link-key";
+  const code = /^HostError: Error\(Contract, #(\d+)\)/.exec(head)?.[1];
+  return code ? GROUP_CLAIM_ERROR_TOKENS[Number(code)] ?? null : null;
+}
+
 export async function relayClaimHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
@@ -585,6 +665,18 @@ export async function relayClaimHandler(
 
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
+  // One sponsor-paid claim at a time for this link (lib/claim-lock.ts), or both would pay a fee.
+  const turn = await takeClaimTurn({ network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig });
+  if (turn.heldBy) {
+    /* The same claim again (a double tap, a retry after a lost answer) whose transaction is already
+     * out: answered as any undecided claim, with that transaction's hash. Never to ANOTHER payout: the
+     * web settles a 202 by that transaction's own status, and would tell this caller that money paid
+     * to somebody else had arrived. Everybody else is asked to try again, and the claim screen's retry
+     * reads the escrow before it claims. */
+    if (turn.heldBy.hash && turn.heldBy.payout === input.payout) return { hash: turn.heldBy.hash, confirmed: false };
+    throw new RelayBusyError("the network is busy with another claim of this link; try again shortly");
+  }
+
   // C1: like /create-account, the sponsor-sourced submit serializes concurrent v2 claims
   // on the sponsor's ONE sequence. Lease a CHANNEL to source the tx (its own sequence)
   // and FEE-BUMP with the sponsor — the sponsor stays the fee source, the channel only
@@ -596,6 +688,9 @@ export async function relayClaimHandler(
    * lapse (150 s TTL) instead of being freed at once: the next claim would otherwise build on the
    * same sequence and collide with it (TRY_AGAIN_LATER or tx_bad_seq, and another fee bid). */
   let keepLease = false;
+  /* The link's lock stays for EVERY undecided outcome, a window the clock closed included: an RPC a
+   * ledger behind has not seen a claim that landed. It lapses CLAIM_LOCK_SECONDS after the send. */
+  let keepLock = false;
   try {
     const sourcePub = lease ? lease.publicKey : config.sponsorAccountId;
     const source = await server.getAccount(sourcePub);
@@ -613,7 +708,16 @@ export async function relayClaimHandler(
 
     const sim = await server.simulateTransaction(tx);
     // The first line only: the rest is the event log, which carries the payout address in full.
-    if (rpc.Api.isSimulationError(sim)) throw new Error(`v2-claim simulation failed: ${simErrorHead(sim.error)}`);
+    if (rpc.Api.isSimulationError(sim)) {
+      const head = simErrorHead(sim.error);
+      if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(head)) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
+      /* A pot's refusal is the same answer before a fee as after one, so it goes out under the same
+       * name. Without this, a phone whose earlier claim landed (its answer lost, the money since moved
+       * on) was told "simulation failed", which the claim screen can only file as "try again". */
+      const refused = input.method === "claim_share" ? groupRefusalFromSimulation(head) : null;
+      if (refused) throw new PublicRefusal(`group-claim-failed: ${refused}`);
+      throw new Error(`v2-claim simulation failed: ${head}`);
+    }
     /* `claim` and `claim_share` take no `require_auth` (the link key's Ed25519 signature IS the
      * authorization, checked inside the contract), so a simulation that records any authorization
      * entry is asking the SPONSOR, the transaction's source, to authorize something on its own
@@ -654,12 +758,13 @@ export async function relayClaimHandler(
 
     // Charge the bid, sign, send and watch (D3 items b, c, g). The confirm-wait is bounded to
     // V2_CLAIM_TIMEOUT_SECONDS (= the tx timebound), so a tx not yet in a ledger by then is already
-    // tx_too_late; the lease is freed only after this, and only for a decided outcome. One
-    // subrequest is reserved for that release (lib/subrequests.ts).
+    // tx_too_late; the lease is freed only after this, and only for a decided outcome. Two
+    // subrequests are reserved, for that release and the lock's (lib/subrequests.ts).
     const { hash, got, cut } = await payAndSubmit(server, signer, submitTx, "v2-claim", deps, {
       pollMs: V2_CLAIM_POLL_MS,
       maxPolls: Math.ceil((V2_CLAIM_TIMEOUT_SECONDS * 1000) / V2_CLAIM_POLL_MS),
-      reserve: 1,
+      reserve: 2,
+      onSent: turn.sent,
     });
     /* A window the subrequest budget closed early ended BEFORE the timebound: the claim may still land
      * on this channel's sequence, so its lease is kept and left to lapse, as for a send that went
@@ -679,14 +784,26 @@ export async function relayClaimHandler(
      * account. Say what is true instead: accepted, undecided, here is the hash. The web settles it
      * against the ledger (the transaction's own status, then the payout's balance) before it says
      * anything. */
+    keepLock = true;
     return { hash, confirmed: false };
   } catch (e) {
-    if (isSubmitUnconfirmed(e)) keepLease = true;
+    if (isSubmitUnconfirmed(e)) keepLease = keepLock = true;
     throw e;
   } finally {
     // Server-submit path: the channel is free the instant this claim is DECIDED (or never sent).
     if (lease && !keepLease) await lease.release();
+    if (!keepLock) await turn.release();
   }
+}
+
+/**
+ * The sender's own signed transaction. A fee bump of it parses too, and has no `source` of its own: the
+ * first check below then stopped on "Cannot read properties of undefined" where it should say what to send.
+ */
+function signedInner(config: SponsorConfig, envelope: string): Transaction {
+  const tx = TransactionBuilder.fromXDR(envelope, config.networkPassphrase);
+  if (!(tx instanceof Transaction)) throw new Error("send the signed transaction itself, not a fee bump");
+  return tx;
 }
 
 export interface RelayDepositInput {
@@ -711,7 +828,7 @@ export async function relayDepositHandler(
   deps: RelayDeps = {},
 ): Promise<RelayClaimResult> {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
-  const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
+  const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
   if (inner.operations.length !== 1) throw new Error("deposit tx must have exactly 1 op");
@@ -855,6 +972,7 @@ export async function relayDepositHandler(
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
       reserve: 2,
+      onSent: () => listForReturn(config, calledFn, args),
     });
 
     if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
@@ -902,7 +1020,7 @@ export async function relayReclaimHandler(
   deps: RelayDeps = {},
 ): Promise<RelayClaimResult> {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
-  const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
+  const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
   if (inner.operations.length !== 1) throw new Error("reclaim tx must have exactly 1 op");

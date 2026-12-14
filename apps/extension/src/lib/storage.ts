@@ -87,6 +87,8 @@ export const K = {
   rebackup: "rebackup",
   sending: "sending",
   pendingInsert: "pendingInsert",
+  /** unix ms of the last return pass (background/returns.ts) */
+  returnsPass: "returnsPass",
   pilot: (pubkey: string) => `pilot:${pubkey}`,
 } as const;
 

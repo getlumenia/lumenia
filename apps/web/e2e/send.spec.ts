@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expectMoneyLanded } from "./landed";
 import { cents, mintClaimLink, usd } from "./mintLink";
+import { rewriteSponsor } from "./sponsorRewrite";
 
 /**
  * Stage 5: the loop closes. Claim money, send part of it onward with a link of your
@@ -10,7 +11,6 @@ import { cents, mintClaimLink, usd } from "./mintLink";
  */
 const SPONSOR = process.env.SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
 const WEB = process.env.WEB_URL ?? "https://getlumenia.com";
-const BAKED_SPONSOR = "https://lumenia-sponsor.avakit.workers.dev";
 
 /**
  * What is sent onward. It has to stay BELOW what one claim holds (0.50 from /demo-link today).
@@ -22,26 +22,7 @@ const ONWARD = "0.20";
 test("claim → send part of it onward → the onward link is claimable (loop closed)", async ({ page }) => {
   page.on("pageerror", (e) => console.log("[pageerror]", e.message));
 
-  // For local runs the web build bakes the LIVE sponsor origin, whose CORS allowlist pins the
-  // deployed web origin — so a browser call from localhost is blocked. Rewrite the baked origin to
-  // the target sponsor (a URL swap, not a stub: every byte still comes from the real sponsor code +
-  // real testnet). Same helper request.spec uses; no-op when the target IS the baked origin.
-  if (SPONSOR !== BAKED_SPONSOR) {
-    await page.context().route(`${BAKED_SPONSOR}/**`, async (route) => {
-      const req = route.request();
-      const url = new URL(req.url());
-      const res = await fetch(`${SPONSOR}${url.pathname}${url.search}`, {
-        method: req.method(),
-        headers: req.postData() ? { "content-type": "application/json" } : undefined,
-        body: req.postData() ?? undefined,
-      });
-      await route.fulfill({
-        status: res.status,
-        body: await res.text(),
-        contentType: res.headers.get("content-type") ?? "application/json",
-      });
-    });
-  }
+  await rewriteSponsor(page.context()); // no-op against the live site; enables local runs
 
   // 1. claim a fresh link to get money on this device
   const link = await mintClaimLink({ sponsor: SPONSOR, web: WEB, from: "Alvin" });

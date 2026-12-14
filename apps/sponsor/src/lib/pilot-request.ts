@@ -206,7 +206,7 @@ async function mailOwner(m: OwnerMail, origin?: string): Promise<boolean> {
         html: mail.html,
       },
       "pilot:request",
-      { quiet: true }, // the one line below is this mail's whole log
+      { quiet: true, owner: true }, // the one line below is this mail's whole log
     );
     return true;
   } catch {
@@ -467,7 +467,7 @@ export async function notifyPilotInterest(email: string, origin?: string): Promi
           `ask from /pilot and that request will carry their address.\n`,
       },
       "pilot:interest",
-      { quiet: true },
+      { quiet: true, owner: true },
     );
   } catch {
     console.log(`[pilot:interest] mail failed; the ask is on the list: ${clean}`);
