@@ -73,5 +73,5 @@
   "packages/near test": 128,
   "apps/agent-market test": 70,
   "contracts/lumen-drop-near/contract test": 97,
-  "apps/web test:linkcheck": 45
+  "apps/web test:linkcheck": 57
 }

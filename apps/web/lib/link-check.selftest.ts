@@ -70,6 +70,19 @@ async function main() {
   ]) {
     ok(`not looked up: ${new URL(/^https/.test(bad) ? bad : `https://${bad}`).hostname}`, read(bad).kind === "elsewhere");
   }
+  // A message can put a real link beside the one it wants tapped. An answer about the first would vouch for both.
+  const beside = (other: string) => read(`You got money! ${made()} claim it here: ${other}`);
+  for (const other of ["https://getlumenia-claim.com/x", "getlumenia-claim.com", "(getlumenia-claim.com/x).", made().replace(HOST, "getlumenla.com")]) {
+    const got = beside(other);
+    ok(`a real link beside ${other.slice(0, 32)} gets no answer`, got.kind === "several" && got.foreign, JSON.stringify(got));
+  }
+  ok("  ...whichever comes first", read(`https://getlumenia-claim.com/x ${made()}`).kind === "several");
+  ok("a message with nothing but somebody else's links is called that", read("https://example.org/a and example.org/b").kind === "elsewhere");
+  const two = read(`${made()} ${made({ linkHex: "cd".repeat(32) })}`);
+  ok("two money links are asked for one at a time", two.kind === "several" && !two.foreign, JSON.stringify(two));
+  ok("the same link twice is one link", read(`${made()} ${made().split("#")[0]}`).kind === "escrow");
+  ok("a page of ours beside a link is no second link", read(`${made()} sent with getlumenia.com, https://${HOST}/how-it-works`).kind === "escrow");
+  ok("an email address, a price and a sum are no links", read(`Ayse (ayse@example.org) sent you $5.00, 12.50 left: ${made()}`).kind === "escrow");
   ok("a local build checks its own links", read(made({ webOrigin: "http://localhost:3000" }), "localhost:3000").kind === "escrow");
   ok("  ...and the live site does not", read(made({ webOrigin: "http://localhost:3000" })).kind !== "escrow");
 
@@ -130,9 +143,11 @@ async function main() {
   ok("the date is the one it was handed", said.filter(({ a }) => a.state === "waiting" && a.until !== null).every(({ words }) => words.includes("Monday")));
   ok("thirteen different answers", new Set(said.map((x) => x.words)).size === states.length);
   const banned = /wallet|crypto|USDC|Stellar|blockchain|gas|on-chain|—/i;
-  const refusals = (["key-only", "elsewhere", "not-a-link"] as const).map(notCheckedWords);
+  const refusals = ([{ kind: "key-only" }, { kind: "elsewhere" }, { kind: "not-a-link" }, { kind: "several", foreign: true }, { kind: "several", foreign: false }] as const).map(notCheckedWords);
   ok("money and people only", [...said.map((x) => x.words), ...refusals].every((w) => !banned.test(w)));
-  ok("a page that is not ours is called that", /isn't ours/.test(notCheckedWords("elsewhere")) && /password/.test(notCheckedWords("elsewhere")));
+  ok("every refusal has its own words", new Set(refusals).size === refusals.length);
+  ok("a page that is not ours is called that", /isn't ours/.test(refusals[1]) && /password/.test(refusals[1]));
+  ok("a text with one among its links says so, and names our address", /not all of them open on getlumenia\.com/.test(refusals[3]) && /password/.test(refusals[3]));
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} LINK CHECK SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);

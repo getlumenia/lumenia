@@ -6,7 +6,9 @@
  * and two public markers, and those are what the link's own page sends with every visit anyway.
  *
  * ONLY LINKS TO LUMENIA'S OWN ADDRESS ARE LOOKED UP. A look-alike site can carry a real link's id,
- * and "still waiting to be claimed" under it would vouch for the wrong page.
+ * and "still waiting to be claimed" under it would vouch for the wrong page. For the same reason a
+ * text with two different links in it gets no answer about either: a message can put a real link
+ * beside the one it wants tapped.
  *
  * Pure: the ledger is asked through the readers it is handed (lib/on-demand.ts brings them when
  * somebody presses the button), so this page stays light and lib/link-check.selftest.ts needs no
@@ -26,16 +28,37 @@ export type PastedLink =
   | { kind: "key-only" }
   /** A link to some other site. */
   | { kind: "elsewhere" }
+  /** More than one link in the text. `foreign`: at least one of them opens on some other site. */
+  | { kind: "several"; foreign: boolean }
   | { kind: "not-a-link" };
 
 const OWN_HOSTS = new Set(["getlumenia.com", "www.getlumenia.com"]);
+
+/** Every address in a text: the ones with "https://", and the bare ones a chat app makes tappable. */
+function addressesIn(text: string): string[] {
+  return text.split(/\s+/).flatMap((word) => {
+    const at = word.search(/https?:\/\//i);
+    if (at >= 0) return [word.slice(at)];
+    const bare = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}/]+$/gu, ""); // the brackets and full stops around it
+    return /\.[a-z]{2,}$/i.test(bare.split(/[/?#:]/)[0]) && !bare.includes("@") ? [bare] : [];
+  });
+}
 
 /**
  * Read a pasted text: a bare link, a link without its "https://", or a whole message with a link in
  * it. `pageHost` is the host this page was opened on, so a local or preview build checks its own.
  */
 export function readPastedLink(text: string, pageHost: string): PastedLink {
-  const found = /https?:\/\/\S+/i.exec(text)?.[0] ?? text.trim();
+  const found = addressesIn(text);
+  const links = (found.length ? found : [text.trim()]).map((address) => readAddress(address, pageHost)).filter((l) => l.kind !== "not-a-link");
+  if (links.length === 0) return { kind: "not-a-link" };
+  // The same link twice is one link, and a page of ours that is no money link was not counted above.
+  if (new Set(links.map((l) => JSON.stringify(l))).size === 1) return links[0];
+  return { kind: "several", foreign: links.some((l) => l.kind === "elsewhere") };
+}
+
+/** Which link one address is. */
+function readAddress(found: string, pageHost: string): PastedLink {
   let url: URL;
   try {
     url = new URL(/^https?:\/\//i.test(found) ? found : `https://${found}`);
@@ -168,8 +191,12 @@ export function answerWords(a: LinkAnswer, when: (unixSec: number) => string): s
 }
 
 /** What the page prints about a pasted text that is not looked up. */
-export function notCheckedWords(kind: "key-only" | "elsewhere" | "not-a-link"): string {
-  switch (kind) {
+export function notCheckedWords(pasted: Exclude<PastedLink, { kind: "practice" | "escrow" }>): string {
+  switch (pasted.kind) {
+    case "several":
+      return pasted.foreign
+        ? "There is more than one link in that, and not all of them open on getlumenia.com. Lumenia lives at that one address: don't type a password into any other page. To check one link, paste it by itself."
+        : "There is more than one link in that. Paste one at a time.";
     case "elsewhere":
       return "This link does not open on getlumenia.com, so it isn't ours. Lumenia lives at that one address. Don't type a password into the page behind it.";
     case "key-only":

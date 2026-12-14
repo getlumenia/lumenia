@@ -39,7 +39,7 @@ export function LinkCheckForm() {
     e.preventDefault();
     const pasted = readPastedLink(link, window.location.host);
     if (pasted.kind !== "practice" && pasted.kind !== "escrow") {
-      setView({ step: "refused", words: notCheckedWords(pasted.kind) });
+      setView({ step: "refused", words: notCheckedWords(pasted) });
       return;
     }
     setView({ step: "loading" });
