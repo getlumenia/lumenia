@@ -248,6 +248,15 @@ export function sendersUnknown(records: Record<string, SentRecord> = readSentRec
 }
 
 /**
+ * The account to ask the escrow from about one send: the one that paid for it, which the ledger knows
+ * for certain. This device's own account (`own`) may not be open yet when an outside wallet paid, and
+ * a read made from an account the ledger does not know fails every time.
+ */
+export function askFrom(rec: Pick<SentRecord, "fromAddress"> | null, own: string): string {
+  return rec?.fromAddress || own;
+}
+
+/**
  * Write what the ledger said about who funded one record: the account, or "" when nothing of the
  * send can come back to anyone. Read, changed and written in one step, so a record another screen
  * updated meanwhile keeps that update; a record that already names its funding account is left alone.

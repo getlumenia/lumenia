@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { loadLinkStatus, loadPool, loadV2LinkState } from "../../../../lib/on-demand";
-import { markSentConfirmed, recallLink, shownStatus, type SentPhase } from "../../../../lib/sent-links";
+import { askFrom, markSentConfirmed, recallLink, shownStatus, type SentPhase } from "../../../../lib/sent-links";
 import { formatUsd } from "../../../../lib/money";
 import { copy as uiCopy } from "../../../../lib/copy";
 import { cameBackWords, settledWords } from "../../../../lib/taken-back";
@@ -28,6 +28,8 @@ interface SentRecord {
   hasLink?: boolean;
   amount: string;
   from: string;
+  /** the account that paid: the escrow is asked from it (lib/sent-links.ts askFrom). */
+  fromAddress?: string;
   at: string;
   /** who was paid, when this send answered a request straight to their account. */
   toName?: string;
@@ -152,7 +154,7 @@ export default function SentPage() {
        on the link as received. The local record is the only place the share count lives. */
     const group = typeof r.slots === "number";
     const read = isV2 && account
-      ? loadV2LinkState(r.balanceId, account.address, { group }).then((state) => {
+      ? loadV2LinkState(r.balanceId, askFrom(r, account.address), { group }).then((state) => {
           setHolder(state.contract);
           return state.status;
         })
@@ -169,7 +171,7 @@ export default function SentPage() {
     // The counts come from the escrow itself, never from the local record: how many shares went is
     // the one thing this device cannot know on its own.
     if (isV2 && account && group) {
-      void loadPool(r.balanceId, { sourceAccount: account.address })
+      void loadPool(r.balanceId, { sourceAccount: askFrom(r, account.address) })
         .then(setPool)
         .catch(() => {
           /* a read we could not finish shows no count at all, rather than a stale one */

@@ -51,6 +51,7 @@ import { shortAddress } from "../../../lib/account-label";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
+  askFrom,
   confirmedSentRecord,
   forgetSent,
   markSentConfirmed,
@@ -201,6 +202,8 @@ export default function SendPage() {
     link: string | null;
     /** a pot /group made: asked of get_pool, and handed to /sent/[id] rather than drawn here. */
     group: boolean;
+    /** the account that paid: the escrow is asked from it (lib/sent-links.ts askFrom). */
+    payer: string;
     amount: string;
     /** before this, an empty escrow is not yet evidence; see RETRY_SAFE_AFTER_MS. */
     safeAt: number;
@@ -675,6 +678,7 @@ export default function SendPage() {
           linkHex: e.linkHex,
           link: e.link,
           group: false,
+          payer: askFrom(kept.record, external?.address ?? account!.address),
           amount: amt.toFixed(2),
           safeAt: retrySafeAt(e),
           locked: Boolean(lockWith),
@@ -751,6 +755,7 @@ export default function SendPage() {
       linkHex: open.rec.balanceId,
       link,
       group: typeof open.rec.slots === "number",
+      payer: askFrom(open.rec, account!.address),
       amount: open.rec.amount,
       safeAt: open.rec.retrySafeAfter ?? Number.POSITIVE_INFINITY,
       locked: Boolean(open.rec.locked),
@@ -768,7 +773,7 @@ export default function SendPage() {
     setRechecking(true);
     setNotYet("");
     try {
-      const landed = await v2DepositLanded(u.linkHex, account!.address, { group: u.group });
+      const landed = await v2DepositLanded(u.linkHex, u.payer, { group: u.group });
       if (landed === true) {
         markSentConfirmed(u.id);
         if (!u.group && u.link) {

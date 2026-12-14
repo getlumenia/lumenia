@@ -51,6 +51,7 @@ import {
 } from "./lumendrop";
 import {
   UNCONFIRMED_SEND_WINDOW_MS,
+  askFrom,
   confirmedSentRecord,
   forgetSent,
   markSentConfirmed,
@@ -344,6 +345,9 @@ function sentRecords(): void {
   ok("a record with an unreadable date never blocks", openSend({ a1: { ...pending, at: "garbage" } }, t) === null);
   ok("a hole in the store never throws", openSend({ a1: null as unknown as SentRecord, a2: pending }, t)?.id === "a2");
   // /sent/[id]: what a submitted record shows, given the ledger reader's answer
+  ok("the escrow is asked from the account that paid, whoever it was", askFrom({ fromAddress: "GOUTSIDEWALLET" }, "GMINE") === "GOUTSIDEWALLET");
+  ok("  ...and from this device's own when the record does not name one", askFrom({}, "GMINE") === "GMINE" && askFrom({ fromAddress: "" }, "GMINE") === "GMINE" && askFrom(null, "GMINE") === "GMINE");
+
   ok("a submitted record and an escrow that holds the drop: pending, and the deposit is known to have landed", shownStatus(pending, "pending").status === "pending" && shownStatus(pending, "pending").landed === true);
   ok("a submitted record and an empty escrow: not confirmed yet, never settled", shownStatus(pending, "settled").status === "unconfirmed" && shownStatus(pending, "settled").landed === false);
   ok("a submitted record and a read that failed: unknown, nothing confirmed", shownStatus(pending, "unknown").status === "unknown" && shownStatus(pending, "unknown").landed === false);

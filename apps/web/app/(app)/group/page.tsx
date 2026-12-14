@@ -58,6 +58,7 @@ import { activeNetwork } from "../../../lib/network";
 import { eventMode } from "../../../lib/event-mode";
 import { copy } from "../../../lib/copy";
 import {
+  askFrom,
   confirmedSentRecord,
   forgetSent,
   markSentConfirmed,
@@ -197,6 +198,8 @@ export default function GroupPage() {
     link: string | null;
     /** false for a one-to-one link /send made: asked of get_drop, and handed to /sent/[id] once it lands. */
     group: boolean;
+    /** the account that paid: the escrow is asked from it (lib/sent-links.ts askFrom). */
+    payer: string;
     perShare: string;
     slots: number;
     total: string;
@@ -433,6 +436,7 @@ export default function GroupPage() {
           linkHex: e.linkHex,
           link: e.link,
           group: true,
+          payer: account!.address,
           perShare: share.toFixed(2),
           slots,
           total,
@@ -486,6 +490,7 @@ export default function GroupPage() {
       linkHex: open.rec.balanceId,
       link,
       group: typeof open.rec.slots === "number",
+      payer: askFrom(open.rec, account!.address),
       perShare: open.rec.perShare ?? open.rec.amount,
       slots: open.rec.slots ?? 1,
       total: open.rec.amount,
@@ -506,7 +511,7 @@ export default function GroupPage() {
     setRechecking(true);
     setNotYet("");
     try {
-      const landed = await v2DepositLanded(u.linkHex, account!.address, { group: u.group });
+      const landed = await v2DepositLanded(u.linkHex, u.payer, { group: u.group });
       if (landed === true) {
         markSentConfirmed(u.id);
         if (u.group && u.link) {
