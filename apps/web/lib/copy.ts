@@ -140,8 +140,10 @@ export const copy = {
     copyPageLink: "Copy this page's link",
     tryDemo: "Try it out first",
     invalid: "This request link is incomplete. Ask them to send it again.",
-    // Double payment is possible by design (no server state) — say so once, honestly.
-    doublePayNote: (name: string) => `If someone else may have paid this already, check with ${name} first.`,
+    // A request link is a name and an amount in an address: nobody signs it and no server keeps it. So
+    // anyone can write a name on one, and two people can pay the same one. Said once, before the tap.
+    checkFirstNote: (name: string) =>
+      `Anyone can put a name on a request link, and the same one can be paid twice. If you weren't expecting it, check with ${name} first.`,
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
