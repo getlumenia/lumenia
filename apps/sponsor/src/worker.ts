@@ -1001,7 +1001,7 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.recipientPublicKey)) return json(400, { error: "recipientPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.recipientPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await faucetHandler(server, config, faucet, { recipientPublicKey: body.recipientPublicKey }));
+        return json(200, await faucetHandler(server, config, faucet, { recipientPublicKey: body.recipientPublicKey, caller: clientIp(request) }));
       }
 
       /**
