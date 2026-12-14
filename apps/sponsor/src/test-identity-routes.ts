@@ -427,6 +427,24 @@ async function main(): Promise<void> {
     ok("/v2-claim still takes a C... contract as the payout (refused later, not for its shape)", contractPayout.status !== 400 || !/must be a G/.test(String(contractPayout.json.error)), `${contractPayout.status} ${String(contractPayout.json.error).slice(0, 60)}`);
   }
 
+  /* ------------------------- a body that is not a JSON object ------------------------- */
+  console.log("\n[body] a body that is not a JSON object is called that, not a missing field");
+  {
+    const send = async (path: string, body: string) => {
+      const res = await worker.fetch(new Request(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body }), ENV);
+      return { status: res.status, error: String(((await res.json()) as { error?: unknown }).error) };
+    };
+    const NOT_JSON = "the request body must be a JSON object";
+    for (const [what, body] of [["a missing quote", '{"recipientPublicKey: "G"}'], ["a list", "[1]"], ["a bare word", '"hello"'], ["null", "null"]] as const) {
+      const r = await send("/create-account", body);
+      ok(`${what}: 400, and the sentence says what is wrong`, r.status === 400 && r.error === NOT_JSON, `${r.status} ${r.error}`);
+    }
+    const none = await send("/create-account", "");
+    ok("an empty body still hears which field is needed", none.status === 400 && none.error === "recipientPublicKey is required", `${none.status} ${none.error}`);
+    const beacon = await send("/events", "{oops");
+    ok("a broken beacon is still answered as received: it is fire and forget", beacon.status === 200, String(beacon.status));
+  }
+
   /* ------------------------- mail: budgeted, and never a silent 200 ------------------------- */
   console.log("\n[mail] mail is budgeted per day, per route and per inbox, and a refusal from Resend is not a 200");
   {

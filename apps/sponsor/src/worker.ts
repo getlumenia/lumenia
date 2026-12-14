@@ -245,15 +245,24 @@ async function readCapped(request: Request): Promise<string> {
   return new TextDecoder().decode(joined);
 }
 
+/**
+ * A body that is not a JSON object. Carried to the top-level catch, which says so. It used to read
+ * as an empty one, so a caller with a missing quote was told that a field it had sent "is required".
+ */
+class BodyNotJson extends Error {}
+
+/** The body as an object. An empty body is an empty object: the route then names the field it needs. */
 async function readJson(request: Request): Promise<Record<string, unknown>> {
   const text = await readCapped(request);
   if (!text) return {};
+  let body: unknown;
   try {
-    const b = JSON.parse(text) as unknown;
-    return (b ?? {}) as Record<string, unknown>;
+    body = JSON.parse(text);
   } catch {
-    return {};
+    throw new BodyNotJson("not JSON");
   }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new BodyNotJson("not an object");
+  return body as Record<string, unknown>;
 }
 
 /**
@@ -842,7 +851,10 @@ const handlers = {
 
         if (method === "POST" && url === "/near/relay") {
           if (!near.secret) return json(503, { error: "near_not_configured", reason: "NEAR_RELAYER_PRIVATE_KEY is not set on this Worker" });
-          const body = await readJson(request);
+          const body = await readJson(request).catch((e: unknown): Record<string, unknown> => {
+            if (e instanceof BodyNotJson) return {}; // answered below, with the shape this route takes and its code
+            throw e;
+          });
           const raw = body.signedDelegate ?? body.signed_delegate;
           if (typeof raw !== "string" || raw.trim() === "") {
             return json(400, { error: 'body must be {"signedDelegate": "<base64 borsh SignedDelegate>"}', reason: "signedDelegate is required", code: "bad_request" });
@@ -1693,6 +1705,7 @@ const handlers = {
       return json(404, { error: "not found" });
     } catch (e) {
       if (e instanceof BodyTooLarge) return json(413, { error: "request body too large" });
+      if (e instanceof BodyNotJson) return json(400, { error: "the request body must be a JSON object" });
       /* The mail routes (lib/mail-budget.ts): a spent day budget is a 429 with no mail sent, a
        * refusal from Resend a 503; both on every network, both saying only that. */
       if (isMailBudgetExceeded(e)) return json(429, MAIL_BUDGET_BODY);
