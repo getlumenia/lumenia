@@ -196,7 +196,11 @@ export function SiteNav() {
               {menuOpen ? <X className="size-4" aria-hidden="true" /> : <Menu className="size-4" aria-hidden="true" />}
             </button>
           </div>
-          <ThemeToggle />
+          {/* Exempt from the gate like the rest of this cell, except on a phone: there the opening's own
+              wordmark reaches under this button, and the two were drawn on top of each other. */}
+          <div className="sn-late">
+            <ThemeToggle />
+          </div>
           {/* The cell answers who is looking. Someone with an account on this device gets a door to
               their money; a first-timer gets /start, the one way in: the greeting, one question
               ("new here, or bringing an account?"), and an account opened on this phone or brought

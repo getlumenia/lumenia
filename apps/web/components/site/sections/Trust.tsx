@@ -69,7 +69,7 @@ export function Trust() {
             <Reveal key={p.lead} y={24} amount={0.4} duration={0.5} delay={i * 0.08}>
               <div className="trust-card">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className="trust-card-icon" src={p.icon} width={158} height={161} loading="lazy" decoding="async" alt="" aria-hidden="true" />
+                <img className="trust-card-icon" src={p.icon} width={164} height={164} loading="lazy" decoding="async" alt="" aria-hidden="true" />
                 <h3 className="trust-card-lead">{p.lead}</h3>
                 <p className="trust-card-body">{p.body}</p>
               </div>

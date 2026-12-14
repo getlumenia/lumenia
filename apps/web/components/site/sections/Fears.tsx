@@ -40,7 +40,7 @@ function FearBeat({ worry, lead, rest, icon, i }: { worry: string; lead: string;
   return (
     <Reveal className="fear" y={22} amount={0.45} duration={0.5} delay={(i % 2) * 0.08}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="fear-icon" src={icon} width={160} height={162} loading="lazy" decoding="async" alt="" aria-hidden="true" />
+      <img className="fear-icon" src={icon} width={164} height={164} loading="lazy" decoding="async" alt="" aria-hidden="true" />
       <p className="fear-worry">{worry}</p>
       <p className="fear-answer">
         <strong>{lead}</strong> {rest}

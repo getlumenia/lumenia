@@ -79,7 +79,7 @@ const ACTIONS: Array<{ href: string; label: string; icon: string }> = [
 const EVENT_ACTIONS: Array<{ href: string; label: string; icon: string }> = [
   { href: "/send", label: "Send", icon: "/brand-kit-assets/icon-send.webp" },
   { href: "/request", label: "Ask", icon: "/brand-kit-assets/icon-hand.webp" },
-  { href: "/split", label: "Split", icon: "/brand-kit-assets/icon-receipt.webp" },
+  { href: "/split", label: "Split", icon: "/brand-kit-assets/icon-split.webp" },
   { href: "/send-out", label: "Cash out", icon: "/brand-kit-assets/icon-check.webp" },
 ];
 

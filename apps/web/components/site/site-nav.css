@@ -6,12 +6,19 @@
 /* The landing's gate: the chrome, the wordmark and the links wait above the edge until the opening
    has been scrolled past. Somebody arriving by keyboard gets them at once, since focus on something
    invisible is worse than covering the opening's own wordmark. */
-.sn-gate {
+.sn-gate, .sn-late {
   pointer-events: auto;
   transition: opacity .5s cubic-bezier(.2, .7, .2, 1), transform .5s cubic-bezier(.2, .7, .2, 1);
 }
+.sn-late { display: flex }
 .sn[data-shown="false"] .sn-gate { opacity: 0; transform: translateY(-22px); pointer-events: none }
 .sn[data-shown="false"]:has(:focus-visible) .sn-gate { opacity: 1; transform: none; pointer-events: auto }
+/* Gated on phones only: the opening's wordmark sits in the middle of the screen, and there this is
+   where the button is too. */
+@media (max-width: 639.98px) {
+  .sn[data-shown="false"] .sn-late { opacity: 0; transform: translateY(-22px); pointer-events: none }
+  .sn[data-shown="false"]:has(:focus-visible) .sn-late { opacity: 1; transform: none; pointer-events: auto }
+}
 
 /* One piece of glass. Phones and tablets get a nearly solid pill instead of the blur: blurring what
    passes under a fixed bar is redone on every frame of a scroll, and a phone pays for that most. */
@@ -48,6 +55,6 @@
 .sn-icon:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent) }
 
 @media (prefers-reduced-motion: reduce) {
-  .sn-gate, .sn-menu, .sn-menu[data-open="true"], .sn-icon { transition: none }
-  .sn[data-shown="false"] .sn-gate, .sn-menu { transform: none }
+  .sn-gate, .sn-late, .sn-menu, .sn-menu[data-open="true"], .sn-icon { transition: none }
+  .sn[data-shown="false"] .sn-gate, .sn[data-shown="false"] .sn-late, .sn-menu { transform: none }
 }

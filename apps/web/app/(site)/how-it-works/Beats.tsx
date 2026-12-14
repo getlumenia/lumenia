@@ -110,7 +110,7 @@ function Beat({ beat, i }: { beat: (typeof BEATS)[number]; i: number }) {
     <article className="hw-beat" ref={ref}>
       <span className="hw-beat-mark" aria-hidden="true">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="hw-beat-icon" src={beat.icon} width={158} height={161} alt="" loading="lazy" decoding="async" />
+        <img className="hw-beat-icon" src={beat.icon} width={164} height={164} alt="" loading="lazy" decoding="async" />
       </span>
       <h3 className="hw-beat-h">
         <span className="hw-beat-n" aria-hidden="true">
