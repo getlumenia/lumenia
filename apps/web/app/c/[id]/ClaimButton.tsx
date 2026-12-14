@@ -83,6 +83,8 @@ export default function ClaimButton({
   const [noKey, setNoKey] = useState(false);
   /** True when the key is gone because this page was reloaded, not because the link lacked one. */
   const [reloaded, setReloaded] = useState(false);
+  /** The link's key is there and is not a key: cut off or changed on its way here. No tap can help. */
+  const [badKey, setBadKey] = useState(false);
   /** Why the last attempt failed. Null until one does. */
   const [failure, setFailure] = useState<ClaimErrorInfo | null>(null);
   const secretRef = useRef("");
@@ -100,11 +102,24 @@ export default function ClaimButton({
   useEffect(() => {
     const frag = window.location.hash.slice(1);
     if (frag) {
-      secretRef.current = parseClaimFragment(frag).key;
+      const key = parseClaimFragment(frag).key;
+      /* Read as a key HERE, not at the tap. A link cut off in a message used to show its button, fail
+         inside the claim with the SDK's own words, and offer "Try again" for ever (review P2-16). */
+      let account: string | null = null;
       try {
-        sessionStorage.setItem(seenKey, "1");
+        account = key ? Keypair.fromSecret(key).publicKey() : null;
       } catch {
-        /* private mode or blocked storage — we just lose the nicer reload message */
+        account = null;
+      }
+      if (account) {
+        secretRef.current = key;
+        try {
+          sessionStorage.setItem(seenKey, "1");
+        } catch {
+          /* private mode or blocked storage: we just lose the nicer reload message */
+        }
+      } else if (!secretRef.current) {
+        setBadKey(true);
       }
       history.replaceState(null, "", window.location.pathname + window.location.search);
     } else if (!secretRef.current) {
@@ -126,8 +141,10 @@ export default function ClaimButton({
     seededRef.current = isSeededLink(window.location.search);
     /* Counted on the Worker of the LINK's network (testnet, see CLAIM_NETWORK), never the device's:
        a device switched to real money that opens a practice link must not add a testnet claim to
-       the real-money counters. lib/ext-seam.selftest.ts [g] holds all three beacons to this. */
-    void sendEvent("claim_opened", claimId, undefined, { net: CLAIM_NETWORK, seeded: seededRef.current });
+       the real-money counters. lib/ext-seam.selftest.ts [g] holds all three beacons to this.
+       Only with a key in hand, as on the v2 page: a reload and a link that was cut off are not
+       somebody about to claim, and counting them made the completion rate read low. */
+    if (secretRef.current) void sendEvent("claim_opened", claimId, undefined, { net: CLAIM_NETWORK, seeded: seededRef.current });
   }, [claimId, seenKey]);
 
   async function onClaim() {
@@ -295,6 +312,8 @@ export default function ClaimButton({
         </div>
       ) : noKey ? (
         <p className="text-sm text-ink-soft">Open your original link to claim this money.</p>
+      ) : badKey ? (
+        <p className="text-sm text-ink-soft">{copy.claim.errLinkBody}</p>
       ) : (
         // A failure we know cannot succeed on retry gets no button — offering one is an invitation
         // to fail again.
