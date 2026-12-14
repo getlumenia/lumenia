@@ -17,8 +17,8 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model, in the Stellar docs' STRIDE template, with the data-flow diagram. Covers threats, mitigations with file references, and residual risk. |
 | MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the links to it in the other files do not resolve yet. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
-| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21). |
-| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-13), with its fix and status. Open findings are stated as open. |
+| [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22). |
+| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-14), with its fix and status. Open findings are stated as open. |
 
 ## Scope
 
@@ -180,7 +180,7 @@ All commands run in `contracts/lumen-drop`:
 | Upgrade rehearsal on recorded ledger state | `rehearsal/run.sh mainnet` and `rehearsal/run.sh testnet` (read-only; see `rehearsal/README.md`) |
 | Lints | `cargo clippy --all-targets -- -D warnings -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic` |
 | Advisories and policy | `cargo audit`; `cargo deny check` |
-| Static analysis | `cargo scout-audit` (could not run on 2026-12-11; see TOOL_OUTPUTS.md) |
+| Static analysis | `cargo scout-audit` (could not run on 2026-12-11 or 2026-12-13; see TOOL_OUTPUTS.md); OpenZeppelin `soroban-scanner` in `.github/workflows/contract-security.yml` |
 | Coverage | `cargo llvm-cov --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'` |
 | Mutation testing | `PROPTEST_CASES=16 cargo mutants -f src/lib.rs` |
 | Which flagged crates reach the wasm | `cargo tree --target wasm32v1-none -e normal -i <crate>` |
@@ -193,7 +193,12 @@ All commands run in `contracts/lumen-drop`:
   those suites, the type checks, the contract tests and the web build) was then run on the working
   tree on 2026-12-11 at 23:56 UTC, before the testnet Worker was redeployed; none failed. The
   threat model names the suite behind each off-chain control.
-- **LumenDrop 0.4.0 has not been fuzzed or statically scanned yet** (REMEDIATION_LOG.md, PK-3).
+- **Nearly every off-chain suite runs in Node, not in Cloudflare's runtime.** One fault could not show
+  there and reached both Workers (PK-21, fixed on testnet). Since 2026-12-14 one suite,
+  `test:cancelled-request`, runs the Worker in a pinned `workerd`.
+- **Static analysis of LumenDrop 0.4.0 rests on one scanner.** The fuzzer and OpenZeppelin's
+  `soroban-scanner` ran on it on 2026-12-13; Scout has not run on any version since 2026-07-27,
+  because its detectors do not build (REMEDIATION_LOG.md, PK-3 and P1-52).
 - **The working tree was being edited while the package was written.** Facts were read between
   20:38 and 21:15 UTC on 2026-12-11; REMEDIATION_LOG.md ("How the statuses were checked") lists
   what was changed on 2026-12-12. The source hashes above pin the contract; for the sponsor and
@@ -201,7 +206,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
   publicly or goes to reviewers on request. Until then it is not in the repository.
-- **Open findings are open.** REMEDIATION_LOG.md has 158 rows; 67 are open and 16 partly fixed.
+- **Open findings are open.** REMEDIATION_LOG.md has 159 rows; 64 are open and 16 partly fixed.
 
 ## Reporting a vulnerability
 

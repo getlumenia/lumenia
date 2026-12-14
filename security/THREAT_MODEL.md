@@ -296,6 +296,7 @@ Severity uses the scale of the Stellar monitoring template:
 | DoS.9 | **Kill switch misuse or failure:** someone with store access halts every value route, or a store error lets the halt read fail open. | F9 | High |
 | DoS.10 | **Silent monitoring failure:** the watchdog stops, or its pages are not delivered, so every other threat goes unseen. | F10, F11 | High |
 | DoS.11 | A user loses the only copy of a key on a device: eviction, in-app browser storage, a failed save, a removed account. | F5, F13 | High |
+| DoS.12 | **One visitor who leaves stops the Worker for those after them.** On Cloudflare Workers a promise dies with the request that made it; a read shared between requests that way refuses every later request of the same isolate. | F1, F5, F9 | High |
 
 ### Elevation of privilege
 
@@ -488,13 +489,13 @@ remains.
 - **Tamper.3.R.2**: the upgrade path was rehearsed on recorded mainnet and testnet state: 0.2.0 to
   0.3.0, the 7-day notice, 0.4.0, then every open link returned (`contracts/lumen-drop/rehearsal/`).
 - **Tamper.3.R.3**: a solvency fuzz target (`contracts/lumen-drop/fuzz/fuzz_targets/escrow_solvency.rs`)
-  runs in the weekly CI.
+  runs in the weekly CI. On 0.4.0 it ran for ten minutes on 2026-12-13 (77,488 runs, no crash).
 - **Residual (open):**
   - No third-party audit.
   - The comment above the `DropEmpty` guard of `claim_share` still calls one mutant equivalent. It
     is not, and since 2026-12-13 a test catches it; the comment stays until the next contract
     version (P1-55).
-  - 0.4.0 has not been fuzzed or scanned yet, and Scout cannot run (PK-3, P1-52).
+  - Scout cannot run on any version (P1-52), so one scanner, OpenZeppelin's, has read 0.4.0.
   - Archive-then-restore of an unclaimed link is untested (P1-56).
   - No live monitor compares the escrow's balance with its open links (PK-13).
 
@@ -952,6 +953,26 @@ remains.
     open can strand a reserve (P1-42).
   - The in-app browser path has not been checked on a real phone (W3).
 
+**DoS.12, one cancelled request stops an isolate (High)**
+
+This one happened: on 2026-12-14 the testnet Worker refused every request of one location for at least
+19 minutes ([the record](../evidence/sow3/incident-2026-12-14-cancelled-request.md), PK-21). It moves
+and risks no money.
+
+- **DoS.12.R.1** (testnet since version `06a5727e`; not on mainnet): between requests the Worker keeps
+  answers, never promises (`apps/sponsor/src/lib/shared-read.ts`).
+  - A read in flight may be joined and is never needed: when its request is gone, the first request to
+    notice reads again and the others join that one.
+  - The kill switch, the KMS bootstrap, the signer probe, the Base mint's availability and the caches
+    behind `/health`, `/near/health` and the name lookups all use it.
+  - **Checked by:** `test:cancelled-request`, which cancels requests inside Cloudflare's own runtime (the
+    old code fails it), and `test:shared-read`, whose last section reads the source for any other promise
+    kept between requests.
+- **Residual:**
+  - **The mainnet Worker carries the fault until its next deploy** (PK-10).
+  - The outside checks ask from one place. A fault of one isolate shows only to the visitors Cloudflare
+    routes to it, so a green heartbeat does not prove that every visitor is served.
+
 ### Elevation of privilege
 
 **Elevation.1, owner quorum compromise or a malicious upgrade (Critical)**
@@ -1131,6 +1152,10 @@ Yes. Writing the monitoring plan and the package index turned up three more, all
 
 Two reviews made after this model was written logged more: the failover layer (FO-1 to FO-5) and
 the Worker's own mint on Base (BM-1 to BM-21, Elevation.5.R.3).
+
+On 2026-12-14 the model was found to miss a whole class: what a cancelled request does to the requests
+after it (DoS.12, PK-21). No suite could show it, because every suite ran in Node; one now runs in the
+Workers runtime.
 
 New findings go to REMEDIATION_LOG.md, with the threat they belong to.
 
