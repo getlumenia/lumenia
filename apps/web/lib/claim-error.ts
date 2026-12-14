@@ -56,6 +56,12 @@ export type ClaimErrorKind =
    * midnight UTC, so there is no button. Not "a short while".
    */
   | "day-limit"
+  /**
+   * THIS CONNECTION's share of the day's new accounts is spent (a venue's Wi-Fi, an office): nothing
+   * moved, and the same tap works from another connection right now, so unlike "day-limit" it keeps
+   * its button.
+   */
+  | "connection-limit"
   /** The service is deliberately paused (the operator's halt). Whether a retry is worth offering depends on how long. */
   | "paused"
   /** The device is offline or the service is unreachable. */
@@ -258,6 +264,13 @@ export function classifyClaimError(err: unknown): ClaimErrorInfo {
    * THE NETWORK IS BUSY (the relay's 503 when the RPC declined to queue): nothing moved, retry soon. */
   if (/network is busy/i.test(blob)) {
     return { kind: "network-busy", detail: "the network is busy right now", retryable: true };
+  }
+
+  /* THIS CONNECTION'S SHARE of the day's new accounts. The sponsor counts them per address as well as
+   * in total (apps/sponsor/src/lib/caps.ts), so a full room behind one Wi-Fi meets this one long
+   * before anybody meets the total. Read before the day limits, whose words it also carries. */
+  if (/new accounts from this connection are paused/i.test(blob)) {
+    return { kind: "connection-limit", detail: actionableRefusal(blob) ?? "this connection's limit for today is reached", retryable: true };
   }
 
   /* A DAY LIMIT (the fee budget, the day's new-account limits, the day's escrow cap): a published

@@ -26,7 +26,12 @@ interface Refusal {
 }
 const DAY_FULL: Refusal = {
   status: 400,
-  error: "new accounts from this connection are paused for today — its limit of 120 is reached; try again tomorrow",
+  error: "new accounts are paused for today: the limit of 600 a day is reached; try again tomorrow",
+};
+/** One connection's share of the day: the tap that fails here works on mobile data. */
+const CONNECTION_FULL: Refusal = {
+  status: 400,
+  error: "new accounts from this connection are paused for today: its limit of 120 is reached; try again tomorrow",
 };
 const BUSY: Refusal = { status: 429, error: "rate limit exceeded" };
 
@@ -94,19 +99,25 @@ test("a claim that lands while no account can be opened: /home shows the money, 
   await expect(page.getByRole("button", { name: /try again/i }), "nothing changes before midnight UTC").toHaveCount(0);
   expect(await homeOf(page), "no account was made up in the meantime").toBeNull();
 
-  // 2. A refusal that passes has a button.
+  // 2. This connection's own share is another matter: the way round it is named, and has a button.
+  refusal = CONNECTION_FULL;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByText(/opened from this connection today.*another connection/i)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /try again/i })).toBeVisible();
+
+  // 3. A refusal that passes has a button.
   refusal = BUSY;
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.getByText(/couldn't set up your account just now/i)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(money, { exact: true })).toBeVisible();
 
-  // 3. Once accounts open again, one tap makes /home the ordinary screen, with the money in it.
+  // 4. Once accounts open again, one tap makes /home the ordinary screen, with the money in it.
   refusal = null;
   await page.getByRole("button", { name: /try again/i }).click();
   await expect(page.getByText(/not locked/i)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(money, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 
-  // 4. On the ledger: the link's account is closed, and the money is in the account made here.
+  // 5. On the ledger: the link's account is closed, and the money is in the account made here.
   const home = await homeOf(page);
   expect(home, "this device has a home account now").toMatch(/^G[A-Z2-7]{55}$/);
   expect(home, "and it is not the link's account").not.toBe(linkAccount);

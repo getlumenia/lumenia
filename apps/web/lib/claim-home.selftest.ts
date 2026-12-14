@@ -465,7 +465,7 @@ async function claimedWithNoHome(ks: Keystore): Promise<void> {
   ok("  ...and a ledger that could not be read throws, so it is never shown as no money", unread?.message === "horizon 503");
 
   const first = await openHomeForClaimedMoney(deps);
-  ok("a refused try says which refusal it was (the day's limit), and keeps nothing", !first.opened && first.why.kind === "day-limit" && (await ks.getHome()) === null && (await ks.listAccounts()).length === 1, JSON.stringify(first));
+  ok("a refused try says which refusal it was (this connection's share), and keeps nothing", !first.opened && first.why.kind === "connection-limit" && (await ks.getHome()) === null && (await ks.listAccounts()).length === 1, JSON.stringify(first));
 
   refuse = false;
   const before = asked.length;

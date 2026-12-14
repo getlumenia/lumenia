@@ -50,12 +50,17 @@ export function ClaimedMoney({ addresses, children }: { addresses: string[]; chi
       await refresh();
       return;
     }
-    const dayLimit = home.why.kind === "day-limit";
+    const why = home.why.kind;
     setView({
       kind: "refused",
       usd,
-      text: dayLimit ? copy.claimedMoney.dayLimit : copy.claimedMoney.refused,
-      retry: !dayLimit,
+      text:
+        why === "day-limit"
+          ? copy.claimedMoney.dayLimit
+          : why === "connection-limit"
+            ? copy.claimedMoney.connectionLimit
+            : copy.claimedMoney.refused,
+      retry: why !== "day-limit", // nothing changes before tomorrow; another connection works now
     });
   }, [held, refresh]);
 

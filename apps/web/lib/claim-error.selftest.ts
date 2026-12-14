@@ -481,6 +481,20 @@ async function main() {
   ok("an unrecognised error falls back to unknown", weird.kind === "unknown");
   ok("  …and stays RETRYABLE — 'try again' is safe advice when we don't know", weird.retryable === true);
 
+  // One connection's share of that limit (a venue's Wi-Fi): the sponsor's own sentence for it.
+  const oneConnection = classifyClaimError(
+    sponsorError(
+      "/create-account",
+      400,
+      '{"error":"new accounts from this connection are paused for today: its limit of 120 is reached; try again tomorrow"}',
+    ),
+  );
+  ok("this connection's share is its own kind, with a button: another connection works now", oneConnection.kind === "connection-limit" && oneConnection.retryable === true);
+  ok("  ...in the sponsor's own words", /its limit of 120 is reached/.test(oneConnection.detail));
+  const oneKey = classifyClaimError(
+    sponsorError("/create-account", 400, '{"error":"new account requests for this key are paused for today: it was already set up and asked 10 more times; try again tomorrow"}'),
+  );
+  ok("  ...and a key's own repeats stay a day limit (another connection changes nothing)", oneKey.kind === "day-limit" && oneKey.retryable === false);
   // A 500 carries no code we recognise, so it must not be mistaken for a known cause.
   const server500 = classifyClaimError(sponsorError("/feebump", 500, "internal error"));
   ok("a bare 500 is not misread as already-claimed", server500.kind !== "already-claimed");

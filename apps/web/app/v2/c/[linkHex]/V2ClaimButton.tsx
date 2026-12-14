@@ -926,6 +926,8 @@ export default function V2ClaimButton({
         return copy.claim.errNetworkBusyBody;
       case "day-limit":
         return copy.claim.errDayLimitBody;
+      case "connection-limit":
+        return copy.claim.errConnectionLimitBody;
       case "paused":
         return copy.claim.errPausedBody;
       case "offline":

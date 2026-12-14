@@ -79,6 +79,9 @@ export const copy = {
     errNetworkBusyBody: "The network is busy right now. Your money is untouched. Wait a moment and tap again.",
     errDayLimitBody:
       "We've reached today's limit on what we can cover. Your money is untouched and this link keeps working. Please come back tomorrow: the limit resets at midnight UTC.",
+    /* The share of one connection, not everybody's limit (lib/claim-error.ts): another one works now. */
+    errConnectionLimitBody:
+      "Too many new accounts were opened from this connection today. Your money is untouched. Switch to another connection, such as mobile data, and tap again, or come back tomorrow.",
     /* The claim was handed to the network and not yet confirmed. No button: reopening the link
        checks the ledger before it says anything, which a second tap here would not. */
     errUncertainBody:
@@ -165,6 +168,8 @@ export const copy = {
     refused: "It's safe on this phone. We couldn't set up your account just now, so you can't send it yet.",
     dayLimit:
       "It's safe on this phone. We've reached today's limit on new accounts, so yours isn't set up yet. Please come back tomorrow: the limit resets at midnight UTC.",
+    connectionLimit:
+      "It's safe on this phone. Too many new accounts were opened from this connection today, so yours isn't set up yet. Switch to another connection, such as mobile data, and try again.",
     retry: "Try again",
   },
   /** /home — money waiting to be collected (a paid request, or any direct transfer). */
