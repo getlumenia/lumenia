@@ -108,6 +108,14 @@ async function main() {
   }
   ok("  ...as the text of a link to it", read(`[${made()}](https://getlumenia-claim.com/x)`).kind === "several");
   ok("  ...or another kind of address behind ours", read(`${made()}&tg://resolve?domain=claim`).kind === "several");
+  // One that only begins like ours, typed without "https://", is somebody else's all the same.
+  for (const other of [`${HOST}.tr`, `(${HOST}.tr)`, `${HOST.toUpperCase()}.TR,`, "getlumenia.community", `${HOST}-claim.me`, `${HOST}.example.org`]) {
+    const got = beside(other);
+    ok(`a real link beside ${other} gets none`, got.kind === "unclear" && got.word.length > HOST.length, JSON.stringify(got));
+  }
+  ok("  ...and with a path behind it or www in front of it, it is a link", [`${HOST}.tr/claim`, `www.${HOST}.tr`].every((t) => beside(t).kind === "several"));
+  ok("  ...and by itself, it is not ours", [`${HOST}.tr`, `${HOST}-claim.me`].every((t) => read(t).kind === "elsewhere"));
+  ok("  ...nor on a page opened with www", read(`${made()} or www.${HOST}.tr`, `www.${HOST}`).kind === "several");
   // Without a path it may be an address and may be none: no answer, and the sentence names it.
   for (const [other, word] of [
     ["getlumenia-claim.com", "getlumenia-claim.com"],

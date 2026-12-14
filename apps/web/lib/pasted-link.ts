@@ -119,8 +119,10 @@ function hostAt(word: string, dot: number, read: number, pageHost: string): Read
   while (/[._-]/.test(word[to - 1])) to--;
 
   const host = word.slice(from, to);
+  const port = /^:\d+/.exec(word.slice(to, to + 6))?.[0] ?? "";
   const goesOn = /^\.?(?:[/?#]|:\d)/.test(word.slice(to, to + 3)); // a path or a port: a link, whatever else it looks like
-  if (OWN_HOSTS.has(host.toLowerCase()) || word.slice(from, from + pageHost.length).toLowerCase() === pageHost) {
+  // The whole host, never the beginning of one: "getlumenia.com.tr" is somebody else's.
+  if (OWN_HOSTS.has(host.toLowerCase()) || `${host}${port}`.toLowerCase() === pageHost) {
     // With a name and an "@" in front of it, it is a mail address, and that ends with the host.
     if (!goesOn || word[from - 1] === "@") return { found: { is: "ours", link: { kind: "not-a-link" } }, end: to };
     const whole = linkAt(`https://${word.slice(from)}`, 0, pageHost);
