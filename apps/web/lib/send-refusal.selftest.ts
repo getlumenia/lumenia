@@ -8,7 +8,7 @@
  * RUN: pnpm --filter @lumenia/web test:sendrefusal
  */
 import { copy } from "./copy";
-import { sendRefusalWords, sponsorReason } from "./send-refusal";
+import { pilotLimitReached, sendRefusalWords, sponsorReason } from "./send-refusal";
 
 let passed = 0;
 let failed = 0;
@@ -56,6 +56,11 @@ ok("a day's limit never asks for another try today", [w.ourDay, w.yourPayments(5
 ok("the halt never says that links keep working, since it refuses claims too", !/keep working/.test(w.halted) && /keep working/.test(copy.errors.linksPaused));
 ok("an escaped quote in the reason does not cut it short", sponsorReason(answer(400, 'the "x" is wrong')) === 'the \\"x\\" is wrong');
 ok("a value that is not an error is not a refusal", sendRefusalWords(null) === null && sendRefusalWords(undefined) === null && sponsorReason(42) === "");
+
+const spent = answer(403, "pilot limit reached: 5 transactions used");
+ok("an invited account that used its sends is told apart, with how many it had", pilotLimitReached(spent)?.limit === 5 && sendRefusalWords(spent) === null);
+ok("  ...a limit of the day too, and one that does not say its number", pilotLimitReached(answer(403, "pilot limit reached: 20 transactions used today"))?.limit === 20 && pilotLimitReached(answer(403, "pilot limit reached"))?.limit === null);
+ok("  ...and nobody else is", [answer(403, "this wallet is not on the pilot allowlist yet"), answer(403, "this wallet's pilot access was revoked"), answer(400, "each share is below the minimum"), new Error("pilot limit reached"), null].every((e) => pilotLimitReached(e) === null));
 
 console.log(failed === 0 ? `\n ✅ SEND REFUSAL TESTS PASS (${passed}/${passed + failed})` : `\n ❌ SEND REFUSAL TESTS FAIL (${failed} failed)`);
 if (failed > 0) process.exit(1);

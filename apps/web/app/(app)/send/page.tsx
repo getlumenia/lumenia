@@ -39,7 +39,7 @@ import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../l
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
 import { SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
-import { sendRefusalWords, sponsorReason } from "../../../lib/send-refusal";
+import { pilotLimitReached, sendRefusalWords, sponsorReason } from "../../../lib/send-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
@@ -720,10 +720,9 @@ export default function SendPage() {
          and nothing else: a closed door with no handle, on the screen where somebody was trying to
          send real money. "pilot limit reached" is the no-sends standing, said in its own words
          (contract 5.1), and offers more sends rather than a join this account already has. */
-      const limitReached = reason ? /pilot limit reached/i.exec(reason) : null;
+      const limitReached = pilotLimitReached(e);
       if (limitReached) {
-        const limit = Number(/(\d+)/.exec(reason!)?.[1] ?? pilotLimit ?? 0);
-        const w = standingCopy("no-sends", { short: shortAddress(account!.address), limit });
+        const w = standingCopy("no-sends", { short: shortAddress(account!.address), limit: limitReached.limit ?? pilotLimit });
         setError(`${w.title} ${w.line}`);
         setRefusedByPilot("no-sends");
       } else {

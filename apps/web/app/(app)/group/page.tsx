@@ -51,7 +51,9 @@ import {
 } from "../../../lib/link-facts";
 import { MIN_POOL_SLOTS, SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
-import { sendRefusalWords } from "../../../lib/send-refusal";
+import { pilotLimitReached, sendRefusalWords } from "../../../lib/send-refusal";
+import { standingCopy } from "../../../lib/pilot-access";
+import { shortAddress } from "../../../lib/account-label";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
@@ -171,8 +173,9 @@ export default function GroupPage() {
   const [needsPassword, setNeedsPassword] = useState(false);
   /** Real money with the pilot retired and no backup yet: /pilot's secure step (lib/wallet.tsx getSigner). */
   const [needsBackup, setNeedsBackup] = useState(false);
-  /** The service refused this account for real money: the way in is /pilot, so the screen offers it. */
-  const [notApproved, setNotApproved] = useState(false);
+  /** The service refused this account for real money: never let in, or out of the sends it was given.
+      Both are answered on /pilot, so the screen offers it. */
+  const [refusedByPilot, setRefusedByPilot] = useState<"no-sends" | "not-approved" | null>(null);
   const [ready, setReady] = useState<{
     link: string;
     linkHex: string;
@@ -306,7 +309,7 @@ export default function GroupPage() {
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
-    setNotApproved(false);
+    setRefusedByPilot(null);
     if (!shareOk) return setError("Enter what each person gets.");
     if (overCap) return setError(`A group link holds up to ${formatUsd(POT_CAP_USD)} in total.`);
     if (wantWord) {
@@ -456,9 +459,16 @@ export default function GroupPage() {
          this app's own code wrote for the person who hit it (the share count, the network), said as it
          is, or an answer of the service, which is machinery: that never reaches a money screen. */
       const msg = e instanceof Error ? e.message : "";
+      const limitReached = pilotLimitReached(e);
+      if (limitReached) {
+        const w = standingCopy("no-sends", { short: shortAddress(account!.address), limit: limitReached.limit });
+        setError(`${w.title} ${w.line}`);
+        setRefusedByPilot("no-sends");
+        return;
+      }
       if (/(?:->|→) 403:/.test(msg) && !sendRefusalWords(e)) {
         setError("Real money is invite-only for now, and this account can't send it yet. Your money hasn't moved.");
-        setNotApproved(true);
+        setRefusedByPilot("not-approved");
         return;
       }
       const ours = msg && !/^\/|xdr|\d{3}:/i.test(msg) ? msg : null;
@@ -806,9 +816,9 @@ export default function GroupPage() {
           Lock it and back it up
         </Link>
       )}
-      {notApproved && (
+      {refusedByPilot && (
         <Link href="/pilot" className="text-sm font-semibold text-money underline-offset-2 hover:underline">
-          See where this account stands
+          {refusedByPilot === "no-sends" ? "Ask for more sends" : "See where this account stands"}
         </Link>
       )}
 

@@ -10,7 +10,8 @@
  * Every refusal below is raised before anything is submitted, so "your money hasn't moved" is true of
  * all of them. A sentence this module does not know answers null and the screen keeps its general
  * line. The escrow's own refusals, read before anything is signed, are lib/deposit-refusal.ts, and the
- * pilot's, a 403, are the standings (lib/pilot-access.ts).
+ * pilot's, a 403, are the standings (lib/pilot-access.ts): pilotLimitReached below tells the one that
+ * means "this account has used what it was given" from "this account was never let in".
  */
 import { copy } from "./copy";
 import { formatUsd } from "./money";
@@ -19,6 +20,15 @@ import { formatUsd } from "./money";
 export function sponsorReason(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e ?? "");
   return /"error"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(message)?.[1] ?? "";
+}
+
+/**
+ * The pilot's refusal of an account that HAS used real money: every send it was given is spent. `limit`
+ * is how many that was, null when the sentence does not say. Null for any other error.
+ */
+export function pilotLimitReached(e: unknown): { limit: number | null } | null {
+  const why = /pilot limit reached(?:: (\d{1,6}))?/i.exec(sponsorReason(e));
+  return why ? { limit: why[1] ? Number(why[1]) : null } : null;
 }
 
 const whole = (usd: string): string => formatUsd(usd).replace(/\.00$/, "");

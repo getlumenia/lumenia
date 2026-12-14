@@ -557,7 +557,9 @@ function pagesAndWords(): void {
     ok(`  ...and never says 'still on the list'`, !/still on the list/i.test(code(src)));
   }
   const send = code(source("app", "(app)", "send", "page.tsx"));
-  ok("/send: 'pilot limit reached' becomes the no-sends words, with 'Ask for more sends'", /pilot limit reached/.test(send) && /standingCopy\("no-sends"/.test(send) && /refusedByPilot === "no-sends"/.test(send) && send.includes("Ask for more sends"));
+  for (const [name, src] of [["/send", send], ["/group", code(source("app", "(app)", "group", "page.tsx"))]]) {
+    ok(`${name}: 'pilot limit reached' becomes the no-sends words, with 'Ask for more sends'`, /pilotLimitReached\(e\)/.test(src) && /standingCopy\("no-sends"/.test(src) && /refusedByPilot === "no-sends"/.test(src) && src.includes("Ask for more sends"));
+  }
   ok("/send: 'Ask to join' only for a never-asked account", /pilotStanding === "none" \? \(\s*<Link href="\/pilot"[^>]*>\s*Ask to join\s*<\/Link>/.test(send) && !send.includes("Ask to join the pilot"));
   const activate = code(source("app", "(app)", "activate", "page.tsx"));
   ok("/activate: the pilot step is done for approved, no-sends and open", /const isApproved = standingAllowsRealMoney\(pilotStanding\)/.test(activate));
