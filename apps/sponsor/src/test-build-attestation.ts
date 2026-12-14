@@ -201,6 +201,8 @@ async function main(): Promise<void> {
     check("0.3.0 is pinned to the public runner's build, and the macOS builds testnet runs are named but never pinned",
       pins.find((p) => p.version === "0.3.0")?.sha256 === "a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366" &&
         MAC_BUILDS.every((h) => text.includes(h) && !pins.some((p) => p.sha256 === h)));
+    check("every pin names the program behind it, so a build from another machine can be compared",
+      pins.every((p) => new RegExp(`^# program ${p.version.replaceAll(".", "\\.")}  [0-9a-f]{64}$`, "m").test(text)) && /^# source  0\.3\.0  [0-9a-f]{40}$/m.test(text));
     const cargo = readFileSync(join(here, "..", "..", "..", "contracts", "lumen-drop", "Cargo.toml"), "utf8");
     const version = /^version = "([^"]+)"$/m.exec(cargo)?.[1];
     check("the crate's own version has a pin (the release workflow refuses a version without one)", pins.some((p) => p.version === version), version);
@@ -221,6 +223,8 @@ async function main(): Promise<void> {
         pinJob.includes("stellar contract build --locked") &&
         pinJob.includes("release-pins.txt") &&
         /if \[ "\$pin" != "\$built" \]; then[\s\S]*?exit 1/.test(pinJob));
+    check("the same job holds the public build to the program testnet has, and builds 0.3.0 from its own commit",
+      (pinJob.match(/wasm-program\.py --expect/g) ?? []).length === 2 && pinJob.includes('git worktree add --detach "$RUNNER_TEMP/v0.3.0" "$(note source)"'));
     check("on the release's runner image, and as a job the merge gate waits for",
       /runs-on: (\S+)/.exec(pinJob)?.[1] === /runs-on: (\S+)/.exec(wf)?.[1] && /needs: \[[^\]]*\bcontract-pin\b[^\]]*\]/.test(ci));
     check("the release attests before it publishes, and only after the pin check",
