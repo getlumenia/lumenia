@@ -366,7 +366,7 @@ async function refusedOpening(ks: Keystore): Promise<void> {
 
   await ks.clearKeystore();
   let sentFor = "";
-  const third = await throwsWith(() =>
+  const unanswered = () =>
     createUserAccount({
       sponsorUrl,
       open: async ({ signer, onSubmitting }) => {
@@ -374,10 +374,13 @@ async function refusedOpening(ks: Keystore): Promise<void> {
         onSubmitting?.();
         throw lost;
       },
-    }),
-  );
+    });
+  const third = await unanswered();
   const held = await ks.listAccounts();
-  ok("an answer lost AFTER it was sent keeps the key: that account may be on the ledger", third === lost && held.length === 1 && held[0]!.pubkey === sentFor && (await ks.getHome())?.pubkey === sentFor);
+  ok("an answer lost AFTER it was sent keeps the key: that account may be on the ledger", held.length === 1 && held[0]!.pubkey === sentFor && (await ks.getHome())?.pubkey === sentFor);
+  ok("  ...and is no failure to the person, who would press again and open a second one", third.address === sentFor && third.hash === undefined);
+  const beside = await unanswered();
+  ok("  ...the same for an account added beside another: it becomes the one in use", beside.address === sentFor && (await ks.listAccounts()).length === 2 && (await ks.getHome())?.pubkey === sentFor);
 
   /* The only key of an account nobody has backed up yet lives in this storage. */
   const asked: string[] = [];
