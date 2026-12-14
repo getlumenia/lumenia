@@ -24,6 +24,8 @@
 #   limits-propose L T      announce a raise; applicable seven days later, for 14 days
 #   limits-apply L T        apply the announced raise (the same two values)
 #   limits-cancel           withdraw the pending raise
+#   limits-refusal          by simulation only, once limits are in force: a link one unit over the limit
+#                           for one link is refused by the contract itself (#17)
 #   send FILE               submit an envelope you signed elsewhere (see SIGNING)
 #
 # SIGNING. With OWNER_KEYS="<identity> <identity>" (two stellar CLI identities of the owner's keys) the
@@ -247,6 +249,15 @@ limits-lower | limits-propose | limits-apply)
 limits-cancel)
   run_owner "cancel the pending limits raise" cancel_limits --operator "$OWNER"
   ;;
+limits-refusal)
+  l="$(read_only limits | python3 -c 'import json,sys; print(json.load(sys.stdin)["per_link"])' 2>/dev/null || true)"
+  [ -n "$l" ] || { echo "no limits in force: 0.4.0 and a first limits-lower come first" >&2; exit 1; }
+  # The limit is checked before the token is asked for anything, so the caller needs no USDC.
+  got="$(must_refuse deposit --from "$OWNER" --link "$(openssl rand -hex 32)" --amount "$((l + 1))" --expiry "$(($(date +%s) + 86400))")"
+  what="a link of $((l + 1)) units, one over the limit of $l (7 decimals)"
+  log_row "refusal: $what" "none (simulated)" "no transaction" "$( [ "$got" = "Error(Contract, #17)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
+  echo "   $what: $got"
+  ;;
 send)
   file="${2:?send FILE}"
   want=""
@@ -259,7 +270,7 @@ send)
   send_signed "$want" "$file" "signed elsewhere"
   ;;
 *)
-  echo "usage: $0 status|fetch V|upload V|install-030|propose V|refusals|cancel|install V|pause|unpause|limits|limits-lower L T|limits-propose L T|limits-apply L T|limits-cancel|send FILE" >&2
+  echo "usage: $0 status|fetch V|upload V|install-030|propose V|refusals|cancel|install V|pause|unpause|limits|limits-lower L T|limits-propose L T|limits-apply L T|limits-cancel|limits-refusal|send FILE" >&2
   exit 2
   ;;
 esac
