@@ -128,7 +128,7 @@ export function validateHandleShape(name: string): { ok: true } | HandleRejectio
     return {
       ok: false,
       reason:
-        "A name is 3–20 characters, starts with a letter, and uses only letters, numbers and _",
+        "A name is 3 to 20 characters, starts with a letter, and uses only letters, numbers and _",
     };
   }
   const sk = skeleton(name);
@@ -307,7 +307,7 @@ export async function verifyHandleProof(input: ProofInput): Promise<{ ok: true }
   }
   const now = Math.floor(Date.now() / 1000);
   if (!Number.isFinite(input.ts) || Math.abs(now - input.ts) > PROOF_SKEW_SEC) {
-    return { ok: false, reason: "this request expired — check your device clock and try again" };
+    return { ok: false, reason: "this request expired: check your device clock and try again" };
   }
   if (!/^[0-9a-f]{8,32}$/.test(input.nonce)) return { ok: false, reason: "malformed request" };
   const message = handleProofMessage(input.action, input.name, input.pubkey, input.ts, input.nonce, input.network);

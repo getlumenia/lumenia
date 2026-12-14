@@ -890,7 +890,7 @@ async function checkSponsorAccount(
       title: "Sponsor onboarding capacity below the floor",
       detail:
         `Only ${recipientsLeft} more recipients can be onboarded (floor ${capFloor}). ${xlm} XLM held, ` +
-        `but ${minimum} is locked as the minimum balance for ${sponsoring} sponsored entries — ` +
+        `but ${minimum} is locked as the minimum balance for ${sponsoring} sponsored entries. ` +
         `${available.toFixed(4)} XLM is actually spendable, at ${RESERVE_PER_RECIPIENT_XLM} XLM per ` +
         `recipient. Top up before /create-account starts failing; the raw balance will still look ` +
         `healthy when it does.`,
@@ -1961,7 +1961,7 @@ async function checkWasmHash(
     alerts.push({
       severity: "page",
       title: "Escrow contract instance not found",
-      detail: `No instance entry for ${config.lumendropContract} — it may have been archived, or the id is wrong.`,
+      detail: `No instance entry for ${config.lumendropContract}: it may have been archived, or the id is wrong.`,
     });
     return true; // a finding about the escrow, reported: the check itself did its job
   }
@@ -3080,8 +3080,8 @@ export async function runWatchdog(
       severity: "page",
       title: "Watchdog cannot deliver alerts",
       detail:
-        `${alerting.missing.join(" and ")} unset, so every alert on this run — including any above ` +
-        `— exists only in \`wrangler tail\`. Set them (wrangler secret put) or the sponsor is ` +
+        `${alerting.missing.join(" and ")} unset, so every alert on this run, including any above, ` +
+        `exists only in \`wrangler tail\`. Set them (wrangler secret put) or the sponsor is ` +
         `running unmonitored.`,
     });
   }

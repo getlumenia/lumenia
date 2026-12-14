@@ -794,7 +794,7 @@ export async function checkOnboardingBudget(
     await giveBack();
     return {
       ok: false,
-      reason: `new accounts from this connection are paused for today — its limit of ${budget.maxDaySourceAccounts} is reached; try again tomorrow`,
+      reason: `new accounts from this connection are paused for today: its limit of ${budget.maxDaySourceAccounts} is reached; try again tomorrow`,
     };
   }
 
@@ -802,7 +802,7 @@ export async function checkOnboardingBudget(
     await giveBack();
     return {
       ok: false,
-      reason: `new accounts are paused for today — the limit of ${budget.maxDayAccounts} a day is reached; try again tomorrow`,
+      reason: `new accounts are paused for today: the limit of ${budget.maxDayAccounts} a day is reached; try again tomorrow`,
     };
   }
 

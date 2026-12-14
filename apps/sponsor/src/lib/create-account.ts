@@ -132,7 +132,7 @@ export async function accountExists(server: Horizon.Server, pubkey: string): Pro
   } catch (e) {
     const status = (e as { response?: { status?: number } })?.response?.status;
     if (status === 404) return false;
-    throw new Error(`could not check whether ${pubkey.slice(0, 6)}… exists: ${(e as Error).message}`);
+    throw new Error(`could not check whether ${pubkey.slice(0, 6)}... exists: ${(e as Error).message}`);
   }
 }
 

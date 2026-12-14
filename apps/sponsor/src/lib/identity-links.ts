@@ -638,7 +638,7 @@ export async function finishOAuth(
   if (!code || !state) return { ok: false, reason: "that connection did not complete" };
 
   const rawState = await kvTake(KEY_STATE + state);
-  if (!rawState) return { ok: false, reason: "that connection expired — start again" };
+  if (!rawState) return { ok: false, reason: "that connection expired, start again" };
   const parsed = JSON.parse(rawState) as { provider: OAuthProvider; verifier: string; address?: string; network: NetworkId };
   if (parsed.provider !== p) return { ok: false, reason: "that connection did not match" };
 

@@ -74,7 +74,7 @@ export function validateBox(box: unknown): RecoveryBox {
   if (Object.keys(b).length !== 2) throw new Error("box has unexpected fields");
   if (b.formatVersion !== 1) throw new Error("unsupported box formatVersion");
   if (!Array.isArray(b.copies) || b.copies.length < 1 || b.copies.length > 3) {
-    throw new Error("box.copies must be 1–3 entries");
+    throw new Error("box.copies must be 1 to 3 entries");
   }
   const kinds = new Set<string>();
   for (const c of b.copies) {

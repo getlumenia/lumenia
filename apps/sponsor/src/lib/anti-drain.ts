@@ -199,7 +199,7 @@ function opSource(op: { source?: string }, txSource: string): string {
  */
 function assertPlainAccount(label: string, value: string): ValidationResult | null {
   if (StrKey.isValidEd25519PublicKey(value)) return null;
-  return { ok: false, reason: `${label} must be a plain G… account, got ${value.slice(0, 12)}…` };
+  return { ok: false, reason: `${label} must be a plain G... account, got ${value.slice(0, 12)}...` };
 }
 
 export function validateInnerTransaction(

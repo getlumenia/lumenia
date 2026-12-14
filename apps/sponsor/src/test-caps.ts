@@ -373,6 +373,12 @@ async function main() {
     [overSource.reason, fourth.reason].every((r) => /paused/.test(r ?? "") && /try again tomorrow/.test(r ?? "")),
   );
   check(
+    "word for word, since that screen tells the two apart by their text",
+    overSource.reason === "new accounts from this connection are paused for today: its limit of 2 is reached; try again tomorrow" &&
+      /^new accounts are paused for today: the limit of \d+ a day is reached; try again tomorrow$/.test(fourth.reason ?? ""),
+    fourth.reason,
+  );
+  check(
     "A DIFFERENT SOURCE IS STILL SERVED — exhausting one caller refuses nobody else",
     (await checkOnboardingBudget(SHARED, IP_B)).ok,
   );
