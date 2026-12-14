@@ -26,13 +26,15 @@ function installStore(...fates: Fate[]) {
   const setAt = (key: string) => sets.get(key) ?? sets.set(key, new Set()).get(key)!;
   const expiries = new Map<string, number>();
   const requests: string[][][] = [];
+  /** What was carried out, each script's own commands included: "INCRBY day". */
+  const ran: string[] = [];
   const get = (key: string) => values.get(key) ?? null;
-  let odd: ((cmd: string[]) => Reply | undefined) | undefined;
-  const run = (cmd: string[]): Reply => {
+  let odd: ((cmd: string[], carryOut: () => Reply) => Reply | undefined) | undefined;
+  const run = (cmd: string[]): Reply => odd?.(cmd, () => carryOut(cmd)) ?? carryOut(cmd);
+  const carryOut = (cmd: string[]): Reply => {
     const [op, key = "", value = "", ...flags] = cmd;
-    const other = odd?.(cmd);
-    if (other) return other;
     if (op === "EVAL") return answerEval(cmd.slice(1), { get, run });
+    ran.push(`${op} ${key.split(":")[0] === "receipt" ? "receipt" : key}`);
     if (op === "INCRBY") {
       const held = get(key) ?? "0";
       if (!/^-?\d+$/.test(held)) return { error: "ERR value is not an integer or out of range" };
@@ -69,8 +71,9 @@ function installStore(...fates: Fate[]) {
     sets,
     expiries,
     requests,
+    ran,
     receipts: () => [...values.keys()].filter((k) => k.startsWith("receipt:")),
-    /** Answer some commands in another way; undefined leaves the command to the store. */
+    /** Answer some commands in another way, carried out or not; undefined leaves the command to the store. */
     answerWith: (how: typeof odd) => void (odd = how),
   };
 }
@@ -89,7 +92,8 @@ async function main(): Promise<void> {
     const r = await reserve(kv, ["day", "day:sender"], 5n, DAY);
     check("both counters move in one request, and the totals come back in the order asked", s.requests.length === 1 && r.totals.join() === "45,5", r.totals.join());
     check("each counter is given its expiry", s.expiries.get("day") === 172_800 && s.expiries.get("day:sender") === 172_800);
-    check("the receipt is written last, so a request that broke off in the middle leaves none", s.requests[0]!.at(-1)![0] === "SET" && s.requests[0]!.at(-1)![1] === s.receipts()[0]);
+    check("the request is one command, so the store takes all of it or none", s.requests[0]!.length === 1 && s.requests[0]![0]![0] === "EVAL");
+    check("which writes the receipt before it counts anything", s.ran.join() === "SET receipt,INCRBY day,EXPIRE day,INCRBY day:sender,EXPIRE day:sender", s.ran.join());
     check("and it does not stay for ever", s.expiries.get(s.receipts()[0]!) === 600);
     await r.giveBack();
     check("the give-back moves both counters back and takes the receipt with it", s.values.get("day") === "40" && s.values.get("day:sender") === "0" && s.receipts().length === 0);
@@ -150,16 +154,41 @@ async function main(): Promise<void> {
     check("the same for a give-back later on", s.values.get("day") === "0" && s.values.get("day:sender") === "0" && s.requests.length === 3);
   }
 
-  console.log("[3] an answer that is no count");
-  for (const [how, answer] of [["no result at all", {} as Reply], ["null", { result: null }], ["a word", { result: "many" }], ["a fraction", { result: 1.5 }]] as const) {
+  console.log("[3] a store that refuses");
+  for (const [when, refuses] of [
+    ["the whole command", (cmd: string[]) => cmd[0] === "EVAL"],
+    ["the script's first write, as a replica does", (cmd: string[]) => cmd[0] === "SET"],
+  ] as const) {
     const s = installStore();
-    s.answerWith((cmd) => {
-      if (cmd[0] !== "INCRBY" || Number(cmd[2]) < 0) return undefined;
-      s.values.set(cmd[1]!, String(Number(s.values.get(cmd[1]!) ?? "0") + Number(cmd[2])));
-      return answer;
-    });
+    s.values.set("places", "4");
+    let left = 1; // refused once, and in order again by the time the give-back comes
+    s.answerWith((cmd) => (refuses(cmd) && left-- > 0 ? { error: "READONLY You can't write against a read only replica." } : undefined));
     const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
-    check(`${how}: refused, and given back`, /without a count/.test(why) && s.values.get("places") === "0", `${why}; ${s.values.get("places")} held`);
+    check(`${when}: the caller is told`, /^test store error: READONLY/.test(why), why);
+    check("nothing was counted, and nothing is given back for it", s.values.get("places") === "4" && s.receipts().length === 0, `${s.values.get("places")} held`);
+  }
+  for (const [broken, moved] of [["day", "day:sender"], ["day:sender", "day"]] as const) {
+    const s = installStore();
+    s.values.set(broken, "not a number");
+    s.values.set(moved, "40");
+    const why = await thrown(() => reserve(kv, ["day", "day:sender"], 5n, DAY));
+    check(`${broken} holds no number: refused`, /^test store error: ERR value is not an integer/.test(why), why);
+    check("and the other counter stands where it stood", s.values.get(moved) === "40" && s.receipts().length === 0, `${s.values.get(moved)} held`);
+  }
+
+  console.log("[4] an answer that is no count");
+  for (const [how, answer] of [
+    ["no result at all", {} as Reply],
+    ["null", { result: null }],
+    ["a number on its own", { result: 1 }],
+    ["an empty list", { result: [] }],
+    ["a word", { result: ["many"] }],
+    ["a fraction", { result: [1.5] }],
+  ] as const) {
+    const s = installStore();
+    s.answerWith((cmd, carryOut) => (cmd[0] === "EVAL" && s.requests.length === 1 ? (carryOut(), answer) : undefined));
+    const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    check(`${how}: refused, and given back`, /without a count/.test(why) && s.ran.includes("INCRBY places") && s.values.get("places") === "0", `${why}; ${s.values.get("places")} held`);
   }
   {
     const s = installStore();
@@ -172,15 +201,8 @@ async function main(): Promise<void> {
     const r = await reserve(kv, ["wei"], 1n, DAY);
     check("digits in a string are a count, to the last one", r.totals[0] === 50000000000000002n, String(r.totals[0]));
   }
-  {
-    const s = installStore();
-    s.values.set("day:sender", "not a number");
-    const why = await thrown(() => reserve(kv, ["day", "day:sender"], 5n, DAY));
-    check("one counter the store could not move: refused", /test store error: ERR value is not an integer/.test(why), why);
-    check("and the other one is given back", s.values.get("day") === "0" && s.receipts().length === 0, `${s.values.get("day")} held`);
-  }
 
-  console.log("[4] the per-day counts");
+  console.log("[5] the per-day counts");
   {
     const noon = Date.UTC(2020, 11, 20, 12);
     const [mine, all] = [dayCountKey("things", noon, "of:me"), dayCountKey("things", noon)];

@@ -48,6 +48,7 @@ import { resetHaltCache } from "./lib/kill-switch.js";
 import { payoutHandler } from "./lib/payout.js";
 import { approvePilot } from "./lib/pilot.js";
 import { REMEMBER_SECONDS, TOO_LONG, postedBefore, postedOnce } from "./lib/posted-once.js";
+import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
@@ -73,6 +74,9 @@ const messageOf = async (run: () => unknown): Promise<string> => {
 
 const realFetch = globalThis.fetch;
 
+/** What a command is called here: its name, and a script that counts is not one that gives back. */
+const named = (c: string[]): string => (c[1] === RESERVE_SCRIPT ? "RESERVE" : c[0]!);
+
 /**
  * The store, in memory: every command is logged, and one named command can be made to fail before it
  * runs, or to run and lose its answer.
@@ -87,9 +91,9 @@ function installStore(failing: () => string | null = () => null, losing: () => s
     if (!String(input).startsWith("https://store.test/pipeline")) throw new Error(`unexpected request to ${String(input)}`);
     const commands = JSON.parse(String(init?.body)) as string[][];
     log.push(...commands);
-    if (commands.some((c) => c[0] === failing())) return new Response("down", { status: 500 });
+    if (commands.some((c) => named(c) === failing())) return new Response("down", { status: 500 });
     const rows = commands.map(run);
-    if (commands.some((c) => c[0] === losing())) return new Response("lost", { status: 500 });
+    if (commands.some((c) => named(c) === losing())) return new Response("lost", { status: 500 });
     return new Response(JSON.stringify(rows), { headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   return { store, log };
@@ -334,7 +338,7 @@ async function pilotPlaces(): Promise<void> {
       const { store, log } = installStore(() => failing);
       await approvePilot(wallet.publicKey());
       const tx = (maxTime?: number, what: xdr.Operation[] = ops()) => build(what, { network: Networks.PUBLIC, fee, maxTime });
-      const onPlaces = () => log.filter((c) => c.includes(placesKey)).map((c) => c[0]);
+      const onPlaces = () => log.filter((c) => c.includes(placesKey)).map(named);
       log.length = 0;
       const answers = [await post(path, tx()), await post(path, signed(tx(), stranger)), await post(path, signed(tx(now() - 5), wallet))];
       check(
@@ -359,7 +363,7 @@ async function pilotPlaces(): Promise<void> {
       failing = null;
       log.length = 0;
       const own = await post(path, signed(tx(now() + REMEMBER_SECONDS - 120), wallet));
-      check(`${path}: the wallet's own send does take one, and a refusal gives it back`, own.status === 400 && onPlaces().join(",") === "INCRBY,EVAL" && store.get(placesKey) === "0", `${own.status} ${own.error}, ${onPlaces().join(",")}`);
+      check(`${path}: the wallet's own send does take one, and a refusal gives it back`, own.status === 400 && onPlaces().join(",") === "RESERVE,EVAL" && store.get(placesKey) === "0", `${own.status} ${own.error}, ${onPlaces().join(",")}`);
     }
   } finally {
     console.error = quiet;
@@ -445,7 +449,7 @@ async function copies(): Promise<void> {
     check("/v2-deposit: the first is refused, and its place comes back", refused.status === 400 && store.get(placesKey) === "2", `${refused.status}`);
     log.length = 0;
     const retried = await post("/v2-deposit", deposit);
-    check("/v2-deposit: one that did not happen may be posted again: its mark came back with the place", retried.status === 400 && log.some((c) => c[0] === "INCRBY" && c[1] === placesKey), `${retried.status}`);
+    check("/v2-deposit: one that did not happen may be posted again: its mark came back with the place", retried.status === 400 && log.some((c) => named(c) === "RESERVE" && c.includes(placesKey)), `${retried.status}`);
 
     // The ways out need no place, and each copy of one was a bid from the day's fees, a signature and a submission.
     const me = wallet.publicKey();

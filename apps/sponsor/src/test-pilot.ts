@@ -31,6 +31,7 @@ import { notifyPilotApproved, notifyPilotRejected } from "./lib/pilot-request.js
 import { ipBucket, rateLimitKeys, checkRateLimit, checkRateLimitDurable } from "./lib/rate-limit.js";
 import { SubmitUnconfirmedError } from "./lib/stellar.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
+import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { resetServiceCache } from "./lib/service.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { handleProofMessage, proofNonce } from "./lib/handles.js";
@@ -52,7 +53,7 @@ const check = (n: string, ok: boolean, d = "") => {
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
  * the pipeline (GET/SET/DEL/INCR/INCRBY/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL/RPUSH/LTRIM,
- * and EVAL of the service's fenced scripts, read by cli/fenced-script.ts) and the single-command paths (`/get/<key>`,
+ * and EVAL of the service's scripts, read by cli/fenced-script.ts) and the single-command paths (`/get/<key>`,
  * `/set/<key>?EX=` with the value as the body, `/del/<key>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
@@ -430,8 +431,8 @@ async function main() {
 
   console.log("[7d] an answer of the store that is lost on the way keeps no place");
   {
-    const counted = (cmds: string[][]) => cmds.some((c) => c[0] === "INCRBY");
-    const givenBack = (cmds: string[][]) => cmds.some((c) => c[0] === "EVAL");
+    const counted = (cmds: string[][]) => cmds.some((c) => c[1] === RESERVE_SCRIPT);
+    const givenBack = (cmds: string[][]) => cmds.some((c) => c[0] === "EVAL" && c[1] !== RESERVE_SCRIPT);
     let lose: (cmds: string[][]) => boolean = () => false;
     const { store } = installFakeKv({ fault: (cmds) => (lose(cmds) ? "lost" : undefined) });
     await approvePilot(W);

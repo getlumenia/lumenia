@@ -59,7 +59,7 @@ import { sweepHandler } from "./lib/sweep.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, setRelayPollMsForTests, type RelayRpc } from "./lib/soroban-relay.js";
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
-import { ChannelManager } from "./lib/channels.js";
+import { ACQUIRE_ANY_SCRIPT, ChannelManager } from "./lib/channels.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { SUBREQUEST_BUDGET, WORKER_SUBREQUEST_LIMIT } from "./lib/subrequests.js";
 import worker from "./worker.js";
@@ -1336,7 +1336,7 @@ async function main() {
             case "EVAL": {
               // `key` is the script here. The channel pool's one-round-trip lease takes on the 6th try, and what it
               // took goes back by a script whose one key is the channel's; the others are the service's own counts.
-              if (key.includes("#KEYS")) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
+              if (key === ACQUIRE_ANY_SCRIPT) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
               if (/^chan:/.test(rest[1]!)) st.leaseReleases++;
               return answerEval(cmd.slice(1), { get: (k) => kv.get(k) ?? null, run });
             }

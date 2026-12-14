@@ -8,17 +8,24 @@
  * held all five places of a wallet that had sent nothing. And when the answer to the give-back was
  * lost, it could not be sent again, because it might count twice.
  *
- * So every reservation leaves a receipt: a key of its own, written LAST in the same request. The
- * give-back is one script that removes the receipt and moves the counters, and acts only while the
- * receipt is there. It runs once however often it is sent, and it does nothing for a count that never
- * happened. A reservation whose answer is lost is given back on the spot, and its caller is told that
- * it holds nothing.
+ * So every reservation leaves a receipt: a key of its own, written FIRST by the one script that moves
+ * the counters. The give-back is one script that removes the receipt and moves them back, and acts only
+ * while the receipt is there. It runs once however often it is sent, and it does nothing for a count
+ * that never happened. A reservation whose answer is lost is given back on the spot, and its caller is
+ * told that it holds nothing.
+ *
+ * One script and not a list of commands, because the store answers every command of a list by itself.
+ * It could refuse the count and still take the receipt (a replica that became the master in between):
+ * giving that back let a wallet send a sixth time, and $55 go out under a cap of $50. Or it took the
+ * count and refused the receipt, and the place was gone for good. A script is refused at its first
+ * write, when nothing has happened yet, or it runs. Only a counter that holds no number stops it half
+ * way, and the give-back walks the counters in the same order, so it undoes exactly those that moved.
  *
  * The counters stay plain numbers under their own keys, so everything that reads them reads what it
  * read before. A count the store carries out only after its give-back (a request that was held up for
  * longer than the store's deadline) still stays, on the safe side: it counts too much, never too little.
  */
-import { storeCommands, takeBackInStore, type StoreConn } from "./store-command.js";
+import { storeCommand, takeBackInStore, type StoreConn } from "./store-command.js";
 import { StoreTimeoutError } from "./store-fetch.js";
 
 export interface Reservation {
@@ -32,10 +39,18 @@ export interface Reservation {
 const RECEIPT_SECONDS = 600;
 const HELD = "held";
 
+/**
+ * KEYS[1] the receipt, then the counters; ARGV[1] what a receipt holds, ARGV[2] how long it is kept,
+ * ARGV[3] the amount, ARGV[4] how long a counter is kept after this move (left out: for good). Answers
+ * each counter's new total. cli/fenced-script.ts answers this exact script, so keep the two in step.
+ */
+export const RESERVE_SCRIPT =
+  "redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) local totals = {} for i = 2, #KEYS do totals[i - 1] = redis.call('incrby', KEYS[i], ARGV[3]) if ARGV[4] then redis.call('expire', KEYS[i], ARGV[4]) end end return totals";
+
 /** KEYS[1] the receipt, then the counters; ARGV[1] what a receipt holds, ARGV[2] the amount, negative. */
 const GIVE_BACK_ONE =
   "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); redis.call('incrby', KEYS[2], ARGV[2]); return 1 else return 0 end";
-const GIVE_BACK_TWO =
+export const GIVE_BACK_TWO =
   "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); redis.call('incrby', KEYS[2], ARGV[2]); redis.call('incrby', KEYS[3], ARGV[2]); return 1 else return 0 end";
 
 /** A total as the store writes it, a number or digits in a string. Anything else is no count. */
@@ -59,15 +74,14 @@ export async function reserve(
     keepSeconds?: number;
   },
 ): Promise<Reservation> {
-  const receipt = `receipt:${crypto.randomUUID()}`;
-  const script = counters.length === 1 ? GIVE_BACK_ONE : GIVE_BACK_TWO;
-  const giveBack = (again?: boolean) => takeBackInStore(kv, ["EVAL", script, 1 + counters.length, receipt, ...counters, HELD, String(-amount)], opts.store, again);
+  const keys = [`receipt:${crypto.randomUUID()}`, ...counters];
+  const undo = counters.length === 1 ? GIVE_BACK_ONE : GIVE_BACK_TWO;
+  const giveBack = (again?: boolean) => takeBackInStore(kv, ["EVAL", undo, keys.length, ...keys, HELD, String(-amount)], opts.store, again);
+  const kept = opts.keepSeconds === undefined ? [] : [opts.keepSeconds];
 
-  const expire = (key: string) => (opts.keepSeconds === undefined ? [] : [["EXPIRE", key, opts.keepSeconds]]);
-  const moves = counters.map((key) => [["INCRBY", key, String(amount)], ...expire(key)]);
   try {
-    const answers = await storeCommands(kv, [...moves.flat(), ["SET", receipt, HELD, "EX", RECEIPT_SECONDS]], opts.store);
-    return { totals: counters.map((_, i) => totalIn(answers[i * moves[0]!.length], opts.store)), giveBack: () => giveBack() };
+    const answer = await storeCommand(kv, ["EVAL", RESERVE_SCRIPT, keys.length, ...keys, HELD, RECEIPT_SECONDS, String(amount), ...kept], opts.store);
+    return { totals: counters.map((_, i) => totalIn(Array.isArray(answer) ? answer[i] : null, opts.store)), giveBack: () => giveBack() };
   } catch (e) {
     // The caller is waiting to refuse: a store that already let its whole deadline pass is given one more, not two.
     await giveBack(!(e instanceof StoreTimeoutError));

@@ -12,8 +12,8 @@
  * counters, `["0", [...]]` for SCAN). Anything else answers `{error: "UNSUPPORTED <cmd>"}` and is
  * printed, so a new command in the service shows up here rather than as a silent wrong answer.
  *
- * EVAL runs no Lua: cli/fenced-script.ts interprets the one family of scripts the service sends, and
- * the suites' own stores use the same one.
+ * EVAL runs no Lua: cli/fenced-script.ts answers the scripts the service sends, and the suites' own
+ * stores use the same one.
  *
  * Three operator endpoints, not part of Upstash: `GET /__dump` (the whole map, for a test to read
  * counters), `GET /__gross/<key>` (every positive increment the key ever took, never reduced: the
@@ -27,6 +27,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
+import { GIVE_BACK_TWO, RESERVE_SCRIPT } from "../lib/reservation.js";
 import { answerEval, type Reply } from "./fenced-script.js";
 
 type Value =
@@ -536,6 +537,19 @@ async function selftest(): Promise<number> {
   r(["SET", "chan:a", "held"]);
   check("the first FREE key in the order given is leased, and its 1-based index answered", res(r(["EVAL", ACQUIRE_ANY_SCRIPT, 2, "chan:a", "chan:b", "tok", 150])) === 2 && getString("chan:b") === "tok" && getString("chan:a") === "held");
   check("with every key held it answers 0 and writes nothing", res(r(["EVAL", ACQUIRE_ANY_SCRIPT, 2, "chan:a", "chan:b", "tok2", 150])) === 0 && getString("chan:b") === "tok");
+
+  console.log("EVAL: a reservation (lib/reservation.ts), its receipt and its counters in one script");
+  fresh();
+  r(["SET", "day", "40"]);
+  const taken = res(r(["EVAL", RESERVE_SCRIPT, 3, "receipt", "day", "share", "held", 600, 5, 172800]));
+  check("every counter moves and its total is answered, in the order of the keys", JSON.stringify(taken) === "[45,5]" && getString("day") === "45" && getString("share") === "5", JSON.stringify(taken));
+  check("...the receipt is there, and receipt and counters have their own expiry", getString("receipt") === "held" && res(r(["TTL", "receipt"])) === 600 && res(r(["TTL", "day"])) === 172800 && res(r(["TTL", "share"])) === 172800);
+  check("...and its give-back moves both back, once", [1, 0].every((acted) => res(r(["EVAL", GIVE_BACK_TWO, 3, "receipt", "day", "share", "held", -5])) === acted) && getString("day") === "40" && getString("share") === "0");
+  r(["EVAL", RESERVE_SCRIPT, 2, "receipt", "places", "held", 600, 1]);
+  check("without ARGV[4] a counter is kept for good", getString("places") === "1" && res(r(["TTL", "places"])) === -1);
+  r(["SET", "share", "a word"]);
+  check("a counter that holds no number stops the script there, and what ran before it stays, as in Redis", "error" in r(["EVAL", RESERVE_SCRIPT, 3, "half", "day", "share", "held", 600, 5, 172800]) && getString("half") === "held" && getString("day") === "45" && getString("share") === "a word");
+  check("a reservation without its amount is an error, and leaves no receipt", "error" in r(["EVAL", RESERVE_SCRIPT, 2, "short", "day", "held", 600]) && getString("short") === null);
 
   console.log("EVAL: the script shapes the interpreter must refuse");
   fresh();

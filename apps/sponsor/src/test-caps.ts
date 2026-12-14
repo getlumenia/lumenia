@@ -57,6 +57,7 @@ import { makeConfig } from "./lib/config.js";
 import { createAccountHandler } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { payoutHandler } from "./lib/payout.js";
+import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
@@ -127,7 +128,7 @@ function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
         return { result: "OK" };
       }
       case "EVAL":
-        // The fenced scripts, read as they are sent: the release of an onboarding slot, and a reservation's give-back.
+        // The scripts, read as they are sent: the release of an onboarding slot, a reservation and its give-back.
         return answerEval(cmd.slice(1), { get: (k) => (store.has(k) ? String(store.get(k)) : null), run });
       case "GET": {
         const v = store.get(key!);
@@ -1016,7 +1017,7 @@ async function main() {
 
   /* THE PER-SENDER DAY CAP. The day cap is the sponsor's blast radius; this one is fairness inside
      it: one wallet, or one client looping on a bug, cannot take the whole day from everybody else.
-     Reserved in the same pipeline as the day counter, released with it. */
+     Reserved in the same script as the day counter, released with it. */
   console.log("[13] per-sender day cap: one sender at the limit is refused while another is served");
   const SENDER_A = Keypair.random().publicKey();
   const SENDER_B = Keypair.random().publicKey();
@@ -1025,11 +1026,13 @@ async function main() {
   const senderKv = installFakeKv();
   const dayTotal = () => (senderKv.store.get(dayKey(NOW)) as bigint | undefined) ?? 0n;
   const senderTotal = (pk: string) => (senderKv.store.get(senderDayKey(NOW, pk)) as bigint | undefined) ?? 0n;
+  const counts = (c: string[]) => c[1] === RESERVE_SCRIPT;
+  const givesBack = (c: string[]) => c[0] === "EVAL" && !counts(c);
   const a1 = await checkCaps(usdc(20), CAPS_S, NOW, SENDER_A);
   check("sender A's first 20 is reserved on both counters", a1.ok && dayTotal() === usdc(20) && senderTotal(SENDER_A) === usdc(20));
   check(
-    "both counters moved in ONE pipeline (two INCRBY pairs, one round trip)",
-    senderKv.pipelines.at(-1)!.filter((c) => c[0] === "INCRBY").length === 2,
+    "both counters moved in ONE command, a script that names them both",
+    senderKv.pipelines.at(-1)!.length === 1 && counts(senderKv.pipelines.at(-1)![0]!) && [dayKey(NOW), senderDayKey(NOW, SENDER_A)].every((k) => senderKv.pipelines.at(-1)![0]!.includes(k)),
   );
   check("A's 5 fills their 25 and is still allowed", (await checkCaps(usdc(5), CAPS_S, NOW, SENDER_A)).ok);
   const aOver = await checkCaps(usdc(1), CAPS_S, NOW, SENDER_A);
@@ -1046,16 +1049,16 @@ async function main() {
   check("so A can send again inside their share", (await checkCaps(usdc(20), CAPS_S, NOW, SENDER_A)).ok && senderTotal(SENDER_A) === usdc(25));
   // The store counts, and its answer is lost on the way back.
   const before = [dayTotal(), senderTotal(SENDER_C)].join();
-  const loseAnswersTo = (op: string) => (cmds: string[][]) => {
-    if (cmds.some((c) => c[0] === op)) throw new Error("connection lost");
+  const loseAnswersTo = (which: (c: string[]) => boolean) => (cmds: string[][]) => {
+    if (cmds.some(which)) throw new Error("connection lost");
   };
-  senderKv.hooks.afterPipeline = loseAnswersTo("INCRBY");
+  senderKv.hooks.afterPipeline = loseAnswersTo(counts);
   const lost = [await checkCaps(usdc(2), { ...CAPS_S, failClosed: true }, NOW, SENDER_C), await checkCaps(usdc(2), CAPS_S, NOW, SENDER_C)];
   check("a lost answer refuses where the caps fail closed and allows where they fail open", !lost[0]!.ok && lost[1]!.ok, lost[0]!.reason);
   check("and neither leaves its dollars in the day or in the sender's share", [dayTotal(), senderTotal(SENDER_C)].join() === before, `${[dayTotal(), senderTotal(SENDER_C)].join()}, was ${before}`);
   senderKv.hooks.afterPipeline = undefined;
   const c2 = await checkCaps(usdc(2), CAPS_S, NOW, SENDER_C);
-  senderKv.hooks.afterPipeline = loseAnswersTo("EVAL");
+  senderKv.hooks.afterPipeline = loseAnswersTo(givesBack);
   await c2.release!();
   senderKv.hooks.afterPipeline = undefined;
   check("a release whose answer is lost is made once, not twice", [dayTotal(), senderTotal(SENDER_C)].join() === before, `${[dayTotal(), senderTotal(SENDER_C)].join()}, was ${before}`);

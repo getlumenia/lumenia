@@ -7,11 +7,13 @@
  * still holds the caller's token. The channel pool's release (lib/channels.ts) returns its DEL's count;
  * the onboarding slot's release (lib/caps.ts) deletes its marker and gives one back on KEYS[2] and
  * KEYS[3]; the mint on Base (lib/cctp-base-mint.ts) SETs KEYS[1] to its next state. Beside that family
- * stands the pool's one-round-trip lease, recognised whole. Any other script is UNSUPPORTED.
+ * stand two scripts recognised whole: the pool's one-round-trip lease, and a reservation
+ * (lib/reservation.ts). Any other script is UNSUPPORTED.
  *
  * Whether the real store reads the same scripts the same way is asked of it by cli/store-scripts.ts.
  */
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
+import { RESERVE_SCRIPT } from "../lib/reservation.js";
 
 export type Reply = { result: unknown } | { error: string };
 
@@ -93,6 +95,29 @@ function leaseFirstFree(keys: string[], argv: string[], store: ScriptStore): Rep
   return { result: 0 };
 }
 
+/** A reservation: its receipt, then each counter's move and expiry. An error ends it and undoes nothing, as in Redis. */
+function reserveAll(keys: string[], argv: string[], store: ScriptStore): Reply {
+  const [held, receiptSeconds, amount, keepSeconds] = argv;
+  if (keys.length === 0 || held === undefined || receiptSeconds === undefined || amount === undefined) return { error: "ERR a reservation needs its receipt and ARGV[1] to ARGV[3]" };
+  const receipt = store.run(["SET", keys[0]!, held, "EX", receiptSeconds]);
+  if ("error" in receipt) return receipt;
+  const totals: unknown[] = [];
+  for (const key of keys.slice(1)) {
+    const moved = store.run(["INCRBY", key, amount]);
+    if ("error" in moved) return moved;
+    totals.push(moved.result);
+    const kept = keepSeconds === undefined ? null : store.run(["EXPIRE", key, keepSeconds]);
+    if (kept && "error" in kept) return kept;
+  }
+  return { result: totals };
+}
+
+/** The scripts that are not of the fenced family, each by its whole text. */
+const WHOLE = new Map([
+  [ACQUIRE_ANY_SCRIPT, leaseFirstFree],
+  [RESERVE_SCRIPT, reserveAll],
+]);
+
 /** What follows EVAL in a command: the script, how many keys, the keys, the arguments. */
 export function answerEval(args: string[], store: ScriptStore): Reply {
   const [script = "", count] = args;
@@ -102,5 +127,6 @@ export function answerEval(args: string[], store: ScriptStore): Reply {
   }
   const keys = args.slice(2, 2 + numkeys);
   const argv = args.slice(2 + numkeys);
-  return script === ACQUIRE_ANY_SCRIPT ? leaseFirstFree(keys, argv, store) : evalFenced(script, keys, argv, store);
+  const whole = WHOLE.get(script);
+  return whole ? whole(keys, argv, store) : evalFenced(script, keys, argv, store);
 }
