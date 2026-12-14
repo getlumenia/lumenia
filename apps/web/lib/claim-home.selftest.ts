@@ -484,7 +484,10 @@ async function latchNeedsKey(ks: Keystore): Promise<void> {
   ok("the tap asks the keystore before it reuses the latched payout", fn.indexOf("opts.hasKeyFor") > 0 && fn.indexOf("opts.hasKeyFor") < fn.indexOf("payoutPublic = latch.payout") && /if \(latch && held\) \{\s*payoutPublic = latch\.payout;/.test(fn));
   ok("  ...reads the old account on a pool before minting a fresh payout, and stops when it cannot", /else if \(latch && kind === "group"\) \{[\s\S]*?if \(usd === null\) throw new PriorAttemptUnreadError\(\);[\s\S]*?held: false/.test(fn));
   ok("  ...and a taken group latch answers with whether the key is still held", /return \{ kind: "already-yours", publicKey: latch\.payout, link: latch\.link, held \};/.test(fn));
-  ok("the screen never says 'on this phone' about an account it no longer holds", /if \(!held\) \{[\s\S]*?removed from this phone[\s\S]*?restore: true/.test(claim) && /settledCopy\(settled\.kind, sender, settled\.link, settled\.amount, settled\.held\)/.test(claim));
+  const words = await import("./claim-words");
+  const unheldWords = words.settledCopy({ kind: "already-yours", link: "group", held: false }, null);
+  ok("the screen never says 'on this phone' about an account it no longer holds", /removed from this phone/.test(unheldWords.body) && !/account on this phone/.test(unheldWords.body) && unheldWords.restore === true && !unheldWords.home);
+  ok("  ...and the answer's 'held' reaches those words", /held: outcome\.kind === "already-yours" \? outcome\.held : undefined/.test(claim) && /settledCopy\(settled, name\)/.test(claim) && /settledCopy\(\{ kind: "already-yours", link: "group", held: false \}, name\)/.test(claim));
 }
 
 /* [j] W3. The key goes into the IndexedDB of whatever context runs the page, and an app's built-in

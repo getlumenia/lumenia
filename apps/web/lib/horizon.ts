@@ -34,6 +34,12 @@ export interface ActivityItem {
   direction: "in" | "out";
   usd: string;
   at: string; // ISO timestamp
+  /**
+   * Money in that is a link of this device's own coming back: the link's id. Never set by these
+   * readers, because the ledger shows a return like any other payment; lib/link-return.ts
+   * `withReturns` sets it from this device's receipts.
+   */
+  cameBack?: string;
 }
 
 export interface ReclaimableSend {

@@ -4,12 +4,15 @@
  * no push subscription, no per-user database — which is exactly the product's privacy posture (money
  * lives on the public record; we hold nothing).
  *
- * Three kinds of item, all real:
+ * Four kinds of item, all real:
  *   - "waiting"     — an open Claimable Balance you can collect right now (a paid request, or a
  *                     transfer straight to your account). Source: loadIncomingClaims.
  *   - "reclaimable" — money YOU sent that was never claimed and whose 7-day window is up, so it can
  *                     come back to you (gasless, via /feebump — proven). Source: loadReclaimableSends.
  *   - "received"    — money that already landed in your account. Source: loadActivity (incoming effects).
+ *   - "returned"    - money in that is a link of your own coming back by itself (LumenDrop 0.4.0).
+ *                     The same ledger row as "received", told apart by this device's receipt of the
+ *                     return (lib/link-return.ts withReturns); without one it stays "received".
  *
  * Unread = an item whose id you have not marked seen on this device. There is deliberately no
  * cross-device sync: a notification is a hint derived from the ledger, not a record we keep for you.
@@ -22,18 +25,24 @@ import {
   mergeActivity,
   type ActivityItem,
 } from "./horizon";
-import { loadReclaimableV2 } from "./lumendrop";
+import { withReturns } from "./link-return";
+import { escrowSendsLinksHome, loadReclaimableV2 } from "./lumendrop";
+import { activeNetwork } from "./network";
 
 import { netKey } from "./scoped-store";
 export interface Notice {
   id: string;
-  kind: "waiting" | "reclaimable" | "received";
+  kind: "waiting" | "reclaimable" | "received" | "returned";
   usd: string;
   at: string; // ISO ("" if the ledger didn't stamp one)
   /** for "waiting"/"reclaimable": the id to act on — a Claimable Balance id, or (via:"v2") a drop linkHex. */
   balanceId?: string;
   /** for "reclaimable": how to take it back — a classic CB (/feebump) or a v2 drop (/v2-reclaim). */
   via?: "classic" | "v2";
+  /** for a v2 "reclaimable": its escrow sends links home, so it can't be claimed any more and is on its way. */
+  comesBack?: boolean;
+  /** for "returned": the link (its id in the escrow) the money came back from. */
+  link?: string;
 }
 
 const SEEN_KEY = () => netKey("lumenia.notif.seen");
@@ -60,10 +69,16 @@ export function markAllSeen(ids: string[]): void {
 /** Build the full notice list from the ledger, newest first. */
 export async function loadNotices(address: string, extraAddresses: string[] = []): Promise<Notice[]> {
   const bal = await loadBalance(address);
-  const [waiting, reclaimable, reclaimableV2, activity] = await Promise.all([
+  const [waiting, reclaimable, reclaimableV2, movements] = await Promise.all([
     bal?.issuer ? loadIncomingClaims(address, bal.issuer) : Promise.resolve([]),
     bal?.issuer ? loadReclaimableSends(address, bal.issuer) : Promise.resolve([]),
-    loadReclaimableV2(address).catch(() => []), // v2 drops are local + on-chain; never block the feed
+    // v2 drops are local + on-chain; never block the feed. Whether one also goes home by itself is
+    // asked of the escrow that holds it, and only its "yes" says so.
+    loadReclaimableV2(address)
+      .then((held) =>
+        Promise.all(held.map(async (r) => ({ ...r, comesBack: (await escrowSendsLinksHome(activeNetwork(), r.contract)) === "yes" }))),
+      )
+      .catch(() => []),
     // Money can land in a not-yet-swept per-link account too. Those only ever credit until they
     // are consolidated, so mergeActivity drops their debits and the sweep's double entry with it.
     (async (): Promise<ActivityItem[]> => {
@@ -78,6 +93,7 @@ export async function loadNotices(address: string, extraAddresses: string[] = []
       );
     })(),
   ]);
+  const activity = withReturns(movements, [address, ...extraAddresses]);
   const notices: Notice[] = [
     ...waiting.map((w) => ({
       id: `w:${w.balanceId}`,
@@ -101,10 +117,16 @@ export async function loadNotices(address: string, extraAddresses: string[] = []
       at: new Date(r.expiry * 1000).toISOString(),
       balanceId: r.linkHex,
       via: "v2" as const,
+      comesBack: r.comesBack,
     })),
+    // The id is the ledger row's either way: learning that it was a return does not make it unread again.
     ...activity
       .filter((a) => a.direction === "in")
-      .map((a) => ({ id: `r:${a.id}`, kind: "received" as const, usd: a.usd, at: a.at })),
+      .map((a) =>
+        a.cameBack
+          ? { id: `r:${a.id}`, kind: "returned" as const, usd: a.usd, at: a.at, link: a.cameBack }
+          : { id: `r:${a.id}`, kind: "received" as const, usd: a.usd, at: a.at },
+      ),
   ];
   return notices.sort((a, b) => b.at.localeCompare(a.at));
 }

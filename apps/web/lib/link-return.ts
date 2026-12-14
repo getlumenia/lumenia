@@ -13,18 +13,25 @@
  *     saying that the money does not come back by itself. The answer comes from a read-only
  *     simulation, never from a setting someone could forget to flip.
  *   - `returnExpiredOnOpen` runs when the app opens: if the sweep is behind or down, the sender's
- *     own expired links are asked for, a few at a time, at most every ten minutes.
+ *     own expired links are asked for, a few at a time, at most every ten minutes. It also asks what
+ *     became of the links that ended while the app was closed (`unexplainedSends`): the sweep's
+ *     return reaches this device only as money in, and only the sponsor can say that it was a return.
  *   - the receipts (`rememberReturn`, `returnReceiptOf`) keep, on this device, the transaction that
  *     sent a link home, so /sent can show it. The escrow keeps one flag for claimed, taken back and
- *     returned, so a receipt is the only thing that licenses "came back to you".
+ *     returned, so a receipt is the only thing that licenses "came back to you". Learning of one
+ *     fires `RETURNS_EVENT`, which the money screens listen to (lib/use-returns-learned.ts).
+ *   - `markCameBack` pairs the receipts with the money-in rows they explain, so the activity list
+ *     and the notifications say "came back" instead of "received" (lib/horizon.ts `cameBack`).
  *   - `homeView` decides what /sent says about a link's way home, and `askOnceAboutSent` lets /sent
  *     ask the sponsor about a link past its expiry, once per page load.
  */
 import { escrowSendsLinksHome, loadReclaimableV2, type ReclaimableV2, type ReturnSupport } from "./lumendrop";
 
 export { escrowSendsLinksHome, supportFromSimulation, type ReturnSupport } from "./lumendrop";
+import type { ActivityItem } from "./horizon";
 import { activeNetwork, type NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
+import { readSentRecords, type SentRecord } from "./sent-links";
 
 /* ----------------------------------- the answer ----------------------------------- */
 
@@ -160,7 +167,154 @@ export function receiptOfAnswer(answer: ReturnAnswer, nowSeconds: number): LinkR
   return answer.status === "returned" ? { hash: answer.hash, at: answer.at ?? nowSeconds } : null;
 }
 
+/* ------------------------------ links nobody explained ------------------------------ */
+
+/** How long after its expiry a link is given before it is asked about: the sponsor waits as long (v2-return.ts). */
+const SETTLE_GRACE_SECONDS = 30;
+/** A link without a recorded expiry is past it by now: the escrow takes no longer one than seven days and an hour. */
+const LONGEST_LINK_SECONDS = 7 * 86_400 + 3_600;
+/** The sponsor keeps a return's receipt for ninety days; asking later can only be told "nothing". */
+const RECEIPT_KEPT_SECONDS = 90 * 86_400;
+
+/** Links the sponsor said it has no return for. Asked once, never again. */
+const NOTHING_KEY = () => netKey("lumenia.returns.nothing");
+
+/** The links this device already knows there is no return of. */
+export function readNothingNotes(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NOTHING_KEY()) ?? "[]") as unknown;
+    return Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string" && LINK.test(k)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Note that there is no return to learn of for this link. Storage failures only mean it is asked again. */
+export function noteNothing(linkHex: string): void {
+  const k = linkHex.toLowerCase();
+  if (!LINK.test(k)) return;
+  try {
+    const kept = readNothingNotes().filter((n) => n !== k);
+    localStorage.setItem(NOTHING_KEY(), JSON.stringify([...kept, k].slice(-MAX_RECEIPTS)));
+  } catch {
+    /* storage blocked */
+  }
+}
+
+/** One of this device's links that ended, and that nothing on this device says the end of. */
+export interface UnexplainedSend {
+  linkHex: string;
+  group: boolean;
+  /** Unix seconds it stopped paying out (the latest it can have been, when the record does not say). */
+  expiry: number;
+}
+
+/**
+ * Pure. This device's links past their expiry without a word here about how they ended: no receipt of
+ * a return, no take-back made on this device, and no earlier answer that there was no return. The
+ * newest first. A record still "submitted" is in it too: its deposit may have landed after the tab
+ * died, and then its return is the first this device hears of it.
+ */
+export function unexplainedSends(
+  nowSec: number,
+  records: Record<string, SentRecord>,
+  receipts: Record<string, LinkReturnReceipt>,
+  noted: readonly string[],
+): UnexplainedSend[] {
+  const skip = new Set(noted);
+  const out = new Map<string, UnexplainedSend>();
+  for (const r of Object.values(records)) {
+    if (!r || typeof r !== "object" || typeof r.balanceId !== "string") continue;
+    const linkHex = r.balanceId.toLowerCase();
+    if (!LINK.test(linkHex) || r.tookBackUsd || linkHex in receipts || skip.has(linkHex)) continue;
+    const made = Date.parse(r.at);
+    const expiry = isSeconds(r.expiry) && r.expiry > 0 ? r.expiry : Number.isFinite(made) ? Math.floor(made / 1000) + LONGEST_LINK_SECONDS : null;
+    if (expiry === null || nowSec < expiry + SETTLE_GRACE_SECONDS || nowSec > expiry + RECEIPT_KEPT_SECONDS) continue;
+    out.set(linkHex, { linkHex, group: typeof r.slots === "number", expiry });
+  }
+  return [...out.values()].sort((a, b) => b.expiry - a.expiry);
+}
+
+/* -------------------------- which money in was money back -------------------------- */
+
+/** A plain decimal amount in the smallest unit (seven places, like the asset), or null. */
+function unitsOf(amount: string): bigint | null {
+  const m = /^(\d+)(?:\.(\d{1,7}))?$/.exec(amount);
+  return m ? BigInt(m[1] ?? "0") * 10_000_000n + BigInt((m[2] ?? "").padEnd(7, "0")) : null;
+}
+
+/**
+ * Pure. The money-in rows that are a link coming back, marked with the link's id.
+ *
+ * The ledger shows a return as money in, like any other. What tells them apart is this device's
+ * receipt, whose second is the second the ledger closed with the return in it, the same one the row
+ * carries. Inside that second a one-to-one link comes back whole, so its row has exactly its amount;
+ * what a group link gives back is anything up to its pot, so it is named only when one pot and one
+ * row are left in that second. Whatever could be read two ways keeps saying "received": a plain word
+ * is never wrong, a wrong "came back" is.
+ *
+ * `addresses` are the accounts the rows were read from; a link sent from another one went back there.
+ */
+export function markCameBack(
+  items: readonly ActivityItem[],
+  receipts: Record<string, LinkReturnReceipt>,
+  records: Record<string, SentRecord>,
+  addresses?: readonly string[],
+): ActivityItem[] {
+  const bySecond = new Map<number, { linkHex: string; amount: bigint; group: boolean }[]>();
+  for (const r of Object.values(records)) {
+    if (!r || typeof r !== "object" || typeof r.balanceId !== "string") continue;
+    const linkHex = r.balanceId.toLowerCase();
+    const receipt = receipts[linkHex];
+    const amount = unitsOf(String(r.amount));
+    if (!receipt || amount === null || r.tookBackUsd) continue;
+    if (addresses && r.fromAddress && !addresses.includes(r.fromAddress)) continue;
+    const same = bySecond.get(receipt.at) ?? [];
+    if (!same.some((x) => x.linkHex === linkHex)) same.push({ linkHex, amount, group: typeof r.slots === "number" });
+    bySecond.set(receipt.at, same);
+  }
+  if (bySecond.size === 0) return [...items];
+
+  const cameBack = new Map<ActivityItem, string>();
+  for (const [second, links] of bySecond) {
+    const rows = items
+      .filter((i) => i.direction === "in" && Math.floor(Date.parse(i.at) / 1000) === second)
+      .map((item) => ({ item, amount: unitsOf(item.usd) }));
+    const singles = links.filter((l) => !l.group);
+    for (const amount of new Set(singles.map((l) => l.amount))) {
+      const back = singles.filter((l) => l.amount === amount);
+      const paid = rows.filter((r) => r.amount === amount);
+      // As many rows as links: each is one of them. Any other count, and a row could be somebody's payment.
+      if (back.length === paid.length) paid.forEach((r, i) => cameBack.set(r.item, back[i]!.linkHex));
+    }
+    const pots = links.filter((l) => l.group);
+    const left = rows.filter((r) => !cameBack.has(r.item));
+    const [pot] = pots;
+    const [row] = left;
+    if (pots.length === 1 && left.length === 1 && pot && row && row.amount !== null && row.amount > 0n && row.amount <= pot.amount) {
+      cameBack.set(row.item, pot.linkHex);
+    }
+  }
+  return items.map((i) => {
+    const linkHex = cameBack.get(i);
+    return linkHex ? { ...i, cameBack: linkHex } : i;
+  });
+}
+
+/** `markCameBack` from what this device keeps. Reads storage only: no request, and no receipt means no change. */
+export function withReturns(items: ActivityItem[], addresses?: readonly string[]): ActivityItem[] {
+  const receipts = readReturnReceipts();
+  return Object.keys(receipts).length === 0 ? items : markCameBack(items, receipts, readSentRecords(), addresses);
+}
+
 /* ------------------------------- when the app opens ------------------------------- */
+
+/** Fired on `window` when this device has learned that a link came back. */
+export const RETURNS_EVENT = "lumenia:returns";
+
+function announceReturns(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(RETURNS_EVENT));
+}
 
 /** How often one device asks on open: the sweep runs every fifteen minutes anyway. */
 export const RETURN_ASK_INTERVAL_MS = 10 * 60_000;
@@ -184,12 +338,16 @@ export interface OnOpenDeps {
   /** The sender's own expired, unclaimed links (lumendrop.ts `loadReclaimableV2`). */
   list?: (address: string) => Promise<ReclaimableV2[]>;
   ask?: typeof askForReturn;
+  /** Tells the open screens that a link came back. */
+  announce?: () => void;
 }
 
 /**
  * Ask for the sender's own expired links to come home: what the app does when it opens, so a link
- * still goes back while the sponsor's sweep is behind or down. Never throws, never asks for a
- * signature, at most `MAX_RETURNS_PER_OPEN` asks every `RETURN_ASK_INTERVAL_MS` per device.
+ * still goes back while the sponsor's sweep is behind or down. With asks to spare it then asks about
+ * the links that ended without this device hearing how, so a return the sweep made is told as one.
+ * Never throws, never asks for a signature, at most `MAX_RETURNS_PER_OPEN` asks every
+ * `RETURN_ASK_INTERVAL_MS` per device.
  */
 export async function returnExpiredOnOpen(address: string, deps: OnOpenDeps = {}): Promise<OnOpenResult> {
   const now = deps.now ?? Date.now;
@@ -206,16 +364,25 @@ export async function returnExpiredOnOpen(address: string, deps: OnOpenDeps = {}
   try {
     const support = await (deps.support ?? escrowSendsLinksHome)(net);
     if (support !== "yes") return { ...result, why: support === "no" ? "this escrow does not send links home" : "could not tell whether this escrow sends links home" };
-    const due = await (deps.list ?? ((a: string) => loadReclaimableV2(a, { net })))(address);
+    const held = await (deps.list ?? ((a: string) => loadReclaimableV2(a, { net })))(address);
     result.ran = true;
     const ask = deps.ask ?? askForReturn;
-    for (const link of due.slice(0, MAX_RETURNS_PER_OPEN)) {
-      const answer = await ask({ sponsorUrl: net.sponsorUrl, linkHex: link.linkHex, group: link.group === true });
+    const nowSec = () => Math.floor(now() / 1000);
+    const stillHeld = new Set(held.map((l) => l.linkHex.toLowerCase()));
+    const ended = unexplainedSends(nowSec(), readSentRecords(), readReturnReceipts(), readNothingNotes()).filter((l) => !stillHeld.has(l.linkHex));
+    // Money still on a link first: it is the one the ask can move.
+    const asks = [...held.map((l) => ({ linkHex: l.linkHex, group: l.group === true, held: true })), ...ended.map((l) => ({ ...l, held: false }))];
+    for (const link of asks.slice(0, MAX_RETURNS_PER_OPEN)) {
+      const answer = await ask({ sponsorUrl: net.sponsorUrl, linkHex: link.linkHex, group: link.group });
       result.asked += 1;
-      const receipt = receiptOfAnswer(answer, Math.floor(now() / 1000));
+      const receipt = receiptOfAnswer(answer, nowSec());
       if (receipt) {
         rememberReturn(link.linkHex, receipt);
         result.returned += 1;
+      } else if (!link.held && (answer.status === "nothing" || (answer.status === "refused" && answer.why === "not-listed"))) {
+        // It was claimed, or taken back elsewhere: no later ask can answer more. Never for a link with
+        // money still on it, which the sponsor may list tomorrow.
+        noteNothing(link.linkHex);
       }
       // A sponsor that cannot answer will not answer the next one either.
       if (answer.status === "unavailable") {
@@ -226,6 +393,7 @@ export async function returnExpiredOnOpen(address: string, deps: OnOpenDeps = {}
   } catch (e) {
     result.why = `stopped: ${(e as Error).message}`.slice(0, 200);
   }
+  if (result.returned > 0) (deps.announce ?? announceReturns)();
   return result;
 }
 

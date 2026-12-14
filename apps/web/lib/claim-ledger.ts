@@ -62,6 +62,32 @@ export function decideDrop(look: DropLook, touched: boolean): DropDecision {
   return { ledger: { phase: "amount", amount: look.amount }, settle: null, answered: true };
 }
 
+/** One look at a pot: what one share is, and where the pot stands (lib/lumendrop.ts poolStatusOf). */
+export interface PoolLook {
+  perShare: string;
+  status: "open" | "full" | "expired" | "closed";
+}
+
+export interface PoolDecision {
+  ledger: LedgerRead;
+  /** Show a settled screen now: the closing time has passed, or every share is taken. */
+  settle: "expired" | "already-claimed" | null;
+}
+
+/**
+ * The screen one look at a pot decides.
+ *
+ * A pot past its closing time, or with no share left, pays nobody who has not asked before, so the
+ * screen says so up front instead of after a tap. Two cases keep the figure and the button: a tap
+ * already accepted (`touched`), whose own answer speaks, and a phone that asked for a share of this
+ * link before (`asked`, its latch), whose screen is about that share (lumendrop.ts readClaimProgress).
+ */
+export function decidePool(look: PoolLook, opts: { touched: boolean; asked: boolean }): PoolDecision {
+  const figure: PoolDecision = { ledger: { phase: "amount", amount: look.perShare }, settle: null };
+  if (look.status === "open" || opts.touched || opts.asked) return figure;
+  return { ledger: { phase: "spent" }, settle: look.status === "full" ? "already-claimed" : "expired" };
+}
+
 /** A reading that is not an answer never replaces one that is. */
 export function keepAnswer(prev: LedgerRead, next: LedgerRead): LedgerRead {
   return prev.phase === "amount" || prev.phase === "spent" ? prev : next;

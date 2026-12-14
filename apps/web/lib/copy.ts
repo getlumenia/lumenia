@@ -173,6 +173,17 @@ export const copy = {
     hint: "It's yours to take back. Until you do, it can still be claimed.",
     take: "Take it back",
     taking: "Taking it back…",
+    /** The same money where the escrow sends links home (0.4.0 only, see the note at the top). */
+    comesBackHint: "It can't be claimed any more, and it's on its way back to you by itself. You can also take it back now.",
+    groupRow: (amount: string) => `${amount} is still on your group link`,
+    groupHint: "The link has closed. Whatever nobody took is yours to take back.",
+    groupComesBackHint: "The link has closed. What nobody took is on its way back to you by itself. You can also take it back now.",
+    /** Money in that this device holds the return of (lib/link-return.ts): licensed by that receipt. */
+    returnedLabel: "Came back",
+    returnedRow: (amount: string) => `${amount} came back to you`,
+    returnedHint: "Nobody claimed it in time.",
+    groupReturnedHint: "Nobody took that part in time.",
+    seeReturn: "See the return",
   },
   link: LINK_COPY,
   /**
@@ -247,6 +258,14 @@ export const copy = {
     // never reach a money surface (vocabulary law). Honest: a rejected inner tx
     // means nothing moved.
     moneySafe: "We couldn't finish. Your money hasn't moved. Try again.",
+    // What the escrow itself refused before anything was signed (lib/deposit-refusal.ts). "Try again"
+    // is said only where trying again can work.
+    linkLimit: "That's more than one link can hold right now. Your money hasn't moved. Try a smaller amount.",
+    escrowLimit:
+      "All open links together can hold only so much, and this one would go over it. Your money hasn't moved. Try a smaller amount, or try again later.",
+    linksPaused: "New links are paused right now. Your money hasn't moved, and links already out keep working. Please try again later.",
+    notEnough: "That's more than you have. Your money hasn't moved.",
+    linkNotMade: "We couldn't make that link. Your money hasn't moved.",
     // Collect: the waiting money is already GONE (collected earlier, or the sender
     // reclaimed it after 7 days). Terminal, not retryable — the list refreshes so
     // the stale item disappears. Told calmly, never as "try again forever".

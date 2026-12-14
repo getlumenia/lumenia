@@ -15,7 +15,7 @@ import { expect, type Page } from "@playwright/test";
  *
  * It is ANCHORED to the start of an element's own text and must stay that way. BOTH routes carry
  * these same words inside a FAILURE line \u2014 "This link was claimed \u2014 it's in your account already."
- * (v1) and "\u2026it was claimed, or {sender} took it back after the link expired. If you claimed it on
+ * (v1) and "It was claimed, or it went back to {sender} after the link expired. If you claimed it on
  * this phone, it's in your account." (v2) \u2014 so an unanchored substring match goes green on a claim
  * this run never made. Only the success line BEGINS with the phrase.
  */

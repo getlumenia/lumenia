@@ -24,11 +24,11 @@
  * does, exactly as the website does. The pilot allowlist and the caps are the sponsor's to enforce;
  * they are checked here only to say so before anything is signed.
  */
-import { claimPasswordProblem, type NetworkConfig, type PreparedDeposit, type Signer, type createV2Link } from "../core";
+import { claimPasswordProblem, type NetworkConfig, type PreparedDeposit, type ReturnSupport, type Signer, type createV2Link } from "../core";
 import { LINK_TTL_S, SRC, WEB_ORIGIN } from "../config";
 import { exceedsBalance, parseAmount } from "../lib/amount";
 import { ExtError, MESSAGES, fail, judgeDepositFailure, toFailure } from "../lib/errors";
-import { confirm, fromPrepared, markFailed, markUncertain, unconfirmedSend } from "../lib/links";
+import { confirm, fromPrepared, markFailed, markUncertain, onHomeBound, unconfirmedSend } from "../lib/links";
 import { pilotStanding, standingError } from "../lib/standing";
 import type { BalanceInfo, LinkRecord, NetId, PilotInfo, SendOutcome, Settings } from "../lib/types";
 
@@ -53,6 +53,8 @@ export interface SendDeps {
   createLink: typeof createV2Link;
   /** the escrow's answer to "did this deposit land?" (v2DepositLanded) */
   landed(linkHex: string, sender: string, net: NetworkConfig): Promise<boolean | "unknown">;
+  /** does this escrow send an unclaimed link home by itself (escrowSendsLinksHome)? Read-only. */
+  homeBound?(net: NetworkConfig): Promise<ReturnSupport>;
   records(): Promise<LinkRecord[]>;
   seal(linkHex: string, link: string): Promise<void>;
   putRecord(r: LinkRecord): Promise<void>;
@@ -94,6 +96,19 @@ export async function runSend(deps: SendDeps, req: SendRequest): Promise<SendOut
   const bal = await deps.balance(acct.pubkey, net);
   if (bal.missing) throw fail("account-not-found");
   if (exceedsBalance(amount, bal.usd)) throw fail("not-enough-money");
+
+  // Asked next to the deposit and never waited for: the screen that shows the link says what happens
+  // if nobody claims it, and that differs per escrow. With no answer in time the record says nothing
+  // about it, the screen keeps the take-back words, and the settle loop asks again in a minute.
+  let bound: ReturnSupport = "unknown";
+  if (deps.homeBound) {
+    void deps.homeBound(net).then(
+      (answer) => {
+        bound = answer;
+      },
+      () => undefined,
+    );
+  }
 
   deps.beacon("send_started", acct.pubkey, net);
   const kept: { record: LinkRecord | null } = { record: null };
@@ -155,7 +170,7 @@ export async function runSend(deps: SendDeps, req: SendRequest): Promise<SendOut
       const landed = await deps.landed(kept1.linkHex, acct.pubkey, net).catch(() => "unknown" as const);
       if (landed !== true) throw new ExtError("uncertain", "the answer did not name a transaction");
     }
-    const record = confirm(kept1, hash, deps.now());
+    const record = onHomeBound(confirm(kept1, hash, deps.now()), bound);
     await deps.putRecord(record);
     deps.beacon("send_link_created", acct.pubkey, net);
     return { linkHex: record.linkHex, record, link: made.link };

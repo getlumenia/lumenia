@@ -37,6 +37,7 @@ import { submitOrConfirm } from "./submit";
    back "this payout already has a share" is a SUCCESS wearing a failure's clothes, and the classifier
    is what knows the difference. (No cycle: claim-error.ts imports nothing from here.) */
 import { classifyClaimError } from "./claim-error";
+import { DepositRefusedError } from "./deposit-refusal";
 
 import { netKey } from "./scoped-store";
 /* What a link carries besides its id is read and written in lib/link-fragment.ts, a pure module the
@@ -475,7 +476,7 @@ export async function createV2Link(opts: {
     .build();
 
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`deposit simulation failed: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new DepositRefusedError("deposit", sim.error);
   // Sender authorizes (source-account auth covers the SAC transfer). The transaction the signer
   // RETURNS is the one that goes on the wire: a local key signs in place, but an external wallet
   // (lib/wallets-kit.ts) signs a copy it received as XDR, and the copy is where the signature is.
@@ -641,7 +642,7 @@ export async function createV2GroupLink(opts: {
     .build();
 
   const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`group deposit simulation failed: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw new DepositRefusedError("group deposit", sim.error);
   const prepared = await opts.signer.sign(rpc.assembleTransaction(tx, sim).build());
   const retrySafeAfter = Number(prepared.timeBounds?.maxTime ?? 0) * 1000 || Number.POSITIVE_INFINITY;
 
@@ -931,8 +932,12 @@ export type V2ClaimOutcome =
   | { kind: "already-yours"; publicKey: string; link: V2LinkKind; held?: boolean }
   | { kind: "already-claimed"; link: V2LinkKind }
   | { kind: "no-such-drop"; link: V2LinkKind }
-  /** `claim_share` is refused from the expiry on; so is a one-to-one `claim` on an escrow that sends links home (0.4.0). */
-  | { kind: "expired"; link: V2LinkKind };
+  /**
+   * `claim_share` is refused from the expiry on; so is a one-to-one `claim` on an escrow that sends
+   * links home (0.4.0). `comesBack`: the escrow holding it said it sends what nobody took home by
+   * itself; absent or false, the sender has to take it back.
+   */
+  | { kind: "expired"; link: V2LinkKind; comesBack?: boolean };
 
 /**
  * True when asking again cannot change the answer. A "claimed" outcome is not a retry question —
@@ -1062,6 +1067,8 @@ async function readClaimState(
 ): Promise<{
   state: "claimable" | "already-claimed" | "no-such-drop" | "expired";
   kind: V2LinkKind;
+  /** expired only: the escrow holding it sends what nobody took home by itself. */
+  comesBack?: boolean;
 }> {
   /* WHICH ESCROW IS ASKED, and why the order matters.
    *
@@ -1098,13 +1105,13 @@ async function readClaimState(
              its sender by itself); an escrow without returns keeps it claimable until the sender
              takes it back. Asked of THIS escrow: a superseded one keeps its old code. Only a "yes"
              stops the tap here; an escrow we could not ask still gets the claim, and its own answer. */
-          if (nowSec >= Number(d.expiry ?? 0) && (await escrowSendsLinksHome(net, contract)) === "yes") return { state: "expired", kind };
+          if (nowSec >= Number(d.expiry ?? 0) && (await escrowSendsLinksHome(net, contract)) === "yes") return { state: "expired", kind, comesBack: true };
           return { state: "claimable", kind };
         }
         // claim_share is refused once expiry passes, on every version of the escrow.
         // Expiry is checked first because the contract checks it first: past it, an exhausted pool
         // and a pool still holding money are refused identically, and "expired" is true of both.
-        if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind };
+        if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind, comesBack: (await escrowSendsLinksHome(net, contract)) === "yes" };
         const exhausted =
           Number(d.claimed ?? 0) >= Number(d.slots ?? 0) || (d.remaining ?? 0n) < (d.amount_per ?? 0n);
         return { state: exhausted ? "already-claimed" : "claimable", kind };
@@ -1279,7 +1286,7 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* A confirmed claim, before any request leaves this phone. `taken` is only ever written after a
      hash came back, so this is a fact about this device, not a guess about the money.
      Group links only: a single link that was already claimed keeps the answer it has always given,
-     which names the take-back it cannot rule out (see settledCopy on the claim screen). */
+     which names the way back it cannot rule out (lib/claim-words.ts settledCopy). */
   if (latch?.state === "taken" && latch.link === "group") {
     return { kind: "already-yours", publicKey: latch.payout, link: latch.link, held };
   }
@@ -1287,7 +1294,8 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* Everything below this line spends a sponsor reserve and leaves an account on this device. A
      drop that can never pay out must cost neither, however many times the button is pressed - and
      the answer carries WHICH escrow replied, because that is what the signature is bound to. */
-  const { state, kind } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  const { state, kind, comesBack } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  if (state === "expired") return { kind: state, link: kind, comesBack };
   if (state !== "claimable") return { kind: state, link: kind };
 
   /* RESUME rather than a second claim. Reusing the payout this device already presented makes a
@@ -1411,6 +1419,8 @@ export interface ReclaimableV2 {
   /** How many shares the pool held, and how many were taken before it closed. */
   slots?: number;
   taken?: number;
+  /** The escrow that holds it: whether it also goes home by itself is asked of that one. */
+  contract?: string;
 }
 
 /* ------------------------------- reading a pool ------------------------------- */
@@ -1987,13 +1997,14 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
               group: true,
               slots: pool.slots,
               taken: pool.taken,
+              contract: pool.contract,
             };
           }
           return null;
         }
         const drop = await readDrop(server, linkHex, net, sender);
         if (drop && !drop.claimed && nowSec >= drop.expiry && drop.amount > 0n) {
-          return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry };
+          return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry, contract: drop.contract };
         }
       } catch {
         /* unreadable / archived ⇒ skip (it isn't reclaimable right now) */

@@ -6,6 +6,7 @@
  * reach a money screen. The title and the action are always ours. `uncertain` is never reworded:
  * it is the one message that must stop a second send.
  */
+import { copy } from "../core";
 import { CAPS_SENTENCE } from "../lib/copy";
 import { standingCopy, type Standing } from "../lib/standing";
 import type { ErrorCode, NetId } from "../lib/types";
@@ -113,6 +114,12 @@ export function describeProblem(code: ErrorCode, message: string, net: NetId, ct
         "back",
         "Change the amount",
       );
+    /* Two limits the escrow itself keeps (LumenDrop 0.4.0). They are not the pilot's caps: they hold
+       on practice money too, and the second is about every open link, not about this person. */
+    case "link-limit":
+      return make("That's over the limit", copy.errors.linkLimit, "back", "Change the amount", true);
+    case "escrow-limit":
+      return make("There's no room for that right now", copy.errors.escrowLimit, "back", "Change the amount", true);
     case "rate-limited":
       return make("Slow down a moment", "Too many tries in a minute. Wait a moment, then try again.", "back", "Back");
     case "offline":

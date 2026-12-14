@@ -21,6 +21,8 @@ import { useWallet } from "../../../lib/wallet";
 import { activeNetwork } from "../../../lib/network";
 import { loadBalance, loadActivityForAccounts, loadIncomingClaims, loadLinkStatus, loadTotalUsd, type ActivityItem, type IncomingClaim } from "../../../lib/horizon";
 import { accountsForTotal } from "../../../lib/accounts-total";
+import { withReturns } from "../../../lib/link-return";
+import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { collectIncoming } from "../../../lib/claim";
 import { forgetPendingSweep, pendingSweep, settlePendingSweep, sweepIntoHome } from "../../../lib/sweep";
 import { unlockPhase1, removeAccount, isPublished } from "../../../lib/keystore";
@@ -130,11 +132,11 @@ export default function HomePage() {
     // all: the balance said $20 and the list said nothing had happened. Each account's issuer
     // comes from its own trustline, so a look-alike token can never pose as money.
     try {
-      setActivity(
-        await loadActivityForAccounts(
-          total.perAccount.map((p) => ({ address: p.address, issuer: p.issuer, isHome: p.address === account.address })),
-        ),
+      const movements = await loadActivityForAccounts(
+        total.perAccount.map((p) => ({ address: p.address, issuer: p.issuer, isHome: p.address === account.address })),
       );
+      // A link of this device's own that came back is told as that, not as money from someone.
+      setActivity(withReturns(movements, addresses));
       setActivityFailed(false);
     } catch {
       setActivityFailed(true);
@@ -161,6 +163,8 @@ export default function HomePage() {
       live = false;
     };
   }, [account, reload]);
+  // The ask that brings an expired link home runs after this screen's first read (AppShell).
+  useReturnsLearned(reload);
 
   // Silent auto-consolidation (RECOVERY_ARCHITECTURE §3.2 / §6.2, proven by Spike #7).
   // Each incoming link claims into its OWN throwaway account; here we sweep every
@@ -505,7 +509,7 @@ export default function HomePage() {
         ) : (
           <div className="rounded-[20px] border border-line bg-surface px-4">
             {activity.slice(0, 5).map((a) => (
-              <ActivityRow key={a.id} direction={a.direction} usd={a.usd} at={a.at} />
+              <ActivityRow key={a.id} direction={a.direction} usd={a.usd} at={a.at} cameBack={a.cameBack} />
             ))}
           </div>
         )}

@@ -77,6 +77,7 @@ import {
   type LumeniaDeps,
   type Receipt,
 } from "@lumenia/near";
+import { depositRefusalWords } from "./deposit-refusal";
 import { createV2Link, DepositUncertainError, loadReclaimableV2, reclaimV2, type PreparedDeposit, type ReclaimableV2, type V2Link } from "./lumendrop";
 import { activeNetwork } from "./network";
 import { loadBalance } from "./horizon";
@@ -282,7 +283,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
         const p = kept.prepared;
         /* Nothing kept: the failure came before anything was signed, so nothing moved. A stated
            refusal after it (a status and the sponsor's words) never reached the ledger either. */
-        if (!p || refusedBySponsor(e)) return refuse(e instanceof Error ? e.message : String(e));
+        if (!p || refusedBySponsor(e)) return refuse(depositRefusalWords(e) ?? (e instanceof Error ? e.message : String(e)));
         /* Anything else after the POST is undecided: the relay's 202 settled as "not yet", an escrow
            that could not be read, or one read empty at the bare deadline by this machine's clock.
            The link goes back with confirmed:false. A second create_payment_link for the same payment

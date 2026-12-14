@@ -6,6 +6,9 @@
  *   [c] the receipts this device keeps
  *   [d] what the app does when it opens: paced, gated on the escrow, bounded, never a signature
  *   [e] what /sent says about a link's way home, and its one ask per page load
+ *   [f] the links that ended while the app was closed: which are still asked about, and which never
+ *   [g] which money in was a link coming back: named only where nothing else can explain the row
+ *   [h] opening the app asks about both, held links first, and tells the open screens once
  *
  * RUN: pnpm --filter @lumenia/web test:linkreturn   (offline, no keys, no network)
  */
@@ -13,7 +16,12 @@ import {
   askForReturn,
   askOnceAboutSent,
   homeView,
+  markCameBack,
+  noteNothing,
+  readNothingNotes,
   shouldAskOnSent,
+  unexplainedSends,
+  withReturns,
   MAX_RECEIPTS,
   MAX_RETURNS_PER_OPEN,
   readReturnAnswer,
@@ -24,10 +32,13 @@ import {
   returnExpiredOnOpen,
   returnReceiptOf,
   supportFromSimulation,
+  type LinkReturnReceipt,
   type ReturnAnswer,
 } from "./link-return";
+import type { ActivityItem } from "./horizon";
 import type { NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
+import type { SentRecord } from "./sent-links";
 import { supportFromSimulation as supportFromSimulationDirect, type ReclaimableV2 } from "./lumendrop";
 
 let passed = 0;
@@ -227,6 +238,126 @@ async function main() {
     throw new Error("boom");
   }) as unknown as typeof askForReturn });
   ok("an ask that throws hands back null, never a throw", sentThrew === null);
+
+  console.log("\n[f] the links that ended without this device hearing how");
+  const DAY = 86_400;
+  const EXP = 1_800_000_000; // unix seconds the links below stopped paying out
+  const iso = (s: number) => new Date(s * 1000).toISOString();
+  const id = (n: number) => n.toString(16).padStart(64, "0");
+  const ME = "GME";
+  const rec = (n: number, o: Partial<SentRecord> = {}): SentRecord => ({
+    balanceId: id(n),
+    hasLink: true,
+    amount: "5",
+    from: "",
+    fromAddress: ME,
+    at: iso(EXP - 7 * DAY),
+    phase: "confirmed",
+    expiry: EXP,
+    ...o,
+  });
+  const book = (...rs: SentRecord[]): Record<string, SentRecord> => Object.fromEntries(rs.map((r) => [r.balanceId.slice(-8), r]));
+  const NOW = EXP + 3_600;
+  const asksAbout = (records: Record<string, SentRecord>, now = NOW, receipts: Record<string, LinkReturnReceipt> = {}, noted: string[] = []) =>
+    unexplainedSends(now, records, receipts, noted).map((l) => l.linkHex);
+  ok("a link past its expiry with no word about its end is asked about, with its kind", same(unexplainedSends(NOW, book(rec(1), rec(2, { slots: 3 })), {}, []), [
+    { linkHex: id(1), group: false, expiry: EXP },
+    { linkHex: id(2), group: true, expiry: EXP },
+  ]));
+  ok("not before its expiry, nor in the half minute after it (the sponsor waits as long)", asksAbout(book(rec(1)), EXP - 1).length === 0 && asksAbout(book(rec(1)), EXP + 29).length === 0 && asksAbout(book(rec(1)), EXP + 30).length === 1);
+  ok("not once a receipt is here, nor once the sponsor said there was no return", asksAbout(book(rec(1)), NOW, { [id(1)]: { hash: H, at: EXP + 60 } }).length === 0 && asksAbout(book(rec(1)), NOW, {}, [id(1)]).length === 0);
+  ok("not for a link this device took back itself", asksAbout(book(rec(1, { tookBackUsd: "5.0000000" }))).length === 0);
+  ok("not ninety days later: the sponsor no longer keeps the receipt", asksAbout(book(rec(1)), EXP + 90 * DAY).length === 1 && asksAbout(book(rec(1)), EXP + 90 * DAY + 1).length === 0);
+  ok("a payment to an address has no link, so nothing is asked", asksAbout(book(rec(1, { balanceId: "00000000" + id(1) }))).length === 0);
+  ok("a deposit whose tab died before the answer is asked about too: it may have landed", asksAbout(book(rec(1, { phase: "submitted", retrySafeAfter: (EXP - 7 * DAY) * 1000 }))).length === 1);
+  const old = rec(1);
+  delete old.expiry;
+  ok("a record with no expiry on it: after the longest a link can live (seven days and an hour)", asksAbout({ a: old }, EXP + 3_600 + 29).length === 0 && asksAbout({ a: old }, EXP + 3_600 + 30).length === 1);
+  ok("  ...and never when it does not say when it was made either", asksAbout({ a: { ...old, at: "yesterday" } }).length === 0);
+  ok("newest expiry first, each link once, and anything that is not a record skipped", same(asksAbout({ x: rec(1, { expiry: EXP - 50 }), y: rec(2), z: rec(2, { balanceId: id(2).toUpperCase() }), n: null as unknown as SentRecord, m: "x" as unknown as SentRecord, q: {} as SentRecord }), [id(2), id(1)]));
+  store.clear();
+  noteNothing(id(1).toUpperCase());
+  noteNothing(id(2));
+  noteNothing(id(1));
+  noteNothing("not-a-link");
+  ok("the notes keep each link once, newest last", same(readNothingNotes(), [id(2), id(1)]));
+  for (let i = 0; i < MAX_RECEIPTS + 3; i++) noteNothing(id(1_000 + i));
+  ok(`  ...at most ${MAX_RECEIPTS} of them`, readNothingNotes().length === MAX_RECEIPTS && !readNothingNotes().includes(id(1)));
+  store.set(netKey("lumenia.returns.nothing"), '{"not":"a list"}');
+  ok("  ...and garbage in storage reads as no notes, never a throw", same(readNothingNotes(), []));
+
+  console.log("\n[g] which money in was a link coming back");
+  const T = EXP + 60; // the second the ledger closed with the return in it
+  const row = (n: number, o: Partial<ActivityItem> = {}): ActivityItem => ({ id: `e${n}`, direction: "in", usd: "5.0000000", at: iso(T), ...o });
+  const receipts = (...ns: number[]): Record<string, LinkReturnReceipt> => Object.fromEntries(ns.map((n) => [id(n), { hash: H, at: T }]));
+  const marks = (items: ActivityItem[], rs: Record<string, LinkReturnReceipt>, records: Record<string, SentRecord>, addresses?: string[]) =>
+    markCameBack(items, rs, records, addresses).map((i) => i.cameBack ?? null);
+  ok("a row with the return's second and the link's amount is that link coming back", same(marks([row(1)], receipts(1), book(rec(1))), [id(1)]));
+  ok("  ...whatever way the amount is written ('5', '5.00', '5.0000000')", ["5", "5.0", "5.00", "5.0000000"].every((amount) => same(marks([row(1)], receipts(1), book(rec(1, { amount }))), [id(1)])));
+  ok("no receipt, no claim: the row stays 'received'", same(marks([row(1)], {}, book(rec(1))), [null]));
+  ok("another second, another amount or money going out is not it", same(marks([row(1, { at: iso(T + 1) }), row(2, { usd: "4.9999999" }), row(3, { direction: "out" })], receipts(1), book(rec(1))), [null, null, null]));
+  ok("two rows of that amount in that second and one link: either could be somebody's payment, so neither is named", same(marks([row(1), row(2)], receipts(1), book(rec(1))), [null, null]));
+  const twins = marks([row(1), row(2)], receipts(1, 2), book(rec(1), rec(2)));
+  ok("two equal links back in one second with two rows: both are links, one each", twins.every((m) => m !== null) && new Set(twins).size === 2);
+  ok("two equal links and one row: one of them went to another account, so nothing is named", same(marks([row(1)], receipts(1, 2), book(rec(1), rec(2))), [null]));
+  const potRec = rec(3, { amount: "9", slots: 3, perShare: "3" });
+  ok("a group link gives back up to its pot: one pot and one row in that second, and it is named", same(marks([row(1, { usd: "6.0000000" })], receipts(3), book(potRec)), [id(3)]) && same(marks([row(1, { usd: "9.0000000" })], receipts(3), book(potRec)), [id(3)]));
+  ok("  ...never for more than the pot held, nor for nothing", same(marks([row(1, { usd: "9.0000001" })], receipts(3), book(potRec)), [null]) && same(marks([row(1, { usd: "0.0000000" })], receipts(3), book(potRec)), [null]));
+  ok("  ...nor with a second unexplained row, nor with two pots", same(marks([row(1, { usd: "6" }), row(2, { usd: "2" })], receipts(3), book(potRec)), [null, null]) && same(marks([row(1, { usd: "6" })], receipts(3, 4), book(potRec, rec(4, { amount: "9", slots: 3 }))), [null]));
+  ok("a link and a pot back in the same second are told apart by the link's exact amount", same(marks([row(1, { usd: "6" }), row(2)], receipts(1, 3), book(rec(1), potRec)), [id(3), id(1)]));
+  ok("a link sent from an account these rows do not cover went back there, not here", same(marks([row(1)], receipts(1), book(rec(1, { fromAddress: "GOTHER" })), [ME]), [null]) && same(marks([row(1)], receipts(1), book(rec(1)), [ME, "GOTHER"]), [id(1)]));
+  ok("  ...and a record that does not say which account is still matched by second and amount", same(marks([row(1)], receipts(1), book(rec(1, { fromAddress: undefined })), [ME]), [id(1)]));
+  ok("a link this device took back is never told as having come back by itself", same(marks([row(1)], receipts(1), book(rec(1, { tookBackUsd: "5.0000000" }))), [null]));
+  ok("an amount that is not a plain decimal is skipped, never guessed", same(marks([row(1), row(2, { usd: "5e0" })], receipts(1), book(rec(1, { amount: "five" }))), [null, null]));
+  const input = [row(1)];
+  markCameBack(input, receipts(1), book(rec(1)));
+  ok("the rows handed in are left as they were", input[0]!.cameBack === undefined);
+  store.clear();
+  const untouched = [row(1)];
+  ok("with nothing kept on this device the very same list comes back", withReturns(untouched, [ME]) === untouched);
+  store.set(netKey("lumenia.sent"), JSON.stringify(book(rec(1))));
+  rememberReturn(id(1), { hash: H, at: T });
+  ok("from what this device keeps: the row is named", withReturns([row(1)], [ME])[0]!.cameBack === id(1));
+
+  console.log("\n[h] opening the app: held links first, then the ones that ended unseen");
+  const openWith = async (o: { held?: ReclaimableV2[]; records?: Record<string, SentRecord>; answers?: Record<string, ReturnAnswer>; keep?: boolean }) => {
+    if (!o.keep) store.clear();
+    if (o.records) store.set(netKey("lumenia.sent"), JSON.stringify(o.records));
+    store.delete(netKey("lumenia.returns.asked"));
+    const seen: { linkHex: string; group?: boolean }[] = [];
+    let told = 0;
+    const result = await returnExpiredOnOpen(ME, {
+      now: () => NOW * 1000,
+      net: NET,
+      support: async () => "yes",
+      list: async () => o.held ?? [],
+      ask: (async (q: { linkHex: string; group?: boolean }) => {
+        seen.push({ linkHex: q.linkHex, group: q.group });
+        return o.answers?.[q.linkHex] ?? { status: "nothing" };
+      }) as unknown as typeof askForReturn,
+      announce: () => {
+        told += 1;
+      },
+    });
+    return { result, seen, told };
+  };
+  const heldRow = (n: number): ReclaimableV2 => ({ linkHex: id(n), usd: "5", expiry: EXP });
+  const swept = await openWith({ records: book(rec(1)), answers: { [id(1)]: { status: "returned", hash: H, at: T } } });
+  ok("a link the sweep sent home while the app was closed is learned of on opening", swept.result.returned === 1 && same(returnReceiptOf(id(1)), { hash: H, at: T }) && swept.told === 1);
+  ok("  ...so the money-in row it left reads as that link from then on", withReturns([row(1)], [ME])[0]!.cameBack === id(1));
+  const twice = await openWith({ keep: true });
+  ok("  ...and the next opening has nothing left to ask", twice.seen.length === 0 && twice.told === 0);
+  const claimed = await openWith({ records: book(rec(1), rec(2)), answers: { [id(1)]: { status: "nothing" }, [id(2)]: { status: "refused", why: "not-listed" } } });
+  ok("a link that was claimed, or that the sponsor never listed: noted, and nobody is told of a return", claimed.told === 0 && same([...readNothingNotes()].sort(), [id(1), id(2)]));
+  ok("  ...and never asked about again", (await openWith({ keep: true })).seen.length === 0);
+  const heldOnly = await openWith({ records: book(rec(1)), held: [heldRow(1)], answers: { [id(1)]: { status: "refused", why: "not-listed" } } });
+  ok("a link with money still on it is never written off: it is asked about again next time", heldOnly.seen.length === 1 && readNothingNotes().length === 0 && (await openWith({ keep: true, held: [heldRow(1)], answers: { [id(1)]: { status: "nothing" } } })).seen.length === 1 && readNothingNotes().length === 0);
+  const order = await openWith({ records: book(rec(1), rec(2), rec(3), rec(4), rec(5), rec(6), rec(7)), held: [heldRow(6), heldRow(7)] });
+  ok(`money still on a link goes first, the rest newest first, ${MAX_RETURNS_PER_OPEN} in all`, order.seen.length === MAX_RETURNS_PER_OPEN && same(order.seen.slice(0, 2).map((s) => s.linkHex), [id(6), id(7)]) && order.seen.slice(2).every((s) => ![id(6), id(7)].includes(s.linkHex)));
+  const unsureAnswer = await openWith({ records: book(rec(1)), answers: { [id(1)]: { status: "unconfirmed", hash: H } } });
+  ok("a return on its way is neither a receipt nor a note: the next opening asks again", unsureAnswer.told === 0 && returnReceiptOf(id(1)) === null && readNothingNotes().length === 0 && (await openWith({ keep: true })).seen.length === 1);
+  const potAsk = await openWith({ records: book(rec(3, { slots: 3 })) });
+  ok("a group link is asked about as a pool", same(potAsk.seen, [{ linkHex: id(3), group: true }]));
 
   console.log("\n============================================================");
   if (failed === 0) console.log(` LINK RETURN SELF-TEST PASS (${passed}/${passed})`);
