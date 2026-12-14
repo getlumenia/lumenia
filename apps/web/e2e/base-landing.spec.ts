@@ -19,6 +19,9 @@ import { BASE_LANDING_PINS } from "../lib/base-landing";
  *     pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts
  *
  * It prints the burn and mint links and the recipient's USDC on Base Sepolia before and after.
+ *
+ * The second test loses the answer to the burn on its way back to the page, after the sponsor took
+ * it: the page must find the burn on the ledger by what it signed, and never say "not sent".
  */
 const SPONSOR = process.env.SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
 const WEB = process.env.WEB_URL ?? "https://getlumenia.com";
@@ -84,12 +87,8 @@ async function baseUsdc(owner: string): Promise<bigint> {
 
 const six = (units: bigint) => `${units / 1_000_000n}.${(units % 1_000_000n).toString().padStart(6, "0")}`;
 
-test("claim a link, then land it on Base Sepolia: burned, attested, minted", async ({ page }) => {
-  test.setTimeout(420_000);
-  page.on("pageerror", (e) => console.log("[pageerror]", e.message));
-  expect(PINS.baseCircleContracts, "the spec's USDC address is the one the app pins").toContain(BASE_USDC);
-  await rewriteSponsor(page.context(), SPONSOR);
-
+/** Claim a link, send part of it onward, claim that into a new account, and fill in the Base form. */
+async function chooseBase(page: Page): Promise<void> {
   // 1. Money on this device: claim a demo link, then send part of it onward as a v2 link.
   const link = await mintClaimLink({ sponsor: SPONSOR, web: WEB, from: "Alvin" });
   expect(cents(ONWARD), `the onward ${usd(ONWARD)} must fit inside the claimed ${usd(link.amount)}`).toBeLessThan(
@@ -115,8 +114,7 @@ test("claim a link, then land it on Base Sepolia: burned, attested, minted", asy
   await page.getByRole("button", { name: /claim my money|^take \$/i }).click();
   await expectMoneyLanded(page);
 
-  // 3. Choose Base, paste the address, read the figures, confirm.
-  const before = await baseUsdc(RECIPIENT);
+  // 3. Choose Base, paste the address, read the figures.
   await hold(page, 2_500); // the choice: keep it here, or send it to an address on Base
   await page.getByRole("button", { name: `Send it to an address on ${PINS.baseName} instead` }).click();
   const address = page.getByLabel(`Your address on ${PINS.baseName}`);
@@ -131,14 +129,27 @@ test("claim a link, then land it on Base Sepolia: burned, attested, minted", asy
   await hold(page, 2_000); // the refusal of an address that is not one
   await address.fill(RECIPIENT);
   await expect(send).toBeEnabled();
+}
+
+const confirmSend = (page: Page) => page.getByRole("button", { name: `Send ${usd(ONWARD)} to ${PINS.baseName}` }).click();
+
+/** The row that says what arrived. (A row's text begins with its bullet, so the label is matched inside it.) */
+const ARRIVED = new RegExp(`Arrived on ${PINS.baseName}: \\$\\d+\\.\\d{2}\\.`);
+
+test("claim a link, then land it on Base Sepolia: burned, attested, minted", async ({ page }) => {
+  test.setTimeout(420_000);
+  page.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  expect(PINS.baseCircleContracts, "the spec's USDC address is the one the app pins").toContain(BASE_USDC);
+  await rewriteSponsor(page.context(), SPONSOR);
+  await chooseBase(page);
+  const before = await baseUsdc(RECIPIENT);
   await hold(page, 5_000); // what leaves, Circle's fee, what arrives: all before anything is signed
-  await send.click();
+  await confirmSend(page);
 
   // 4. The three steps, each read from the sponsor's status route (which reads the chains).
   await stepDone(page, "Sent from your Lumenia account.", 120_000);
   await stepDone(page, "Confirmed by Circle.", 180_000);
-  // (A row's text begins with its bullet, so the label is matched inside it, not from its start.)
-  await stepDone(page, new RegExp(`Arrived on ${PINS.baseName}: \\$\\d+\\.\\d{2}\\.`), 180_000);
+  await stepDone(page, ARRIVED, 180_000);
   const arrived = (await page.locator('li[data-done="1"]', { hasText: `Arrived on ${PINS.baseName}:` }).textContent()) ?? "";
   const received = /\$(\d+\.\d{2})/.exec(arrived)?.[1] ?? "0";
   expect(cents(received), "what arrived is no more than what left").toBeLessThanOrEqual(cents(ONWARD));
@@ -176,4 +187,39 @@ test("claim a link, then land it on Base Sepolia: burned, attested, minted", asy
     `\n✅ landed on ${PINS.baseName}: ${usd(ONWARD)} burned, ${six(minted)} USDC minted to ${RECIPIENT}\n` +
       `   burn ${stellarHref}\n   mint ${baseHref}\n   recipient USDC before ${six(before)}, after ${six(after)}\n`,
   );
+
+  // 6. The same page, opened again with no key left in its address: how the transfer went is still there.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await stepDone(page, ARRIVED, 60_000);
+});
+
+/** The sponsor origin the web build bakes, whose answer to the burn the next test loses. */
+const BAKED = "https://lumenia-sponsor.avakit.workers.dev";
+
+test("the answer to the burn is lost on its way back: the page finds it by what it signed", async ({ page }) => {
+  test.setTimeout(420_000);
+  page.on("pageerror", (e) => console.log("[pageerror]", e.message));
+  await rewriteSponsor(page.context(), SPONSOR);
+  await chooseBase(page);
+
+  /* Two calls go to /cctp-burn, the allowance and then the burn. The second one reaches the sponsor,
+     which submits it, and the page is told its connection was reset. */
+  const answered: { status: number; hash: string }[] = [];
+  let calls = 0;
+  await page.route(`${BAKED}/cctp-burn`, async (route) => {
+    if (route.request().method() !== "POST" || ++calls < 2) return route.fallback();
+    const res = await fetch(`${SPONSOR}/cctp-burn`, { method: "POST", headers: { "content-type": "application/json" }, body: route.request().postData() ?? "" });
+    answered.push({ status: res.status, hash: ((await res.json().catch(() => ({}))) as { hash?: string }).hash ?? "" });
+    await route.abort("connectionreset");
+  });
+  await confirmSend(page);
+
+  await stepDone(page, "Sent from your Lumenia account.", 120_000);
+  expect(await page.getByText(/not sent|nothing left your account|your money stays here/i).count(), "the page never says it was not sent").toBe(0);
+  expect(answered.map((a) => a.status), "the burn was posted once, and the sponsor took it").toEqual([200]);
+  const link = await page.getByRole("link", { name: /Public record/ }).getAttribute("href");
+  expect(link ?? "", "the page names the burn by the sponsor's hash, which it was never told").toContain(answered[0]!.hash);
+  await stepDone(page, "Confirmed by Circle.", 180_000);
+  await stepDone(page, ARRIVED, 180_000);
+  console.log(`\n✅ the answer was lost and the page found the burn: ${link}\n`);
 });
