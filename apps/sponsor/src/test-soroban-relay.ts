@@ -30,6 +30,7 @@ import {
   type Transaction,
   type FeeBumpTransaction,
 } from "@stellar/stellar-sdk";
+import { wranglerVar } from "./cli/deployment.js";
 import { FEE_BUDGET_REFUSAL, isPublicRefusal } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
 import { CLAIM_LOCK_SECONDS } from "./lib/claim-lock.js";
@@ -423,6 +424,21 @@ function clearKv() {
   delete process.env.KV_REST_API_TOKEN;
 }
 
+/**
+ * Run under the caps the mainnet Worker really carries: every cap named in wrangler.toml's
+ * [env.mainnet.vars], and a name it leaves out unset. Returns what puts the suite's own back.
+ */
+function useMainnetCaps(): () => void {
+  const names = ["STELLAR_NETWORK", "MIN_DROP_USDC", "MAX_DROP_USDC", "MAX_DAY_USDC", "MAX_DAY_USDC_PER_SENDER", "CAPS_FAIL_CLOSED", "MAX_DAY_FEE_XLM", "MAX_POOL_SLOTS"];
+  const put = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  for (const name of names) put(name, wranglerVar("mainnet", name));
+  return () => saved.forEach(([name, value]) => put(name, value));
+}
+
 /** The sponsor that really signs, for the branches past the guard (nothing is submitted: the RPC is the fake). */
 const realSigner = signerFromSecret(sponsor.secret());
 
@@ -619,7 +635,23 @@ async function main() {
      rather than a refusal. The important property is the direction of failure: [env.mainnet.vars]
      redeclares the variable block instead of inheriting it, so a MAX_POOL_SLOTS left out there is
      undefined, and undefined must mean SIX, never the testnet thirty. */
-  console.log("[5] mainnet: group links are open, and bounded tightly");
+  console.log("[5] mainnet, under the caps its Worker carries (wrangler.toml): group links are open, and bounded tightly");
+  const backToTestnetCaps = useMainnetCaps();
+  installFakeKv(); // mainnet counts the day in the store and relays nothing without one
+  const mainnetDeposit = (stroops: bigint) =>
+    relayDeposit(MAINNET, buildInvoke({ fn: "deposit", args: depositArgs(stroops), network: Networks.PUBLIC }));
+  check("a $5 deposit, exactly the per-transfer cap, is relayed", (await mainnetDeposit(usdc(5))).accepted);
+  const overMainnetCap = await mainnetDeposit(usdc(5) + 1n);
+  check(
+    "one stroop above $5 is refused, and the sender can read why",
+    !overMainnetCap.accepted && overMainnetCap.publicRefusal && /5\.0000001 USDC exceeds the per-drop cap of 5 USDC/.test(overMainnetCap.message),
+    overMainnetCap.message,
+  );
+  const overMainnetPool = await relayDeposit(
+    MAINNET,
+    buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(6), xdr.ScVal.scvU32(2)), network: Networks.PUBLIC }),
+  );
+  check("a $6 pool of two is refused by the same cap: it binds the pot, not the share", !overMainnetPool.accepted && /6 USDC exceeds the per-drop cap of 5 USDC/.test(overMainnetPool.message), overMainnetPool.message);
   const mainnetPool = await relayDeposit(
     MAINNET,
     buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(3), xdr.ScVal.scvU32(6)), network: Networks.PUBLIC }),
@@ -629,19 +661,10 @@ async function main() {
     "a 2-seat $2.50-a-share pool is relayed too: $5 is the pot cap, and the pot is what the cap binds",
     (await relayDeposit(MAINNET, buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(5), xdr.ScVal.scvU32(2)), network: Networks.PUBLIC }))).accepted,
   );
-  /* With the deployed mainnet configuration (MAX_POOL_SLOTS = "6" in [env.mainnet.vars]) the
-     seventh seat is the first one refused. The surrounding file leaves the variable at "30", which
-     mainnet clamps to its own ceiling of 8, so this check sets what the Worker actually carries. */
-  const mainnetSeven = await (async () => {
-    const saved = process.env.MAX_POOL_SLOTS;
-    process.env.MAX_POOL_SLOTS = "6";
-    const r = await relayDeposit(
-      MAINNET,
-      buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(3.5), xdr.ScVal.scvU32(7)), network: Networks.PUBLIC }),
-    );
-    if (saved !== undefined) process.env.MAX_POOL_SLOTS = saved;
-    return r;
-  })();
+  const mainnetSeven = await relayDeposit(
+    MAINNET,
+    buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(3.5), xdr.ScVal.scvU32(7)), network: Networks.PUBLIC }),
+  );
   check("7 seats is refused under the deployed mainnet configuration", !mainnetSeven.accepted && /between 2 and 6 shares/.test(mainnetSeven.message), mainnetSeven.message);
   check("and the sender can read why", mainnetSeven.publicRefusal);
   check("an ABSENT MAX_POOL_SLOTS means 6 on mainnet, not the testnet 30", await (async () => {
@@ -658,10 +681,11 @@ async function main() {
     if (saved !== undefined) process.env.MAX_POOL_SLOTS = saved;
     return !past.accepted && /between 2 and 8 shares/.test(past.message);
   })());
-  check(
-    "a one-to-one deposit on mainnet is untouched by any of this",
-    (await relayDeposit(MAINNET, buildInvoke({ fn: "deposit", args: depositArgs(usdc(1)), network: Networks.PUBLIC }))).accepted,
-  );
+  check("a one-to-one deposit on mainnet is untouched by any of this", (await mainnetDeposit(usdc(1))).accepted);
+  clearKv();
+  const uncounted = await mainnetDeposit(usdc(1));
+  check("without a store to count the day in, mainnet relays no deposit at all", !uncounted.accepted && uncounted.publicRefusal, uncounted.message);
+  backToTestnetCaps();
   /* The claim half opens with the pool: what it must NOT do is refuse for the old reason. The link
      is deliberately a byte short, so it fails the local length check BEFORE any RPC call: this
      suite is part of the offline gate and must never reach the network. Reaching that message at
