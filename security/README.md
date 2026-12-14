@@ -15,7 +15,7 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | File | What it holds |
 |---|---|
 | [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model, in the Stellar docs' STRIDE template, with the data-flow diagram. Covers threats, mitigations with file references, and residual risk. |
-| MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the links to it in the other files do not resolve yet. |
+| MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the other files name it without a link. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
 | [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22) and again on 2026-12-14 (row 23). |
 | [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-14), with its fix and status. Open findings are stated as open. |
@@ -128,7 +128,7 @@ which file.
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `bf59be91` (tag `a1e0a6d`), deployed 2026-12-14 09:51:54 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
+| Sponsor Worker | version `f088cd20` (tag `de0264e`), deployed 2026-12-14 14:25:08 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
 | Sponsor signer | environment hot key | environment hot key |
 
 **Mainnet lags this package.** Mainnet runs 0.2.0, and its Worker runs the 2026-10-10 build without
@@ -220,7 +220,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
   publicly or goes to reviewers on request. Until then it is not in the repository.
-- **Open findings are open.** REMEDIATION_LOG.md has 167 rows; 28 are open and 20 partly fixed.
+- **Open findings are open.** REMEDIATION_LOG.md has 167 rows; 25 are open and 15 partly fixed.
 
 ## Reporting a vulnerability
 

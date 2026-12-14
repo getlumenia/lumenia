@@ -43,3 +43,16 @@ git rev-parse a1e0a6d^{tree} 9476cda^{tree}   # prints the same tree twice
 | `9a7f566` | the watchdog reads every ledger, refusals say what was wrong | `ab58e3d` to `2ba0154` | 7 |
 | `b6ddf52` | the nightly browser run and the weekly contract run | `1b95cad` to `8870ef8` | 5 |
 | `3d2a305` | the rehearsal, the live Base mint, the log after the week's pass | `fe91e39` to `1c45d95` | 6 |
+
+## The last commits got new dates
+
+At 14:52 UTC the 25 commits after `1c45d95` were written again, because GitHub lists a pull request by date
+and showed some of them before the first ones. Their files are the same, except where a document names one
+of them. Two of the earlier names stand next to a Worker version or a CI run:
+
+| Earlier | Now | Where it stands |
+|---|---|---|
+| `de0264e` | `14c3016` | the tag of testnet version `f088cd20` |
+| `a043667` | `48cbb3c` | CI run 49310424834 |
+
+They stay readable under `refs/archive/sow3-engineering-2026-12-14-evening`.

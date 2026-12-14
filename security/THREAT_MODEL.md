@@ -10,7 +10,7 @@ It has four parts:
 4. Did we do a good job?
 
 Threat IDs (`Spoof.1`, `Tamper.4`, ...) are stable. [INVARIANTS.md](INVARIANTS.md),
-[MONITORING_PLAN.md](MONITORING_PLAN.md) and [REMEDIATION_LOG.md](REMEDIATION_LOG.md) cite them.
+MONITORING_PLAN.md and [REMEDIATION_LOG.md](REMEDIATION_LOG.md) cite them.
 Finding IDs (`P0-13`, `S1`, `PK-5`, ...) are rows of the remediation log.
 
 This model covers two things:
@@ -97,7 +97,7 @@ Each value below was read from the network or from the Workers' public `/health`
 | Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker | version `bf59be91` (commit `a1e0a6d`), deployed 2026-12-14 09:51:54 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
+| Sponsor Worker | version `f088cd20` (tag `de0264e`), deployed 2026-12-14 14:25:08 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
@@ -673,7 +673,7 @@ remains.
   1; Horizon, 2026-12-11). Each governance transaction therefore carries the signatures that
   authorized it.
 - **Repudiate.2.R.2**: every governance action emits an event, and the watchdog pages each one
-  ([MONITORING_PLAN.md](MONITORING_PLAN.md)).
+  (MONITORING_PLAN.md).
 
   | Version | Events |
   |---|---|
@@ -1045,7 +1045,7 @@ and risks no money.
     therefore be returned before the new code can run.
 - **Elevation.1.R.3** (contract): in this bytecode the owner can never move escrowed funds, and
   pause and limits never block an exit (invariants 13 and 14).
-- **Elevation.1.R.4**: watching ([MONITORING_PLAN.md](MONITORING_PLAN.md)).
+- **Elevation.1.R.4**: watching (MONITORING_PLAN.md).
   - `upgrade_proposed` and `limits_proposed` page CRITICAL.
   - Any change of the running code hash halts the sponsor, unless it was announced in
     `LUMENDROP_WASM_NEXT`.

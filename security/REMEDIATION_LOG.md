@@ -6,7 +6,7 @@ no third-party audit has been done yet.
 
 The reviews themselves are private working documents. This log copies their findings, not their
 context. Threat IDs (`Tamper.4`, `DoS.10`, ...) point to [THREAT_MODEL.md](THREAT_MODEL.md) and
-monitor IDs to [MONITORING_PLAN.md](MONITORING_PLAN.md).
+monitor IDs to MONITORING_PLAN.md.
 
 ## Sources
 
