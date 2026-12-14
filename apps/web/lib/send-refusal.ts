@@ -32,7 +32,8 @@ export function sendRefusalWords(e: unknown): string | null {
   if (message === "couldn't reach the sponsor") return w.offline;
   if (/(?:->|→) 429:/.test(message)) return w.tooMany;
   if (!why) return null;
-  if (/\bhalted\b/i.test(why)) return copy.errors.linksPaused;
+  // The halt refuses claims too, so it never says that links already out keep working.
+  if (/\bhalted\b/i.test(why)) return w.halted;
   if (/network is busy/i.test(why)) return w.busy;
   if (/has expired; build and sign it again/i.test(why)) return w.tooLate;
   // One sender's share of the day: dollars in links, or payments sent straight to an account.

@@ -33,7 +33,7 @@ const CASES: Array<[string, Error, string | null]> = [
   ["a share that is too small", answer(400, "each share is below the minimum we will sponsor (0.0100000 USDC)"), w.shareTooSmall("$0.01")],
   ["too many shares", answer(400, "a group link holds between 2 and 30 shares"), w.shares(2, 30)],
   ["too many tries", answer(429, "per-IP rate limit exceeded"), w.tooMany],
-  ["the pause", answer(503, "sponsor temporarily halted"), copy.errors.linksPaused],
+  ["the halt", answer(503, "sponsor temporarily halted"), w.halted],
   ["a busy network", answer(503, "the network is busy; try again shortly"), w.busy],
   ["a transaction past its own deadline", answer(400, "that transaction has expired; build and sign it again"), w.tooLate],
   ["a counter that cannot be read", answer(400, "canary cap: daily cap counter unavailable (fail-closed): the store did not answer within 2000 ms"), w.notNow],
@@ -53,6 +53,7 @@ const sentences = CASES.flatMap(([, , words]) => (words ? [words] : []));
 ok("every one of them says the money has not moved", sentences.every((s) => /Your money hasn't moved/.test(s)));
 ok("and none carries the machinery's words", sentences.every((s) => !/sponsor|escrow|usdc|gas|stellar|canary|fee|\{|\d{3}:/i.test(s)), sentences.find((s) => /sponsor|escrow|usdc|gas|stellar|canary|fee|\{|\d{3}:/i.test(s)));
 ok("a day's limit never asks for another try today", [w.ourDay, w.yourPayments(5)].every((s) => /tomorrow/.test(s) && !/in a moment|then try again/.test(s)));
+ok("the halt never says that links keep working, since it refuses claims too", !/keep working/.test(w.halted) && /keep working/.test(copy.errors.linksPaused));
 ok("an escaped quote in the reason does not cut it short", sponsorReason(answer(400, 'the "x" is wrong')) === 'the \\"x\\" is wrong');
 ok("a value that is not an error is not a refusal", sendRefusalWords(null) === null && sendRefusalWords(undefined) === null && sponsorReason(42) === "");
 

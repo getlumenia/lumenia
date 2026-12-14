@@ -292,6 +292,7 @@ export const copy = {
     linkLimit: "That's more than one link can hold right now. Your money hasn't moved. Try a smaller amount.",
     escrowLimit:
       "All open links together can hold only so much, and this one would go over it. Your money hasn't moved. Try a smaller amount, or try again later.",
+    // The escrow's own pause, which never stops a claim. The service's halt stops both: sendRefusals.halted.
     linksPaused: "New links are paused right now. Your money hasn't moved, and links already out keep working. Please try again later.",
     notEnough: "That's more than you have. Your money hasn't moved.",
     linkNotMade: "We couldn't make that link. Your money hasn't moved.",
@@ -311,6 +312,7 @@ export const copy = {
   sendRefusals: {
     offline: "We couldn't reach Lumenia. Your money hasn't moved. Check your connection and try again.",
     tooMany: "Too many tries in a minute. Your money hasn't moved. Wait a moment, then try again.",
+    halted: "Lumenia is paused right now. Your money hasn't moved, and nothing on a link is lost. Please try again later.",
     busy: "The network is busy right now. Your money hasn't moved. Try again in a moment.",
     tooLate: "That took too long to reach us. Your money hasn't moved. Check that this device's clock is right, then try again.",
     yourDay: (limit: string) => `That goes over your limit of ${limit} a day. Your money hasn't moved. Try a smaller amount, or try again tomorrow.`,
