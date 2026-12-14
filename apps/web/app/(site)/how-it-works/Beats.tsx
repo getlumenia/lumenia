@@ -20,9 +20,9 @@
  */
 "use client";
 
-import { useRef } from "react";
-import Link from "next/link";
-import { useInView } from "motion/react";
+import { useEffect, useRef } from "react";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
+import { observeArrival } from "../../../components/site/Reveal";
 
 const BEATS = [
   {
@@ -103,14 +103,14 @@ const BEATS = [
 
 function Beat({ beat, i }: { beat: (typeof BEATS)[number]; i: number }) {
   const ref = useRef<HTMLElement>(null);
-  // `once` so the trail stays drawn behind you — a connector that un-draws on the way back up reads
+  // Once, so the trail stays drawn behind you: a connector that un-draws on the way back up reads
   // as a glitch, not a transition.
-  const inView = useInView(ref, { once: true, amount: 0.4 });
+  useEffect(() => (ref.current ? observeArrival(ref.current, 0.4) : undefined), []);
   return (
-    <article className="hw-beat" data-in={inView} ref={ref}>
+    <article className="hw-beat" ref={ref}>
       <span className="hw-beat-mark" aria-hidden="true">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="hw-beat-icon" src={beat.icon} alt="" loading="lazy" decoding="async" />
+        <img className="hw-beat-icon" src={beat.icon} width={158} height={161} alt="" loading="lazy" decoding="async" />
       </span>
       <h3 className="hw-beat-h">
         <span className="hw-beat-n" aria-hidden="true">

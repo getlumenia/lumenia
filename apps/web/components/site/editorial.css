@@ -44,7 +44,7 @@
    rule above still applies to the first child; these add the section rhythm those two pages need
    without a second stylesheet. */
 .ed-prose h2 {
-  margin-top: .7em; font-family: "Sentient", Georgia, serif; font-weight: 600;
+  margin-top: .7em; font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(19px, 2vw, 23px); line-height: 1.2; letter-spacing: -.015em; color: var(--pw-ink);
 }
 .ed-prose ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .55em }
@@ -81,7 +81,7 @@
 }
 .ed-item:last-child { border-bottom: 1px solid var(--pw-line) }
 .ed-item-t {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(19px, 2.1vw, 25px); line-height: 1.15; letter-spacing: -.015em; color: var(--pw-ink);
   transition: color .2s;
 }
@@ -107,7 +107,7 @@
 .ed-group-head { display: flex; align-items: center; gap: 10px }
 .ed-group-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--tone) }
 .ed-group-t {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(20px, 2.2vw, 27px); line-height: 1.1; letter-spacing: -.015em; color: var(--pw-ink);
 }
 .ed-group-note { margin-left: auto; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tone) }
@@ -129,14 +129,14 @@
    technical page, so the mono ids are on-brand here. */
 .ed-rails { max-width: 66ch; margin: clamp(48px, 7vh, 76px) auto 0; display: flex; flex-direction: column; gap: 16px }
 .ed-rails-h {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(22px, 2.4vw, 30px); line-height: 1.1; letter-spacing: -.015em; color: var(--pw-ink);
 }
 .ed-rails-p { margin-bottom: 8px; font-size: clamp(15.5px, 1.6vw, 17.5px); line-height: 1.6; color: var(--pw-muted) }
 .ed-rail { border: 1px solid var(--pw-line); border-radius: 16px; background: var(--pw-surface); padding: clamp(16px, 2.4vw, 22px) clamp(16px, 2.6vw, 24px) }
 .ed-rail-h {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px;
-  font-family: "Sentient", Georgia, serif; font-weight: 600; font-size: clamp(18px, 2vw, 22px); line-height: 1.15; color: var(--pw-ink);
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; font-size: clamp(18px, 2vw, 22px); line-height: 1.15; color: var(--pw-ink);
 }
 .ed-rail-h code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-weight: 500; color: var(--pw-muted);

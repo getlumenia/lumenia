@@ -57,7 +57,7 @@
 }
 .ex-steps-inner { max-width: 940px; margin: 0 auto }
 .ex-steps-h {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(24px, 3vw, 38px); line-height: 1.06; letter-spacing: -.02em; color: var(--pw-ink);
 }
 .ex-steps-list {
@@ -68,7 +68,7 @@
    brand.md section 8 rules out. */
 .ex-step { border-top: 2px solid color-mix(in srgb, var(--pw-accent) 45%, transparent); padding-top: 16px }
 .ex-step-t {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(18px, 2vw, 23px); line-height: 1.15; letter-spacing: -.01em; color: var(--pw-ink);
 }
 .ex-step-b { margin-top: 9px; font-size: clamp(14.5px, 1.5vw, 16px); line-height: 1.55; color: var(--pw-muted) }

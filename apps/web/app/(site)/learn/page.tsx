@@ -10,7 +10,7 @@
  * vocabulary-law safe (money + people, no crypto terms).
  */
 import type { Metadata } from "next";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { GUIDES } from "../../../lib/learn";
 import { Footer } from "../../../components/site/sections/Footer";
 import "../../../components/site/page.css";

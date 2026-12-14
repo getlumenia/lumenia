@@ -18,7 +18,7 @@
  */
 import type { Metadata } from "next";
 import Image from "next/image";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { Footer } from "../../../components/site/sections/Footer";
 import { testnetConfig } from "../../../lib/network";
 import { MAINNET_ESCROW_CONTRACT } from "../../../lib/public-numbers";

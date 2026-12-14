@@ -21,7 +21,7 @@
 .pg {
   background: var(--pw-paper);
   color: var(--pw-ink);
-  font-family: "Switzer", ui-sans-serif, system-ui, sans-serif;
+  font-family: "Switzer", "Switzer Fallback", ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 .pg :where(h1, h2, h3, p) { margin: 0 }
@@ -52,7 +52,7 @@
    used here it broke a two-column heading over four lines and read as a cramped billboard. */
 .pg-h1 {
   margin-top: 16px;
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(34px, 4.6vw, 60px); line-height: 1.04; letter-spacing: -.025em;
   color: var(--pw-ink); text-wrap: balance;
 }
@@ -86,7 +86,7 @@
    page in the group can open with one. It sits BELOW the hero text, which stays the LCP on every
    page here (see the .pg-hero note above), so the image loads lazily via next/image and never
    competes for the LCP. Column-width by default; a page may override max-width. The illustrations
-   themselves are the same soft-3D set catalogued at /brand-kit/assets and used on the landing +
+   themselves are the same soft-3D set shown on /brand and used on the landing +
    /how-it-works — il-home (arrival), il-request (an open hand, ask to be paid), il-onboard (a
    doorway of light). */
 .pg-figure { position: relative; z-index: 2; max-width: 66ch; margin: 0 auto }

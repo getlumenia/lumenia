@@ -9,11 +9,7 @@
  * never installed a wallet. The struck-through list borrows the subtraction motif the Fears section
  * establishes (name the thing, then take it away).
  */
-"use client";
-
-import { motion } from "motion/react";
-
-const EASE = [0.2, 0.7, 0.2, 1] as const;
+import { Reveal } from "../Reveal";
 
 // What everyone else asks the RECEIVER to do first. Struck through as they scroll in.
 const ASKS = ["An app to install", "An account to open", "A secret phrase to keep safe", "Coins to buy first"];
@@ -22,13 +18,7 @@ export function Difference() {
   return (
     <section className="diff">
       <div className="diff-inner">
-        <motion.div
-          className="diff-copy"
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.5 }}
-          transition={{ duration: 0.6, ease: EASE }}
-        >
+        <Reveal className="diff-copy">
           <p className="diff-eyebrow">
             <span className="diff-dot" aria-hidden="true" />
             The difference
@@ -39,41 +29,22 @@ export function Difference() {
             them. Send a link, they tap it, and the dollars are theirs. Nothing to set up, and
             receiving is free.
           </p>
-        </motion.div>
+        </Reveal>
 
         <ul className="diff-list">
           {/* Labelled, because four struck-through lines on their own read as OUR list of
               requirements rather than the one we're taking away. */}
-          <motion.li
-            className="diff-label"
-            initial={{ opacity: 0 }}
-            whileInView={{ opacity: 1 }}
-            viewport={{ once: true, amount: 0.6 }}
-            transition={{ duration: 0.4, ease: EASE }}
-          >
+          <Reveal as="li" className="diff-label" y={0} amount={0.6} duration={0.4}>
             What they&apos;d need anywhere else
-          </motion.li>
+          </Reveal>
           {ASKS.map((ask, i) => (
-            <motion.li
-              key={ask}
-              className="diff-ask"
-              initial={{ opacity: 0, x: -12 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true, amount: 0.6 }}
-              transition={{ duration: 0.45, delay: i * 0.09, ease: EASE }}
-            >
+            <Reveal as="li" key={ask} className="diff-ask" x={-12} y={0} amount={0.6} duration={0.45} delay={i * 0.09}>
               <span className="diff-ask-text">{ask}</span>
-            </motion.li>
+            </Reveal>
           ))}
-          <motion.li
-            className="diff-answer"
-            initial={{ opacity: 0, y: 10 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.6 }}
-            transition={{ duration: 0.5, delay: ASKS.length * 0.09 + 0.1, ease: EASE }}
-          >
+          <Reveal as="li" className="diff-answer" y={10} amount={0.6} duration={0.5} delay={ASKS.length * 0.09 + 0.1}>
             None of it. They open a link.
-          </motion.li>
+          </Reveal>
         </ul>
       </div>
     </section>

@@ -41,6 +41,8 @@ const nextConfig: NextConfig = {
       { source: "/near", destination: "/try", permanent: true },
       { source: "/near/send", destination: "/try/send", permanent: true },
       { source: "/near/ledger", destination: "/ledger", permanent: true },
+      // The brand has one page. The old working folder of studies behind /brand-kit is gone.
+      { source: "/brand-kit/:path*", destination: "/brand", permanent: true },
     ];
   },
 
@@ -97,11 +99,6 @@ const nextConfig: NextConfig = {
       ...origin(process.env.NEXT_PUBLIC_NEAR_RELAYER_URL ?? "https://lumenia-sponsor.avakit.workers.dev/near"),
       "https://1click.chaindefuser.com",
     ];
-    // /brand-kit pulls Fontshare + Google Fonts, and 404s in production — so those hosts are
-    // allowed in development only, and the shipped policy never mentions them.
-    const styleExtra = dev ? " https://api.fontshare.com https://fonts.googleapis.com" : "";
-    const fontExtra = dev ? " https://cdn.fontshare.com https://fonts.gstatic.com" : "";
-
     const csp = [
       "default-src 'self'",
       /* `wasm-unsafe-eval` is required, not optional: Argon2id runs as WebAssembly (hash-wasm), and
@@ -114,8 +111,8 @@ const nextConfig: NextConfig = {
        * compiling WebAssembly and nothing else, so eval() of strings stays blocked and the
        * no-remote-code property this policy exists for is untouched. */
       "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
-      `style-src 'self' 'unsafe-inline'${styleExtra}`,
-      `font-src 'self' data:${fontExtra}`,
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self' data:",
       "img-src 'self' data: blob:",
       `connect-src ${[...new Set(connect)].join(" ")}`,
       "worker-src 'self' blob:",
@@ -143,6 +140,24 @@ const nextConfig: NextConfig = {
     // amount/sender in the query); noindex at the header level closes that.
     return [
       { source: "/:path*", headers: baseline },
+      /* How long a browser may keep the site's own art without asking again. The default is "ask every
+         time": a returning visitor sent a question for every picture, and the landing's film is made of
+         hundreds. Later entries win over earlier ones for the same header.
+           - Pictures: a day, and then a month in which the old copy shows while a new one is fetched.
+           - Fonts and the film: for good. Their names never change meaning: a new cut of the film or of
+             a font goes in under a NEW name, because a browser that has the old one will not look again. */
+      {
+        source: "/brand-kit-assets/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=2592000" }],
+      },
+      {
+        source: "/brand-kit-assets/opening-frames/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/fonts/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
       {
         // The claim routes carry a bearer key: they keep the stricter no-referrer. Next emits
         // both entries, and the last Referrer-Policy wins, so this overrides the baseline here.

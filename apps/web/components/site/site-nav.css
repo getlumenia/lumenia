@@ -1,0 +1,53 @@
+/*
+ * What moves in the top nav (SiteNav.tsx), and the icon button it shares with ThemeToggle.tsx.
+ * Colours come from the surrounding scope (`.site-theme` on the site, `.app-pw` in the app).
+ */
+
+/* The landing's gate: the chrome, the wordmark and the links wait above the edge until the opening
+   has been scrolled past. Somebody arriving by keyboard gets them at once, since focus on something
+   invisible is worse than covering the opening's own wordmark. */
+.sn-gate {
+  pointer-events: auto;
+  transition: opacity .5s cubic-bezier(.2, .7, .2, 1), transform .5s cubic-bezier(.2, .7, .2, 1);
+}
+.sn[data-shown="false"] .sn-gate { opacity: 0; transform: translateY(-22px); pointer-events: none }
+.sn[data-shown="false"]:has(:focus-visible) .sn-gate { opacity: 1; transform: none; pointer-events: auto }
+
+/* One piece of glass. Phones and tablets get a nearly solid pill instead of the blur: blurring what
+   passes under a fixed bar is redone on every frame of a scroll, and a phone pays for that most. */
+.sn-glass {
+  background: color-mix(in srgb, var(--background) 75%, transparent);
+  box-shadow: 0 16px 44px -24px rgba(110, 95, 206, .55);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+.sn-menu.sn-glass { background: color-mix(in srgb, var(--background) 95%, transparent) }
+@media (hover: none) {
+  .sn-glass {
+    background: color-mix(in srgb, var(--background) 97.5%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+.sn-menu {
+  visibility: hidden; opacity: 0; transform: translateY(-8px); pointer-events: none;
+  transition: opacity .22s cubic-bezier(.2, .7, .2, 1), transform .22s cubic-bezier(.2, .7, .2, 1), visibility 0s .22s;
+}
+.sn-menu[data-open="true"] { visibility: visible; opacity: 1; transform: none; pointer-events: auto; transition-delay: 0s }
+
+.sn-icon {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border: 1px solid transparent; border-radius: 20px;
+  color: color-mix(in srgb, var(--foreground) 70%, transparent);
+  outline: none; -webkit-user-select: none; user-select: none;
+  transition: color .15s, background-color .15s, box-shadow .15s;
+}
+.sn-icon:hover, .sn-icon[aria-expanded="true"] { background: var(--muted); color: var(--foreground) }
+.sn-icon:active { transform: translateY(1px) }
+.sn-icon:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent) }
+
+@media (prefers-reduced-motion: reduce) {
+  .sn-gate, .sn-menu, .sn-menu[data-open="true"], .sn-icon { transition: none }
+  .sn[data-shown="false"] .sn-gate, .sn-menu { transform: none }
+}

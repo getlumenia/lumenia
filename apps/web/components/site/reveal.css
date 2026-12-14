@@ -1,0 +1,27 @@
+/*
+ * The arrival behind components/site/Reveal.tsx. `data-in` is set the first time the element is seen.
+ *
+ * The starting state is conditional on scripting: without a script nothing would ever set `data-in`,
+ * and the text would stay invisible. A browser that does not know the media feature skips the block
+ * and shows everything in place, which is the right way to be wrong.
+ */
+.rv {
+  transition:
+    opacity var(--rv-t, .6s) cubic-bezier(.2, .7, .2, 1) var(--rv-d, 0s),
+    transform var(--rv-t, .6s) cubic-bezier(.2, .7, .2, 1) var(--rv-d, 0s);
+}
+.rv[data-spring] {
+  transition:
+    opacity .3s ease-out var(--rv-d, 0s),
+    transform .9s cubic-bezier(.3, 1.55, .5, 1) var(--rv-d, 0s);
+}
+@media (scripting: enabled) {
+  .rv:not([data-in]) {
+    opacity: 0;
+    transform: translate(var(--rv-x, 0), var(--rv-y, 0)) scale(var(--rv-s, 1)) rotate(var(--rv-r, 0deg));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rv, .rv[data-spring] { transition: none }
+  .rv:not([data-in]) { opacity: 1; transform: none }
+}

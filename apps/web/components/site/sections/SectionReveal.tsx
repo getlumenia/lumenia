@@ -1,58 +1,43 @@
 /**
- * SectionReveal — a scroll-linked entry transition wrapper so every landing section hands off with
- * motion (the brand-kit transition feel, adapted to real variable-height content). It only animates
- * FLOW-SAFE properties (opacity / clip-path / filter) — never transform — so it can wrap sections
- * that contain `position:sticky` internals (the scrub reel, the pinned how-it-works) without breaking
- * their pinning. Sticky sections must use `dissolve` (opacity only); clip/filter can trap sticky.
- *
- * Kinds:
- *   dissolve — opacity fade (the sticky-safe default)
- *   curtain  — a top-down clip-path reveal (no bg show-through; good for paper sections)
- *   iris     — an expanding circular clip-path reveal (dramatic; the Stellar strip)
- *   focus    — a blur→sharp "focus pull" (opacity kept high so no dark tint)
+ * SectionReveal: an expanding circle that opens a section as it scrolls in (the brand kit's "iris").
+ * It is the dramatic entrance, so it is used once: the strip on /how-it-works where the ledger is
+ * named. The circle follows the scroll, from the section peeking in (its top at 92% of the screen)
+ * to mostly in view (32%), and nothing runs before or after that. It moves clip-path and opacity
+ * only, never transform, so it can wrap a section with sticky content inside.
  */
 "use client";
 
-import { useRef } from "react";
-import { motion, useScroll, useTransform, useReducedMotion } from "motion/react";
+import { useEffect, useRef } from "react";
+import { onScrollFrame } from "../scroll-frame";
+import { clamp } from "./utils";
 
-type Kind = "dissolve" | "curtain" | "iris" | "focus";
-
-export function SectionReveal({
-  kind = "dissolve",
-  className,
-  children,
-}: {
-  kind?: Kind;
-  className?: string;
-  children: React.ReactNode;
-}) {
+export function SectionReveal({ className, children }: { className?: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  const reduce = useReducedMotion();
-  // Span the entry so the transition is actually visible: from the section just peeking in (92%
-  // down) to mostly in view (32% down).
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 92%", "start 32%"] });
 
-  const opacity = useTransform(scrollYProgress, [0, 0.8], [0.45, 1]);
-  const opacityHigh = useTransform(scrollYProgress, [0, 0.7], [0.65, 1]);
-  const blur = useTransform(scrollYProgress, [0, 0.7], ["blur(6px)", "blur(0px)"]);
-  const curtain = useTransform(scrollYProgress, [0, 0.85], ["inset(0% 0% 100% 0%)", "inset(0% 0% 0% 0%)"]);
-  const iris = useTransform(scrollYProgress, [0, 0.95], ["circle(32% at 50% 46%)", "circle(150% at 50% 50%)"]);
-
-  if (reduce) return <div className={className}>{children}</div>;
-
-  const style =
-    kind === "curtain"
-      ? { clipPath: curtain, WebkitClipPath: curtain }
-      : kind === "iris"
-        ? { opacity: opacityHigh, clipPath: iris, WebkitClipPath: iris }
-        : kind === "focus"
-          ? { opacity: opacityHigh, filter: blur }
-          : { opacity };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let shown = -1;
+    const stop = onScrollFrame((_, vh) => {
+      const t = clamp((0.92 * vh - el.getBoundingClientRect().top) / (0.6 * vh));
+      if (t === shown) return;
+      shown = t;
+      return () => {
+        const open = clamp(t / 0.95);
+        el.style.opacity = t >= 0.7 ? "" : (0.65 + (0.35 * t) / 0.7).toFixed(3);
+        el.style.clipPath = open === 1 ? "" : `circle(${(32 + 118 * open).toFixed(1)}% at 50% ${(46 + 4 * open).toFixed(1)}%)`;
+      };
+    });
+    return () => {
+      stop();
+      el.style.opacity = "";
+      el.style.clipPath = "";
+    };
+  }, []);
 
   return (
-    <motion.div ref={ref} className={className} style={style}>
+    <div ref={ref} className={className}>
       {children}
-    </motion.div>
+    </div>
   );
 }

@@ -3,11 +3,8 @@
  * struck through in periwinkle on scroll (the subtraction motif), then the calm answer resolves.
  * Alternating editorial layout, not a card grid (brand.md §8).
  */
-"use client";
-
-import { useRef } from "react";
-import { motion, useInView } from "motion/react";
 import { AmbientVideo } from "../AmbientVideo";
+import { Reveal } from "../Reveal";
 
 // Each fear carries a soft-3D icon from the brand-kit icon set (icons-core, bg-removed) — the wall
 // being taken down: receive-without-a-wallet (hand), no-seed-words (key), it's-real (check), safe (shield).
@@ -39,24 +36,16 @@ const FEARS = [
 ];
 
 function FearBeat({ worry, lead, rest, icon, i }: { worry: string; lead: string; rest: string; icon: string; i: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const inView = useInView(ref, { once: true, amount: 0.5 });
+  // `data-in` on the beat (set by Reveal) is also what strikes the worry through: see landing.css.
   return (
-    <motion.div
-      ref={ref}
-      className={`fear${inView ? " in" : ""}`}
-      initial={{ opacity: 0, y: 22 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.4 }}
-      transition={{ duration: 0.5, delay: (i % 2) * 0.08, ease: [0.2, 0.7, 0.2, 1] }}
-    >
+    <Reveal className="fear" y={22} amount={0.45} duration={0.5} delay={(i % 2) * 0.08}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className="fear-icon" src={icon} loading="lazy" decoding="async" alt="" aria-hidden="true" />
+      <img className="fear-icon" src={icon} width={160} height={162} loading="lazy" decoding="async" alt="" aria-hidden="true" />
       <p className="fear-worry">{worry}</p>
       <p className="fear-answer">
         <strong>{lead}</strong> {rest}
       </p>
-    </motion.div>
+    </Reveal>
   );
 }
 
@@ -70,24 +59,13 @@ export function Fears() {
       <div className="fears-scrim" aria-hidden="true" />
       <div className="fears-inner">
         <div className="fears-head">
-          <motion.p
-            className="fears-eyebrow"
-            initial={{ opacity: 0, y: 10 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.8 }}
-          >
+          <Reveal as="p" className="fears-eyebrow" y={10} amount={0.8}>
             <span className="fears-dot" />
             The part that scares people
-          </motion.p>
-          <motion.h2
-            className="fears-title"
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.6 }}
-            transition={{ duration: 0.6, ease: [0.2, 0.7, 0.2, 1] }}
-          >
+          </Reveal>
+          <Reveal as="h2" className="fears-title" y={16} amount={0.6}>
             Four walls. We take them down.
-          </motion.h2>
+          </Reveal>
         </div>
         <div className="fears-list">
           {FEARS.map((f, i) => (

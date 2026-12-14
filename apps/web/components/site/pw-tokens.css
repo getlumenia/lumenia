@@ -31,6 +31,7 @@
   --pw-line: #e5dfe8;
   --pw-accent: #6e5fce;
   --pw-accent-hover: #5f50c2;
+  --pw-accent-soft: #e8e3f7;
   --pw-on-accent: #f6f4fd;
   /* brand.md §4.3 — semantic, kept SEPARATE from the accent and functional only, never decorative.
      There is deliberately no success colour: the standing no-brand-green rule holds, and the accent
@@ -46,6 +47,7 @@
   --pw-line: #2c2536;
   --pw-accent: #b7ace8;
   --pw-accent-hover: #c7bef0;
+  --pw-accent-soft: #2a2338;
   --pw-on-accent: #1a1622;
   /* Lifted off #C4362B, which only reaches 3.2:1 on the dark ground. */
   --pw-danger: #e5695f;

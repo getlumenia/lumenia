@@ -74,16 +74,7 @@ export const viewport: Viewport = {
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
-      {/* Switzer 500 sets the landing's greeting bubble — the first type anyone reads there — and
-          the body copy on every other page in the group. Self-hosted, so this is a same-origin
-          preload on an already-open connection. */}
-      <link rel="preload" as="font" type="font/woff2" href="/fonts/switzer-500.woff2" crossOrigin="" />
-      {/* On the landing the wordmark IS the LCP element, but it is discovered late — it is an <img>
-          deep in a client component. Elsewhere in the group it is the nav mark, painted immediately.
-          Both variants are preloaded because the theme picks one before paint and a miss costs the
-          landing its LCP; they are 7.5 KB each. */}
-      <link rel="preload" as="image" href="/brand-kit-assets/logo-wordmark-t.svg" type="image/svg+xml" fetchPriority="high" />
-      <link rel="preload" as="image" href="/brand-kit-assets/logo-wordmark-dark.svg" type="image/svg+xml" fetchPriority="high" />
+      {/* SiteNav also asks for the two typefaces early; see the top of that component. */}
       <SiteNav />
       {children}
       <Analytics />
