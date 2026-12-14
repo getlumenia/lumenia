@@ -1084,14 +1084,14 @@ const handlers = {
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
-        const saved = await saveContact(body.list, body.email);
+        const saved = await saveContact(body.list, body.email, clientIp(request));
         if (!saved.ok) {
           if (saved.full) {
             const tell = notifyListFull(body.list).catch(() => undefined);
             if (ctx?.waitUntil) ctx.waitUntil(tell);
             else await tell;
           }
-          return json(503, { error: saved.reason });
+          return json(saved.status, { error: saved.reason });
         }
         // Asking for real money is a request TO somebody. The other two lists are notify-me
         // captures with nobody waiting on them, but this one had a person on the other end who

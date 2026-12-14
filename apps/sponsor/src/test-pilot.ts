@@ -36,7 +36,7 @@ import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { handleProofMessage, proofNonce } from "./lib/handles.js";
 import { idForEmail } from "./lib/recovery-otp.js";
 import { putBox } from "./lib/recovery-store.js";
-import { saveContact, listContacts, MAX_PER_LIST } from "./lib/waitlist.js";
+import { saveContact, listContacts, MAX_PER_LIST, NEW_PER_CONNECTION } from "./lib/waitlist.js";
 import { pilotListLines, pilotStatusLines, waitlistLines } from "./lib/pilot-report.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import worker, { resetHealthCache, withPilotSlot } from "./worker.js";
@@ -1588,7 +1588,22 @@ async function ownerCliChecks(): Promise<void> {
   check("the owner is told once a day, with no address in the mail", told.length === 1 && told[0]!.to?.[0] === OWNER && /lumenia:cashout/.test(told[0]!.text ?? "") && !/@example/.test(told[0]!.text ?? ""), `${told.length} mail(s)`);
   const other = await post("/waitlist", { list: "waitlist", email: "new@example.test" }, "203.0.113.91");
   check("...while the other lists go on", other.status === 200, String(other.status));
-  for (const k of ["OWNER_EMAIL", "RESEND_API_KEY"]) delete process.env[k];
+  // One connection cannot fill a list by itself: the bound of a day is on NEW addresses.
+  process.env.RATE_CAP = "1000";
+  const flood = async (n: number, ip: string) => post("/waitlist", { list: "waitlist", email: `flood-${n}@example.test` }, ip);
+  const answers: number[] = [];
+  for (let n = 0; n < NEW_PER_CONNECTION; n++) answers.push((await flood(n, `2001:db8:7:7::${n.toString(16)}`)).status);
+  const before = sets.get("lumenia:waitlist")!.size;
+  const over = await flood(NEW_PER_CONNECTION, "2001:db8:7:7:ffff::1");
+  check(
+    `one connection adds ${NEW_PER_CONNECTION} new addresses a day, a whole IPv6 allocation counted as one, and the next is not kept`,
+    answers.every((st) => st === 200) && over.status === 429 && /from this connection today/.test(String(over.json.error)) && sets.get("lumenia:waitlist")!.size === before,
+    JSON.stringify(over),
+  );
+  const onIt = await flood(0, "2001:db8:7:7::1");
+  const elsewhere = await flood(NEW_PER_CONNECTION, "203.0.113.92");
+  check("an address it already left is still answered, and another connection is not touched", onIt.status === 200 && elsewhere.status === 200, `${onIt.status} ${elsewhere.status}`);
+  for (const k of ["RATE_CAP", "OWNER_EMAIL", "RESEND_API_KEY"]) delete process.env[k];
   const st = pilotStatusLines("mainnet", R, await pilotStatus(R), await getPilotSrc(R));
   check("'pilot status' prints revoked and src", st.includes("  revoked:  true") && st.includes("  src:      -"), st.join(" | "));
   const sa = pilotStatusLines("mainnet", A, await pilotStatus(A), await getPilotSrc(A));

@@ -18,8 +18,9 @@
  * quoted as evidence in a funding document — folding a different intent into it would quietly
  * change a number somebody else is relying on.
  */
+import { countToday, dayCountKey } from "./day-count.js";
 import { postResend } from "./mail-budget.js";
-import { kvConfigFromEnv } from "./rate-limit.js";
+import { ipBucket, kvConfigFromEnv } from "./rate-limit.js";
 import { storeCommand } from "./store-command.js";
 
 const LISTS = new Set<string>(["waitlist", "cashout", "pilot"]);
@@ -33,10 +34,16 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export const MAX_PER_LIST = 5_000;
 
 /**
- * `added`: the address was NEW to the list. `ok: false`: it was not kept, and `reason` may be shown.
- * `full`: the list itself has no room left (tell the owner).
+ * The most NEW addresses one connection may add in a day, on all lists together: more than a room
+ * full of people on one network, and fifty days of work to fill a list.
  */
-export type SavedContact = { ok: true; added: boolean } | { ok: false; reason: string; full?: true };
+export const NEW_PER_CONNECTION = 100;
+
+/**
+ * `added`: the address was NEW to the list. `ok: false`: it was not kept; `reason` may be shown and
+ * `status` is what the route answers. `full`: the list itself has no room left (tell the owner).
+ */
+export type SavedContact = { ok: true; added: boolean } | { ok: false; status: 429 | 503; reason: string; full?: true };
 
 /**
  * Put an address on a list. The caller uses `added` to decide whether anyone needs telling: a set
@@ -46,7 +53,7 @@ export type SavedContact = { ok: true; added: boolean } | { ok: false; reason: s
  * The address goes in first and comes out again when there was no room for it, so somebody who is
  * already on a full list is told they are on it, and two people cannot both take the last place.
  */
-export async function saveContact(list: string, email: string): Promise<SavedContact> {
+export async function saveContact(list: string, email: string, connection = ""): Promise<SavedContact> {
   if (!LISTS.has(list)) throw new Error("unknown list");
   const clean = email.trim().toLowerCase();
   if (clean.length > 200 || !EMAIL_RE.test(clean)) throw new Error("invalid email");
@@ -65,12 +72,26 @@ export async function saveContact(list: string, email: string): Promise<SavedCon
     if (Number(await ask("SCARD", key)) > MAX_PER_LIST) {
       await ask("SREM", key, clean);
       console.error(`[contact:${list}] the list is full at ${MAX_PER_LIST} addresses: nothing was added`);
-      return { ok: false, reason: "This list is full right now.", full: true };
+      return { ok: false, status: 503, reason: "This list is full right now.", full: true };
+    }
+    const today = await countToday(
+      [
+        {
+          key: dayCountKey("contacts", Date.now(), `src:${ipBucket(connection.trim() || "unknown")}`),
+          max: NEW_PER_CONNECTION,
+          refusal: "Too many addresses came from this connection today. Try again tomorrow.",
+        },
+      ],
+      { counter: "the day's counter of new contacts" },
+    );
+    if (!today.ok) {
+      await ask("SREM", key, clean);
+      return { ok: false, status: 429, reason: today.reason! };
     }
     return { ok: true, added: true };
   } catch (e) {
     console.error(`[contact:${list}] ${e instanceof Error ? e.message : String(e)}`);
-    return { ok: false, reason: "This could not be saved. Try again in a minute." };
+    return { ok: false, status: 503, reason: "This could not be saved. Try again in a minute." };
   }
 }
 
