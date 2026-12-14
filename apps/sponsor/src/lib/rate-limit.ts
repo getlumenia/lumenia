@@ -149,10 +149,11 @@ export function kvConfigFromEnv(): KvConfig | null {
 /**
  * Fixed-window counter in the shared store: `true` = this request is over the limit. Bounded by
  * the store deadline (lib/store-fetch.ts): a stalled store is a store error, and the caller drops
- * to the in-memory buckets instead of holding the request.
+ * to the in-memory buckets instead of holding the request. The key names the network, so two
+ * Workers on one store do not spend each other's windows.
  */
 async function kvLimited(kv: KvConfig, key: string, cap: number, windowMs: number, now: number): Promise<boolean> {
-  const windowKey = `rl:${key}:${Math.floor(now / windowMs)}`;
+  const windowKey = `rl:${process.env.STELLAR_NETWORK ?? "testnet"}:${key}:${Math.floor(now / windowMs)}`;
   const res = await storeFetch(`${kv.url}/pipeline`, {
     method: "POST",
     headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },

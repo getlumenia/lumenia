@@ -27,7 +27,7 @@ import {
   PILOT_MAILED_SECONDS,
 } from "./lib/pilot.js";
 import { notifyPilotApproved, notifyPilotRejected } from "./lib/pilot-request.js";
-import { ipBucket, rateLimitKeys, checkRateLimit } from "./lib/rate-limit.js";
+import { ipBucket, rateLimitKeys, checkRateLimit, checkRateLimitDurable } from "./lib/rate-limit.js";
 import { SubmitUnconfirmedError } from "./lib/stellar.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { resetServiceCache } from "./lib/service.js";
@@ -719,6 +719,7 @@ async function main() {
   }
 
   await pilotStatusChecks();
+  await limiterWindowChecks();
   await signedProofChecks();
   await signedOutcomeChecks();
   await legacyPathChecks();
@@ -792,20 +793,43 @@ async function pilotStatusChecks(): Promise<void> {
   const answers: number[] = [];
   for (let i = 0; i < 40; i++) answers.push((await status(Keypair.random().publicKey(), IP)).status);
   check(
-    "40 status asks from one address are counted in their own bucket (rl:ip:ps:...)",
-    [...store.keys()].some((k) => k.startsWith(`rl:ip:ps:${IP}:`)),
+    "40 status asks from one address are counted in their own bucket (rl:<network>:ip:ps:...)",
+    [...store.keys()].some((k) => k.startsWith(`rl:mainnet:ip:ps:${IP}:`)),
     `${answers.filter((s) => s === 429).length} of 40 were 429`,
   );
-  check("and none of them in the value routes' per-IP bucket", ![...store.keys()].some((k) => k.startsWith(`rl:ip:${IP}:`)));
+  check("and none of them in the value routes' per-IP bucket", ![...store.keys()].some((k) => k.startsWith(`rl:mainnet:ip:${IP}:`)));
   const claim = await post("/v2-claim", { method: "nope", linkHex: "00", payout: Keypair.random().publicKey(), sigHex: "00" }, IP);
   check("so /v2-claim from that address is not a 429", claim.status !== 429, `${claim.status} ${JSON.stringify(claim.json)}`);
   const Wx = Keypair.random().publicKey();
   const IP2 = "203.0.113.61";
   for (let i = 0; i < 5; i++) await status(Wx, IP2);
-  const counted = [...store.entries()].filter(([k]) => k.startsWith(`rl:acct:ps:${Wx}:`)).reduce((n, [, v]) => n + Number(v), 0);
+  const counted = [...store.entries()].filter(([k]) => k.startsWith(`rl:mainnet:acct:ps:${Wx}:`)).reduce((n, [, v]) => n + Number(v), 0);
   check("5 status asks for one wallet are counted under acct:ps:<wallet>", counted === 5, `counted ${counted}`);
   const deposit = await post("/v2-deposit", { xdr: "AAAA", senderPublicKey: Wx }, IP2);
   check("so /v2-deposit naming that wallet does not get the per-account 429", deposit.status !== 429, `${deposit.status} ${JSON.stringify(deposit.json)}`);
+  clearMainnetEnv();
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [15b] Whose window a request spends: its own network's, its own address's, its own route's.
+ * ------------------------------------------------------------------------------------------ */
+async function limiterWindowChecks(): Promise<void> {
+  console.log("[15b] a request spends only its own network's, its own caller's and its own route's window");
+  installFakeKv();
+  mainnetEnv();
+  delete process.env.RATE_CAP; // the defaults the mainnet Worker runs: 30 per IP, 5 per account
+  delete process.env.ACCOUNT_RATE_CAP;
+
+  // Two Workers on one store.
+  const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 30, accountWindowMs: 60_000 };
+  const t = Date.now();
+  const askOn = async (network: string) => {
+    process.env.STELLAR_NETWORK = network;
+    return (await checkRateLimitDurable("203.0.113.74", undefined, cfg, t)).limited;
+  };
+  const spent = [await askOn("testnet"), await askOn("testnet"), await askOn("testnet")];
+  check("a window spent on testnet is not spent on mainnet", spent.join() === "false,false,true" && !(await askOn("mainnet")), spent.join());
+
   clearMainnetEnv();
 }
 
