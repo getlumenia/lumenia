@@ -25,6 +25,7 @@ monitor IDs to MONITORING_PLAN.md.
 | 2026-12-14 | The rehearsal of the returns on LumenDrop 0.4.0, and the Base mint's re-checks against live services | `PK-25` to `PK-27`, `BM-22` |
 | 2026-12-14 | A pass over the web client's open rows, with every browser test repeated on the result | `PK-28` |
 | 2026-12-14 | A second pass over the open rows of sections 3, 4 and 7, the same evening | `PK-29` to `PK-37` |
+| 2026-12-14 | A read of the follow-up branch before its merge, by reviewers that had not written it, the same night | `PK-38` to `PK-44` |
 
 The "Found" column gives the review that first recorded the finding.
 
@@ -68,9 +69,11 @@ In the evening of 2026-12-14 the open rows of sections 3, 4 and 7 were worked th
 follows pull request #72 (`sow3/open-findings`, the commits from `37220a7` on). Closed there: P1-6, P1-9,
 P1-12, P1-17, P1-19, P1-35, P1-44, P1-56, P1-72, P1-74, P1-75, P2-11, P2-21, P2-30 to P2-33, P2-39 and
 BM-19; in part P1-39, P1-51 and P2-35. BM-18 and PK-14 stay open, and their rows now say why; P1-49 and
-P1-61 wait for a step of the owner's. PK-29 to PK-37, found on the way, were added. Nothing of it is
-deployed: neither Worker runs these commits, and the website carries none of them. No other row was
-re-read that day.
+P1-61 wait for a step of the owner's. PK-29 to PK-37, found on the way, were added. That branch was
+then read once more before its merge, by reviewers that had not written it: seven findings, PK-38 to
+PK-44, of which the second half of PK-38 is in the deployed Workers as well. When this was written
+neither Worker ran these commits; the website carries them from the merge of that branch on. No other
+row was re-read that day.
 
 Three notes apply to the whole log:
 
@@ -91,10 +94,10 @@ Three notes apply to the whole log:
 - **fixed**: closed in a commit on `main`, live where it applies.
 - **fixed, testnet only**: closed in code and live on the testnet Worker or escrow. The mainnet
   Worker still runs the 2026-10-10 build (PK-10), or mainnet still runs LumenDrop 0.2.0.
-- **fixed, on the branch**: closed in a commit that is not on `main` yet, of pull request #72 or of
-  the branch that follows it, and checked by the tests the row names. What it changes goes live with
-  the merge: the website, the scheduled workflows on `main`, the documents. A row of the second branch
-  that changes the sponsor also needs a deploy of the Worker. Until the afternoon of 2026-12-14 this
+- **fixed, on the branch**: closed in a commit of pull request #72, which was merged on 2026-12-14 at
+  18:57 UTC, or of the branch that follows it, and checked by the tests the row names. What it changes
+  goes live with the merge: the website, the scheduled workflows on `main`, the documents. A row of the
+  second branch that changes the sponsor also needs a deploy of the Worker. Until the afternoon of 2026-12-14 this
   log called these rows "fixed, uncommitted", a word from the days before the commits; the fifteen of
   them in section 7 moved to "fixed, testnet only" at the same time, because the Worker that mints on
   Base runs on testnet since that morning.
@@ -116,12 +119,12 @@ low.
 | Delta review, 2026-11-08 | 20 | 5 | 7 | 0 | 5 | 0 | 3 | 0 |
 | Sponsor, ops, CI, contract (P1, P2) | 40 | 6 | 7 | 14 | 9 | 1 | 2 | 1 |
 | Web client and extension (P1, P2) | 29 | 0 | 1 | 26 | 1 | 0 | 1 | 0 |
-| Package review, 2026-12-11, and later finds | 37 | 3 | 14 | 17 | 0 | 1 | 2 | 0 |
+| Package review, 2026-12-11, and later finds | 44 | 3 | 14 | 23 | 0 | 1 | 3 | 0 |
 | Failover review, 2026-12-11 | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
 | Base mint review, 2026-12-11, and its live re-checks | 22 | 0 | 19 | 1 | 0 | 2 | 0 | 0 |
-| **Total** | **176** | **29** | **55** | **63** | **15** | **4** | **9** | **1** |
+| **Total** | **183** | **29** | **55** | **69** | **15** | **4** | **10** | **1** |
 
-In short: of 176 rows, 147 are closed in code (29 wherever they apply, 55 on testnet only, 63 on the two branches that wait for their merge), 15 are partly fixed, 4 are open, 9 wait on an owner action, and 1 cannot be verified.
+In short: of 183 rows, 153 are closed in code (29 wherever they apply, 55 on testnet only, 69 in the two pull requests of 2026-12-14), 15 are partly fixed, 4 are open, 10 wait on an owner action, and 1 cannot be verified.
 
 ## 1. P0 findings (2026-11-02 numbering)
 
@@ -190,7 +193,7 @@ N6 and N7 were local tooling notes.
 | P1-14 | 2026-10-20 | P1 | rate limits | The per-account limit is keyed on an unauthenticated body field before any signature check, so anyone who knows a sender's public key can lock that sender out of the value routes (DoS.3). | The account window counts the pair of caller address and account, so a stranger spends a window of their own (`309bca1`). It stays per account only where the request proves the account first (`/near/relay`) and per link on `/v2-return`, where a used-up window means the return was already asked for. | fixed, testnet only |
 | P1-15 | 2026-10-11 | P1 | rate limits | Rate-limit window keys carry no network tag, so testnet traffic spends the mainnet windows if both Workers share one store. | The window keys carry the network (`rl:<network>:`, `ef39550`). | fixed, testnet only |
 | P1-16 | 2026-10-20 | P1 | rate limits | `/waitlist`, `/demo-link`, `/cctp-relay` and `GET /events/summary` share the default per-IP bucket with the money routes. | Each of the four has a bucket of its own (`2271b6d`). | fixed, testnet only |
-| P1-17 | 2026-10-20 | P1 | mail | Notify-me lists grow without bound, with one owner mail per new address, and `/recovery-otp` answered "ok" when the mail was refused. | The mail budget bounds the sends, and `/recovery-otp` answers 429 or 503 (`fade065`). Each list stops at 5,000 addresses, and an address that was not kept is no longer answered as kept (`123111e`, `test:pilot` 241/241). | fixed, on the branch |
+| P1-17 | 2026-10-20 | P1 | mail | Notify-me lists grow without bound, with one owner mail per new address, and `/recovery-otp` answered "ok" when the mail was refused. | The mail budget bounds the sends, and `/recovery-otp` answers 429 or 503 (`fade065`). Each list stops at 5,000 addresses, and an address that was not kept is no longer answered as kept (`123111e`, `test:pilot` 245/245); one connection cannot fill it alone (PK-40). | fixed, on the branch |
 | P1-18 | 2026-10-11 | P1 | backup codes | The code-check budget is spent before the record is read, so twelve wrong guesses lock an address's owner out of backup and restore for an hour, again and again (DoS.3). | Whoever asked for the live code has their own allowance of 12 guesses an hour; everybody else shares another 12 (`671279c`). The price: one code can be guessed 24 times instead of 12, and the worst hour, ten codes from ten addresses, is 132 guesses in 1,000,000 instead of 12. A right code returns an encrypted backup that still needs its password. Still possible: somebody who knows an address can use up its ten codes an hour. | fixed, testnet only |
 | P1-19 | 2026-10-11 | P1 | identity links | The 5-minute OAuth ticket is returned in a URL query string (Info.4). | The ticket comes back after the `#` of the address, which a browser sends to nobody. The app reads it once, takes it out of the address bar and keeps it in that tab (`0324c71`, `7e7207b`). It, and the state a sign-in starts with, are read and deleted in one step, so two requests cannot both spend one (`ea45e3b`, `test:identity-routes` 96/96). The web reads the old form too, so it is deployed first. Neither network offers a provider sign-in today. | fixed, on the branch |
 | P1-20 | 2026-10-20 | P1 | relays | Claims of one link are not serialised. Concurrent `/v2-claim` calls all pass simulation, the losers fail on chain, and the sponsor pays each fee (DoS.2). | One claim per link, and per payout for a group link, is submitted at a time (`apps/sponsor/src/lib/claim-lock.ts`, `9cca41e`). Only a call the link key signed takes the turn; a repeat of the same claim gets the first one's hash; without the store a claim goes on and the escrow decides. | fixed, testnet only |
@@ -300,6 +303,13 @@ N6 and N7 were local tooling notes.
 | PK-35 | 2026-12-14 | low | names, federation | Another wallet's page could not read the account behind a name: the federation answer allowed one origin, and SEP-0002 asks for every origin. | `/federation` answers every origin; the other routes keep theirs (`b3b5ed1`, `test:identity-routes`). | fixed, on the branch |
 | PK-36 | 2026-12-14 | medium | web, keys | An account cannot be carried to another wallet: the app has no way to show its key, and a backup opens only in this app. If this site went away, the money would stay on the ledger with nothing to sign for it. The texts did not say so. | The questions and `/safety` say it (`ac0c8b7`). An export behind the password is a decision about the product, and the owner's. | owner action |
 | PK-37 | 2026-12-14 | medium | web, link checker | The public link checker (`/tools/link-check`) knew only the first kind of practice link. It called every link the product makes today invalid, and it never looked at the address: a look-alike page that carried a real link's id would have been told "still waiting". | It asks the escrow on the link's own network, says when a practice link has no value, and refuses to vouch for an address that is not ours. The key is still neither read nor sent (`cdedb6c`, `test:linkcheck` 45/45, and ten real and made-up links of both networks pasted in a browser). | fixed, on the branch |
+| PK-38 | 2026-12-14 | medium | sponsor relays, copies | Once a transaction is on the ledger anybody can read it and post a copy to a relay, and Horizon answers a copy with the first one's success (measured on testnet, 2026-12-14 19:11 UTC). Copies were counted like the original: fifty copies of somebody's claim would have used up their day of ways out (new on this branch, never deployed), and a copy of a direct payment, or of a link still on its way, took another of its sender's pilot places and shares of the day (in both deployed Workers). | The day's ways out are counted by transaction, not by request (`a917248`, `test:caps` 308/308). A send leaves its hash in the store until it runs out; a copy of it takes no place, is signed by nobody and is answered "undecided", with the hash to ask the ledger about (`9c719d0`, `test:client-signed` 57/57). One gap is left, a few seconds wide: copies of a transfer to Base posted while it waits in the network's queue count towards its own account's day. | fixed, on the branch |
+| PK-39 | 2026-12-14 | low | names, federation | With the store down, a name lookup from another wallet's page ended in the platform's own error page, without the header that lets that page read it. | It answers 503 in JSON, with the header (`f415061`, `test:identity-routes` 97/97). | fixed, on the branch |
+| PK-40 | 2026-12-14 | low | notify lists | One connection could fill a list with 5,000 made-up addresses, the end P1-17 had given it. After that everybody else was refused, people already on the list included, and nobody was told. | A connection adds 100 new addresses a day, an IPv6 allocation counted as one. Somebody who is on a full list is told so, and the owner gets one mail a day while a list is full (`ae78f7e`, `55c2f70`, `c461911`, `test:pilot` 245/245). | fixed, on the branch |
+| PK-41 | 2026-12-14 | low | web, link checker | In a pasted message the checker of PK-37 judged only the first link, so a real link beside a look-alike was answered "still waiting". A demo link was given the seven days of a real one. | A text with two different links gets no answer about either and says when one of them is not ours, with "https://" or without. The demo sentence names the couple of hours those links have (`4366296`, `01c2eef`, `test:linkcheck` 58/58). | fixed, on the branch |
+| PK-42 | 2026-12-14 | low | web, refusals | Three sentences were wrong or missing. During a halt a sender read that links already out keep working, and a halt refuses claims too. An invited account that had used its real-money sends read on /group that it had never been let in. The wrong account in an outside wallet was answered with "try again". | Each has its own words, and the two send screens read the pilot's refusal with one function (`c369ba2`, `9f355b7`, `91a447d`; `test:sendrefusal` 28/28, `test:pilotaccess` 228/228, `test:walletkit` 23/23). | fixed, on the branch |
+| PK-43 | 2026-12-14 | low | web, privacy page | Two older sentences denied what the page now lists: that the sponsor keeps a sent link's id and end date, and that it counts an account's claims for the day. | Both agree with the list, which also names the three small records that came with PK-38 and PK-40 (`1872655`, `864b837`). | fixed, on the branch |
+| PK-44 | 2026-12-14 | low | pilot, approval links | The approve and decline links in the owner's mail are signed with their network's name from the next release on (`9331a68`), so a link mailed before a Worker's deploy opens nothing after it, and an application could wait unseen. | Nothing to change in the code. On the day of each deploy the owner reads what is waiting with `pilot list pending` and answers it from the command line; the mainnet preflight says so ([mainnet-worker-preflight.md](../evidence/sow3/mainnet-worker-preflight.md)). | owner action |
 
 ## 6. Findings of the 2026-12-11 failover review
 

@@ -749,7 +749,8 @@ remains.
     (`apps/sponsor/src/lib/handles.ts`).
 - **Residual (open):**
   - The store holds email addresses: one-time codes, pilot requests, and the notify-me lists, which
-    end at 5,000 each from the next release on (P1-17).
+    end at 5,000 each from the next release on (P1-17) and take at most 100 new addresses a day from
+    one connection (PK-40).
   - It also holds names linked to addresses.
   - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string until the next
     release, which sends it after the `#` (P1-19). Neither network offers a provider sign-in today.
