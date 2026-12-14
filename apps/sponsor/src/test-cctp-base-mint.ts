@@ -59,7 +59,7 @@ const { withSubrequestMeter } = await import("./lib/subrequests.js");
 const { SubmitUnconfirmedError } = await import("./lib/stellar.js");
 const { resetServiceCache } = await import("./lib/service.js");
 const { TESTNET_SWEEP_CRON } = await import("./lib/schedule.js");
-const { CCTP_OUT_PINS, baseRpcUrlFromEnv, cctpBurnQuote, cctpOutPolicyFromEnv, readCctpBurnStatus } = await import("./lib/cctp-outbound.js");
+const { CCTP_OUT_PINS, baseRpcUrlFromEnv, cctpBurnQuote, cctpOutPolicyFromEnv, rateLimitIn, readCctpBurnStatus } = await import("./lib/cctp-outbound.js");
 const { BASE_FALLBACKS, __resetFailoverForTests, __setFailoverForTests, endpointsFor } = await import("./lib/failover.js");
 const bm = await import("./lib/cctp-base-mint.js");
 type CctpBurnStatus = import("./lib/cctp-outbound.js").CctpBurnStatus;
@@ -413,7 +413,7 @@ const base = {
   /** Every batch is answered with ONE error object and HTTP 200: a rate limit in front of the node. */
   batchLimited: false,
   /** Which requests the first endpoint (BASE_URL) and the second one (BASE_2_URL) turn away, as Base's own did on 2026-12-14. */
-  turnsAway: { first: "none", second: "none" } as Record<"first" | "second", "none" | "all" | "sends">,
+  turnsAway: { first: "none", second: "none" } as Record<"first" | "second", "none" | "all" | "sends" | "some" | "sends-in-a-200">,
   /** What each endpoint was asked, request by request: the methods joined, served or not. */
   asked: { first: [] as string[], second: [] as string[] },
   /** A transaction count of its own for an address (lowercase), instead of `latest` and `pending`: a second key. */
@@ -682,7 +682,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       base.requests++;
       return new Response(JSON.stringify({ code: -32007, message: "25/second request limit reached" }), { status: 429, headers: { "content-type": "application/json" } });
     }
+    const overLimit = (id: number) => ({ jsonrpc: "2.0", id, error: { code: -32007, message: "25/second request limit reached" } });
+    if (base.turnsAway[at] === "sends-in-a-200" && methods === "eth_sendRawTransaction") {
+      base.requests++;
+      return new Response(JSON.stringify(overLimit(1)), { status: 200, headers: { "content-type": "application/json" } });
+    }
     try {
+      if (base.turnsAway[at] === "some" && Array.isArray(asked)) {
+        // As Base's own endpoint answered a batch that crossed its limit: HTTP 200, the second call refused.
+        const rows = (await (await baseHandle(body)).json()) as Array<{ id: number }>;
+        return new Response(JSON.stringify(rows.map((r) => (r.id === 2 ? overLimit(2) : r))), { status: 200, headers: { "content-type": "application/json" } });
+      }
       return await baseHandle(body);
     } catch (e) {
       if (e instanceof Unanswered) throw new TypeError(`fetch failed: ${e.message}`);
@@ -2404,6 +2414,65 @@ section("14. Base's endpoint turns the Worker away: the one behind it answers th
     resent.kind === "minted" && base.sends.length === 1 && resent.txHash === base.sends[0]!.hash && base.asked.first.filter((m) => m === SEND).length === 1 && base.asked.second[0] === SEND && kv.strings.get(DAY_MINTS) === "1" && rec(n203)?.s === "minted",
     `${js(resent)} ${js(base.asked)}`,
   );
+
+  // The limit counts calls, so a batch can cross it halfway: HTTP 200, some calls served, the others refused.
+  world();
+  base.turnsAway.first = "some";
+  const half = await listening(() => bm.workerMintsAvailable(TESTNET, { cfg: cfg(), now: CLOCK0 }));
+  check(
+    "the quote: one call of the batch refused inside a 200: the whole batch is asked of the second endpoint, workerMints true",
+    half === true && base.asked.first.length === 1 && base.asked.second.join(" ") === base.asked.first[0],
+    js(base.asked),
+  );
+
+  world();
+  base.turnsAway.first = "some";
+  const n208 = nonceOf(msg({ nonce: 208 }));
+  const halfMint = await listening(() => bm.mintOnBase(TESTNET, burn(208), deps()));
+  check(
+    "a mint whose batch came back half refused: read again whole from the second, one transaction",
+    halfMint.kind === "minted" && base.sends.length === 1 && rec(n208)?.s === "minted" && base.asked.first.length === 1 && base.asked.second[0] === base.asked.first[0],
+    `${js(halfMint)} ${js(base.asked)}`,
+  );
+
+  world();
+  base.turnsAway.first = "sends-in-a-200";
+  const n209 = nonceOf(msg({ nonce: 209 }));
+  const sentOn = await listening(() => bm.mintOnBase(TESTNET, burn(209), deps()));
+  check(
+    "a send refused inside a 200: the same signed bytes go to the second endpoint, one hash",
+    sentOn.kind === "minted" && base.sends.length === 1 && sentOn.txHash === base.sends[0]!.hash && base.asked.first.filter((m) => m === SEND).length === 1 && base.asked.second[0] === SEND && rec(n209)?.s === "minted",
+    `${js(sentOn)} ${js(base.asked)}`,
+  );
+
+  world();
+  base.turnsAway = { first: "sends-in-a-200", second: "sends-in-a-200" };
+  const n210 = nonceOf(msg({ nonce: 210 }));
+  const sentNowhere = await listening(() => bm.mintOnBase(TESTNET, burn(210), deps()));
+  check(
+    "...refused like that by both: nothing is out there, the record and the reservation go back",
+    sentNowhere.kind === "waiting" && sentNowhere.reason === bm.MINT_WAIT.refused && base.sends.length === 0 && rec(n210) === null && kv.strings.get(DAY_MINTS) === "0",
+    `${js(sentNowhere)} ${js(base.asked)}`,
+  );
+
+  world();
+  base.turnsAway = { first: "some", second: "some" };
+  lines.length = 0;
+  const halfEverywhere = await listening(() => bm.workerMintsAvailable(TESTNET, { cfg: cfg(), now: CLOCK0 }));
+  check(
+    "both half refusing: workerMints false, and the log names the rate limit, not a missing answer",
+    halfEverywhere === false && lines.some((l) => l === "[base-mint] the quote offers no mint by this Worker: Base turned calls away for its rate limit"),
+    js(lines.filter((l) => l.includes("base-mint"))),
+  );
+  {
+    const rows = (message: string, code = -32007): string => js([{ jsonrpc: "2.0", id: 1, result: "0x14a34" }, { jsonrpc: "2.0", id: 2, error: { code, message } }]);
+    const said = "25/second request limit reached";
+    check("a refusal inside a 200 is read from the words of a call's error, in a batch or alone", rateLimitIn(rows(said)) === said && rateLimitIn(js({ jsonrpc: "2.0", id: null, error: { code: -32016, message: "over rate limit" } })) === "over rate limit" && rateLimitIn(js({ error: "Too Many Requests" })) === "Too Many Requests");
+    check(
+      "a contract's revert, a gas limit, a result that merely holds the word, and a body that is no JSON are not",
+      [rows("execution reverted: rate limit exceeded", 3), rows("intrinsic gas too low: gas limit 20000", -32000), rows("execution reverted: daily limit reached", -32000), js([{ id: 1, result: "rate limit" }]), "rate limit, please wait", ""].every((b) => rateLimitIn(b) === null),
+    );
+  }
 
   world();
   base.send = "unanswered"; // the first endpoint's node takes it, and the connection drops

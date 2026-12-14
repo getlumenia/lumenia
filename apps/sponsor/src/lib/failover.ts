@@ -58,6 +58,11 @@
  *                  https://base-mainnet.g.alchemy.com/public   23 of 23
  *                  https://base-public.nodies.app              23 of 23
  *
+ *   Not every refusal is an HTTP 429: the limit counts calls, so a batch that crosses it comes back as
+ *   HTTP 200 with some calls served and the others refused (code -32007, "25/second request limit
+ *   reached"). Of 120 batches of five to sepolia.base.org the same day, 74 were served whole, 31 ended
+ *   in a 429 and 15 in such a half answer. failoverFetch's `turnedAway` is how its caller says so.
+ *
  *   BASE_FALLBACKS holds them. All are keyless and serve eth_sendRawTransaction. Not chosen, same
  *   measurement: PublicNode on Base mainnet (3 of 11), Tenderly's gateway (8 of 11), thirdweb (2 of 5 on
  *   mainnet), dRPC (a batch of three at most), BlastAPI (its Sepolia service is gone) and 1RPC, LlamaRPC,
@@ -82,7 +87,8 @@
  *     second provider that refuses us (HTTP 401 or 403: one that starts asking for a key is not
  *     answering), or a READ whose whole answer, body included, has not arrived within
  *     ATTEMPT_TIMEOUT_MS while another endpoint is there to try. Any other
- *     answer from the primary, a 4xx or a JSON-RPC error inside a 200 included, comes back as it is.
+ *     answer from the primary, a 4xx or a JSON-RPC error inside a 200 included, comes back as it is,
+ *     unless the caller of failoverFetch knows the body for a refusal (`turnedAway`): that is a 429.
  *  3. A failed endpoint cools down: for STICKY_MS, or for RATE_LIMIT_COOL_MS after a 429 (it is
  *     up, it only said "slow down"). Calls skip it, and once that has passed the primary is tried
  *     first again. An answer from an endpoint ends its cooldown.
@@ -422,6 +428,9 @@ interface Asked {
   read: boolean;
 }
 
+/** The answer said 200 and its body said "slow down" (failoverFetch's `turnedAway`). */
+const refusedInside = (): Verdict => ({ kind: "failed", reason: "HTTP 200 with calls refused for the rate limit", refused: true, coolMs: Math.min(timing.rateLimitCoolMs, timing.stickyMs) });
+
 type Verdict =
   | { kind: "answer" }
   | { kind: "failed"; reason: string; refused: boolean; coolMs: number }
@@ -713,6 +722,12 @@ export interface FailoverFetchOptions {
   attemptTimeoutMs?: number;
   /** Rule 9: ask the primary alone, cooling down or not, within PRIMARY_ONLY_TIMEOUT_MS unless bounded above. */
   primaryOnly?: boolean;
+  /**
+   * The caller's own reading of a 2xx body: true when the endpoint refused the request in there before
+   * doing anything, which counts as a 429 (rule 2). The body is read before the attempt counts as
+   * answered. When every endpoint refuses like this, the answer comes back as it is, its body unread.
+   */
+  turnedAway?: (body: string) => boolean;
 }
 
 /**
@@ -750,10 +765,17 @@ async function wholeAnswer(res: Response): Promise<Response> {
  */
 export function failoverFetch(input: string | URL | Request, init?: RequestInit, opts: FailoverFetchOptions = {}): Promise<Response> {
   const bound = typeof opts.attemptTimeoutMs === "number" && opts.attemptTimeoutMs > 0 ? opts.attemptTimeoutMs : undefined;
+  const { turnedAway } = opts;
+  const refused = new WeakSet<Response>();
+  const look = async (res: Response): Promise<Response> => {
+    const whole = await wholeAnswer(res);
+    if (turnedAway && whole.ok && turnedAway(await whole.clone().text())) refused.add(whole);
+    return whole;
+  };
   const once = (target: string | URL | Request, timeoutMs: number | undefined): Promise<Response> => {
-    if (timeoutMs === undefined) return globalThis.fetch(target, init);
+    if (timeoutMs === undefined) return turnedAway ? globalThis.fetch(target, init).then(look) : globalThis.fetch(target, init);
     const { controller, unlink } = linkedController(init?.signal);
-    const run = globalThis.fetch(target, { ...init, signal: controller.signal }).then(wholeAnswer);
+    const run = globalThis.fetch(target, { ...init, signal: controller.signal }).then(look);
     return withTimer(run, timeoutMs, () => controller.abort()).finally(unlink);
   };
   if (typeof Request !== "undefined" && input instanceof Request) return once(input, bound);
@@ -772,7 +794,7 @@ export function failoverFetch(input: string | URL | Request, init?: RequestInit,
     attemptTimeoutMs: bound,
     primaryOnly: opts.primaryOnly,
     attempt: once,
-    judgeValue: (res, asked) => judgeStatus(res.status, asked),
+    judgeValue: (res, asked) => (refused.has(res) ? refusedInside() : judgeStatus(res.status, asked)),
     release: (res) => {
       void res.body?.cancel().catch(() => {});
     },

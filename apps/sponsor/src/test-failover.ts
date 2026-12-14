@@ -891,6 +891,30 @@ async function main(): Promise<void> {
   const mixedBase = await failoverFetch(primary.url, batchOf("eth_chainId", "eth_sendRawTransaction"));
   check("a batch with a send in it is a send", mixedBase.status === 503 && secondary.hits.length === 0);
 
+  // A refusal inside a 200 (`turnedAway`): the fake providers name themselves in every answer.
+  const nameOf = async (r: Response): Promise<string | undefined> => JSON.stringify(await r.json()).match(/"name":"(\w+)"/)?.[1];
+  const primarySaysNo = { attemptTimeoutMs: 1_000, turnedAway: (body: string) => body.includes('"name":"primary"') };
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url]);
+  __setFailoverForTests({ stickyMs: 10_000, rateLimitCoolMs: 60 });
+  const inside = await failoverFetch(`${primary.url}/accounts/${known}`, undefined, primarySaysNo);
+  check("a 200 its caller reads as a refusal: the next endpoint's answer is the one returned", inside.status === 200 && (await nameOf(inside)) === "secondary" && primary.hits.length === 1 && secondary.hits.length === 1);
+  const skipped = coolingEndpoints().length === 1;
+  clock += 61;
+  check("...the endpoint is skipped for a rate limit's time, not for an outage's", skipped && coolingEndpoints().length === 0);
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url]);
+  const allRefuse = await failoverFetch(`${primary.url}/accounts/${known}`, undefined, { attemptTimeoutMs: 1_000, turnedAway: () => true });
+  check("every endpoint refusing like that: the primary's own answer comes back, its body unread", allRefuse.status === 200 && (await nameOf(allRefuse)) === "primary" && secondary.hits.length === 1);
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url]);
+  const unbounded = await failoverFetch(primary.url, rpcBody("eth_sendRawTransaction"), { turnedAway: () => true });
+  check("a send with no bound of its own is asked about as well: refused in there, it moves on once", unbounded.status === 200 && (await unbounded.text()).length > 0 && primary.hits.length === 1 && secondary.count("rpc:eth_sendRawTransaction") === 1);
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url]);
+  const served = await failoverFetch(primary.url, rpcBody("eth_sendRawTransaction"), { turnedAway: () => false });
+  check("...and one its caller reads as served stays where it was", served.status === 200 && primary.hits.length === 1 && secondary.hits.length === 0);
+
   console.log("[8] every runtime client goes through failover");
   const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
   const libFiles = ["stellar", "soroban-relay", "v2-return", "expiry-keeper", "cctp-relay", "cctp-outbound", "watchdog", "service", "channels"];
@@ -907,7 +931,7 @@ async function main(): Promise<void> {
   const outbound = src("./lib/cctp-outbound.ts");
   check(
     "every request to Base goes through failoverFetch: the mint's one door to it, and the status reader's",
-    !/[^.\w]fetch\(/.test(baseMint.replace(/^\s*(?:\*|\/\/|\/\*).*$/gm, "")) && /res = await failoverFetch\(\s*url,/.test(baseMint) && /fetchImpl: typeof fetch = readBase\)/.test(outbound) && /readBase = [^\n]*failoverFetch\(input, init, \{ attemptTimeoutMs: BASE_READ_TIMEOUT_MS \}\)/.test(outbound),
+    !/[^.\w]fetch\(/.test(baseMint.replace(/^\s*(?:\*|\/\/|\/\*).*$/gm, "")) && /res = await failoverFetch\(\s*url,/.test(baseMint) && /fetchImpl: typeof fetch = readBase\)/.test(outbound) && /readBase = [^\n]*failoverFetch\(input, init, askBase\(BASE_READ_TIMEOUT_MS\)\)/.test(outbound),
   );
   check("the watchdog's Horizon and RPC reads use failoverFetch", /await failoverFetch\(url\);/.test(wd) && /await failoverFetch\(url, \{\s*method: "POST"/.test(wd));
   check(
