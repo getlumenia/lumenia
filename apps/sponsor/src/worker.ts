@@ -26,7 +26,7 @@ import { sweepHandler } from "./lib/sweep.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
 import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
-import { baseMintEnabled, notePlainBurn, noteUndecidedBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
+import { baseMintEnabled, notePlainBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
 import {
   NearRelayRefusal,
   decodeForRelay,
@@ -769,15 +769,11 @@ const handlers = {
           if (!StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) return json(400, { error: "sourcePublicKey must be a G... account" });
           const rl = await enforceRateLimit(clientIp(request), body.sourcePublicKey, { ipPrefix: "cctp:", accountPrefix: "cctp:" });
           if (rl.limited) return json(429, { error: rl.reason });
-          const innerXdr = body.xdr;
-          const out = await relayCctpBurnHandler(config, signer, { xdr: innerXdr, sourcePublicKey: body.sourcePublicKey }).catch(async (e: unknown) => {
-            // Undecided is not refused: a plain burn that may still land is listed for the sweep as well
-            // (lib/cctp-base-mint.ts `noteUndecidedBurn`; any other failure lists nothing). The error goes on as it was.
-            await noteUndecidedBurn(config, innerXdr, e);
-            throw e;
+          // A plain burn is the Worker's to mint on Base: listed for the sweep as soon as it is sent, so neither a
+          // claim screen that closes nor a relay that ends undecided loses it (best effort, a no-op without the minter key).
+          const out = await relayCctpBurnHandler(config, signer, { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey }, {
+            onPlainBurnSent: (hash) => notePlainBurn(config.network, hash),
           });
-          // A plain burn is the Worker's to mint on Base: listed for the sweep (best effort, a no-op without the minter key).
-          if (out.burn && !out.burn.forwarded) await notePlainBurn(config.network, out.hash);
           // 202 when the transaction is on the network but was not seen to land: accepted, undecided, here is the hash.
           return json(out.confirmed ? 200 : 202, out);
         }
