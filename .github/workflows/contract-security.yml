@@ -10,10 +10,16 @@ on:
     - cron: "17 3 * * 1" # Mondays 03:17 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   scout:
     name: Scout static analysis (SARIF)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # what upload-sarif below needs; without it a report could never reach the Security tab
     defaults:
       run:
         working-directory: contracts/lumen-drop
@@ -77,12 +83,37 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build + run soroban-scanner
+      - name: Build soroban-scanner
+        env:
+          # One commit of the scanner, read on 2026-12-14 (its main branch had not moved since 2025-10-01):
+          # a change in its detectors is then a change we make, not one that happens on a Monday.
+          SCANNER_COMMIT: f3888e0619c8cb6a718ee48c69cfe6daa527ed00
         run: |
-          git clone --depth 1 https://github.com/OpenZeppelin/soroban-security-detectors-sdk /tmp/oz-scanner
+          git init --quiet /tmp/oz-scanner
+          git -C /tmp/oz-scanner fetch --quiet --depth 1 https://github.com/OpenZeppelin/soroban-security-detectors-sdk "$SCANNER_COMMIT"
+          git -C /tmp/oz-scanner checkout --quiet FETCH_HEAD
           cargo build --release --manifest-path /tmp/oz-scanner/Cargo.toml --workspace
-          SCANNER=$(find /tmp/oz-scanner/target/release -maxdepth 1 -type f -name "soroban-scanner" | head -1)
-          "$SCANNER" scan contracts/lumen-drop/src | tee soroban-scanner.txt
+      # Until 2026-12-14 the scan was piped into `tee`, so this job was green whatever the scanner did or
+      # found. Now the report is read: it must be the scanner's own JSON, with the contract's source in it
+      # and no error, and every finding in it must be one of the three already read and judged
+      # (security/TOOL_OUTPUTS.md, row 15). Anything else fails the job, and the job below opens an issue.
+      - name: Scan the contract, and fail on anything not read before
+        run: |
+          status=0
+          /tmp/oz-scanner/target/release/soroban-scanner scan contracts/lumen-drop/src > soroban-scanner.txt || status=$?
+          cat soroban-scanner.txt
+          echo "the scanner exited with $status"
+          jq -e '.errors == [] and (.scanned | index("contracts/lumen-drop/src/lib.rs")) != null and ([.detector_responses[].errors[]] == [])' soroban-scanner.txt > /dev/null \
+            || { echo "::error::the scanner did not scan the contract cleanly"; exit 1; }
+          printf '%s\n' \
+            "contract-without-functions contracts/lumen-drop/src/lib.rs" \
+            "file-without-no-std contracts/lumen-drop/src/rehearsal.rs" \
+            "file-without-no-std contracts/lumen-drop/src/test.rs" | sort > known.txt
+          jq -r '.detector_responses | to_entries[] | .key as $detector | .value.findings[].instances[] | "\($detector) \(.path)"' soroban-scanner.txt | sort -u > found.txt
+          if [ -n "$(comm -13 known.txt found.txt)" ]; then
+            comm -13 known.txt found.txt | sed 's/^/::error::a finding nobody has read yet: /'
+            exit 1
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -135,8 +166,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants
+      # It ends in an error when a mutant survives the tests or hangs, or when the tests fail without one.
+      # Until 2026-12-14 a `|| true` here kept the job green in all three cases.
       - name: Run mutants on the contract (proptest cases capped for speed)
-        run: PROPTEST_CASES=16 cargo mutants -f src/lib.rs --timeout 120 -j 2 || true
+        run: PROPTEST_CASES=16 cargo mutants -f src/lib.rs --timeout 120 -j 2
       - uses: actions/upload-artifact@v7
         if: always()
         with:

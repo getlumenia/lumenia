@@ -17,8 +17,13 @@ jobs:
       - name: Install gitleaks
         run: |
           VER=8.30.1
-          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" \
-            | tar -xz gitleaks
+          # The sha256 GitHub publishes for this release file. A new version needs its own line here:
+          #   gh api repos/gitleaks/gitleaks/releases/tags/v<version> --jq '.assets[] | [.name, .digest] | @tsv'
+          SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          curl -fsSL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz"
+          echo "${SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm gitleaks.tar.gz
           sudo mv gitleaks /usr/local/bin/
           gitleaks version
       - name: Scan for secrets
