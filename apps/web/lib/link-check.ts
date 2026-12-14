@@ -1,91 +1,17 @@
 /**
- * "Check a money link" (/tools/link-check): which link somebody pasted, and what the public record
- * says about it, in words.
+ * "Check a money link" (/tools/link-check): what the public record says about a link, in words.
+ * Which link somebody pasted, and whether it is looked up at all, is lib/pasted-link.ts.
  *
- * THE KEY IS NEVER READ. Everything after the '#' stays where it is. The answer needs the link's id
- * and two public markers, and those are what the link's own page sends with every visit anyway.
- *
- * ONLY LINKS TO LUMENIA'S OWN ADDRESS ARE LOOKED UP. A look-alike site can carry a real link's id,
- * and "still waiting to be claimed" under it would vouch for the wrong page. For the same reason a
- * text with two different links in it gets no answer about either: a message can put a real link
- * beside the one it wants tapped.
+ * The answer needs the link's id and two public markers, and those are what the link's own page
+ * sends with every visit anyway. The key is not among them.
  *
  * Pure: the ledger is asked through the readers it is handed (lib/on-demand.ts brings them when
  * somebody presses the button), so this page stays light and lib/link-check.selftest.ts needs no
  * network.
  */
-import { parseSlots } from "./link-fragment";
 import type { DropState, PoolState, ReturnSupport } from "./lumendrop";
 import type { NetworkConfig } from "./network";
-
-/** What a pasted text turned out to be. */
-export type PastedLink =
-  /** The first kind of practice link, /c/<id>?b=<balance id>. */
-  | { kind: "practice"; balanceId: string }
-  /** What Send, Group, the extension and the agent tool make today: /v2/c/<link id>. */
-  | { kind: "escrow"; linkHex: string; group: boolean; mainnet: boolean }
-  /** /claim#<key>: a link that is nothing but its key, so there is no public part to look up. */
-  | { kind: "key-only" }
-  /** A link to some other site. */
-  | { kind: "elsewhere" }
-  /** More than one link in the text. `foreign`: at least one of them opens on some other site. */
-  | { kind: "several"; foreign: boolean }
-  | { kind: "not-a-link" };
-
-const OWN_HOSTS = new Set(["getlumenia.com", "www.getlumenia.com"]);
-
-/** Every address in a text: the ones with "https://", and the bare ones a chat app makes tappable. */
-function addressesIn(text: string): string[] {
-  return text.split(/\s+/).flatMap((word) => {
-    const at = word.search(/https?:\/\//i);
-    if (at >= 0) return [word.slice(at)];
-    const bare = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}/]+$/gu, ""); // the brackets and full stops around it
-    return /\.[a-z]{2,}$/i.test(bare.split(/[/?#:]/)[0]) && !bare.includes("@") ? [bare] : [];
-  });
-}
-
-/**
- * Read a pasted text: a bare link, a link without its "https://", or a whole message with a link in
- * it. `pageHost` is the host this page was opened on, so a local or preview build checks its own.
- */
-export function readPastedLink(text: string, pageHost: string): PastedLink {
-  const found = addressesIn(text);
-  const links = (found.length ? found : [text.trim()]).map((address) => readAddress(address, pageHost)).filter((l) => l.kind !== "not-a-link");
-  if (links.length === 0) return { kind: "not-a-link" };
-  // The same link twice is one link, and a page of ours that is no money link was not counted above.
-  if (new Set(links.map((l) => JSON.stringify(l))).size === 1) return links[0];
-  return { kind: "several", foreign: links.some((l) => l.kind === "elsewhere") };
-}
-
-/** Which link one address is. */
-function readAddress(found: string, pageHost: string): PastedLink {
-  let url: URL;
-  try {
-    url = new URL(/^https?:\/\//i.test(found) ? found : `https://${found}`);
-  } catch {
-    return { kind: "not-a-link" };
-  }
-  const own = OWN_HOSTS.has(url.hostname) || url.host === pageHost;
-  if (!own) {
-    // "hello" and "12345" parse as hosts too (the second one as 0.0.48.57): a site is typed with a dot.
-    const typed = found.replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
-    return typed.includes(".") ? { kind: "elsewhere" } : { kind: "not-a-link" };
-  }
-
-  const drop = /^\/v2\/c\/([0-9a-f]{64})\/?$/i.exec(url.pathname)?.[1];
-  if (drop) {
-    return {
-      kind: "escrow",
-      linkHex: drop.toLowerCase(),
-      group: parseSlots(url.searchParams.get("g")) !== null,
-      mainnet: url.searchParams.get("n") === "public",
-    };
-  }
-  const balanceId = url.searchParams.get("b") ?? "";
-  if (/^\/c\//.test(url.pathname) && /^[0-9a-f]{72}$/i.test(balanceId)) return { kind: "practice", balanceId };
-  if (/^\/claim\/?$/.test(url.pathname)) return { kind: "key-only" };
-  return { kind: "not-a-link" };
-}
+import type { PastedLink } from "./pasted-link";
 
 /** The ledger's answer about a link. */
 export type LinkAnswer =
@@ -188,21 +114,5 @@ export function answerWords(a: LinkAnswer, when: (unixSec: number) => string): s
       return "There is no money behind this link. If it was made a moment ago, try again in a few seconds. If part of it is missing, ask for it again.";
     case "unread":
       return "We couldn't check this link just now. Try again in a moment.";
-  }
-}
-
-/** What the page prints about a pasted text that is not looked up. */
-export function notCheckedWords(pasted: Exclude<PastedLink, { kind: "practice" | "escrow" }>): string {
-  switch (pasted.kind) {
-    case "several":
-      return pasted.foreign
-        ? "There is more than one link in that, and not all of them open on getlumenia.com. Lumenia lives at that one address: don't type a password into any other page. To check one link, paste it by itself."
-        : "There is more than one link in that. Paste one at a time.";
-    case "elsewhere":
-      return "This link does not open on getlumenia.com, so it isn't ours. Lumenia lives at that one address. Don't type a password into the page behind it.";
-    case "key-only":
-      return "This link is nothing but its key, and we don't read keys. Open it to see what is on it.";
-    case "not-a-link":
-      return "That doesn't look like a valid money link.";
   }
 }

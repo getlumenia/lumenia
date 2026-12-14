@@ -3,15 +3,17 @@
 /**
  * Paste a money link: is it still waiting, claimed, or back with its sender? CLIENT-SIDE ONLY, and
  * the link's key (everything after the '#', which is cash) is neither read nor sent anywhere. The
- * disclosure below says so. What a link is and what the answer says are lib/link-check.ts.
+ * disclosure below says so. Which link it is: lib/pasted-link.ts. What the answer says:
+ * lib/link-check.ts.
  *
  * The code that reads the ledger is fetched when somebody reaches for the box, not with the page
  * (lib/on-demand.ts): most visitors read this page and leave.
  */
 import { useState } from "react";
-import { answerWords, checkLink, notCheckedWords, readPastedLink, type LinkAnswer } from "../../../../lib/link-check";
+import { answerWords, checkLink, type LinkAnswer } from "../../../../lib/link-check";
 import { mainnetConfig, testnetConfig } from "../../../../lib/network";
 import { escrowSendsLinksHome, loadDrop, loadLinkStatus, loadPool, warmLedger } from "../../../../lib/on-demand";
+import { notCheckedWords, readPastedLink } from "../../../../lib/pasted-link";
 
 type View =
   | { step: "idle" | "loading" }

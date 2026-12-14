@@ -1,15 +1,16 @@
 /**
- * The public link checker (lib/link-check.ts): the links the product really makes are recognised,
- * the key in them is never read, a look-alike address is never looked up, and no sentence promises
- * more than the escrow that holds the link has said.
+ * The public link checker (lib/pasted-link.ts and lib/link-check.ts): the links the product really
+ * makes are recognised, the key in them is never read, a text with anything else in it that could be
+ * an address gets no answer, and no sentence promises more than the escrow that holds the link said.
  *
  * RUN: pnpm --filter @lumenia/web test:linkcheck   (offline: the ledger is a handful of fakes)
  */
 import { Keypair } from "@stellar/stellar-sdk";
-import { answerWords, checkLink, notCheckedWords, readPastedLink, type LinkAnswer, type LinkReaders, type PastedLink } from "./link-check";
+import { answerWords, checkLink, type LinkAnswer, type LinkReaders } from "./link-check";
 import { v2LinkUrl, type DropState, type PoolState } from "./lumendrop";
 import { NEAR_CLAIM_PATH } from "./near/config";
 import { testnetConfig } from "./network";
+import { notCheckedWords, readPastedLink, type PastedLink } from "./pasted-link";
 
 let passed = 0;
 let failed = 0;
@@ -70,19 +71,76 @@ async function main() {
   ]) {
     ok(`not looked up: ${new URL(/^https/.test(bad) ? bad : `https://${bad}`).hostname}`, read(bad).kind === "elsewhere");
   }
+  // One of them can carry a real link inside it. What opens is the first host in the word.
+  for (const carrier of ["https://getlumenia-claim.com/?u=", "getlumenia-claim.com/?u=", "getlumenia-claim.com/", "www.getlumenia-claim.com?", "getlumenia-claim.com:8080/", "Claim:getlumenia-claim.com/"]) {
+    const got = read(`You got $50! Claim it: ${carrier}${made()}`);
+    ok(`our link inside ${carrier} is theirs`, got.kind === "elsewhere", JSON.stringify(got));
+  }
   // A message can put a real link beside the one it wants tapped. An answer about the first would vouch for both.
   const beside = (other: string) => read(`You got money! ${made()} claim it here: ${other}`);
-  for (const other of ["https://getlumenia-claim.com/x", "getlumenia-claim.com", "(getlumenia-claim.com/x).", made().replace(HOST, "getlumenla.com")]) {
+  for (const other of [
+    "https://getlumenia-claim.com/x",
+    "(getlumenia-claim.com/x).",
+    made().replace(HOST, "getlumenla.com"),
+    "https://getlumenia-claim%2Ecom/x", // a browser opens getlumenia-claim.com
+    "http://1572395042/claim", // a host written as one number
+    "http://[2001:db8::1]/claim",
+    "getlumenia-claim.com/@ayse",
+    "tg://resolve?domain=claim",
+    "\uff47etlumenia-claim\uff0ecom/x", // wide letters and a wide dot
+    "getlumenia\u200b-claim.com/x", // a mark nobody sees
+    "getlumenia-claim\u3002com/x",
+    "93.184.216.34/claim",
+    "getlumenia.com@getlumenia-claim.com/x", // our name in front of theirs
+  ]) {
     const got = beside(other);
     ok(`a real link beside ${other.slice(0, 32)} gets no answer`, got.kind === "several" && got.foreign, JSON.stringify(got));
   }
+  ok("a real link beside an https:// with nothing behind it is still the only one", beside("https://").kind === "escrow");
   ok("  ...whichever comes first", read(`https://getlumenia-claim.com/x ${made()}`).kind === "several");
+  // With no space between them. An app may end our address at a sign a browser reads on from, or drops.
+  for (const glue of ["", "\u2192", "|", "\u200b", "\u2060", "\u3002", "\u2026", "\uff0f", "&//", "&Claim:"]) {
+    const other = glue === "" ? "https://getlumenia-claim.com/x" : "getlumenia-claim.com/x";
+    const got = read(`${made()}${glue}${other}`);
+    const named = glue ? [...glue].map((c) => `U+${c.codePointAt(0)!.toString(16).padStart(4, "0")}`).join(" ") : "nothing";
+    if (glue.startsWith("&")) ok(`  ...but what ${named} adds to it is part of our link`, got.kind === "escrow", JSON.stringify(got));
+    else ok(`  ...with ${named} between them`, got.kind === "several" && got.foreign, JSON.stringify(got));
+  }
+  ok("  ...as the text of a link to it", read(`[${made()}](https://getlumenia-claim.com/x)`).kind === "several");
+  ok("  ...or another kind of address behind ours", read(`${made()}&tg://resolve?domain=claim`).kind === "several");
+  // Without a path it may be an address and may be none: no answer, and the sentence names it.
+  for (const [other, word] of [
+    ["getlumenia-claim.com", "getlumenia-claim.com"],
+    ["getlumenia-claim.com's page", "getlumenia-claim.com"],
+    ["getlumenia-claim.com'dan al", "getlumenia-claim.com"],
+    ["getlumenia-claim.com@", "getlumenia-claim.com"],
+    ["ayse@example.org", "example.org"], // a mail address is no page, and from here it can't be told apart
+    ["J.Doe", "J.Doe"],
+    ["lumenia-funder.testnet; thanks", "lumenia-funder.testnet"],
+  ]) {
+    const got = beside(other);
+    ok(`a real link beside ${other} gets none either, and it is named`, got.kind === "unclear" && got.word === word, JSON.stringify(got));
+  }
+  const tap = read(`Here is your money.Tap it: ${made()}`);
+  ok("a full stop with no space after it is named, not called a link", tap.kind === "unclear" && tap.word === "money.Tap", JSON.stringify(tap));
+  const request = read(`Hi, it's J.Doe. Your share is $20.00. Pay it here: https://${HOST}/r/abc`);
+  ok("a request for money from J.Doe is not called somebody else's link", request.kind === "unclear" && request.word === "J.Doe", JSON.stringify(request));
   ok("a message with nothing but somebody else's links is called that", read("https://example.org/a and example.org/b").kind === "elsewhere");
+  ok("  ...and so is an address by itself", ["example.org", "getlumenia-claim.com", "www.example.org", " example.org. "].every((t) => read(t).kind === "elsewhere"));
   const two = read(`${made()} ${made({ linkHex: "cd".repeat(32) })}`);
   ok("two money links are asked for one at a time", two.kind === "several" && !two.foreign, JSON.stringify(two));
   ok("the same link twice is one link", read(`${made()} ${made().split("#")[0]}`).kind === "escrow");
   ok("a page of ours beside a link is no second link", read(`${made()} sent with getlumenia.com, https://${HOST}/how-it-works`).kind === "escrow");
-  ok("an email address, a price and a sum are no links", read(`Ayse (ayse@example.org) sent you $5.00, 12.50 left: ${made()}`).kind === "escrow");
+  ok("  ...nor with the full stop of its sentence", read(`I sent it with https://${HOST}. Or with ${HOST}. Tap: ${made()}.`).kind === "escrow");
+  ok("a price, a sum, a time and our own mail address are no links", read(`Ayse sent you $5.00, 12.50 left, e.g. at 3.30pm. Ask hello@${HOST}: ${made()}`).kind === "escrow");
+  ok("a link in brackets, in quotes, in stars, behind a label", [`(${made()})`, `"${made()}"`, `*${made()}*`, `Claim:${made()}`, `<${made()}>`, `${made()}!`].every((t) => read(t).kind === "escrow"));
+  const pieces = ["a", ".", "a.b@", "a-", "a.bb&", "a.bb.", "://", "https://", "https://a.bb", `${HOST}/\u00e9`, `${HOST}@`, `https://${HOST}/!`, "%2e", "\u200b", "\u3002"];
+  const slowest = Math.max(...pieces.map((piece) => {
+    const from = performance.now();
+    read(piece.repeat(Math.ceil(200_000 / piece.length)) + "a");
+    return performance.now() - from;
+  }));
+  ok("a paste of 200,000 signs does not hang the page", slowest < 1_500, `${Math.round(slowest)} ms`);
   ok("a local build checks its own links", read(made({ webOrigin: "http://localhost:3000" }), "localhost:3000").kind === "escrow");
   ok("  ...and the live site does not", read(made({ webOrigin: "http://localhost:3000" })).kind !== "escrow");
 
@@ -145,10 +203,12 @@ async function main() {
   ok("the date is the one it was handed", said.filter(({ a }) => a.state === "waiting" && a.until !== null).every(({ words }) => words.includes("Monday")));
   ok("thirteen different answers", new Set(said.map((x) => x.words)).size === states.length);
   const banned = /wallet|crypto|USDC|Stellar|blockchain|gas|on-chain|—/i;
-  const refusals = ([{ kind: "key-only" }, { kind: "elsewhere" }, { kind: "not-a-link" }, { kind: "several", foreign: true }, { kind: "several", foreign: false }] as const).map(notCheckedWords);
+  const refusals = ([{ kind: "key-only" }, { kind: "elsewhere" }, { kind: "not-a-link" }, { kind: "several", foreign: true }, { kind: "several", foreign: false }, { kind: "unclear", word: "J.Doe" }] as const).map(notCheckedWords);
   ok("money and people only", [...said.map((x) => x.words), ...refusals].every((w) => !banned.test(w)));
   ok("every refusal has its own words", new Set(refusals).size === refusals.length);
   ok("a page that is not ours is called that", /isn't ours/.test(refusals[1]) && /password/.test(refusals[1]));
+  ok("a word that may be an address is named, and not called a link", /"J\.Doe"/.test(refusals[5]) && /If it is a link/.test(refusals[5]));
+  ok("  ...and a very long one is cut", notCheckedWords({ kind: "unclear", word: `${"a".repeat(300)}.com` }).length < 260);
   ok("a text with one among its links says so, and names our address", /not all of them open on getlumenia\.com/.test(refusals[3]) && /password/.test(refusals[3]));
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} LINK CHECK SELF-TEST ${passed}/${passed + failed}`);
