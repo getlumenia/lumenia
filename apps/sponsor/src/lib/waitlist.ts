@@ -41,6 +41,9 @@ export const MAX_PER_LIST = 5_000;
  */
 export const NEW_PER_CONNECTION = 100;
 
+/** After the owner's mail about a full list was refused, how long until it is tried again. */
+const FULL_RETRY_SECONDS = 900;
+
 /**
  * `added`: the address was NEW to the list. `ok: false`: it was not kept; `reason` may be shown and
  * `status` is what the route answers. `full`: the list itself has no room left (tell the owner).
@@ -109,13 +112,18 @@ export async function saveContact(list: string, email: string, connection = ""):
   }
 }
 
-/** Tell the owner that a list takes nobody else, once a day. Best effort: the refusal was answered already. */
+/**
+ * Tell the owner that a list takes nobody else, once a day. Best effort: the refusal was answered
+ * already. The day starts when the mail was ACCEPTED. After one that was refused, the next person
+ * who is turned away a quarter of an hour later sets off another try.
+ */
 export async function notifyListFull(list: string): Promise<void> {
   const to = process.env.OWNER_EMAIL;
   const key = process.env.RESEND_API_KEY;
   const kv = kvConfigFromEnv();
   if (!to || !key || !kv) return;
-  if ((await storeCommand(kv, ["SET", `lumenia:${list}:full`, "1", "NX", "EX", 86_400], "contact store")) !== "OK") return;
+  const told = `lumenia:${list}:full`;
+  if ((await storeCommand(kv, ["SET", told, "1", "NX", "EX", FULL_RETRY_SECONDS], "contact store")) !== "OK") return;
   await postResend(
     key,
     {
@@ -130,6 +138,7 @@ export async function notifyListFull(list: string): Promise<void> {
     "contact:full",
     { owner: true },
   );
+  await storeCommand(kv, ["SET", told, "1", "EX", 86_400], "contact store");
 }
 
 /**

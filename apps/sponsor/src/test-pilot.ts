@@ -1595,7 +1595,8 @@ async function ownerCliChecks(): Promise<void> {
 async function notifyListChecks(): Promise<void> {
   console.log("[21] the notify-me lists: their end, one connection's share of a day, a store that fails half way, and the owner's mail");
   let fault: ((cmds: string[][]) => "refused" | "lost" | undefined) | undefined;
-  const { store, sets, mails, commands } = installFakeKv({ fault: (cmds) => fault?.(cmds) });
+  let mailStatus = 200;
+  const { store, ttls, sets, mails, commands } = installFakeKv({ fault: (cmds) => fault?.(cmds), mailStatus: () => mailStatus });
   mainnetEnv();
   const FULL = "lumenia:cashout";
   const ask = (list: string, email: string, ip: string) => post("/waitlist", { list, email }, ip);
@@ -1607,8 +1608,9 @@ async function notifyListChecks(): Promise<void> {
   const twice = await saveContact("pilot", "AMY@example.test ");
   check("the same address twice is on the list once, and is no news the second time", twice.ok && !twice.added, JSON.stringify(twice));
 
-  // The end of a list, and the owner's mail about it.
+  // The end of a list, and the owner's mail about it: first one that the mail provider refuses.
   sets.set(FULL, new Set(Array.from({ length: MAX_PER_LIST }, (_, i) => `${i}@example.test`)));
+  mailStatus = 429;
   const full = await ask("cashout", "one-more@example.test", "203.0.113.90");
   check(
     "a full list takes nobody else, and says so with a 503",
@@ -1618,8 +1620,14 @@ async function notifyListChecks(): Promise<void> {
   const already = await ask("cashout", "42@example.test", "203.0.113.90");
   check("somebody who is on the full list is told so, not turned away", already.status === 200, JSON.stringify(already));
   await ask("cashout", "and-another@example.test", "203.0.113.90");
+  check("a mail the provider refused keeps the next try back for a quarter of an hour, not for a day", ownerMails(/list is full/).length === 1 && ttls.get(`${FULL}:full`) === 900, `${ownerMails(/list is full/).length} tried, ${ttls.get(`${FULL}:full`)} s`);
+  mailStatus = 200;
+  store.delete(`${FULL}:full`); // the quarter of an hour is over
+  await ask("cashout", "third@example.test", "203.0.113.90");
+  await ask("cashout", "fourth@example.test", "203.0.113.90");
   const told = ownerMails(/list is full/);
-  check("the owner is told once a day, with no address in the mail", told.length === 1 && /lumenia:cashout/.test(told[0]!.text ?? "") && !/@example/.test(told[0]!.text ?? ""), `${told.length} mail(s)`);
+  check("one that it takes is the only one that day", told.length === 2 && ttls.get(`${FULL}:full`) === 86_400, `${told.length} tried, ${ttls.get(`${FULL}:full`)} s`);
+  check("and it carries no address from the list", /lumenia:cashout/.test(told[1]!.text ?? "") && !/@example/.test(told[1]!.text ?? ""));
   const both = await Promise.all([0, 1].map(() => ask("cashout", "twice@example.test", "203.0.113.90")));
   check("the same new address twice at once on a full list: neither is told that it is on it", both.every((a) => a.status === 503) && !on("cashout", "twice@example.test"), both.map((a) => a.status).join(" "));
   const other = await ask("waitlist", "new@example.test", "203.0.113.91");
