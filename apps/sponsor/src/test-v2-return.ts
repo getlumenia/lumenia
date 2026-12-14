@@ -140,7 +140,7 @@ function installStore() {
   const ttls = new Map<string, number>();
   const zsets = new Map<string, Map<string, number>>();
   const pipelines: string[][][] = [];
-  const state = { down: false as false | "500" | "throw" };
+  const state = { down: false as false | "500" | "throw", noTurns: false };
   const zset = (k: string) => {
     let m = zsets.get(k);
     if (!m) {
@@ -218,11 +218,21 @@ function installStore() {
         return { result: withScores ? hits.flatMap(([m, s]) => [m, score(s)]) : hits.map(([m]) => m) };
       }
       case "SET": {
+        if (a.includes("NX")) {
+          if (state.noTurns) return { error: "ERR the store cannot take a turn" };
+          if (strings.has(key)) return { result: null };
+        }
         strings.set(key, a[0]!);
         const ex = a.indexOf("EX");
         if (ex >= 0) ttls.set(key, Number(a[ex + 1]));
         else ttls.delete(key);
         return { result: "OK" };
+      }
+      case "EVAL": {
+        // The one script these modules send: delete KEYS[1] only while it still holds ARGV[1].
+        const [, name, held] = a;
+        if (key !== "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end") return { error: "UNSUPPORTED EVAL" };
+        return { result: strings.get(name!) === held && strings.delete(name!) ? 1 : 0 };
       }
       case "GET":
         return { result: strings.get(key) ?? null };
@@ -275,6 +285,7 @@ function installStore() {
       zsets.clear();
       pipelines.length = 0;
       state.down = false;
+      state.noTurns = false;
     },
     score(key: string, member: string): number | undefined {
       return zsets.get(key)?.get(member);
@@ -980,6 +991,23 @@ async function main() {
     const again = await call({ linkHex: slow.linkHex, kind: "drop" });
     check("sent and not seen to land: 202 with the hash", first.http === 202 && first.body.status === "unconfirmed" && !!first.body.hash);
     check("asked again at once: 200 waiting, and NO second transaction (one link is never paid for twice)", again.http === 200 && again.body.status === "waiting" && esc.calls.send === sends && again.body.dueAt === T0 + RETURN_UNDECIDED_WAIT_SECONDS);
+
+    const twice = esc.add(drop(), { expiry: T0 - 600 });
+    await recordLink(SCOPE, twice, T0 - 600);
+    const sentBefore = esc.calls.send;
+    const tabs = await Promise.all([call({ linkHex: twice.linkHex, kind: "drop" }), call({ linkHex: twice.linkHex, kind: "drop" }), call({ linkHex: twice.linkHex, kind: "drop" })]);
+    check(
+      "three asks for one link at the same moment: one transaction, and the others are told busy",
+      esc.calls.send === sentBefore + 1 && tabs.filter((t) => t.http === 200 && t.body.status === "returned").length === 1 && tabs.filter((t) => t.http === 503 && t.body.status === "busy").length === 2,
+      tabs.map((t) => `${t.http} ${String(t.body.status)}`).join(", "),
+    );
+    check("the turn is given back with the answer", ![...kv.strings.keys()].some((k) => k.startsWith("v2return:")));
+    const alone = esc.add(pool(), { expiry: T0 - 600 });
+    await recordLink(SCOPE, alone, T0 - 600);
+    kv.state.noTurns = true;
+    const without = await call({ linkHex: alone.linkHex, kind: "pool" });
+    kv.state.noTurns = false;
+    check("a store that cannot take a turn stops no return", without.http === 200 && without.body.status === "returned", JSON.stringify(without.body));
 
     const stuck = esc.add(drop(), { expiry: T0 - 600 });
     await recordLink(SCOPE, stuck, T0 - 600);
