@@ -297,9 +297,9 @@ export function RecoveryFlow({
     finishSecure(await storeThroughWallet({ ticket, replace: true }), true);
   }
 
-  /** A refused store after a conflict: the ticket is single use and lives 600 seconds. */
+  /** A refused store after a conflict: the ticket is single use and lives 600 seconds. A wrong code is not this. */
   function onTicketRefused(e: unknown): boolean {
-    if (e instanceof RecoveryRefusal && e.status === 401) {
+    if (e instanceof RecoveryRefusal && e.code === "ticket-expired") {
       setConflict(null);
       setCode("");
       setStep("code");

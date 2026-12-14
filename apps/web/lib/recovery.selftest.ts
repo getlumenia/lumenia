@@ -394,6 +394,12 @@ async function accountContract(): Promise<void> {
     ok("  ...asked with the email's id and the code, at /recovery-fetch", s.calls[0]!.url === `${RECOVERY_URL}/recovery-fetch` && s.calls[0]!.body.id === id && s.calls[0]!.body.code === "123456");
     ok("404: no backup (null)", (await rc.fetchBox(GOLDEN.email, "123456", { fetchImpl: fakeSponsor(() => json(404, { error: "not found" })).fetchImpl })) === null);
   }
+    const codeRefused = (opts: { code?: string; ticket?: string }) =>
+      rc.storeBox({ email: GOLDEN.email, box: stored, signer, ...opts, fetchImpl: fakeSponsor(() => json(401, { error: "invalid or expired code" })).fetchImpl }).then(() => null, (e: unknown) => e as InstanceType<typeof rc.RecoveryRefusal>);
+    const wrong = await codeRefused({ code: "123456" });
+    const late = await codeRefused({ ticket: TICKET });
+    ok("a wrong code and a ticket that ran out are two refusals, each with its own words", wrong?.code === "bad-code" && late?.code === "ticket-expired" && wrong.message !== late.message);
+    ok("  ...and the backup form tells them apart", /e instanceof RecoveryRefusal && e\.code === "ticket-expired"/.test(source("components", "brand", "RecoveryFlow.tsx")));
   {
     const s = fakeSponsor(() => json(200, { mine: true }));
     ok("check: mine", (await rc.checkMine(GOLDEN.email, signer, { fetchImpl: s.fetchImpl })) === "mine");
