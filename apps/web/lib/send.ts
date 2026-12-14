@@ -27,20 +27,12 @@ import { failoverHorizon } from "./failover-clients";
 import { loadTransfer } from "./horizon";
 import { activeNetwork } from "./network";
 import { claimFragment } from "./link-fragment";
+import { decidesNothing } from "./sponsor-answer";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
 import { SendUnconfirmedError, UnconfirmedSubmitError, isUnconfirmedSubmit, signedFacts, throwIfUnconfirmed, type SignedFacts } from "./unconfirmed";
 export { SendUnconfirmedError };
 
 const RECLAIM_AFTER_SECONDS = (7 * 24 * 60 * 60).toString(); // money comes back after 7 days
-
-/**
- * Statuses that decide nothing about a signed payment, the set lib/payout.ts reads a cash-out's
- * answer with (the 202 is lib/unconfirmed.ts's own). The Worker answers its own refusals as 4xx
- * and 503 before anything is submitted, so a 5xx on a value route is the platform's answer after
- * the payment may already be on the network, and a 408 is a timeout the request may have been
- * served through. 503 is deliberately absent: the kill-switch and the busy answer come first.
- */
-const UNDECIDED_STATUS = new Set([408, 500, 502, 504, 522, 524]);
 
 export interface SendResult {
   link: string;
@@ -73,9 +65,9 @@ async function postJson(url: string, body: unknown, signed?: SignedFacts): Promi
     throw e;
   }
   throwIfUnconfirmed(res.status, text, route, signed ?? null);
-  /* A platform 5xx or a 408 on a route carrying a signed payment can arrive AFTER the sponsor
-     submitted it, so it is the ledger's to settle, like the 202, and never "nothing moved". */
-  if (signed && UNDECIDED_STATUS.has(res.status)) throw new UnconfirmedSubmitError(route, "", signed);
+  /* An answer that is not the sponsor's word (lib/sponsor-answer.ts) can arrive AFTER it submitted
+     the payment, so it is the ledger's to settle, like the 202, and never "nothing moved". */
+  if (signed && decidesNothing(res.status, text)) throw new UnconfirmedSubmitError(route, "", signed);
   if (!res.ok) throw new Error(`${new URL(url).pathname} → ${res.status}: ${text}`);
   try {
     return JSON.parse(text) as Record<string, unknown>;

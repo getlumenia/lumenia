@@ -1139,12 +1139,19 @@ async function main() {
 
     /* ---------------------------------------- [e3] ---------------------------------------- */
     console.log("\n[e3] an answer that decides nothing is settled by the escrow, never read as 'nothing moved'");
-    /* The Worker answers its own refusals as 4xx and 503 before anything is submitted, so a 5xx on
-       /v2-deposit is the platform's (an error page, a resource-limit kill) and can arrive AFTER the
-       deposit was submitted; so can a 408, a reply whose body cannot be read, and a 2xx that names no
-       transaction. Each used to throw a plain error: the screen said "your money hasn't moved, try
-       again", the retry minted a second drop, and the first link was never kept. */
+    /* The Worker answers its own refusals as a 4xx or a 503 with an `error`, before anything is
+       submitted. Every other 5xx is the platform's (an error page, a resource-limit kill) and can
+       arrive AFTER the payment was submitted; so can a 408, a reply whose body cannot be read, and a
+       2xx that names no transaction. Each used to throw a plain error: the screen said "your money
+       hasn't moved, try again", the retry minted a second drop, and the first link was never kept.
+       The 503 was the last of them: a page of Cloudflare's passed for the sponsor's until 2026-12-15. */
     const page = (status: number) => new Response(`<html><body>${status}</body></html>`, { status, headers: { "content-type": "text/html" } });
+    const NOBODYS_WORD = [500, 502, 503, 504, 520, 522, 524, 530, 408];
+    const restarted = () => new Response("Your worker restarted mid-request. Please try sending the request again.", { status: 503 });
+    const answers = await import("./sponsor-answer");
+    ok("an answer decides nothing when it is a 202, a 408, unreadable, or any 5xx that is not the sponsor's", [...NOBODYS_WORD, 202].every((s) => answers.decidesNothing(s, "<html></html>")) && answers.decidesNothing(200, null) && answers.decidesNothing(400, null));
+    ok("  ...a 503 is the sponsor's only as JSON with a sentence in `error`", !answers.decidesNothing(503, '{"error":"sponsor temporarily halted"}') && ["", "null", "[]", "{}", '{"error":""}', '{"error":{"code":1102}}', '{"title":"Error 1102: Worker exceeded resource limits","status":503}', '"error"'].every((t) => answers.decidesNothing(503, t)));
+    ok("  ...and no other 5xx is, whatever it says; a 4xx and a 200 are answers", answers.decidesNothing(500, '{"error":"request failed"}') && [200, 400, 403, 404, 413, 429].every((s) => !answers.decidesNothing(s, "anything")));
     const torn = (status: number) =>
       new Response(
         new ReadableStream({
@@ -1161,12 +1168,20 @@ async function main() {
     const askedNothing = () => !rpcCalls.some((c) => c.fn === "get_drop" || c.fn === "get_pool");
     const onExt = { ...common, net: EXT_NET, sponsorUrl: EXT_NET.sponsorUrl };
 
-    for (const status of [500, 502, 504, 522, 524, 408]) {
+    for (const status of NOBODYS_WORD) {
       reset();
       reply = () => page(status);
       const r = await outcome(lumendrop.createV2Link(onExt));
       ok(`a ${status} error page before the deadline is the uncertain error, after asking get_drop on the named network`, isUncertain(r) && askedDrop() && sent.length === 1);
     }
+    reset();
+    reply = restarted;
+    ok("a Worker replaced mid-request (a 503 in plain text) is the uncertain error too", isUncertain(await outcome(lumendrop.createV2Link(onExt))) && askedDrop());
+    reset();
+    reply = () => page(503);
+    viewAnswer = "held";
+    const landed503 = await outcome(lumendrop.createV2Link(onExt));
+    ok("  ...and a 503 page over a deposit that landed is a link, not 'your money hasn't moved'", "value" in landed503 && landed503.value.hash === "" && landed503.value.link.includes(`/v2/c/${landed503.value.linkHex}`));
     reset();
     reply = () => page(502);
     viewAnswer = "held";
@@ -1242,6 +1257,9 @@ async function main() {
     reply = () => page(504);
     ok("group: a 504 before the deadline is the uncertain error, asked of get_pool", isUncertain(await outcome(lumendrop.createV2GroupLink(onExtGroup))) && askedPool());
     reset();
+    reply = () => page(503);
+    ok("group: so is a 503 page", isUncertain(await outcome(lumendrop.createV2GroupLink(onExtGroup))) && askedPool());
+    reset();
     reply = () => new Response("", { status: 200 });
     viewAnswer = "held";
     const groupEmpty200 = await lumendrop.createV2GroupLink(onExtGroup);
@@ -1285,7 +1303,7 @@ async function main() {
     const isSendUnconfirmed = (r: { value: unknown } | { error: unknown }): r is { error: InstanceType<typeof sendLib.SendUnconfirmedError> } =>
       "error" in r && r.error instanceof sendLib.SendUnconfirmedError && unconfirmedLib.isUnconfirmedSubmit(r.error);
     try {
-      for (const status of [500, 502, 504, 522, 524, 408]) {
+      for (const status of NOBODYS_WORD) {
         reset();
         answerSendLink(() => page(status));
         const r = await pay();
@@ -1356,6 +1374,17 @@ async function main() {
       reset();
       answerSendLink(() => json(202, { error: "submit unconfirmed", hash: HASH }));
       ok("sendOut: a 202 the ledger says nothing about yet is the uncertain error, with the payment's own hash", isPayoutUncertain(await cashOut()));
+      for (const status of NOBODYS_WORD) {
+        reset();
+        answerSendLink(() => page(status));
+        ok(`sendOut: a ${status} error page is settled by the ledger, and uncertain until it rules`, isPayoutUncertain(await cashOut()) && asked()[0] === signedHash());
+      }
+      reset();
+      answerSendLink(() => page(503));
+      ledger = () => json(200, { successful: true, created_at: "2026-12-15T00:00:00Z" });
+      const paid503 = await cashOut();
+      ok("  ...and a 503 page over a payment that landed is a payment, so nobody pays the exchange twice", "value" in paid503 && paid503.value.hash === signedHash());
+      ledger = () => json(404, {});
       reset();
       answerSendLink(() => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
       ok("sendOut: a 200 that is not the sponsor's JSON is settled by the ledger too", isPayoutUncertain(await cashOut()));

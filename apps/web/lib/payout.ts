@@ -34,6 +34,7 @@ import { failoverFetch } from "./failover";
 import { failoverHorizon } from "./failover-clients";
 import { loadSubmitOutcome, loadTransfer } from "./horizon";
 import { activeNetwork } from "./network";
+import { decidesNothing } from "./sponsor-answer";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
 
 /** Stellar text memos are capped at 28 bytes; longer input is a typo, not a memo. */
@@ -268,16 +269,6 @@ export class PayoutUncertainError extends Error {
 }
 
 /**
- * Answers that decide nothing. Horizon times out with the transaction still queued, an edge that
- * dies mid-request says nothing about what the sponsor already submitted, and 202 is "accepted,
- * outcome unknown" — the shape /v2-deposit already answers with, accepted here so that a sponsor
- * which marks an unconfirmed submission is believed without a second change on this side. 503 is
- * deliberately absent: the kill-switch answers before anything is submitted, so it genuinely
- * means nothing moved.
- */
-const UNCONFIRMED_STATUS = new Set([202, 408, 500, 502, 504, 522, 524]);
-
-/**
  * The sponsor's mainnet answer when it will not say why: `{"error":"request failed","ref":…}`
  * (apps/sponsor/src/worker.ts), which every reason that isn't a published product rule collapses
  * into. Caps and floors keep their text on every network and the rate limiter answers 429 with
@@ -438,12 +429,13 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
    *
    * Everything else is undecided BY THIS ANSWER, and only by it. `submit unconfirmed` is the
    * sponsor's word for a submission Horizon never ruled on (apps/sponsor/src/lib/stellar.ts) and
-   * reaches us verbatim only where the Worker passes error text through; the status list covers a
-   * dead edge that writes no body at all; and on mainnet a withheld reason hides a submission and
-   * a plain refusal behind the same body. None of the three is grounds to tell someone their money
-   * is safe — this is the one screen where a wrong "nothing moved" pays the exchange twice — but
-   * none is grounds to leave them with an unresolvable warning either, so each goes to the ledger. */
-  if (UNCONFIRMED_STATUS.has(res.status) || /submit unconfirmed/i.test(text) || sponsorGaveNoReason(text)) {
+   * reaches us verbatim only where the Worker passes error text through; lib/sponsor-answer.ts knows
+   * the answers that are nobody's word, such as a dead edge's page; and on mainnet a withheld reason
+   * hides a submission and a plain refusal behind the same body. None of the three is grounds to tell
+   * someone their money is safe (this is the one screen where a wrong "nothing moved" pays the
+   * exchange twice), but none is grounds to leave them with an unresolvable warning either, so each
+   * goes to the ledger. */
+  if (decidesNothing(res.status, text) || /submit unconfirmed/i.test(text) || sponsorGaveNoReason(text)) {
     return await settle(`/payout → ${res.status}: ${text}`);
   }
   if (!res.ok) {

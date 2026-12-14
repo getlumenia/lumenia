@@ -38,6 +38,7 @@ import { submitOrConfirm } from "./submit";
    is what knows the difference. (No cycle: claim-error.ts imports nothing from here.) */
 import { classifyClaimError } from "./claim-error";
 import { DepositRefusedError } from "./deposit-refusal";
+import { decidesNothing } from "./sponsor-answer";
 
 import { netKey } from "./scoped-store";
 /* What a link carries besides its id is read and written in lib/link-fragment.ts, a pure module the
@@ -291,18 +292,6 @@ export function v2LinkUrl(p: V2LinkParts): string {
   return `${origin}/v2/c/${p.linkHex}${q ? `?${q}` : ""}#${fragment}`;
 }
 
-/**
- * Sponsor answers to /v2-deposit that decide nothing, the set lib/payout.ts reads a cash-out's
- * answer with. The Worker maps its own relay exceptions to 202 (submitted, undecided), 400
- * (refused) and 503 (busy or halted, before anything is submitted), so a 5xx on this route is the
- * platform's: a Cloudflare error page or a resource-limit kill after sendTransaction may already
- * have run; 408 is a timeout the request may have been served through. Each is settled by asking
- * the escrow, exactly as a dropped connection is. Thrown as plain errors they read as "your money
- * hasn't moved, try again", the retry minted a second drop, and the first link was never kept. 503
- * is deliberately absent: the kill-switch and the busy answer come before anything is submitted.
- */
-const UNDECIDED_DEPOSIT_STATUS = new Set([202, 408, 500, 502, 504, 522, 524]);
-
 const TX_HASH = /^[0-9a-f]{64}$/i;
 
 /** The answer's body, or null when it could not be read: a reply that died halfway says nothing about what the sponsor had submitted. */
@@ -326,12 +315,14 @@ function depositHashOf(text: string | null): string {
 }
 
 /**
- * Whether an answer has to be settled by reading the escrow: an undecided status, a body that could
- * not be read, or a 2xx that names no transaction (an empty body, a proxy's page). The sponsor's 200
- * always names the transaction, so a 2xx without one is not the sponsor's word.
+ * Whether an answer has to be settled by reading the escrow, exactly as a dropped connection is: one
+ * that decides nothing (lib/sponsor-answer.ts), or a 2xx that names no transaction (an empty body, a
+ * proxy's page). The sponsor's 200 always names it, so a 2xx without one is not the sponsor's word.
+ * Thrown as plain errors they read as "your money hasn't moved, try again", the retry minted a second
+ * drop, and the first link was never kept.
  */
 function depositUndecided(status: number, ok: boolean, text: string | null): boolean {
-  return text === null || UNDECIDED_DEPOSIT_STATUS.has(status) || (ok && depositHashOf(text) === "");
+  return decidesNothing(status, text) || (ok && depositHashOf(text) === "");
 }
 
 /**
