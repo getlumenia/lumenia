@@ -12,7 +12,7 @@
  * RUN: pnpm --filter @lumenia/web test:agentmcp   (offline, no keys)
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -20,6 +20,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { BATCH_TRANSFER_CALL_GAS, newLinkKey, parseLinkOrKey, RECEIPT_CSV_COLUMNS } from "@lumenia/near";
 import { FakeChain, tempStore, testConfig } from "../../../packages/near/test/helpers";
+import { fileBudget } from "./agent-budget";
 import { copy } from "./copy";
 import { DepositRefusedError } from "./deposit-refusal";
 import { buildAgentServer, depsFromEnv, NEAR_CLAIM_PATH, NEAR_UNCONFIGURED, nearSeamFromEnv, openNearRail, type AgentDeps } from "./agent-mcp";
@@ -71,12 +72,18 @@ const nearRail = openNearRail(testConfig({ webOrigin: "https://getlumenia.com", 
   fetch: fakeFetch,
 });
 
+// What this agent has sent today: the real record, in a directory of this run, on a clock this test moves.
+const spentDir = mkdtempSync(join(tmpdir(), "lumenia-agent-selftest-"));
+const spentFile = join(spentDir, "data", "testnet.json");
+let spendNowMs = T0;
+const budgetOf = (limit: number) => fileBudget(spentFile, limit, () => spendNowMs);
 /** What the stubbed sponsor says about itself. */
 let health: { ok: boolean; network?: string } | null = { ok: true, network: "testnet" };
 
 const deps: AgentDeps = {
   signer: localSignerFromSeed(kp.rawSecretKey()),
   network: "testnet",
+  budget: budgetOf(1_000),
   sponsorUrl: "https://sponsor.invalid",
   webOrigin: "https://getlumenia.com",
   networkLabel: "testnet (practice money)",
@@ -136,6 +143,7 @@ async function main() {
     const nearPay = tools.find((t) => t.name === "near_pay_link");
     ok("near_pay_link says the fragment is the bearer key, names the /claim path, NEAR testnet and near_reclaim", /bearer key/.test(nearPay?.description ?? "") && (nearPay?.description ?? "").includes(`${NEAR_CLAIM_PATH}#`) && /NEAR testnet/.test(nearPay?.description ?? "") && /near_reclaim/.test(nearPay?.description ?? ""));
     ok("  ...and states the per-link cap and the daily budget from the configured rail", /20\.00 USDC per link/.test(nearPay?.description ?? "") && /50\.00 USDC per rolling 24 hours/.test(nearPay?.description ?? ""));
+    ok("create_payment_link says what may be sent in a day", /1000\.00 in any 24 hours/.test(create?.description ?? ""));
     const { resources } = await client.listResources();
     const uris = resources.map((r) => r.uri).sort().join(",");
     ok("resources are lumenia://near/links and lumenia://near/receipts.csv", uris === "lumenia://near/links,lumenia://near/receipts.csv", uris);
@@ -227,6 +235,47 @@ async function main() {
     ok("a sponsor that does not answer: refused, not reported as undecided", silent.isError === true && /did not answer/.test(textOf(silent)) && /Nothing was sent/.test(textOf(silent)), textOf(silent));
     health = { ok: true, network: "testnet" };
     ok("...and nothing was built for any of them", calls.createLink.length === before);
+  }
+
+  console.log("\n[budget] what this agent may send in a day, kept on disk");
+  {
+    spendNowMs += 25 * 3_600_000; // what the checks above sent is out of the window
+    const [c3, s3] = InMemoryTransport.createLinkedPair();
+    await buildAgentServer({ ...deps, budget: budgetOf(5) }).connect(s3);
+    const small = new Client({ name: "selftest-budget", version: "0" });
+    await small.connect(c3);
+    const pay = (amount: string) => small.callTool({ name: "create_payment_link", arguments: { amount } });
+    const left = async () => (await small.callTool({ name: "agent_status", arguments: {} })).structuredContent as { leftToday: string | null };
+    ok("a day starts with all of it", (await left()).leftToday === "5.00");
+    ok("2 of 5 goes through, and agent_status says 3 are left", (await pay("2")).isError !== true && (await left()).leftToday === "3.00");
+    const built = calls.createLink.length;
+    const over = await pay("3.01");
+    ok("one cent too many is refused with the numbers, before anything is built", over.isError === true && /may send 5\.00 USDC in any 24 hours and has 3\.00 left/.test(textOf(over)) && calls.createLink.length === built, textOf(over));
+    afterPrepared = () => new Error('/v2-deposit -> 403: {"error":"not on the list"}');
+    await pay("3");
+    afterPrepared = null;
+    ok("a payment the sponsor refused is given back", (await left()).leftToday === "3.00");
+    beforePrepared = () => new DepositRefusedError("deposit", "HostError: Error(Contract, #17)");
+    await pay("3");
+    beforePrepared = null;
+    ok("  ...and one that failed before it was signed", (await left()).leftToday === "3.00");
+    afterPrepared = () => new DepositUncertainError(LINK_HEX, "https://getlumenia.com/v2/c/x#y", DEADLINE);
+    await pay("1");
+    afterPrepared = null;
+    ok("one that nobody could decide stays counted", (await left()).leftToday === "2.00");
+    ok("a restart does not start a new day: the record is on disk", budgetOf(5).left() === 2);
+    ok("  ...for its owner alone, with amounts and times and nothing else", (statSync(spentFile).mode & 0o077) === 0 && JSON.stringify(JSON.parse(readFileSync(spentFile, "utf8"))) === JSON.stringify([{ at: spendNowMs, cents: 200 }, { at: spendNowMs, cents: 100 }]));
+    spendNowMs += 24 * 3_600_000 - 1;
+    ok("a moment before the day is over it still counts", budgetOf(5).left() === 2);
+    spendNowMs += 1;
+    ok("  ...and a day later it does not", budgetOf(5).left() === 5);
+    writeFileSync(spentFile, "[{]");
+    const damaged = await pay("1");
+    ok("a record that cannot be read stops the payment", damaged.isError === true && /damaged/.test(textOf(damaged)) && /Nothing was sent/.test(textOf(damaged)) && calls.createLink.length === built + 3, textOf(damaged));
+    ok("  ...and agent_status says that it is not known, never the full amount", (await left()).leftToday === null);
+    writeFileSync(spentFile, "[]");
+    ok("a limit of 0 refuses everything", budgetOf(0).take(0.01) === null);
+    await small.close();
   }
 
   console.log("\n[reclaim] the window list and the take-back");
@@ -545,6 +594,20 @@ async function main() {
     const d = depsFromEnv();
     ok("a real secret -> the agent's address, on the testnet sponsor by default", d.signer.publicKey() === kp.publicKey() && /testnet/.test(d.networkLabel) && d.sponsorUrl.startsWith("https://"));
     ok("  ...and with no NEAR env the rail is off with the sentence the tools answer", d.near.ok === false && d.near.reason === NEAR_UNCONFIGURED);
+    ok("  ...with a limit of 50 a day when the operator names none", d.network === "testnet" && d.budget.limit === 50);
+    process.env.LUMENIA_AGENT_DATA_DIR = spentDir;
+    process.env.LUMENIA_AGENT_DAILY_BUDGET_USDC = "12.5";
+    const own = depsFromEnv();
+    ok("the operator's own limit and directory are used", own.budget.limit === 12.5 && own.budget.left() === 12.5);
+    process.env.LUMENIA_AGENT_DAILY_BUDGET_USDC = "a lot";
+    threw = "";
+    try {
+      depsFromEnv();
+    } catch (e) {
+      threw = (e as Error).message;
+    }
+    ok("a limit that is not an amount -> refused, never no limit", /LUMENIA_AGENT_DAILY_BUDGET_USDC/.test(threw));
+    delete process.env.LUMENIA_AGENT_DAILY_BUDGET_USDC;
 
     /* Mainnet, in a process of its own: lib/network.ts reads its settings once, when it loads. */
     const onMainnet = (env: Record<string, string>) => {

@@ -45,7 +45,9 @@
  *     pnpm --filter @lumenia/web agent-mcp                                                # both rails
  *   claude mcp add lumenia -e LUMENIA_AGENT_SECRET=S... -e LUMENIA_NEAR_FUNDER_ID=... -e LUMENIA_NEAR_FUNDER_KEY_FILE=... -- pnpm --filter @lumenia/web agent-mcp
  * Env, Stellar: LUMENIA_AGENT_SECRET (required; the agent's own testnet key holding Circle USDC and
- * a trustline; the sponsor pays fees), NEXT_PUBLIC_SPONSOR_URL (testnet sponsor by default). Testnet unless
+ * a trustline; the sponsor pays fees), NEXT_PUBLIC_SPONSOR_URL (testnet sponsor by default),
+ * LUMENIA_AGENT_DAILY_BUDGET_USDC (50 dollars in any 24 hours) and LUMENIA_AGENT_DATA_DIR
+ * (~/.lumenia-agent, where what was sent is counted; lib/agent-budget.ts). Testnet unless
  * NEXT_PUBLIC_STELLAR_NETWORK=mainnet, which needs the mainnet escrow and sponsor variables too
  * (lib/network.ts) and never falls back to the testnet sponsor; the link carries `?n=public` there.
  * Env, NEAR (all optional; the rail is on when LUMENIA_NEAR_FUNDER_ID is set, testnet only):
@@ -57,6 +59,8 @@
  *   when both point at the same directory: one writer at a time)   -- the names @lumenia/near reads
  * Shared: LUMENIA_WEB_ORIGIN (default https://getlumenia.com) is the origin of every link on both rails.
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -77,6 +81,7 @@ import {
   type LumeniaDeps,
   type Receipt,
 } from "@lumenia/near";
+import { fileBudget, type DayBudget } from "./agent-budget";
 import { depositRefusalWords } from "./deposit-refusal";
 import { createV2Link, DepositUncertainError, loadReclaimableV2, reclaimV2, type PreparedDeposit, type ReclaimableV2, type V2Link } from "./lumendrop";
 import { activeNetwork, MAINNET_CONFIGURED } from "./network";
@@ -91,6 +96,8 @@ export interface AgentDeps {
   networkLabel: string;
   /** The network this agent signs for, in the word the sponsor's /health uses for its own. */
   network: "testnet" | "mainnet";
+  /** What this agent may send in a day (lib/agent-budget.ts). */
+  budget: DayBudget;
   createLink: (o: {
     signer: Signer;
     amount: string;
@@ -123,6 +130,8 @@ export type NearSeam = { ok: true; lumenia: Lumenia } | { ok: false; reason: str
 const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
 /** Above this the sponsor refuses anyway (MAX_DROP_USDC, 5 on mainnet); the check here just says so first. */
 const MAX_AMOUNT = 100;
+/** What an agent may send in any 24 hours when the operator names no limit of their own. */
+const DEFAULT_DAILY_BUDGET = 50;
 const DEFAULT_EXPIRY_HOURS = 7 * 24;
 
 /** The Lumenia claim route for a NEAR link; the package alone would build its standalone page's `/c`. */
@@ -153,9 +162,13 @@ export function depsFromEnv(): AgentDeps {
      testnet one (lib/network.ts reads it there); taking it first sent a mainnet agent to testnet. */
   const sponsorUrl = net.sponsorUrl.replace(/\/$/, "");
   const network = net.isMainnet ? "mainnet" : "testnet";
+  const limit = Number(process.env.LUMENIA_AGENT_DAILY_BUDGET_USDC?.trim() || DEFAULT_DAILY_BUDGET);
+  if (!Number.isFinite(limit) || limit < 0) throw new Error("LUMENIA_AGENT_DAILY_BUDGET_USDC must be an amount in dollars, like 50");
+  const dataDir = process.env.LUMENIA_AGENT_DATA_DIR?.trim() || join(homedir(), ".lumenia-agent");
   return {
     signer: localSignerFromSeed(kp.rawSecretKey()),
     network,
+    budget: fileBudget(join(dataDir, `${network}-${kp.publicKey()}.json`), limit),
     sponsorUrl,
     webOrigin: webOriginFromEnv(process.env),
     networkLabel: net.isMainnet ? "mainnet (real money, capped pilot)" : "testnet (practice money)",
@@ -267,7 +280,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
         "Put USDC from this agent's own Stellar account into Lumenia's on-ledger escrow behind a fresh link and return the link. " +
         "Send the link to the person you are paying; they need no wallet, no app and no XLM to claim it, and they pay no network fee. " +
         "The link's #fragment is the bearer key: whoever holds the link can claim. Unclaimed money can be taken back after the expiry with reclaim_link (not automatic). " +
-        "Amounts are USD with at most two decimals; the sponsor's caps apply (5 per link on mainnet).",
+        `Amounts are USD with at most two decimals; the sponsor's caps apply (5 per link on mainnet), and this agent may send ${deps.budget.limit.toFixed(2)} in any 24 hours.`,
       inputSchema: {
         amount: z.string().describe('Dollars to send, e.g. "2.00"'),
         note: z.string().max(40).optional().describe("Who the link is from, shown to the recipient (default: the agent's name)"),
@@ -287,6 +300,19 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       if (!health) return refuse(`the sponsor that pays the fee (${deps.sponsorUrl}) did not answer. Nothing was sent.`);
       if (health.network !== deps.network) {
         return refuse(`the sponsor at ${deps.sponsorUrl} serves ${health.network ?? "a network it does not name"} and this agent sends on ${deps.network}. Nothing was sent.`);
+      }
+      /* Counted before the payment is built, and given back only when it certainly never left. */
+      let giveBack: (() => void) | null;
+      try {
+        giveBack = deps.budget.take(amt);
+        if (!giveBack) {
+          return refuse(
+            `this agent may send ${deps.budget.limit.toFixed(2)} USDC in any 24 hours and has ${deps.budget.left().toFixed(2)} left. ` +
+              "Nothing was sent. Only the operator can raise it (LUMENIA_AGENT_DAILY_BUDGET_USDC).",
+          );
+        }
+      } catch (e) {
+        return refuse(`${e instanceof Error ? e.message : String(e)}. Nothing was sent.`);
       }
       /* The link is kept HERE, before the POST (onPrepared), in this call's own memory: the sponsor
          can submit the deposit and the reply be lost, and until now that lost the link, its id and
@@ -312,6 +338,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
            refusal after it (a status and the sponsor's words) never reached the ledger either. */
         if (!p || refusedBySponsor(e)) {
           if (p) made.delete(p.linkHex);
+          giveBack();
           return refuse(depositRefusalWords(e) ?? (e instanceof Error ? e.message : String(e)));
         }
         /* Anything else after the POST is undecided: the relay's 202 settled as "not yet", an escrow
@@ -408,13 +435,20 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
     "agent_status",
     {
       title: "This agent's Lumenia standing",
-      description: "The agent's Stellar address, network, USDC balance and whether the sponsor that pays fees is reachable.",
+      description: "The agent's Stellar address, network, USDC balance, what it may still send today and whether the sponsor that pays fees is reachable.",
       inputSchema: {},
     },
     async () => {
       const [usd, health] = await Promise.all([deps.usdcBalance(address), deps.sponsorHealth()]);
-      const text = `Address ${address} on ${deps.networkLabel}. USDC ${usd ?? "unknown"}. Sponsor ${health?.ok ? `reachable (${health.network ?? "?"})` : "unreachable"}: it pays the fees, never moves the money.`;
-      return { content: [{ type: "text", text }], structuredContent: { address, network: deps.networkLabel, usdc: usd, sponsorOk: Boolean(health?.ok) } };
+      let left: string | null;
+      try {
+        left = deps.budget.left().toFixed(2);
+      } catch {
+        left = null;
+      }
+      const allowance = left === null ? "What it may still send today could not be read" : `It may send ${left} more today, of ${deps.budget.limit.toFixed(2)}`;
+      const text = `Address ${address} on ${deps.networkLabel}. USDC ${usd ?? "unknown"}. ${allowance}. Sponsor ${health?.ok ? `reachable (${health.network ?? "?"})` : "unreachable"}: it pays the fees, never moves the money.`;
+      return { content: [{ type: "text", text }], structuredContent: { address, network: deps.networkLabel, usdc: usd, leftToday: left, sponsorOk: Boolean(health?.ok) } };
     },
   );
 
