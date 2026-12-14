@@ -5,6 +5,7 @@
  *                        deployment's own /health reports them, checked against the network asked for
  *   feePaidTransactions  the history of an account on Horizon, newest first, bounded by a date and a
  *                        page count: every relayed deposit is a fee-bump that account paid for
+ *   wranglerVar(s)       what wrangler.toml gives the Worker of one network
  *   argValue / argFail   the two argv helpers every one of these CLIs repeats
  *
  * Used by return-backfill (list links deposited before the return index existed) and
@@ -28,6 +29,15 @@ export function wranglerVar(network: StellarNetwork, name: string, toml: string 
   const [testnetPart = "", mainnetPart = ""] = toml.split("\n[env.mainnet]\n");
   const line = new RegExp(`^${name.replace(/[^A-Z0-9_]/g, "")}[ \\t]*=[ \\t]*"([^"]*)"[ \\t]*$`, "m").exec(network === "mainnet" ? mainnetPart : testnetPart);
   return line?.[1];
+}
+
+/** Every `NAME = "value"` line of the same block, for a local run that has to see what the Worker sees. */
+export function wranglerVars(network: StellarNetwork, toml: string = readFileSync(new URL("../../wrangler.toml", import.meta.url), "utf8")): Record<string, string> {
+  const header = network === "mainnet" ? "\n[env.mainnet.vars]\n" : "\n[vars]\n";
+  const at = `\n${toml}`.indexOf(header);
+  if (at < 0) return {};
+  const block = `\n${toml}`.slice(at + header.length).split(/\n\[/)[0]!;
+  return Object.fromEntries([...block.matchAll(/^([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*"([^"]*)"[ \t]*$/gm)].map((m) => [m[1]!, m[2]!]));
 }
 
 export function argValue(name: string): string | undefined {
