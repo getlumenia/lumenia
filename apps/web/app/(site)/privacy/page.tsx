@@ -249,8 +249,8 @@ export default function Privacy() {
               the sponsor learns nothing new about who claimed what, apart from the IP address of the
               moment. Each time it opens a new account, for a claim or for anyone starting out, it keeps
               that account&apos;s address for two days as a marker that the account was already opened,
-              so a retry costs nothing. Beyond those markers and the hashed counters below, it keeps no
-              record of claims.
+              so a retry costs nothing. Beyond those markers, the daily counts above and the hashed
+              counters below, it keeps no record of claims.
             </li>
             <li>
               <strong>When your app moves money home</strong> (see Fresh accounts below): the claim
@@ -534,8 +534,9 @@ export default function Privacy() {
             <strong>The links you send are listed only in the browser you sent them from.</strong> The
             list (amount, name and link id) sits in that browser&apos;s storage, and each full link, key
             included, is kept there encrypted, so the page can show it again. Removing your account from
-            that browser deletes the full links and leaves the list. Nothing of it is on our servers.
-            Your backup brings back your account, not that list: if nobody claims a link in 7
+            that browser deletes the full links and leaves the list. The list itself is not on our
+            servers: what our sponsor keeps about a link is its id and its end date, and later what
+            became of it (see What our sponsor sees above). Your backup brings back your account, not that list: if nobody claims a link in 7
             days, take it back from the browser you sent it from. It does not come back by itself.
           </p>
           <p>
