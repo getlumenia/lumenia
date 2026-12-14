@@ -45,9 +45,9 @@
  *     pnpm --filter @lumenia/web agent-mcp                                                # both rails
  *   claude mcp add lumenia -e LUMENIA_AGENT_SECRET=S... -e LUMENIA_NEAR_FUNDER_ID=... -e LUMENIA_NEAR_FUNDER_KEY_FILE=... -- pnpm --filter @lumenia/web agent-mcp
  * Env, Stellar: LUMENIA_AGENT_SECRET (required; the agent's own testnet key holding Circle USDC and
- * a trustline; the sponsor pays fees), NEXT_PUBLIC_SPONSOR_URL (testnet sponsor by default). Testnet
- * unless the deployment's network env says otherwise; the link carries `?n=public` on mainnet as
- * always.
+ * a trustline; the sponsor pays fees), NEXT_PUBLIC_SPONSOR_URL (testnet sponsor by default). Testnet unless
+ * NEXT_PUBLIC_STELLAR_NETWORK=mainnet, which needs the mainnet escrow and sponsor variables too
+ * (lib/network.ts) and never falls back to the testnet sponsor; the link carries `?n=public` there.
  * Env, NEAR (all optional; the rail is on when LUMENIA_NEAR_FUNDER_ID is set, testnet only):
  *   LUMENIA_NEAR_FUNDER_ID         the NEAR testnet account that pays (e.g. lumenia-funder.testnet)
  *   LUMENIA_NEAR_FUNDER_SECRET     its key, ed25519:<base58> (read at signing time, never written)
@@ -79,7 +79,7 @@ import {
 } from "@lumenia/near";
 import { depositRefusalWords } from "./deposit-refusal";
 import { createV2Link, DepositUncertainError, loadReclaimableV2, reclaimV2, type PreparedDeposit, type ReclaimableV2, type V2Link } from "./lumendrop";
-import { activeNetwork } from "./network";
+import { activeNetwork, MAINNET_CONFIGURED } from "./network";
 import { loadBalance } from "./horizon";
 import { localSignerFromSeed, type Signer } from "./signer";
 
@@ -89,6 +89,8 @@ export interface AgentDeps {
   sponsorUrl: string;
   webOrigin: string;
   networkLabel: string;
+  /** The network this agent signs for, in the word the sponsor's /health uses for its own. */
+  network: "testnet" | "mainnet";
   createLink: (o: {
     signer: Signer;
     amount: string;
@@ -144,9 +146,16 @@ export function depsFromEnv(): AgentDeps {
   }
   const kp = Keypair.fromSecret(secret);
   const net = activeNetwork();
-  const sponsorUrl = (process.env.NEXT_PUBLIC_SPONSOR_URL ?? net.sponsorUrl ?? "https://lumenia-sponsor.avakit.workers.dev").replace(/\/$/, "");
+  if (net.isMainnet && !MAINNET_CONFIGURED) {
+    throw new Error("mainnet needs NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET and NEXT_PUBLIC_SPONSOR_URL_MAINNET");
+  }
+  /* The sponsor of the network that is signed for, and no other. NEXT_PUBLIC_SPONSOR_URL names the
+     testnet one (lib/network.ts reads it there); taking it first sent a mainnet agent to testnet. */
+  const sponsorUrl = net.sponsorUrl.replace(/\/$/, "");
+  const network = net.isMainnet ? "mainnet" : "testnet";
   return {
     signer: localSignerFromSeed(kp.rawSecretKey()),
+    network,
     sponsorUrl,
     webOrigin: webOriginFromEnv(process.env),
     networkLabel: net.isMainnet ? "mainnet (real money, capped pilot)" : "testnet (practice money)",
@@ -274,6 +283,11 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       const expiry = Math.floor(Date.now() / 1000) + hours * 3600;
       const from = (note?.trim() || "An agent").slice(0, 40);
       const expiresAt = new Date(expiry * 1000).toISOString();
+      const health = await deps.sponsorHealth();
+      if (!health) return refuse(`the sponsor that pays the fee (${deps.sponsorUrl}) did not answer. Nothing was sent.`);
+      if (health.network !== deps.network) {
+        return refuse(`the sponsor at ${deps.sponsorUrl} serves ${health.network ?? "a network it does not name"} and this agent sends on ${deps.network}. Nothing was sent.`);
+      }
       /* The link is kept HERE, before the POST (onPrepared), in this call's own memory: the sponsor
          can submit the deposit and the reply be lost, and until now that lost the link, its id and
          the agent's money with it. Never logged (see the header); it is returned to the agent. */

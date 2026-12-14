@@ -11,6 +11,7 @@
  *
  * RUN: pnpm --filter @lumenia/web test:agentmcp   (offline, no keys)
  */
+import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,8 +71,12 @@ const nearRail = openNearRail(testConfig({ webOrigin: "https://getlumenia.com", 
   fetch: fakeFetch,
 });
 
+/** What the stubbed sponsor says about itself. */
+let health: { ok: boolean; network?: string } | null = { ok: true, network: "testnet" };
+
 const deps: AgentDeps = {
   signer: localSignerFromSeed(kp.rawSecretKey()),
+  network: "testnet",
   sponsorUrl: "https://sponsor.invalid",
   webOrigin: "https://getlumenia.com",
   networkLabel: "testnet (practice money)",
@@ -97,7 +102,7 @@ const deps: AgentDeps = {
     return unconfirmedReclaim ? { hash: "feedface", confirmed: false } : { hash: "feedface", confirmed: true };
   },
   usdcBalance: async () => "12.34",
-  sponsorHealth: async () => ({ ok: true, network: "testnet" }),
+  sponsorHealth: async () => health,
   near: { ok: true, lumenia: nearRail },
 };
 
@@ -206,6 +211,22 @@ async function main() {
     ok("...and nothing was built for any of them", calls.createLink.length === before);
     const r = await client.callTool({ name: "create_payment_link", arguments: { amount: "2", expiryHours: 0 } });
     ok("an expiry of 0 hours is refused by the schema", r.isError === true);
+  }
+
+  console.log("\n[network] a payment goes to the sponsor of the agent's own network, or nowhere");
+  {
+    const before = calls.createLink.length;
+    const pay = () => client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
+    health = { ok: true, network: "mainnet" };
+    const other = await pay();
+    ok("a sponsor of the other network: refused, both networks named", other.isError === true && /serves mainnet and this agent sends on testnet/.test(textOf(other)) && /Nothing was sent/.test(textOf(other)), textOf(other));
+    health = { ok: true };
+    ok("a sponsor that does not name its network: refused", (await pay()).isError === true);
+    health = null;
+    const silent = await pay();
+    ok("a sponsor that does not answer: refused, not reported as undecided", silent.isError === true && /did not answer/.test(textOf(silent)) && /Nothing was sent/.test(textOf(silent)), textOf(silent));
+    health = { ok: true, network: "testnet" };
+    ok("...and nothing was built for any of them", calls.createLink.length === before);
   }
 
   console.log("\n[reclaim] the window list and the take-back");
@@ -524,6 +545,20 @@ async function main() {
     const d = depsFromEnv();
     ok("a real secret -> the agent's address, on the testnet sponsor by default", d.signer.publicKey() === kp.publicKey() && /testnet/.test(d.networkLabel) && d.sponsorUrl.startsWith("https://"));
     ok("  ...and with no NEAR env the rail is off with the sentence the tools answer", d.near.ok === false && d.near.reason === NEAR_UNCONFIGURED);
+
+    /* Mainnet, in a process of its own: lib/network.ts reads its settings once, when it loads. */
+    const onMainnet = (env: Record<string, string>) => {
+      const code = 'import("./lib/agent-mcp.ts").then((m) => { const d = m.depsFromEnv(); console.log(JSON.stringify([d.network, d.sponsorUrl])); }).catch((e) => console.log(e.message));';
+      const run = spawnSync(process.execPath, [...process.execArgv, "-e", code], {
+        encoding: "utf8",
+        env: { ...process.env, NEXT_PUBLIC_STELLAR_NETWORK: "mainnet", NEXT_PUBLIC_SPONSOR_URL: "https://testnet-sponsor.invalid", ...env },
+      });
+      return run.stdout.trim() || run.stderr.trim();
+    };
+    const real = onMainnet({ NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET: "C" + "A".repeat(55), NEXT_PUBLIC_SPONSOR_URL_MAINNET: "https://mainnet-sponsor.invalid/" });
+    ok("on mainnet the mainnet sponsor is used, whatever NEXT_PUBLIC_SPONSOR_URL says", real === '["mainnet","https://mainnet-sponsor.invalid"]', real.slice(0, 160));
+    const half = onMainnet({ NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET: "", NEXT_PUBLIC_SPONSOR_URL_MAINNET: "" });
+    ok("  ...and mainnet without its own settings does not start", /mainnet needs NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET/.test(half), half.slice(0, 160));
 
     const dataDir = mkdtempSync(join(tmpdir(), "lumenia-mcp-selftest-"));
     const nearKey = newLinkKey();
