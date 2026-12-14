@@ -75,7 +75,8 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
       getAccount: async (a: string) => new Account(a, "7"),
       getLatestLedger: async () => ({ id: "x", sequence: 9000, protocolVersion: 30 }) as never,
       simulateTransaction: async () => ({ _parsed: true, latestLedger: 1, events: [], minResourceFee: "40000", transactionData: new SorobanDataBuilder().setResourceFee(40_000), result: { auth: [], retval: xdr.ScVal.scvVoid() } }) as unknown as rpc.Api.SimulateTransactionResponse,
-      getTransaction: async () => ({ status: "SUCCESS", createdAt: Math.floor(t / 1000) }) as never,
+      // A string of digits, the way the RPC sends it (and the SDK passes it on).
+      getTransaction: async () => ({ status: "SUCCESS", createdAt: String(Math.floor(t / 1000)) }) as never,
     },
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
@@ -119,7 +120,7 @@ console.log("\n[2] a forwarded run");
   ok("attestation seen before mint, both after the burn", !!r.attestedSeenAt && !!r.mintedSeenAt && Date.parse(r.attestedSeenAt) < Date.parse(r.mintedSeenAt) && Date.parse(r.burnSeenAt) <= Date.parse(r.attestedSeenAt));
   ok("the Base block time is read from the mint's receipt", r.baseBlockAt !== null);
   const md = formatProof(r);
-  ok("the evidence block says PASS and carries the timings and links", md.includes("testnet PASS") && md.includes("Burn close to Base block") && md.includes(r.burnHash) && md.includes("sepolia.basescan.org") && /^[\x20-\x7e\n|]*$/.test(md));
+  ok("the evidence block says PASS and carries the timings and links", md.includes("testnet PASS") && r.burnClosedAt !== null && md.includes(`| Burn ledger close | ${r.burnClosedAt} |`) && md.includes("Burn close to Base block") && md.includes(r.burnHash) && md.includes("sepolia.basescan.org") && /^[\x20-\x7e\n|]*$/.test(md));
 }
 
 console.log("\n[3] a run the Worker mints");
