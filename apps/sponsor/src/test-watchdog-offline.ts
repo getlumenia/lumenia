@@ -38,6 +38,7 @@ import {
   BLIND_GRACE_MS,
   AUTO_HALT_SKIPPED_TITLE,
   AUTO_HALT_TITLE,
+  CODE_MISSING_TITLE,
   EVENTS_MAX_CALLS,
   EVENTS_MISSED_TITLE,
   EVENTS_PAGE_SIZE,
@@ -186,6 +187,8 @@ interface World {
   eventsFailFrom: number | null;
   instanceUntil: number;
   codeUntil: number;
+  /** The RPC has no live entry for the escrow's code (archived). */
+  codeMissing: boolean;
   /** The escrow's USDC balance entry on the SAC: its expiry, and whether the RPC has no live entry for it. */
   balanceUntil: number;
   balanceMissing: boolean;
@@ -259,6 +262,7 @@ const world: World = {
   eventsFailFrom: null,
   instanceUntil: 1_000_000 + 1_000_000,
   codeUntil: 1_000_000 + 1_000_000,
+  codeMissing: false,
   balanceUntil: 1_000_000 + 1_000_000,
   balanceMissing: false,
   owner: OWNER,
@@ -536,7 +540,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
           accountReads.push(asked);
           return world.ownerAccountMissing ? [] : [{ key: k, xdr: accountEntryXdr(world.ownerAccountWrong ? OWNER_SIGNER_A : asked) }];
         }
-        return [{ key: k, xdr: "AAAA", liveUntilLedgerSeq: world.codeUntil }];
+        return world.codeMissing ? [] : [{ key: k, xdr: "AAAA", liveUntilLedgerSeq: world.codeUntil }];
       });
       return json({ jsonrpc: "2.0", id: 1, result: { latestLedger: world.latest, entries } });
     }
@@ -650,6 +654,7 @@ function quiet(): void {
   eventsAsked.length = 0;
   world.instanceUntil = world.latest + 1_000_000;
   world.codeUntil = world.latest + 1_000_000;
+  world.codeMissing = false;
   world.balanceUntil = world.latest + 1_000_000;
   world.balanceMissing = false;
   world.owner = OWNER;
@@ -872,6 +877,22 @@ async function main() {
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
     check("far from expiry the check reports an info line", has(r.alerts, "Escrow contract state expiry") && !has(r.alerts, "Escrow contract state expiry approaching"));
+  }
+
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  world.codeMissing = true;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    const page = detail(r.alerts, CODE_MISSING_TITLE);
+    check("no live code entry: a page of its own, where the run used to report the days of the other two", titles(r.alerts, "page").includes(CODE_MISSING_TITLE), titles(r.alerts).join(","));
+    check(
+      "it names the hash and carries the restore command, then the extend one",
+      page.includes(`stellar contract restore --wasm-hash ${WASM} --durability persistent`) && page.includes(`stellar contract extend --wasm-hash ${WASM} --ledgers-to-extend 3000000`),
+      page,
+    );
+    check("the instance and the balance are still reported, and nothing says the code has days left", /instance until ledger/.test(detail(r.alerts, "Escrow contract state expiry")) && !/code until ledger/.test(detail(r.alerts, "Escrow contract state expiry")));
+    check("never a halt, and the run is a full run: the check did its job", !r.autoHalted && !halted() && r.lastFullRun !== null);
   }
 
   console.log("[10] a check that cannot run reports its own failure, never halts, never stops the others");
@@ -1355,6 +1376,7 @@ async function main() {
       OPS_SCAN_BEHIND_TITLE,
       EVENTS_SCAN_BEHIND_TITLE,
       EVENTS_MISSED_TITLE,
+      CODE_MISSING_TITLE,
       WASM_UNCONFIRMED_TITLE,
       AUTO_HALT_FAILED_TITLE,
       AUTO_HALT_SKIPPED_TITLE,

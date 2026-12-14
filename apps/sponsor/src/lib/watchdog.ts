@@ -1602,6 +1602,7 @@ const EXTEND_LEDGERS = 3_000_000;
 
 /** The page's titles, shared with the offline suite. */
 export const STATE_EXPIRY_TITLE = "Escrow contract state expiry approaching";
+export const CODE_MISSING_TITLE = "Escrow contract code entry not found";
 export const USDC_BALANCE_MISSING_TITLE = "Escrow USDC balance entry not found";
 
 /**
@@ -1644,6 +1645,22 @@ async function checkStateExpiry(
   if (!latest || lives.length === 0) throw new Error("the RPC answered without ledger expiry data");
 
   const daysOf = (until: number) => ((until - latest) * SECONDS_PER_LEDGER) / 86_400;
+  if (hash && !code) {
+    /* The instance names this code, so it was on the ledger once, and the RPC does not return an
+     * archived entry: its absence means it archived. Until 2026-12-14 the missing entry was left out
+     * of the list below and the run reported the days of the other two as if all were well. Never a
+     * halt: nothing moved, and the state is whole once the entry is restored. */
+    alerts.push({
+      severity: "page",
+      title: CODE_MISSING_TITLE,
+      detail:
+        `The escrow's instance runs wasm ${hex} and the RPC has no live ledger entry for that code, so it has ` +
+        `ARCHIVED: every claim, take-back and return fails until it is restored. Restore it from any funded key: ` +
+        `stellar contract restore --wasm-hash ${hex} --durability persistent --source-account ${anyKey} ` +
+        `--network ${network} (then extend it: ${extendCommand(`--wasm-hash ${hex}`)}). Nothing is lost and no key is ` +
+        `compromised. Runbook: ops/RUNBOOK_STATE_EXPIRY.md.`,
+    });
+  }
   if (!balance) {
     /* The entry exists from the first deposit on, and the RPC does not return an archived one, so on
      * an escrow that has ever held USDC its absence means it archived. Never a halt: the money is
