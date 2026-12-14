@@ -26,6 +26,9 @@
  *       funded the send, never on the name typed, and nothing is closed while an older record's
  *       funding account is still unknown (lib/sent-links.ts sentFrom, lib/sent-senders.ts)
  *
+ *   [m] 2026-12-14: a claim that landed while no home could be opened. /home names the money, opens
+ *       the missing home and lets its own gathering move the money in (lib/claimed-money.ts)
+ *
  * RUN: pnpm --filter @lumenia/web test:claimhome   (offline, no keys, no network)
  */
 import { readFileSync } from "node:fs";
@@ -321,9 +324,102 @@ async function accountsOnOneDevice(): Promise<void> {
   await latchNeedsKey(ks);
   await inAppBrowser();
   await secretsDropped(ks);
+  await claimedWithNoHome(ks);
 }
 
 type Keystore = typeof import("./keystore");
+
+/**
+ * [m] The whole story on the REAL keystore: the claim settles with no home, the next visit of /home
+ * opens one, and what its gathering loop then selects is the link's account and nothing else.
+ */
+async function claimedWithNoHome(ks: Keystore): Promise<void> {
+  console.log("\n[m] money claimed while no home account could be opened");
+  const { openHomeForClaimedMoney, readClaimedMoney } = await import("./claimed-money");
+  const refusal = new Error('/create-account → 400: {"error":"new accounts from this connection are paused for today - its limit of 120 is reached; try again tomorrow"}');
+
+  await ks.clearKeystore();
+  const link = Keypair.random();
+  let refuse = true;
+  const asked: string[] = [];
+  const fresh: Keypair[] = [];
+  const deps: SettleDeps = {
+    getHome: ks.getHome,
+    saveAccount: (pubkey, seed, kind) => ks.savePhase1(pubkey, seed, kind),
+    removeAccount: (pubkey) => ks.removeAccount(pubkey),
+    openAccount: async (seed) => {
+      asked.push(Keypair.fromRawEd25519Seed(Buffer.from(seed)).publicKey());
+      await new Promise((r) => setTimeout(r, 1));
+      if (refuse) throw refusal;
+    },
+    balanceOf: async () => "0.5000000",
+    sweep: async () => undefined,
+    newKeypair: () => {
+      const k = Keypair.random();
+      fresh.push(k);
+      return k;
+    },
+    sleep: async () => undefined,
+  };
+
+  const out = await settleLinkAccount(link, deps);
+  const kept = await ks.listAccounts();
+  ok("the claim settles with no home: the link's account is kept, and the device has no home", out === "no-home" && (await ks.getHome()) === null && kept.length === 1 && kept[0]!.pubkey === link.publicKey() && kept[0]!.kind === "throwaway", out);
+
+  const reads: string[][] = [];
+  const total = (usd: string) => async (addresses: string[]) => {
+    reads.push(addresses);
+    return { usd };
+  };
+  ok("/home's read names the money in it", (await readClaimedMoney([link.publicKey()], total("0.5000000"))) === "0.5000000" && reads[0]?.[0] === link.publicKey());
+  ok("  ...an emptied account is no money", (await readClaimedMoney([link.publicKey()], total("0.0000000"))) === null);
+  ok("  ...no kept account is no money, and no read", (await readClaimedMoney([], total("9"))) === null && reads.length === 2);
+  const unread = await throwsWith(() => readClaimedMoney([link.publicKey()], async () => {
+    throw new Error("horizon 503");
+  }));
+  ok("  ...and a ledger that could not be read throws, so it is never shown as no money", unread?.message === "horizon 503");
+
+  const first = await openHomeForClaimedMoney(deps);
+  ok("a refused try says which refusal it was (the day's limit), and keeps nothing", !first.opened && first.why.kind === "day-limit" && (await ks.getHome()) === null && (await ks.listAccounts()).length === 1, JSON.stringify(first));
+
+  refuse = false;
+  const before = asked.length;
+  const [a, b] = await Promise.all([openHomeForClaimedMoney(deps), openHomeForClaimedMoney(deps)]);
+  const home = await ks.getHome();
+  ok("the next try opens it, and two at once open ONE account", a.opened && b.opened && asked.length === before + 1);
+  ok("  ...from a key made here, never the link's, kept as a user account and the home", home !== null && home.kind === "user" && home.pubkey === fresh.at(-1)!.publicKey() && home.pubkey !== link.publicKey());
+  const gathered = (await ks.listAccounts()).filter((x) => x.pubkey !== home?.pubkey && x.kind !== "user");
+  ok("  ...so /home's gathering now selects the link's account, and only it", gathered.length === 1 && gathered[0]!.pubkey === link.publicKey());
+  const held = Keypair.fromRawEd25519Seed(Buffer.from(await ks.unlockPhase1(link.publicKey()))).publicKey();
+  ok("  ...whose key is still on this device", held === link.publicKey());
+  const after = asked.length;
+  ok("with a home there is nothing to open", (await openHomeForClaimedMoney(deps)).opened && asked.length === after);
+
+  /* A claim still settling and /home at the same moment: both open an account, one becomes the home,
+     and the claim's money moves into THAT one. */
+  await ks.clearKeystore();
+  let sweptInto = "";
+  let letGo: () => void = () => undefined;
+  const held2 = new Promise<void>((r) => (letGo = r));
+  const slowClaim = settleLinkAccount(link, {
+    ...deps,
+    openAccount: () => held2,
+    sweep: async (_seed, homePublicKey) => {
+      sweptInto = homePublicKey;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  await openHomeForClaimedMoney(deps);
+  const winner = (await ks.getHome())?.pubkey;
+  letGo();
+  const late = await slowClaim;
+  ok("a claim that was still settling moves its money into the home /home opened, not a second one", late === "moved-home" && winner !== undefined && sweptInto === winner && (await ks.getHome())?.pubkey === winner, late);
+  ok("  ...and leaves one user account on the device", (await ks.listAccounts()).filter((x) => x.kind === "user").length === 1);
+
+  const page = source("app", "(app)", "home", "page.tsx");
+  ok("/home shows the empty screen only when no link's account is kept (or on real money), else the money",
+    /const kept = accounts\.filter\(\(a\) => a\.kind !== "user"\)\.map\(\(a\) => a\.address\);\s*if \(kept\.length === 0 \|\| activeNetwork\(\)\.isMainnet\) return empty;\s*return <ClaimedMoney addresses=\{kept\}>\{empty\}<\/ClaimedMoney>;/.test(page));
+}
 
 /** A minimal localStorage for the latch tests: the calls lib/lumendrop.ts makes, over a Map. */
 function installFakeLocalStorage(): Map<string, string> {

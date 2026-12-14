@@ -156,6 +156,17 @@ export const copy = {
     sendBackTitle: (name: string) => `Now send this link back to ${name}`,
     sendBackWaText: (link: string) => `Here's the money you asked for 💸 Tap to receive it: ${link}`,
   },
+  /**
+   * /home on a device that holds claimed money and has no account yet to hold it in
+   * (components/brand/ClaimedMoney.tsx). Says where the money is before it says what is missing.
+   */
+  claimedMoney: {
+    opening: "It's here. We're setting up your account, which takes a few seconds.",
+    refused: "It's safe on this phone. We couldn't set up your account just now, so you can't send it yet.",
+    dayLimit:
+      "It's safe on this phone. We've reached today's limit on new accounts, so yours isn't set up yet. Please come back tomorrow: the limit resets at midnight UTC.",
+    retry: "Try again",
+  },
   /** /home — money waiting to be collected (a paid request, or any direct transfer). */
   waiting: {
     title: "Money waiting for you",
