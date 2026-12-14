@@ -131,12 +131,15 @@ for wallets that call the contract directly.
 | Escrow USDC shortage seen once, not confirmed | page | The second reading of the events did not finish. The next run settles it, as the CRITICAL page above or as nothing; `escrow-books` answers now. |
 | Escrow money event could not be read | page | The escrow published an event that moves USDC in a shape the check does not know. After an upgrade of ours: teach `apps/sponsor/src/lib/escrow-books.ts` the new event and deploy. Otherwise read the transaction the page names as a sign of other code in the escrow. |
 | Expired links could not be returned and are PARKED; Expired links are overdue for their return | page | The page names the cause it sees and the store key that lists the links. The money is in the escrow for its sender throughout. `POST /v2-return {linkHex, kind}` tries a parked link at once. |
+| Base minter balance LOW | page | Send ETH on the chain the page names to the address it names. Until then the Worker offers no mint of its own, and a transfer to Base goes only where Circle forwards it. |
+| Transfers to Base are waiting for their mint | page | Money left Stellar over an hour ago and has not arrived on Base. The page says why the Worker does not mint (its balance, gas over the ceiling, the day's limit, a halt, Base not answering) or that the log lines `[base-mint]` do. To finish one by hand: `GET /cctp-burn/status?hash=<burn>` gives the message and the attestation, anybody submits both to `receiveMessage` on the contract the page names, and the money lands where the burn says. Then take the burn off the list with the command in the page if the Worker had given it up. |
+| Base minter key is set and unusable | page | Set the secret `CCTP_BASE_MINTER_KEY` again, or delete it to switch the Worker's own mint off. |
 
 One key cannot propose, install, pause or transfer anything: the account needs two signatures.
 If two keys were stolen, the seven-day notice is the guarantee that remains: no new code can run
 before every holder of a link has had seven days, and a page, to claim it or take it back.
 
-None of the owner, freeze, books or return pages halts the sponsor. Only two findings do, both CRITICAL:
+None of the owner, freeze, books, return or Base pages halts the sponsor. Only two findings do, both CRITICAL:
 the sponsor account sourcing an operation outside its allowlist, and the escrow running code that
 was not announced. "Sponsor AUTO-HALTED by the watchdog" (or "auto-halt FAILED", when the store
 refused the write and the sponsor is still running) arrives in the same mail.

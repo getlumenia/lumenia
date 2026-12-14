@@ -175,7 +175,7 @@ flowchart LR
 | F4 | Recipient browser to RPC or Horizon | Link status, balances and history. The deployed site also reads the `claim_message` bytes it signs here; pull request #72 builds them in the browser (Tamper.4). |
 | F5 | Recipient browser to Worker | `/create-account`: a sponsored 0-XLM account and a USDC trustline. `/v2-claim`: the link public key, the signature and the payout. |
 | F6 | Worker cron, or anyone, to the network | `return_drop` / `return_pool` after expiry (0.4.0), directly or through `/v2-return`. The sender's own `reclaim` goes through `/v2-reclaim`. |
-| F7 | Recipient (payout account) to Worker to network to Circle to Base | `/cctp-burn`: `approve` and `deposit_for_burn(_with_hook)` signed by the payout account. Circle attests the burn, and its Forwarding Service mints on Base. A plain burn (no hook, fee 0) is minted by whoever submits Circle's attested message; where the Worker holds a Base key (`CCTP_BASE_MINTER_KEY`, set on no deployed Worker) it submits that mint itself for the burns it relayed. |
+| F7 | Recipient (payout account) to Worker to network to Circle to Base | `/cctp-burn`: `approve` and `deposit_for_burn(_with_hook)` signed by the payout account. Circle attests the burn, and its Forwarding Service mints on Base. A plain burn (no hook, fee 0) is minted by whoever submits Circle's attested message; where the Worker holds a Base key (`CCTP_BASE_MINTER_KEY`, set on the testnet Worker since 2026-12-14 and on no mainnet one) it submits that mint itself for the burns it relayed. |
 | F8 | Owner keys to the network | `pause`, `unpause`, `propose_upgrade`, `cancel_upgrade`, `upgrade`, the limits calls and the ownership calls. Two of three keys sign them, and they never pass through the Worker. |
 | F9 | Worker to Upstash | Rate windows, caps and budgets, the pilot list, the halt flag, the return index, backup boxes (ciphertext only), the name registry, analytics events and watchdog state. |
 | F10 | Worker crons to providers, mail and store | Watchdog reads: sponsor operations, escrow events, the running code hash, time-to-live of contract state, balances. Pages go out by mail. The crons also write the auto-halt flag, run the return sweep and run the expiry keeper. |
@@ -1144,7 +1144,11 @@ and risks no money.
     it (BM-9).
   - Its spend is bounded: a gas price ceiling, a ceiling per mint, mints and wei per day, and one
     fenced record per burn, so two requests cannot both send (BM-4, BM-15).
-  - **Checked by:** `test:cctp-base-mint` in `apps/sponsor`, one real mint through a local Worker
+  - It is watched (BM-13): every 15 minutes the watchdog pages a balance under what three mints can
+    cost, and a transfer that left Stellar an hour ago and has not been minted, whatever the reason,
+    a mint of its own that stays out of a block included.
+  - **Checked by:** `test:cctp-base-mint` and section [40] of `test:watchdog-offline` in
+    `apps/sponsor`, one real mint through a local Worker
     before the review, and five by the deployed testnet Worker after it, with the recipient gone
     (`evidence/sow3/cctp-outbound-testnet.md`, runs 3 and 6).
 - **Residual:**
@@ -1152,10 +1156,11 @@ and risks no money.
     per forwarded burn (quoted 2026-12-11).
   - Forwarding from Stellar mainnet is unverified until a $1.00 proof.
   - A mistyped Base address cannot be recovered.
-  - The Worker's mint: a final record is never re-opened (BM-11), nothing pages for a low minter
-    balance or an unmined transaction (BM-13), and a stuck transaction is not replaced (BM-18).
-    When it does not mint, anyone can submit the mint with the message and attestation the status
-    answer carries.
+  - The Worker's mint: a final record is never re-opened (BM-11), and a stuck transaction is not
+    replaced (BM-18). When it does not mint, the watchdog says so after an hour, and anyone can submit
+    the mint with the message and attestation the status answer carries.
+  - A burn that Circle's Forwarding Service took is not on the watchdog's list: if Circle did not mint
+    it, only the recipient's own screen would show it waiting.
   - Base's public endpoints are rate limited per address and promise nothing. For real money the owner
     sets an endpoint of their own (BM-22).
   - The browser's half is in pull request #72, and nothing of this runs on mainnet.
