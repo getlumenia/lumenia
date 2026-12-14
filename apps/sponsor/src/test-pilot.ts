@@ -49,7 +49,8 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL) and the single-command
+ * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL, and EVAL of the code
+ * module's two fenced scripts) and the single-command
  * paths (`/get/<key>`, `/set/<key>?EX=` with the value as the body, `/del/<key>`, `/sadd/<key>/<m>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
@@ -138,6 +139,15 @@ function installFakeKv(
           const had = store.delete(k!);
           ttls.delete(k!);
           return { result: had ? 1 : 0 };
+        }
+        case "EVAL": {
+          // lib/recovery-otp.ts: act on KEYS[1] only while it still holds ARGV[1].
+          const [, script, , key2, held, next] = c;
+          if (!/^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then /.test(script!)) throw new Error("unexpected script");
+          if (store.get(key2!) !== held) return { result: 0 };
+          if (next === undefined) store.delete(key2!);
+          else store.set(key2!, next);
+          return { result: 1 };
         }
         case "INCR": {
           const n = Number(store.get(k!) ?? "0") + 1;
