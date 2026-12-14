@@ -91,7 +91,7 @@ export async function sweepHandler(
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
   // This account's own share of the day comes first (lib/exit-budget.ts).
-  await countExit(input.throwawayPublicKey);
+  await countExit(input.throwawayPublicKey, inner);
   // The fee is the sponsor's only cost here (the merge even hands reserves back), and it is bid
   // against the day's fee budget after every guard and before the signature. A sweep that never
   // reaches a ledger (an account that does not exist, a malformed operation) gives its bid back; one

@@ -85,7 +85,7 @@ export async function payoutHandler(
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
   // This account's own share of the day comes first (lib/exit-budget.ts).
-  await countExit(input.senderPublicKey);
+  await countExit(input.senderPublicKey, inner);
   // The sponsor's whole exposure on this route is the fee, and this is where it is bounded: the
   // bid joins the day's fee budget after every guard and before the signature, and the network's
   // answer settles it (lib/caps.ts).

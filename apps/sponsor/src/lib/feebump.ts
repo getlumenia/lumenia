@@ -79,7 +79,7 @@ export async function feebumpHandler(
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
   // This account's own share of the day comes first (lib/exit-budget.ts).
-  await countExit(input.recipientPublicKey);
+  await countExit(input.recipientPublicKey, inner);
   // The sponsor pays this bid. It is charged against the day's fee budget AFTER every guard and
   // BEFORE the signature, and settled by the network's answer: a signer that throws or a refusal
   // core made while validating gives it back, an included transaction counts what it was charged,
