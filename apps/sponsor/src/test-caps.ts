@@ -1122,13 +1122,16 @@ async function main() {
     },
   };
   const noHorizon = {} as unknown as Horizon.Server;
-  const buildTx = (sourcePub: string, ops: xdr.Operation[]): Transaction => {
-    const b = new TransactionBuilder(new Account(sourcePub, "123456789"), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET });
+  /** Signed by its source, as every client sends it: an unsigned one is refused first (lib/client-signed.ts). */
+  const buildTx = (source: Keypair, ops: xdr.Operation[]): Transaction => {
+    const b = new TransactionBuilder(new Account(source.publicKey(), "123456789"), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET });
     for (const op of ops) b.addOperation(op);
-    return b.setTimeout(180).build();
+    const tx = b.setTimeout(180).build();
+    tx.sign(source);
+    return tx;
   };
-  const claimXdr = buildTx(recipient.publicKey(), [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
-  const sendXdr = buildTx(sender.publicKey(), [
+  const claimXdr = buildTx(recipient, [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
+  const sendXdr = buildTx(sender, [
     Operation.beginSponsoringFutureReserves({ sponsoredId: sender.publicKey(), source: sponsor.publicKey() }),
     Operation.createClaimableBalance({
       asset: USDC,
@@ -1141,10 +1144,10 @@ async function main() {
     }),
     Operation.endSponsoringFutureReserves({ source: sender.publicKey() }),
   ]).toXDR();
-  const payoutXdr = buildTx(sender.publicKey(), [
+  const payoutXdr = buildTx(sender, [
     Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: sender.publicKey() }),
   ]).toXDR();
-  const sweepXdr = buildTx(throwaway.publicKey(), [
+  const sweepXdr = buildTx(throwaway, [
     Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "3", source: throwaway.publicKey() }),
     Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
     Operation.accountMerge({ destination: home.publicKey(), source: throwaway.publicKey() }),
@@ -1359,14 +1362,14 @@ async function main() {
     // The review's sweep junk: a sweep INTO ITSELF (and a zero payment) is malformed, refused by core
     // while validating with txFAILED; it never reaches the charge now, and nothing is counted.
     const selfKv = installFakeKv();
-    const selfSweep = buildTx(throwaway.publicKey(), [
+    const selfSweep = buildTx(throwaway, [
       Operation.payment({ destination: throwaway.publicKey(), asset: USDC, amount: "3", source: throwaway.publicKey() }),
       Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
       Operation.accountMerge({ destination: throwaway.publicKey(), source: throwaway.publicKey() }),
     ]).toXDR();
     const intoSelf = await outcome(() => sweepHandler(horizonAnswering(rejected(400, result("txFailed", 400))), config, realSigner, { xdr: selfSweep, throwawayPublicKey: throwaway.publicKey(), homePublicKey: throwaway.publicKey(), amount: "3" }));
     check("a sweep into itself is refused by the validator before any charge", /home must differ from the throwaway/.test(intoSelf) && !selfKv.store.has(todayFeeKey), intoSelf);
-    const zeroSweep = buildTx(throwaway.publicKey(), [
+    const zeroSweep = buildTx(throwaway, [
       Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "0.0000001", source: throwaway.publicKey() }),
       Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
       Operation.accountMerge({ destination: home.publicKey(), source: throwaway.publicKey() }),
@@ -1384,16 +1387,19 @@ async function main() {
        (base x (ops + 1) + R) and the anti-drain policy never reads that field, so a claim declaring
        14 XLM had the sponsor bid 140,002,000 stroops (a review did). Every classic route now refuses
        a bid other than its own nominal one, before the charge and the signature; a negative R too. */
-    const declaringR = (xdrStr: string, r: number): string => {
+    const declaringR = (xdrStr: string, r: number, source: Keypair): string => {
       const env = xdr.TransactionEnvelope.fromXDR(xdrStr, "base64");
       env.v1().tx().ext(new xdr.TransactionExt(1, new SorobanDataBuilder().setResourceFee(r).build()));
-      return env.toXDR("base64");
+      env.v1().signatures([]);
+      const tx = TransactionBuilder.fromXDR(env.toXDR("base64"), Networks.TESTNET) as Transaction;
+      tx.sign(source); // the declaration is the client's own, so its signature covers it
+      return tx.toXDR();
     };
     for (const r of [140_000_000, -1_000]) {
       const routes: Array<{ name: string; run: (signer: SponsorSigner) => Promise<unknown> }> = [
-        { name: "/feebump", run: (s) => feebumpHandler(noHorizon, config, s, { xdr: declaringR(claimXdr, r), recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID }) },
-        { name: "/payout", run: (s) => payoutHandler(noHorizon, config, s, { xdr: declaringR(payoutXdr, r), senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" }) },
-        { name: "/sweep", run: (s) => sweepHandler(noHorizon, config, s, { xdr: declaringR(sweepXdr, r), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }) },
+        { name: "/feebump", run: (s) => feebumpHandler(noHorizon, config, s, { xdr: declaringR(claimXdr, r, recipient), recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID }) },
+        { name: "/payout", run: (s) => payoutHandler(noHorizon, config, s, { xdr: declaringR(payoutXdr, r, sender), senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" }) },
+        { name: "/sweep", run: (s) => sweepHandler(noHorizon, config, s, { xdr: declaringR(sweepXdr, r, throwaway), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }) },
       ];
       for (const route of routes) {
         const rKv = installFakeKv();
@@ -1420,7 +1426,7 @@ async function main() {
     installFakeKv();
     const asRecipient = await outcome(() => createAccountHandler(horizonFor([]), split, kmsSigner, { recipientPublicKey: kmsKey.publicKey() }));
     check("/create-account refuses the signing key's address as the recipient", /recipient must differ from the sponsor/.test(asRecipient), asRecipient);
-    const kmsSend = buildTx(kmsKey.publicKey(), [
+    const kmsSend = buildTx(kmsKey, [
       Operation.beginSponsoringFutureReserves({ sponsoredId: kmsKey.publicKey(), source: sponsor.publicKey() }),
       Operation.createClaimableBalance({
         asset: USDC,
@@ -1435,17 +1441,17 @@ async function main() {
     ]).toXDR();
     const asSender = await outcome(() => sendLinkHandler(noHorizon, split, kmsSigner, { xdr: kmsSend, senderPublicKey: kmsKey.publicKey() }));
     check("/send-link refuses the signing key's address as the sender (it would move USDC held there)", /sponsor's signing key/.test(asSender), asSender);
-    const kmsPayout = buildTx(kmsKey.publicKey(), [Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: kmsKey.publicKey() })]).toXDR();
+    const kmsPayout = buildTx(kmsKey, [Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: kmsKey.publicKey() })]).toXDR();
     const asPayer = await outcome(() => payoutHandler(noHorizon, split, kmsSigner, { xdr: kmsPayout, senderPublicKey: kmsKey.publicKey(), destination: exchange.publicKey(), amount: "5" }));
     check("/payout refuses it as the sender", /sponsor's signing key/.test(asPayer), asPayer);
-    const kmsSweep = buildTx(kmsKey.publicKey(), [
+    const kmsSweep = buildTx(kmsKey, [
       Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "3", source: kmsKey.publicKey() }),
       Operation.changeTrust({ asset: USDC, limit: "0", source: kmsKey.publicKey() }),
       Operation.accountMerge({ destination: home.publicKey(), source: kmsKey.publicKey() }),
     ]).toXDR();
     const asThrowaway = await outcome(() => sweepHandler(noHorizon, split, kmsSigner, { xdr: kmsSweep, throwawayPublicKey: kmsKey.publicKey(), homePublicKey: home.publicKey(), amount: "3" }));
     check("/sweep refuses it as the throwaway", /sponsor's signing key/.test(asThrowaway), asThrowaway);
-    const kmsClaim = buildTx(kmsKey.publicKey(), [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
+    const kmsClaim = buildTx(kmsKey, [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
     const asClaimer = await outcome(() => feebumpHandler(noHorizon, split, kmsSigner, { xdr: kmsClaim, recipientPublicKey: kmsKey.publicKey(), balanceId: BALANCE_ID }));
     check("/feebump refuses it as the recipient", /sponsor's signing key/.test(asClaimer), asClaimer);
     // Before the cutover the signer IS the account, and nothing changes for an ordinary sender.

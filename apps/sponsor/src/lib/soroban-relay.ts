@@ -11,6 +11,7 @@
  */
 import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
+import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
@@ -831,6 +832,7 @@ export async function relayDepositHandler(
   const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
+  refuseUnsigned(inner, input.senderPublicKey);
   if (inner.operations.length !== 1) throw new Error("deposit tx must have exactly 1 op");
   const op = inner.operations[0] as ParsedInvoke;
   if (op.type !== "invokeHostFunction" || !op.func) throw new Error("not a contract invoke");
@@ -1023,6 +1025,7 @@ export async function relayReclaimHandler(
   const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
+  refuseUnsigned(inner, input.senderPublicKey);
   if (inner.operations.length !== 1) throw new Error("reclaim tx must have exactly 1 op");
   const op = inner.operations[0] as ParsedInvoke;
   if (op.type !== "invokeHostFunction" || !op.func) throw new Error("not a contract invoke");

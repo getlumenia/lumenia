@@ -20,6 +20,7 @@
 import { TransactionBuilder, type FeeBumpTransaction, type Transaction, type Horizon } from "@stellar/stellar-sdk";
 import { validateInnerTransaction, ALLOWED_SEND_OP_TYPES, type InnerTxPolicy } from "./anti-drain.js";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, USDC_STROOPS } from "./caps.js";
+import { refuseUnsigned } from "./client-signed.js";
 import { checkSendBudget, sendBudgetFromEnv } from "./send-budget.js";
 import type { SponsorConfig } from "./config.js";
 import type { SponsorSigner } from "./signer.js";
@@ -72,6 +73,7 @@ export async function sendLinkHandler(
   };
   const verdict = validateInnerTransaction(inner, policy);
   if (!verdict.ok) throw new Error(`anti-drain rejected the send tx: ${verdict.reason}`);
+  refuseUnsigned(inner, input.senderPublicKey);
 
   const totalFee = FEEBUMP_PER_OP_STROOPS * (inner.operations.length + 1);
   if (totalFee > Number.parseInt(config.feeBumpMaxStroops, 10)) {

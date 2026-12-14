@@ -47,6 +47,7 @@
     "test:kms": "tsx src/test-kms-signer.ts",
     "test:caps": "tsx src/test-caps.ts",
     "test:soroban-relay": "tsx src/test-soroban-relay.ts",
+    "test:client-signed": "tsx src/test-client-signed.ts",
     "test:v2-return": "tsx src/test-v2-return.ts",
     "test:return-proof": "tsx src/test-return-proof.ts",
     "test:build-attestation": "tsx src/test-build-attestation.ts",

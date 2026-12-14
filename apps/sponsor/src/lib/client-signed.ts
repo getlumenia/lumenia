@@ -1,0 +1,47 @@
+/**
+ * Did the account a request names really sign its transaction, and can the ledger still take it?
+ *
+ * Every relay here reserves something for the account in the request before the network has judged
+ * the transaction: a share of the day's escrow, a pilot place, a bid from the fee budget, and then a
+ * signature by the sponsor's key. An address is public, so without this check a stranger could post
+ * somebody else's account with a transaction that account never signed, and hold that account's
+ * place until the network turned it down, with the give-back resting on the store answering. The
+ * check costs no read: it is one Ed25519 verification of bytes already in the request.
+ *
+ * It asks for the account's OWN key, not for any of its signers. Every Lumenia client signs with it
+ * (the website refuses a connected wallet that signs with another, apps/web/lib/
+ * wallets-kit-envelope.ts), and reading an account's signers would be a ledger read per request.
+ * /cctp-burn holds its own, stricter form: exactly one signature (lib/cctp-outbound.ts, rule 2).
+ */
+import { Buffer } from "node:buffer";
+import { Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { PublicRefusal } from "./caps.js";
+
+export const NOT_SIGNED = "that transaction is not signed by the account it names";
+export const TOO_LATE = "that transaction has expired; build and sign it again";
+
+export function signedBy(tx: Transaction, account: string): boolean {
+  const key = Keypair.fromPublicKey(account);
+  const hint = Buffer.from(key.signatureHint());
+  // An envelope may carry twenty signatures; only those that claim to be this key's are verified.
+  return tx.signatures.some((s) => hint.equals(Buffer.from(s.hint())) && key.verify(tx.hash(), s.signature()));
+}
+
+/** Refuse before anything is reserved or signed. Both sentences are safe to show on any network. */
+export function refuseUnsigned(tx: Transaction, account: string, now = Date.now()): void {
+  if (!signedBy(tx, account)) throw new PublicRefusal(NOT_SIGNED);
+  // A signed transaction is public once it has landed. Its time window is what keeps an old one from
+  // being posted again in its account's name: the ledger would refuse it, after the reservations.
+  const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
+  if (maxTime !== 0 && maxTime * 1000 < now) throw new PublicRefusal(TOO_LATE);
+}
+
+/**
+ * The same check on the envelope itself, for a route that reserves a place before its handler has
+ * read the transaction (worker.ts, the two pilot-gated deposits).
+ */
+export function refuseUnsignedEnvelope(envelope: string, networkPassphrase: string, account: string): void {
+  const tx = TransactionBuilder.fromXDR(envelope, networkPassphrase);
+  if (!(tx instanceof Transaction)) throw new PublicRefusal("send the signed transaction itself, not a fee bump");
+  refuseUnsigned(tx, account);
+}

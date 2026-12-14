@@ -17,6 +17,7 @@
 import { TransactionBuilder, type Transaction, type Horizon } from "@stellar/stellar-sdk";
 import { validateInnerTransaction, type InnerTxPolicy } from "./anti-drain.js";
 import { chargeSponsorFee, signCharged } from "./caps.js";
+import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import type { SponsorSigner } from "./signer.js";
 import { submit } from "./stellar.js";
@@ -58,6 +59,7 @@ export async function feebumpHandler(
   };
   const verdict = validateInnerTransaction(inner, policy);
   if (!verdict.ok) throw new Error(`anti-drain rejected the inner tx: ${verdict.reason}`);
+  refuseUnsigned(inner, input.recipientPublicKey);
 
   // Fee cap: the sponsor never pays more than feeBumpMaxStroops for a single bump.
   const totalFee = FEEBUMP_PER_OP_STROOPS * (inner.operations.length + 1);

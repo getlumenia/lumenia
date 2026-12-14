@@ -115,7 +115,8 @@ function depositArgs(amountStroops: bigint): xdr.ScVal[] {
 /**
  * Build a sender-sourced invoke, in memory, with a fake sequence: nothing is ever submitted. With
  * `resourceFee` the envelope carries Soroban data declaring it, and the builder adds it on top of
- * `fee` (the inclusion fee), exactly as an assembled transaction looks.
+ * `fee` (the inclusion fee), exactly as an assembled transaction looks. Signed by the sender, as
+ * every client sends it: an unsigned one is refused before anything else (lib/client-signed.ts).
  */
 function buildInvoke(
   opts: {
@@ -149,7 +150,12 @@ function buildInvoke(
           }),
     );
   }
-  return b.setTimeout(180).build();
+  return signed(b.setTimeout(180).build(), sender);
+}
+
+function signed(tx: Transaction, by: Keypair): Transaction {
+  tx.sign(by);
+  return tx;
 }
 
 /** The call `new Contract(c).call(fn, ...args)` makes, as the value an authorization entry names too. */
@@ -1064,7 +1070,8 @@ async function main() {
       // The builder adds R on top of the fee and needs it non-negative; a hand-made envelope need not.
       (env.v1().tx().ext().value() as xdr.SorobanTransactionData).resourceFee(xdr.Int64.fromString(String(resourceFee)));
       env.v1().tx().fee(fee);
-      return TransactionBuilder.fromXDR(env.toXDR("base64"), Networks.TESTNET) as Transaction;
+      env.v1().signatures([]);
+      return signed(TransactionBuilder.fromXDR(env.toXDR("base64"), Networks.TESTNET) as Transaction, sender);
     };
     let threw = "";
     try {
@@ -1399,6 +1406,7 @@ async function main() {
         .addOperation(new Contract(CONTRACT).call("deposit", Address.fromString(from.publicKey()).toScVal(), link(), i128(usdc(5)), expiry))
         .setTimeout(180)
         .build();
+      signed(depTx, from);
       const dep = await post("/v2-deposit", { xdr: depTx.toXDR(), senderPublicKey: from.publicKey() });
       check("/v2-deposit refused at simulation: the caller gets a reference only", dep.status === 400 && dep.body.error === "request failed" && typeof dep.body.ref === "string", JSON.stringify(dep.body));
       check("and the log line is one line with the first line of the HostError, nothing of its event log", clean(dep.logged, [from.publicKey()]) && /\/v2-deposit: v2-deposit would fail: HostError: Error\(Contract, #13\)$/.test(dep.logged), dep.logged);
@@ -1537,6 +1545,7 @@ async function main() {
         .addOperation(new Contract(CONTRACT).call("reclaim", ...reclaimArgs))
         .setTimeout(180)
         .build();
+      signed(inner, thief);
       try {
         const res = await worker.fetch(
           new Request("https://sponsor.test/v2-reclaim", {
