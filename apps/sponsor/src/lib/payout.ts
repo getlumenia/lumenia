@@ -27,7 +27,7 @@ import { chargeSponsorFee, signCharged } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import type { SponsorSigner } from "./signer.js";
-import { submit } from "./stellar.js";
+import { CLASSIC_BID_PER_OP_STROOPS, submit } from "./stellar.js";
 
 export interface PayoutInput {
   /** Client-signed payout inner tx (base64 XDR), sourced by the user's account. */
@@ -44,9 +44,6 @@ export interface PayoutResult {
   hash: string;
   ledger: number;
 }
-
-/** Per-operation base fee (stroops) the sponsor pays on the fee-bump. */
-const FEEBUMP_PER_OP_STROOPS = 1000;
 
 export async function payoutHandler(
   server: Horizon.Server,
@@ -68,14 +65,14 @@ export async function payoutHandler(
   if (!verdict.ok) throw new Error(`anti-drain rejected the payout tx: ${verdict.reason}`);
   refuseUnsigned(inner, input.senderPublicKey);
 
-  const totalFee = FEEBUMP_PER_OP_STROOPS * (inner.operations.length + 1);
+  const totalFee = CLASSIC_BID_PER_OP_STROOPS * (inner.operations.length + 1);
   if (totalFee > Number.parseInt(config.feeBumpMaxStroops, 10)) {
     throw new Error(`fee ${totalFee} exceeds cap ${config.feeBumpMaxStroops}`);
   }
 
   const feeBump = TransactionBuilder.buildFeeBumpTransaction(
     config.sponsorAccountId,
-    String(FEEBUMP_PER_OP_STROOPS),
+    String(CLASSIC_BID_PER_OP_STROOPS),
     inner,
     config.networkPassphrase,
   );

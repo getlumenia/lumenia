@@ -132,6 +132,16 @@ async function ledgerFeeCharged(
 }
 
 /**
+ * What the sponsor bids for one classic operation, in stroops: ten times the network's minimum.
+ *
+ * A bid is a ceiling, not a price. The ledger charges the minimum (100) while it has room, and what
+ * its cheapest included transaction bid once it is full, so the headroom costs nothing on an
+ * ordinary day and keeps a claim moving on a busy one. Read on 2026-12-14 (getFeeStats, the last ten
+ * ledgers of mainnet): 100 for nine in ten classic transactions, 200 at most.
+ */
+export const CLASSIC_BID_PER_OP_STROOPS = 1000;
+
+/**
  * Settle a fee charge on a DECIDED Horizon refusal (one `outcomeUnknown` says was ruled on). With a
  * result: the whole bid comes back for a validation-only code; for any other code the ledger is
  * asked (`ledgerFeeCharged`): a hash it does not know was never included and gives the bid back, an
