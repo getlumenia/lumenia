@@ -115,7 +115,8 @@
  *     signing key: there guard 5 rests on the hash alone.
  *
  * WHICH BASE ENDPOINT. Every request to Base goes through lib/failover.ts. A read that its endpoint
- * turns away (HTTP 429), fails or leaves waiting for BASE_READ_TIMEOUT_MS is asked of the next one.
+ * turns away (HTTP 429, or a 200 in which some calls are refused for the rate limit), fails or leaves
+ * waiting for BASE_READ_TIMEOUT_MS is asked of the next one, the whole batch.
  * The send goes to the next endpoint only after one turned it away before doing anything, as the same
  * signed bytes; any other failure leaves it "unknown" and it is not sent again in that request. So a
  * burn still has one transaction at a time, whichever endpoint took it. What an endpoint that is
@@ -139,6 +140,7 @@ import {
   CCTP_BURN_METHOD,
   CCTP_OUT_STANDARD_FINALITY,
   SIX_DECIMAL_UNIT,
+  askBase,
   baseRpcUrlFromEnv,
   checkBurnMessage,
   checkMintRecipient,
@@ -146,6 +148,7 @@ import {
   cctpOutPolicyFromEnv,
   normalizeBurnHash,
   parseBurnMessage,
+  rateLimitIn,
   readCctpBurnStatus,
   type CctpBurnStatus,
   type CctpOutPins,
@@ -488,15 +491,19 @@ async function baseRpc(url: string, calls: Array<{ method: string; params: unkno
     res = await failoverFetch(
       url,
       { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
-      { attemptTimeoutMs: isSend ? BASE_SEND_TIMEOUT_MS : BASE_READ_TIMEOUT_MS },
+      askBase(isSend ? BASE_SEND_TIMEOUT_MS : BASE_READ_TIMEOUT_MS),
     );
   } catch (e) {
     throw new BaseRpcUnavailable(`Base did not answer: ${withoutUrls((e as Error).message)}`);
   }
   if (!res.ok) throw new BaseRpcUnavailable(`Base answered HTTP ${res.status}`, res.status, await errorTextOf(res));
+  const text = await res.text().catch(() => "");
+  // Every endpoint refused some or all of it for a rate limit inside a 200: the same as an HTTP 429.
+  const limited = rateLimitIn(text);
+  if (limited !== null) throw new BaseRpcUnavailable("Base turned calls away for its rate limit", 429, limited);
   let json: unknown;
   try {
-    json = await res.json();
+    json = JSON.parse(text);
   } catch {
     throw new BaseRpcUnavailable("Base answered something that is not JSON");
   }

@@ -931,7 +931,7 @@ async function main(): Promise<void> {
   const outbound = src("./lib/cctp-outbound.ts");
   check(
     "every request to Base goes through failoverFetch: the mint's one door to it, and the status reader's",
-    !/[^.\w]fetch\(/.test(baseMint.replace(/^\s*(?:\*|\/\/|\/\*).*$/gm, "")) && /res = await failoverFetch\(\s*url,/.test(baseMint) && /fetchImpl: typeof fetch = readBase\)/.test(outbound) && /readBase = [^\n]*failoverFetch\(input, init, \{ attemptTimeoutMs: BASE_READ_TIMEOUT_MS \}\)/.test(outbound),
+    !/[^.\w]fetch\(/.test(baseMint.replace(/^\s*(?:\*|\/\/|\/\*).*$/gm, "")) && /res = await failoverFetch\(\s*url,/.test(baseMint) && /fetchImpl: typeof fetch = readBase\)/.test(outbound) && /readBase = [^\n]*failoverFetch\(input, init, askBase\(BASE_READ_TIMEOUT_MS\)\)/.test(outbound),
   );
   check("the watchdog's Horizon and RPC reads use failoverFetch", /await failoverFetch\(url\);/.test(wd) && /await failoverFetch\(url, \{\s*method: "POST"/.test(wd));
   check(

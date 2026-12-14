@@ -1023,8 +1023,33 @@ export function baseRpcUrlFromEnv(network: StellarNetwork): string {
 /** The longest one Base endpoint is waited for in a read, the last one asked included. They answer in 10 to 300 ms. */
 export const BASE_READ_TIMEOUT_MS = 4_000;
 
+/**
+ * The endpoint's words when it refused calls for its rate limit inside a 200, else null. Base's own
+ * does: a batch that crosses its limit comes back with some calls served and the others as code
+ * -32007, "25/second request limit reached" (lib/failover.ts has the count). A contract's revert text
+ * is the node's answer and never read as this.
+ */
+export function rateLimitIn(body: string): string | null {
+  if (!/limit|too many/i.test(body)) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  for (const row of Array.isArray(parsed) ? parsed : [parsed]) {
+    const error = (row as { error?: { message?: unknown } | string } | null)?.error;
+    const message = typeof error === "string" ? error : String(error?.message ?? "");
+    if (/\brate[- ]?limit|\brequest limit|too many requests/i.test(message) && !/revert/i.test(message)) return message;
+  }
+  return null;
+}
+
+/** What every request to Base passes to failoverFetch: the bound, and a refusal inside a 200 read as one. */
+export const askBase = (attemptTimeoutMs: number) => ({ attemptTimeoutMs, turnedAway: (body: string) => rateLimitIn(body) !== null });
+
 /** A read of Base over JSON-RPC, past an endpoint that does not answer or turns the request away. */
-const readBase = ((input: string | URL | Request, init?: RequestInit) => failoverFetch(input, init, { attemptTimeoutMs: BASE_READ_TIMEOUT_MS })) as typeof fetch;
+const readBase = ((input: string | URL | Request, init?: RequestInit) => failoverFetch(input, init, askBase(BASE_READ_TIMEOUT_MS))) as typeof fetch;
 
 const USED_NONCES_SELECTOR = Buffer.from(keccak_256(new TextEncoder().encode("usedNonces(bytes32)"))).subarray(0, 4).toString("hex");
 
