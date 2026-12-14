@@ -53,21 +53,26 @@ written, on 2026-12-11:
 - the release workflow had never run.
 
 On 2026-12-13 all of it was committed on the branch `sow3/engineering` (pull request #72), in
-this order: `6735f11` adds the release workflow, `release-pins.txt` and CI's `contract-pin` job
-on top of `02ca480`; `c7438ef` corrects the 0.3.0 pin to the hash the public runner builds, so it
-is the commit `lumen-drop-v0.3.0` names (the 0.3.0 source, the workflow and a pin the workflow
-reaches); `2a5e0ba` moves the contract to 0.4.0; the commit after it carries this package, the
-rest and the 0.4.0 pin, and the tip of that branch is what `lumen-drop-v0.4.0` names. Where this
-package says "uncommitted" or "the working tree", it means those commits: the words were left as
-they were checked, and committing deployed nothing.
+this order: `eea47e9` adds the release workflow and `release-pins.txt` on top of `02ca480`, and
+`a6ba5d8` CI's `contract-pin` job; `27215e0` corrects the 0.3.0 pin to the hash the public runner
+builds, so it is the commit `lumen-drop-v0.3.0` names (the 0.3.0 source and its lock file, the
+workflow and a pin the workflow reaches); `0cfb22c` to `0dee5f1` move the contract to 0.4.0; the
+commits after them carry the 0.4.0 pin, the rest and this package, and the tip of that branch is what
+`lumen-drop-v0.4.0` names. Where this package says "uncommitted" or "the working tree", it means
+those commits: the words were left as they were checked, and committing deployed nothing.
 
-Two later commits on the branch touch what this package covers without touching `src/lib.rs` or
-`Cargo.lock`: `fa31f24` adds a JSON copy of the risk page's reads, and the commit after it adds one
-contract test (`src/test.rs`), the runs repeated with it, and corrections to this package
-(REMEDIATION_LOG.md, P1-55 and PK-20). A test file is not an input to the wasm, so the build and
-its pin are the same; TOOL_OUTPUTS.md, row 21, measures that on macOS. The commits of 2026-12-14 are
-about the sponsor, the web client, the extension and this package's words; none touches the contract.
-REMEDIATION_LOG.md names the ones that closed a finding.
+Later commits on the branch touch what this package covers without touching `src/lib.rs` or
+`Cargo.lock`: `dbd8585` and `8706919` add a JSON copy of the risk page's reads, and `b91c904` to
+`c51ca80` one contract test (`src/test.rs`), the runs repeated with it, and corrections to this
+package (REMEDIATION_LOG.md, P1-55 and PK-20). A test file is not an input to the wasm, so the build
+and its pin are the same; TOOL_OUTPUTS.md, row 21, measures that on macOS. The commits of 2026-12-14
+are about the sponsor, the web client, the extension, the tools and this package's words; none touches
+the contract's source, its tests or its lock file. REMEDIATION_LOG.md names the ones that closed a
+finding.
+
+Commits are named here as they are since 2026-12-14 at 14:19 UTC, when the branch's 26 large commits
+were cut into small ones with the same trees. Next to a CI run or a Worker version stands the earlier
+name; [commit-map.md](../evidence/sow3/commit-map.md) has both.
 
 When the tag is pushed, `.github/workflows/contract-release.yml` does the following:
 
@@ -104,7 +109,7 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 
 - the tool outputs of 2026-12-11 were recorded with `6c376341...`;
 - later that evening the doc comment for invariant 16 was moved onto the test that proves it
-  (PK-4), which gave `91418e89...`, the file commit `2a5e0ba` carries. Undoing that one move on
+  (PK-4), which gave `91418e89...`, the file commit `0dee5f1` carries. Undoing that one move on
   the committed file gives `6c376341...` again;
 - on 2026-12-13 one test was added (P1-55), which gives the value in the table.
 
