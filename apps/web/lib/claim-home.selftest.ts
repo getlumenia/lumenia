@@ -31,7 +31,7 @@
  *   [n] 2026-12-14: an account whose opening was refused before anything was sent leaves no record
  *       behind; once the opening transaction is out, its key stays (lib/new-account.ts)
  *   [o] 2026-12-14: "Leave this device" takes every sent link with it and leaves the keyless list
- *       (P1-5, lib/sent-links.ts)
+ *       (P1-5), and a link this browser could not keep is never counted as kept (P2-1, lib/sent-links.ts)
  *
  * RUN: pnpm --filter @lumenia/web test:claimhome   (offline, no keys, no network)
  */
@@ -917,30 +917,53 @@ async function secretsDropped(ks: Keystore): Promise<void> {
   }
 }
 
-/* [o] Review P1-5, over the REAL link store (lib/sent-links.ts) and the in-memory IndexedDB.
+/* [o] Review P1-5 and P2-1, over the REAL link store (lib/sent-links.ts) and the in-memory IndexedDB.
    A sent link is cash to whoever opens it: leaving the device used to leave every one of them for the
-   next person. */
+   next person, and a link the browser refused to keep used to be recorded, and migrated, as kept. */
 async function linksOnThisDevice(): Promise<void> {
-  console.log("\n[o] the links a device keeps: gone when it is left");
+  console.log("\n[o] the links a device keeps: gone when it is left, and never called kept when they are not");
   const store = installFakeLocalStorage();
-  const { rememberLink, recallLink, forgetAllLinks } = await import("./sent-links");
+  const { rememberLink, recallLink, forgetAllLinks, migrateLegacySentLinks, pendingSentRecord } = await import("./sent-links");
   const KEY = netKey("lumenia.sent");
   const URL_A = "https://getlumenia.com/v2/c/aa#SAAA";
   const URL_B = "https://getlumenia.com/v2/c/bb#SBBB";
-  await rememberLink("aaaaaaaa", URL_A);
-  ok("a link is recalled word for word", (await recallLink("aaaaaaaa")) === URL_A);
+  ok("a link the browser kept answers true, and comes back word for word", (await rememberLink("aaaaaaaa", URL_A)) === true && (await recallLink("aaaaaaaa")) === URL_A);
   await rememberLink("bbbbbbbb", URL_B);
   store.set(KEY, JSON.stringify({ aaaaaaaa: { balanceId: "aa".repeat(32), hasLink: true, amount: "1", from: "", at: "" } }));
   await forgetAllLinks();
   ok("after Leave this device no link can be recalled", (await recallLink("aaaaaaaa")) === null && (await recallLink("bbbbbbbb")) === null);
   ok("  ...and the list that finds money to take back is still there", JSON.parse(store.get(KEY) ?? "{}").aaaaaaaa?.balanceId === "aa".repeat(32));
-  await rememberLink("cccccccc", URL_A);
-  ok("  ...and the store works again for the next account", (await recallLink("cccccccc")) === URL_A);
+  ok("  ...and the store works again for the next account", (await rememberLink("cccccccc", URL_A)) === true && (await recallLink("cccccccc")) === URL_A);
+
+  const legacy = { dddddddd: { balanceId: "dd".repeat(32), link: URL_A, amount: "1", from: "", at: "" }, eeeeeeee: { balanceId: "ee".repeat(32), link: "", amount: "2", from: "", at: "" } };
+  const g = globalThis as unknown as { indexedDB: unknown };
+  const real = g.indexedDB;
+  g.indexedDB = {
+    open() {
+      throw new Error("InvalidStateError: blocked");
+    },
+  };
+  ok("a browser that refuses the store answers false, and throws nothing", (await rememberLink("ffffffff", URL_B)) === false);
+  store.set(KEY, JSON.stringify(legacy));
+  await migrateLegacySentLinks();
+  const refused = JSON.parse(store.get(KEY) ?? "{}");
+  ok("the move out of plain text keeps a link it could not store: it is the only copy there is", refused.dddddddd?.link === URL_A);
+  ok("  ...and still marks a payment that never had a link", !("link" in refused.eeeeeeee) && refused.eeeeeeee.hasLink === false);
+  g.indexedDB = real;
+  await migrateLegacySentLinks();
+  const moved = JSON.parse(store.get(KEY) ?? "{}");
+  ok("the next visit moves it: encrypted, recallable, and out of plain text", !("link" in moved.dddddddd) && moved.dddddddd.hasLink === true && (await recallLink("dddddddd")) === URL_A);
+
+  const prepared = { link: URL_A, linkHex: "ab".repeat(32), sender: "G", retrySafeAfter: 1, innerHash: "", expiry: 1, group: false, amount: "1" } as Parameters<typeof pendingSentRecord>[0];
+  ok("a record says whether its link was kept", pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: false }).hasLink === false && pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: true }).hasLink === true);
 
   const leave = source("components", "brand", "DisconnectButton.tsx");
   const iClear = leave.indexOf("await clearKeystore();");
   ok("Leave this device drops the links right after the keystore, before the page is left", iClear > 0 && leave.indexOf("await forgetAllLinks();") > iClear && leave.indexOf("await forgetAllLinks();") < leave.indexOf('window.location.href = "/"'));
   ok("  ...and says so before anything is removed", /will not show the links themselves again, so first copy any you still have to share/.test(leave.replace(/\s+/g, " ")));
+  const card = source("components", "brand", "LinkReadyCard.tsx");
+  const senders = [source("app", "(app)", "send", "page.tsx"), source("app", "(app)", "group", "page.tsx")];
+  ok("both link creators hand the answer to the record and to the card, and the card says it", senders.every((p) => /kept\.stored = await rememberLink\(/.test(p) && /stored: kept\.stored/.test(p) && /onlyHere: !kept\.stored/.test(p) && /onlyHere=\{ready\.onlyHere\}/.test(p)) && /so it shows only here/.test(card));
 }
 
 void main().then(

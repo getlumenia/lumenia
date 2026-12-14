@@ -51,8 +51,14 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-/** Keep a link for later re-copying. Storage failures are non-fatal: the link is already shared. */
-export async function rememberLink(id: string, link: string): Promise<void> {
+/**
+ * Keep a link for later re-copying. True once it is on disk.
+ *
+ * False when this browser cannot keep it (storage blocked or full). The money is not affected, but the
+ * copy the caller holds is then the only one: a screen has to say so, and nothing may delete another
+ * copy on the strength of this call (review P2-1; it used to answer nothing at all).
+ */
+export async function rememberLink(id: string, link: string): Promise<boolean> {
   try {
     const wrapKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
       "encrypt",
@@ -68,10 +74,12 @@ export async function rememberLink(id: string, link: string): Promise<void> {
       tx.objectStore(STORE).put({ id, iv, ciphertext, wrapKey } satisfies WrappedLink);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
     db.close();
+    return true;
   } catch {
-    /* no local copy — the link is in the chat the sender just shared it to */
+    return false;
   }
 }
 
@@ -100,6 +108,9 @@ export async function recallLink(id: string): Promise<string | null> {
  * Fixing the write path only helps people who send their NEXT link. Anyone who has used the app
  * already has bearer keys to unclaimed money sitting in `lumenia.sent` right now, and those links
  * stay claimable for seven days. Idempotent and cheap, so it can run on every mount.
+ *
+ * A link is stripped only once its encrypted copy is on disk: where the store refuses it, the plain
+ * text is the only copy there is, and it stays for the next visit to move (review P2-1).
  */
 export async function migrateLegacySentLinks(): Promise<void> {
   let all: Record<string, { link?: string; hasLink?: boolean }>;
@@ -111,20 +122,19 @@ export async function migrateLegacySentLinks(): Promise<void> {
   const stale = Object.entries(all).filter(([, rec]) => typeof rec?.link === "string");
   if (stale.length === 0) return;
 
-  for (const [id, rec] of stale) {
+  for (const [id, { link }] of stale) {
     // An empty `link` was the old marker for a pay-to-address send: nothing to keep, just drop it.
-    if (rec.link) {
-      await rememberLink(id, rec.link);
-      rec.hasLink = true;
-    } else {
-      rec.hasLink = false;
+    if (link && !(await rememberLink(id, link))) continue;
+    try {
+      // Read again: another screen may have written a record while this one was being stored.
+      const now = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as typeof all;
+      if (!now[id]) continue;
+      const { link: _moved, ...rest } = now[id];
+      now[id] = { ...rest, hasLink: Boolean(link) };
+      localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(now));
+    } catch {
+      /* storage blocked: nothing was removed, and nothing was made worse */
     }
-    delete rec.link;
-  }
-  try {
-    localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(all));
-  } catch {
-    /* storage blocked — nothing was removed, and nothing was made worse */
   }
 }
 
@@ -286,10 +296,13 @@ export function saveSent(id: string, rec: SentRecord): void {
  * Infinity into null, and a null must not read as "provably failed at time zero"); createV2Link
  * always sets one, so this is a guard, not a path.
  */
-export function pendingSentRecord(p: PreparedDeposit, ctx: { from: string; locked: boolean; now: number }): SentRecord {
+export function pendingSentRecord(
+  p: PreparedDeposit,
+  ctx: { from: string; locked: boolean; now: number; /** What rememberLink answered for this link. */ stored?: boolean },
+): SentRecord {
   return {
     balanceId: p.linkHex,
-    hasLink: true,
+    hasLink: ctx.stored !== false,
     amount: p.group ? (p.total ?? p.amount) : p.amount,
     from: ctx.from,
     fromAddress: p.sender,
