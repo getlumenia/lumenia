@@ -326,6 +326,7 @@ function kvExec(cmd: string[]): { result?: unknown; error?: string } {
 const recordKey = (nonce: string): string => `cctpmint:testnet:nonce:${nonce.replace(/^0x/, "")}`;
 const SENDER_KEY = "cctpmint:testnet:sender";
 const PENDING_KEY = "cctpmint:testnet:pending";
+const OWED_KEY = "cctpmint:testnet:owed";
 const DAY_MINTS = `cctpmint:testnet:day:${DAY}:mints`;
 const DAY_WEI = `cctpmint:testnet:day:${DAY}:wei`;
 const notNowKey = (nonce: string): string => `cctpmint:testnet:notnow:${nonce.replace(/^0x/, "")}`;
@@ -2558,6 +2559,133 @@ section("14. Base's endpoint turns the Worker away: the one behind it answers th
   const workerSrc = readFileSync(fileURLToPath(new URL("./worker.ts", import.meta.url)), "utf8");
   check("worker.ts: the status route reads Base through the same endpoints as the mint", /readCctpBurnStatus\(config\.network, hash, \{[^}]*baseRpcUrl: baseRpcUrlFromEnv\(config\.network\),/.test(workerSrc));
   check("nothing outside the fakes was reached", outside.length === 0, outside.join(" "));
+}
+
+section("15. who notices: the burns still owed, and the minter as the watchdog reads it");
+{
+  const listed = (): string[] => [...(kv.zsets.get(PENDING_KEY)?.keys() ?? [])];
+  const owed = (): Record<string, number> => {
+    purge(OWED_KEY);
+    return Object.fromEntries(kv.zsets.get(OWED_KEY) ?? []);
+  };
+  const list = async (n: number, answer: unknown, at = CLOCK0): Promise<void> => {
+    await bm.notePlainBurn("testnet", hashOf(n), at);
+    if (answer !== null) iris.set(hashOf(n), answer);
+  };
+  const sweep = (over: Partial<BaseMintDeps> = {}) => bm.runBaseMintSweep(TESTNET, { ...deps(over) });
+
+  // What the sweep writes down about a burn it could not finish.
+  world();
+  await list(300, PENDING_IRIS, CLOCK0); // on the ledger, not attested
+  await list(301, complete(msg({ nonce: 301 })), CLOCK0 + 1); // attested, and Base says its mint would revert
+  base.blocked.add(nonceOf(msg({ nonce: 301 })));
+  await list(302, null, CLOCK0 + 2); // a hash nothing knows
+  await list(303, complete(MSG_A, { forwardState: "PENDING" }), CLOCK0 + 3); // Circle's to mint, and not minted yet
+  await list(304, complete(msg({ nonce: 304, finality: 1000 })), CLOCK0 + 4); // attested, and never the Worker's to mint
+  clockNow = CLOCK0 + 60_000;
+  const first = await sweep({ stellarRpc: provRpc(undefined, "NOT_FOUND").server });
+  check(
+    "owed: the burn not attested yet, the one refused for now and the one the Worker declines, each at the time it was listed",
+    js(owed()) === js({ [hashOf(300)]: CLOCK0, [hashOf(301)]: CLOCK0 + 1, [hashOf(304)]: CLOCK0 + 4 }),
+    `${js(owed())} ${js(first)}`,
+  );
+  check("not owed: a hash that nothing knows, and a burn Circle has yet to forward", !(hashOf(302) in owed()) && !(hashOf(303) in owed()));
+  check("...and the forwarded one leaves the sweep's own list", !listed().includes(hashOf(303)) && listed().includes(hashOf(302)), js(listed()));
+  check("a burn the Worker declines leaves the sweep's own list and stays owed", !listed().includes(hashOf(304)) && listed().includes(hashOf(300)) && listed().includes(hashOf(301)), js(listed()));
+  check("the owed list lives seven days past its last change", kv.expires.get(OWED_KEY) === clockNow + 7 * 86_400_000);
+
+  clockNow += 900_000;
+  iris.set(hashOf(300), complete(msg({ nonce: 300 })));
+  base.blocked.clear();
+  const second = await sweep();
+  check("minted by a later run: no longer owed", second.minted === 2 && js(owed()) === js({ [hashOf(304)]: CLOCK0 + 4 }), `${js(second)} ${js(owed())}`);
+
+  await list(304, null, clockNow); // relayed again, or asked again: it is on the sweep's list a second time
+  await sweep();
+  check("listed a second time: owed since the first", owed()[hashOf(304)] === CLOCK0 + 4 && !listed().includes(hashOf(304)), js(owed()));
+
+  world();
+  await list(305, complete(msg({ nonce: 305 })));
+  base.receiptStatus = 0;
+  clockNow = CLOCK0 + 60_000;
+  await sweep();
+  check("a mint that reverted: the Worker does not try it again, and the burn stays owed", !listed().includes(hashOf(305)) && hashOf(305) in owed(), `${js(listed())} ${js(owed())}`);
+
+  world();
+  await list(306, PENDING_IRIS);
+  clockNow = CLOCK0 + 60_000;
+  await sweep();
+  clockNow = CLOCK0 + 3 * 86_400_000 + 1_000;
+  await sweep();
+  check("too old for the sweep (three days): dropped from its list, still owed", listed().length === 0 && hashOf(306) in owed(), `${js(listed())} ${js(owed())}`);
+
+  world();
+  base.receiptAfter = 1e9; // sent, and not in a block yet
+  await list(307, complete(msg({ nonce: 307 })));
+  await sweep({ receiptPolls: 1 });
+  check("a mint sent and not yet in a block: owed until it is", hashOf(307) in owed() && listed().includes(hashOf(307)));
+  base.receiptAfter = 0;
+  clockNow += 900_000;
+  await sweep();
+  check("...and not after", js(owed()) === "{}" && listed().length === 0, js(owed()));
+
+  // What the watchdog reads.
+  const read = (over: Partial<BaseMintConfig> = {}) => bm.readMinter(TESTNET, cfg(over), MINTER, clockNow);
+  const put = (n: number, at: number): void => {
+    const z = kv.zsets.get(OWED_KEY) ?? new Map<string, number>();
+    z.set(hashOf(n), at);
+    kv.zsets.set(OWED_KEY, z);
+  };
+  const needed = bm.perMintMaxWei(cfg()) * 3n;
+
+  world();
+  const well = await read();
+  check("a funded key on the right chain: a mint could be made, what it holds, what it needs, nothing owed", js(well) === js({ why: null, balance: base.balance, unread: null, needed, owed: [] }), js(well));
+  check("...read in one store request and one Base request", kv.requests === 1 && base.requests === 1, `kv=${kv.requests} base=${base.requests}`);
+
+  world();
+  clockNow = CLOCK0 + 10 * 86_400_000;
+  put(310, clockNow - bm.OWED_AFTER_MS + 1);
+  put(311, clockNow - bm.OWED_AFTER_MS);
+  put(312, clockNow - 2 * bm.OWED_AFTER_MS);
+  put(313, clockNow - 7 * 86_400_000 - 1);
+  const window = await read();
+  check("owed for an hour or more and for seven days at most, the oldest first", js(window.owed) === js([{ hash: hashOf(312), at: clockNow - 2 * bm.OWED_AFTER_MS }, { hash: hashOf(311), at: clockNow - bm.OWED_AFTER_MS }]), js(window.owed));
+  for (let n = 320; n < 345; n++) put(n, clockNow - 3 * bm.OWED_AFTER_MS - n);
+  check("at most twenty are read", (await read()).owed.length === bm.OWED_READ_MAX && bm.OWED_READ_MAX === 20);
+
+  world();
+  put(314, clockNow - 2 * bm.OWED_AFTER_MS);
+  base.down = true;
+  const dark = await read();
+  check(
+    "Base does not answer: the balance is unknown, worth asking again, and the owed burns are named all the same",
+    dark.balance === null && dark.unread?.busy === true && dark.unread.why === "Base answered HTTP 503" && dark.why === "Base answered HTTP 503" && dark.owed.length === 1,
+    js(dark),
+  );
+  base.down = false;
+  base.omit = "eth_getBalance";
+  const half = await read();
+  check("Base leaves the balance out: unknown, worth asking again", half.balance === null && half.unread?.busy === true && half.owed.length === 1, js(half));
+  base.omit = null;
+  base.chainId = 8453;
+  const other = await read();
+  check("an endpoint on another chain: its balance is not the minter's, and asking again does not help", other.balance === null && other.unread?.busy === false && /on chain 8453, not 84532/.test(other.unread.why) && other.why === other.unread.why, js(other));
+
+  world();
+  put(315, clockNow - 2 * bm.OWED_AFTER_MS);
+  kv.strings.set(haltKey("testnet"), "1");
+  const paused = await read();
+  check("halted: that is why no mint could be made, and the balance and the owed burns are read all the same", paused.why === "the sponsor is halted" && paused.balance === base.balance && paused.owed.length === 1, js(paused));
+  kv.strings.delete(haltKey("testnet"));
+  const byEnv = await withEnv({ SPONSOR_HALT: "1" }, () => read());
+  check("...by the Worker's own variable too", byEnv.why === "the sponsor is halted" && byEnv.owed.length === 1, js(byEnv));
+
+  world();
+  kv.down = true;
+  check("a store that does not answer: thrown, never read as nothing owed", await read().then(() => false, (e: Error) => /the mint store returned 500/.test(e.message)));
+  check("no store: no mint, and nothing to read", js(await withEnv({ KV_REST_API_URL: undefined }, () => read())).includes("no store is configured"));
+  check("nothing outside the fakes was reached by this section", outside.length === 0, outside.join(" "));
 }
 
 globalThis.fetch = realFetch;
