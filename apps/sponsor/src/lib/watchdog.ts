@@ -20,7 +20,9 @@
  *      held to the same list, `CHANNELS_PER_RUN` of them on each run, after every other check.
  *   3. **Escrow governance events**: pause / unpause / upgrade proposals and cancellations /
  *      ownership transfers / limit changes are rare and human-initiated. An unexpected one means
- *      the owner keys are in other hands.
+ *      the owner keys are in other hands. And from the same events THE ESCROW'S BOOKS
+ *      (lib/escrow-books.ts): its USDC balance must move by exactly what its events say was paid in
+ *      and out, and no link may be paid more than it held. Either is a CRITICAL mail.
  *   4. **The escrow's code**: the wasm hash the instance runs against `LUMENDROP_WASM_HASH` (an
  *      install emits no event of its own here). A confirmed change to anything but the announced
  *      `LUMENDROP_WASM_NEXT` is the other finding that HALTS.
@@ -72,6 +74,18 @@ import { storeFetch } from "./store-fetch.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverFetch } from "./failover.js";
 import { SWEEP_STOPPED_UNSUPPORTED, parkedKey, returnBacklog } from "./return-index.js";
+import {
+  keepBooks,
+  keepLinks,
+  linkOf,
+  moneyMoved,
+  parseBooks,
+  writeBooks,
+  type BalanceReading,
+  type Books,
+  type BooksRun,
+  type Movement,
+} from "./escrow-books.js";
 import {
   accountLedgerKey,
   controlChanges,
@@ -236,7 +250,7 @@ const GOVERNANCE_EVENTS = new Set([
 ]);
 
 /** USDC's seven decimals, from a decoded i128 field; null when the field is not an integer. */
-function usdcOf(raw: unknown): string | null {
+export function usdcOf(raw: unknown): string | null {
   const n = typeof raw === "bigint" ? raw : typeof raw === "number" && Number.isInteger(raw) ? BigInt(raw) : null;
   if (n === null) return null;
   const neg = n < 0n;
@@ -457,11 +471,12 @@ const EVENTS_WINDOW_MARGIN = 12;
 const ON_TIME_LEDGERS = RUN_INTERVAL_MS / 1000 / SECONDS_PER_LEDGER;
 
 /**
- * Subrequests the governance scan leaves, beyond `channelScanReserve`, for the checks that follow it:
- * the instance and its confirming read, the code, the balance with the owner's account, the owner's
- * baseline, the fee meter, the return index, the NEAR relayer and the two protocol reads.
+ * Subrequests the governance scan leaves, beyond `channelScanReserve`, for what follows it: the books'
+ * second reading, the instance's confirming read, the code, the owner's baseline, the fee meter, the
+ * return index, the NEAR relayer and the two protocol reads. (The instance and the balance with the
+ * owner's account are read before the scan.)
  */
-const GOVERNANCE_SCAN_RESERVE = 10;
+const GOVERNANCE_SCAN_RESERVE = 9;
 
 /**
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
@@ -616,15 +631,15 @@ async function kvSetBody(key: string, value: string): Promise<boolean> {
   return kvSetMany([[key, value]]);
 }
 
-/** `kvSetBody` for several keys in one request; true only when the store answered OK to every one. */
-async function kvSetMany(pairs: Array<[key: string, value: string]>): Promise<boolean> {
+/** `kvSetBody` for several keys in one request, each for good or for `seconds`; true only when the store answered OK to every one. */
+async function kvSetMany(pairs: Array<[key: string, value: string, seconds?: number]>): Promise<boolean> {
   const kv = kvConfigFromEnv();
   if (!kv) return false;
   try {
     const res = await storeFetch(`${kv.url}/pipeline`, {
       method: "POST",
       headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-      body: JSON.stringify(pairs.map(([key, value]) => ["SET", key, value])),
+      body: JSON.stringify(pairs.map(([key, value, seconds]) => ["SET", key, value, ...(seconds === undefined ? [] : ["EX", String(seconds)])])),
     });
     if (!res.ok) return false;
     const sets = (await res.json()) as Array<{ result?: unknown; error?: string }>;
@@ -1076,6 +1091,17 @@ interface EscrowEvent {
   value?: string;
   ledger?: number;
   txHash?: string;
+  /** False for an event of a call that was rolled back; absent from newer RPC versions, which leave those out. */
+  inSuccessfulContractCall?: boolean;
+}
+
+/** What one scan of the escrow's events read. */
+interface EscrowScan {
+  events: EscrowEvent[];
+  /** The ledger the next run starts from. */
+  next: number;
+  /** The last ledger whose events were ALL read (the one before the start when no answer named how far it read). */
+  complete: number;
 }
 
 /** The ledger a getEvents cursor points at: the high 32 bits of its first part. Null for anything that is not one. */
@@ -1098,16 +1124,18 @@ export function eventsCursorLedger(cursor: unknown): number | null {
  *
  * The next run reads the ledger it stopped in once more (a repeated page is absorbed by its key), and
  * starts at least one ledger further, so a single ledger with more events than a page cannot hold the
- * scan in place forever.
+ * scan in place forever. `complete` is the stricter answer the books need: a ledger counts there only
+ * when every event in it was read, and only an answer that names its end can say so.
  */
 async function readEscrowEvents(
   config: SponsorConfig,
   start: number,
   latest: number,
   alerts: Alert[],
-): Promise<{ events: EscrowEvent[]; next: number }> {
+): Promise<EscrowScan> {
   const events: EscrowEvent[] = [];
   let next = start;
+  let complete = start - 1;
   let cursor: string | undefined;
   let calls = 0;
   let stopped = "";
@@ -1128,10 +1156,13 @@ async function readEscrowEvents(
     const list = answer.events ?? [];
     events.push(...list);
     const full = list.length >= EVENTS_PAGE_SIZE;
+    const end = eventsCursorLedger(answer.cursor);
     const read = full
       ? list.reduce((m, ev) => (typeof ev.ledger === "number" && ev.ledger > m ? ev.ledger : m), 0)
-      : (eventsCursorLedger(answer.cursor) ?? latest);
-    if (!full && latest - read <= ON_TIME_LEDGERS) return { events, next: Math.min(read, latest) };
+      : (end ?? latest);
+    if (full) complete = Math.max(complete, read - 1); // the last ledger of a full page may hold more
+    else if (end !== null) complete = Math.max(complete, end);
+    if (!full && latest - read <= ON_TIME_LEDGERS) return { events, next: Math.min(read, latest), complete };
     next = Math.max(read, next, start + 1);
     if (typeof answer.cursor !== "string" || answer.cursor === cursor) {
       stopped = "the RPC named no place to read on from";
@@ -1159,24 +1190,218 @@ async function readEscrowEvents(
       `nothing for a while, or the escrow published a burst of events. If this repeats on every run, read the ` +
       `events of ${config.lumendropContract} by hand.`,
   });
-  return { events, next };
+  return { events, next, complete };
 }
 
-async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
+/** The titles of the books' alerts, shared with the offline suite. None of them halts. */
+export const BOOKS_SHORT_TITLE = "Escrow holds LESS USDC than its events account for";
+export const BOOKS_UNCONFIRMED_TITLE = "Escrow USDC shortage seen once, not confirmed";
+export const BOOKS_OVERPAID_TITLE = "Escrow paid a link MORE than it held";
+export const BOOKS_UNREADABLE_TITLE = "Escrow money event could not be read";
+export const BOOKS_INFO_TITLE = "Escrow books";
+
+/** The store key of the escrow's books. */
+export function escrowBooksKey(contract: string): string {
+  return `watchdog:books:${contract}`;
+}
+
+/** The store key of what one link holds by its events (`linkOf`), in USDC's smallest unit. */
+export function linkAccountKey(contract: string, link: string): string {
+  return `watchdog:link:${contract}:${link}`;
+}
+
+/**
+ * How long a link's account is remembered: a link lives a week, and what this remembers longer is that
+ * it was PAID. A link still open after that is one made before the books to this check (lib/escrow-books.ts).
+ */
+export const LINK_ACCOUNT_TTL_SECONDS = 60 * 24 * 60 * 60;
+
+/** What a scan's events moved, and the first one that moves money and cannot be read. */
+function movementsOf(events: readonly EscrowEvent[]): { movements: Movement[]; unreadable?: EscrowEvent } {
+  const movements: Movement[] = [];
+  let unreadable: EscrowEvent | undefined;
+  for (const ev of events) {
+    if (ev.inSuccessfulContractCall === false) continue;
+    const name = decodeTopic(ev.topic?.[0] ?? "");
+    const amount = moneyMoved(name, typeof ev.value === "string" ? nativeOf(ev.value) : undefined);
+    if (amount === null) continue;
+    const link = linkOf(name, nativeOf(ev.topic?.[1] ?? ""));
+    if (amount === "unreadable" || link === null || typeof ev.ledger !== "number") unreadable ??= ev;
+    else movements.push({ ledger: ev.ledger, amount, link, id: ev.id, tx: ev.txHash });
+  }
+  return { movements, unreadable };
+}
+
+/** The escrow's balance as the books need it; null when it cannot be read, which the checks that share the read report. */
+async function readEscrowBalance(readDependents: () => Promise<EscrowDependents | null>): Promise<BalanceReading | null> {
+  try {
+    const deps = await readDependents();
+    const held = deps?.balance ? sacBalanceOf(deps.balance.xdr) : null;
+    if (!deps?.balance || !held || !deps.ledger) return null;
+    return { amount: held.amount, since: deps.balance.lastModifiedLedgerSeq ?? deps.ledger, at: deps.ledger };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * THE ESCROW'S BOOKS (threat model Tamper.3, monitor Tamper.3.M.1): this run's balance against this
+ * run's events, and each link's payments against what was paid into it. The two rules and their
+ * reasons are in lib/escrow-books.ts. Returns what the store is to keep, which is nothing when the
+ * books stay as they are. The links' accounts cost one request, and only in a run that saw money move.
+ *
+ * CRITICAL and never a halt: money that left is gone from the escrow whatever the sponsor does, anybody
+ * can call the escrow without it, and a halt would stop the people whose links can still be paid. When
+ * the cause is other code in the escrow, the wasm check halts on its own.
+ *
+ * A shortage is paged as one only when a SECOND reading of the same ledgers still shows it, the way
+ * the wasm check asks twice: one answer that left an event out would look like a theft. Until then the
+ * books stay where they were, so the next run compares the same stretch again.
+ */
+async function checkBooks(
+  config: SponsorConfig,
+  alerts: Alert[],
+  kept: Books | null,
+  scan: EscrowScan & { start: number },
+  reading: BalanceReading | null,
+  latest: number,
+): Promise<Array<[key: string, value: string, seconds?: number]>> {
+  const contract = config.lumendropContract ?? "";
+  const network = networkOf(config);
+  const { movements, unreadable } = movementsOf(scan.events);
+  if (unreadable) {
+    alerts.push({
+      severity: "page",
+      title: BOOKS_UNREADABLE_TITLE,
+      ...eventKey(unreadable.id, unreadable.txHash),
+      detail:
+        `The escrow ${contract} published "${decodeTopic(unreadable.topic?.[0] ?? "")}" at ledger ${unreadable.ledger ?? "?"}` +
+        `${unreadable.txHash ? ` (tx ${unreadable.txHash})` : ""}, an event that moves USDC, without a link and an amount this ` +
+        `check can read: ${typeof unreadable.value === "string" ? describeScVal(unreadable.value) : "(no data)"}. So what moved is not ` +
+        `known, the balance was not compared on this run, and the next one starts the books again. If the escrow runs ` +
+        `new code, teach lib/escrow-books.ts its events.`,
+    });
+    return [];
+  }
+
+  const span = { start: scan.start, complete: scan.complete };
+  let run: BooksRun = keepBooks(kept, span, movements, reading);
+  if (kept && run.kind === "compared" && run.difference < 0n) {
+    const missing = usdcOf(-run.difference);
+    let second: BooksRun | null = null;
+    let because = "the second reading did not reach the ledger the balance last changed in";
+    try {
+      const again = await readEscrowEvents(config, kept.at + 1, latest, []);
+      second = keepBooks({ ...kept, net: 0n, through: kept.at }, { start: kept.at + 1, complete: again.complete }, movementsOf(again.events).movements, reading);
+    } catch (e) {
+      because = `the second reading failed (${(e as Error).message})`;
+    }
+    if (second?.kind === "compared") {
+      run = second;
+    } else {
+      alerts.push({
+        severity: "page",
+        title: BOOKS_UNCONFIRMED_TITLE,
+        detail:
+          `The escrow ${contract} holds ${missing} less than its balance at ledger ${kept.at} and its events since account ` +
+          `for, by one reading of those events; ${because}. The next run compares the same ledgers again and pages it as ` +
+          `confirmed if it is still so. To look now: pnpm -C apps/sponsor escrow-books --network ${network}`,
+      });
+      run = keepBooks(kept, span, movements, null); // not settled: only the events are added up
+    }
+  }
+
+  /* Each link's account. Only movements no run has counted before: the second reading starts further
+   * back, and the scan reads its last ledger twice. Their order in the store matters (checkGovernance). */
+  const taken = run.taken.filter((m) => kept === null || m.ledger > kept.through);
+  const links = [...new Set(taken.map((m) => m.link))];
+  const keep: Array<[key: string, value: string, seconds?: number]> = [];
+  if (links.length > 0) {
+    const read = await kvReadMany(links.map((link) => linkAccountKey(contract, link)));
+    if (!read.ok) throw new StoreUnavailableError(`what the escrow's links held could not be read (${read.error}), so this stretch is read again on the next run`);
+    const before = new Map(links.flatMap((link, i) => (/^\d{1,39}$/.test(read.values[i] ?? "") ? [[link, BigInt(read.values[i]!)] as const] : [])));
+    const { after, overpaid } = keepLinks(before, taken);
+    for (const { movement, held: had } of overpaid) {
+      const [kind, hex] = movement.link.split(":");
+      const getter = kind === "p" ? "get_pool" : "get_drop";
+      alerts.push({
+        severity: "critical",
+        title: BOOKS_OVERPAID_TITLE,
+        ...eventKey(movement.id, movement.tx),
+        detail:
+          `At ledger ${movement.ledger}${movement.tx ? ` (tx ${movement.tx})` : ""} the escrow ${contract} paid ` +
+          `${usdcOf(-movement.amount)} out of the ${kind === "p" ? "group link" : "link"} ${hex}, which held ${usdcOf(had)} by the ` +
+          `escrow's own events. The contract marks a link paid before it pays, so this is a fault in it or other code ` +
+          `(the wasm check on this run says which), and the difference came out of links that are still open. Nothing was ` +
+          `halted: anybody can call the escrow without the sponsor, and a halt would stop the links that can still be paid. ` +
+          `Do now: (1) read the link's record: stellar contract invoke --id ${contract} --network ${network} ` +
+          `--source-account <any funded account> --send=no -- ${getter} --link ${hex}; (2) stop new links with the owner's ` +
+          `pause (ops/RUNBOOK_GOVERNANCE.md), which never blocks an exit; (3) if the code changed, follow ` +
+          `ops/RUNBOOK_SPONSOR_KEY.md section 4; (4) once the fault is understood, pay the difference in to the escrow's ` +
+          `address, so that every open link can be opened. Mailed once for each such payment.`,
+      });
+    }
+    for (const [link, left] of after) keep.push([linkAccountKey(contract, link), left.toString(), LINK_ACCOUNT_TTL_SECONDS]);
+  }
+
+  const books = run.books;
+  if (books) keep.unshift([escrowBooksKey(contract), writeBooks(books)]);
+  const held = books ? usdcOf(books.held) : "nothing read yet";
+  if (books && books.missing > 0n) {
+    alerts.push({
+      severity: "critical",
+      title: BOOKS_SHORT_TITLE,
+      detail:
+        `${usdcOf(books.missing)} left the escrow ${contract} between ledger ${books.missingFrom} and ledger ${books.missingTo} and ` +
+        `no event of the escrow accounts for it. It held ${held} at ledger ${books.at}. Every function that pays USDC out ` +
+        `publishes the amount, so this money left another way: other code runs there (the wasm check on this run says ` +
+        `which), the contract has a fault, or the issuer took it back (the balance line carries the clawback flag). The ` +
+        `open links may now ask for more than is there, and then the last ones to be opened fail. Nothing was halted: a ` +
+        `halt would also stop the links that can still be paid. Do now: (1) find the movement without an event: ` +
+        `pnpm -C apps/sponsor escrow-books --network ${network}; (2) stop new links with the owner's pause ` +
+        `(ops/RUNBOOK_GOVERNANCE.md), which never blocks an exit; (3) if the code changed, follow ` +
+        `ops/RUNBOOK_SPONSOR_KEY.md section 4. This pages until the same amount is paid in to the escrow's address, or ` +
+        `until somebody who has explained it deletes ${escrowBooksKey(contract)} in the store, which starts the books ` +
+        `again from the balance found.`,
+    });
+    return keep;
+  }
+  const line =
+    run.kind === "compared"
+      ? `${held} held at ledger ${run.books.at}, ` +
+        (run.difference > 0n
+          ? `${usdcOf(run.difference)} more than the escrow's events account for since ledger ${run.from}: USDC was sent ` +
+            `straight to the escrow's address. It belongs to no link and no function of the contract pays it out.`
+          : `exactly what the escrow's events account for since ledger ${run.from}.`)
+      : run.kind === "opened"
+        ? `opened at ledger ${run.books.at} on the ${held} found there` +
+          `${kept ? ` (the ledgers from ${kept.through + 1} to ${scan.start - 1} are missing from the books)` : ""}; the next run compares.`
+        : `not compared on this run: ${reading ? "the balance and the events do not meet in one ledger yet" : "the balance could not be read"}` +
+          `${books ? `; last compared at ledger ${books.at}` : ""}.`;
+  alerts.push({ severity: "info", title: BOOKS_INFO_TITLE, detail: line });
+  return keep;
+}
+
+async function checkGovernance(
+  config: SponsorConfig,
+  alerts: Alert[],
+  readDependents: () => Promise<EscrowDependents | null>,
+  run: Run,
+): Promise<boolean> {
   if (!config.lumendropContract) return true; // no escrow configured: nothing to watch
   const rpcUrl = config.sorobanRpcUrl;
 
   // Resume from the last scanned ledger; otherwise start near the current one (the RPC only
   // retains a recent window anyway, so an unbounded backfill is not possible).
   const cursorKey = `watchdog:ledger:${config.lumendropContract}`;
-  const savedRead = await kvRead(cursorKey);
+  const savedRead = await kvReadMany([cursorKey, escrowBooksKey(config.lumendropContract)]);
   if (!savedRead.ok) {
     throw new StoreUnavailableError(
       `the ledger cursor could not be read (${savedRead.error}), so the scan was skipped rather than restarted from ` +
         `the cold-start window, which would jump over every event since the cursor`,
     );
   }
-  const saved = savedRead.value;
+  const [saved = null, savedBooks = null] = savedRead.values;
   const latest = (await rpcCall<{ sequence?: number }>(rpcUrl, "getLatestLedger")).sequence;
   // Without a latest ledger there is no window to scan: a check that could not run says so.
   if (!latest) throw new Error("getLatestLedger answered without a ledger sequence");
@@ -1212,6 +1437,8 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
     }
   }
 
+  // The balance first and the events after it, so the events reach the ledger the balance is from.
+  const balance = await readEscrowBalance(readDependents);
   const scan = await readEscrowEvents(config, startLedger, latest, alerts);
   for (const ev of scan.events) {
     const topics = ev.topic ?? [];
@@ -1272,7 +1499,10 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
       }
     }
   }
-  if (run.persist) await kvSet(cursorKey, String(scan.next));
+  const keep = await checkBooks(config, alerts, parseBooks(savedBooks), { ...scan, start: startLedger }, balance, latest);
+  /* One request, in this order: the cursor, the books, the links. Cut off after the cursor it only starts
+   * the books again; cut off after the books it forgets a link's payment. Neither raises anything false. */
+  if (run.persist) await kvSetMany([[cursorKey, String(scan.next)], ...keep]);
   return true;
 }
 
@@ -1286,7 +1516,7 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
  */
 interface LedgerEntryRead {
   latestLedger: number;
-  entries: Array<{ xdr: string; liveUntilLedgerSeq?: number }>;
+  entries: Array<{ xdr: string; liveUntilLedgerSeq?: number; lastModifiedLedgerSeq?: number }>;
 }
 
 /** The escrow contract's instance key, shared by the wasm and expiry checks. */
@@ -1380,12 +1610,12 @@ async function rpcCall<T>(url: string, method: string, params?: unknown): Promis
 async function readLedgerEntries(config: SponsorConfig, keys: xdr.LedgerKey[]): Promise<LedgerEntryRead> {
   const result = await rpcCall<{
     latestLedger?: number;
-    entries?: Array<{ xdr?: string; liveUntilLedgerSeq?: number }>;
+    entries?: Array<{ xdr?: string; liveUntilLedgerSeq?: number; lastModifiedLedgerSeq?: number }>;
   }>(config.sorobanRpcUrl, "getLedgerEntries", { keys: keys.map((k) => k.toXDR("base64")) });
   return {
     latestLedger: result.latestLedger ?? 0,
     entries: (result.entries ?? []).flatMap((e) =>
-      e.xdr ? [{ xdr: e.xdr, liveUntilLedgerSeq: e.liveUntilLedgerSeq }] : [],
+      e.xdr ? [{ xdr: e.xdr, liveUntilLedgerSeq: e.liveUntilLedgerSeq, lastModifiedLedgerSeq: e.lastModifiedLedgerSeq }] : [],
     ),
   };
 }
@@ -1407,8 +1637,10 @@ function instanceReader(config: SponsorConfig, contractId: string): () => Promis
 
 /** What two checks need beyond the instance, fetched in ONE `getLedgerEntries`. */
 interface EscrowDependents {
+  /** The ledger the entries were read at. */
+  ledger: number;
   /** The escrow's USDC balance entry on the Stellar Asset Contract, when the RPC holds a live one. */
-  balance?: { xdr: string; liveUntilLedgerSeq?: number };
+  balance?: { xdr: string; liveUntilLedgerSeq?: number; lastModifiedLedgerSeq?: number };
   /** The owner the instance names: an address, null when it names none, undefined when it could not be read for one. */
   owner: string | null | undefined;
   /** The owner's account entry, when the owner is a classic account and the ledger holds it. */
@@ -1416,8 +1648,8 @@ interface EscrowDependents {
 }
 
 /**
- * The escrow's USDC balance entry (the expiry check) and its owner's account entry (the owner
- * check), in one request the two share: the owner's address is in the instance both have already
+ * The escrow's USDC balance entry (the books and the expiry check) and its owner's account entry (the
+ * owner check), in one request they share: the owner's address is in the instance both have already
  * read, and the RPC answers several keys in one call. So watching who can sign for the owner costs
  * this run no request of its own, which matters on a plan that allows fifty an invocation. Null
  * when there is no instance to start from. Like the instance read, a failed read stays failed for
@@ -1432,8 +1664,9 @@ function dependentsReader(config: SponsorConfig, readInstance: () => Promise<Led
     // The balance key goes first; the entries come back in the RPC's own order, so each is told by its type.
     const keys = [usdcBalanceKey(config, config.lumendropContract).ledgerKey];
     if (typeof owner === "string" && isAccountOwner(owner)) keys.push(accountLedgerKey(owner));
-    const entries = (await readLedgerEntries(config, keys)).entries;
+    const { entries, latestLedger } = await readLedgerEntries(config, keys);
     return {
+      ledger: latestLedger,
       balance: entries.find((e) => !isAccountEntry(e.xdr)),
       owner,
       ownerAccount: entries.find((e) => isAccountEntry(e.xdr))?.xdr,
@@ -2549,7 +2782,7 @@ export async function runWatchdog(
   await haltNow(); // a forbidden operation halts before the next check reads anything
 
   try {
-    if (await checkGovernance(config, alerts, run)) checked.push("escrow-governance");
+    if (await checkGovernance(config, alerts, readDependents, run)) checked.push("escrow-governance");
   } catch (e) {
     checkFailed("Watchdog check failed: escrow governance", "Governance events are unobserved until this clears", e);
   }
