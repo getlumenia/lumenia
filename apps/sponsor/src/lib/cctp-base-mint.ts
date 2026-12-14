@@ -470,6 +470,9 @@ async function errorTextOf(res: Response): Promise<string | undefined> {
   }
 }
 
+/** An error's text without any url in it: an endpoint's url can carry a provider's key. */
+const withoutUrls = (text: string): string => text.replace(/https?:\/\/\S+/gi, "the endpoint");
+
 /**
  * One HTTP request to Base: one call, or several as one JSON-RPC batch (one subrequest either way, and
  * one more for each endpoint that did not serve it).
@@ -488,7 +491,7 @@ async function baseRpc(url: string, calls: Array<{ method: string; params: unkno
       { attemptTimeoutMs: isSend ? BASE_SEND_TIMEOUT_MS : BASE_READ_TIMEOUT_MS },
     );
   } catch (e) {
-    throw new BaseRpcUnavailable(`Base did not answer: ${(e as Error).message}`);
+    throw new BaseRpcUnavailable(`Base did not answer: ${withoutUrls((e as Error).message)}`);
   }
   if (!res.ok) throw new BaseRpcUnavailable(`Base answered HTTP ${res.status}`, res.status, await errorTextOf(res));
   let json: unknown;
@@ -1508,9 +1511,10 @@ export function __resetBaseMintForTests(): void {
  * endpoint is the pinned chain, the key's balance covers CCTP_BASE_MIN_FUNDED_MINTS mints at the
  * ceiling, and gas on Base is under the Worker's own ceilings right now (the price rule and the L1
  * fee bound a mint is held to: a quote that says yes while they say no sends the recipient into a
- * burn nobody mints until the fee falls). Anything unread is false. One store read and one Base request, cached
- * per isolate for a few seconds with the read in flight shared, so an anonymous GET is not an
- * amplifier onto Base.
+ * burn nobody mints until the fee falls). Anything unread is false, and the log says why: a "no" is
+ * all a visitor sees, and until 2026-12-14 nothing told the operator that Base was turning the Worker
+ * away. One store read and one Base request, cached per isolate for a few seconds with the read in
+ * flight shared, so an anonymous GET is not an amplifier onto Base.
  */
 export function workerMintsAvailable(config: SponsorConfig, deps: { cfg?: BaseMintConfig; now?: number } = {}): Promise<boolean> {
   const cfg = deps.cfg ?? baseMintConfigFromEnv(config.network);
@@ -1518,13 +1522,22 @@ export function workerMintsAvailable(config: SponsorConfig, deps: { cfg?: BaseMi
   if (!address) return Promise.resolve(false);
   const now = deps.now ?? Date.now();
   const key = JSON.stringify([config.network, cfg.rpcUrl, String(cfg.maxGasPriceWei), cfg.maxDayMints, String(cfg.maxDayWei), cfg.minFundedMints, address, kvConfigFromEnv()?.url ?? null]);
-  return availability.get(key, () => readAvailability(config, cfg, address, now).catch(() => false), now);
+  return availability.get(
+    key,
+    async () => {
+      const no = await whyNotAvailable(config, cfg, address, now).catch((e) => withoutUrls(firstLine((e as Error).message)));
+      if (no !== null) console.warn(`[base-mint] the quote offers no mint by this Worker: ${no}`);
+      return no === null;
+    },
+    now,
+  );
 }
 
-async function readAvailability(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<boolean> {
+/** Null when a mint could be made right now, else why not, in words for the log. */
+async function whyNotAvailable(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<string | null> {
   const kv = kvConfigFromEnv();
-  if (!kv) return false;
-  if (await isHalted()) return false;
+  if (!kv) return "no store is configured";
+  if (await isHalted()) return "the sponsor is halted";
   const one = perMintMaxWei(cfg);
   const keys = baseMintKeys(config.network, now);
   const [store, chain] = await Promise.all([
@@ -1537,22 +1550,24 @@ async function readAvailability(config: SponsorConfig, cfg: BaseMintConfig, addr
       { method: "eth_call", params: [l1BoundCall(TYPICAL_MINT_SIZE), "latest"] },
     ]),
   ]);
-  if (haltIsSet(store.slice(1))) return false;
+  if (haltIsSet(store.slice(1))) return "the sponsor is halted";
   const counts = store[0]?.result;
-  if (!Array.isArray(counts)) return false;
+  if (!Array.isArray(counts)) return "the day's counters could not be read";
   const mints = BigInt(String(counts[0] ?? "0") || "0");
   const wei = BigInt(String(counts[1] ?? "0") || "0");
-  if (mints >= BigInt(cfg.maxDayMints) || wei + one > cfg.maxDayWei) return false;
+  if (mints >= BigInt(cfg.maxDayMints) || wei + one > cfg.maxDayWei) return `today's limit is spent (${mints} mints, ${wei} wei)`;
   const chainId = chain[0]?.ok ? big(chain[0].result) : null;
   const balance = chain[1]?.ok ? big(chain[1].result) : null;
-  if (chainId !== BigInt(cfg.pins.base.chainId) || balance === null) return false;
-  if (balance < one * BigInt(cfg.minFundedMints)) return false;
   const baseFee = baseFeeOf(chain[2]);
   const tipRead = chain[3]?.ok ? big(chain[3].result) : null;
-  if (baseFee === null || tipRead === null || tipUnderCeiling(baseFee, tipRead, cfg) === null) return false;
+  if (chainId === null || balance === null || baseFee === null || tipRead === null) return "Base answered only part of the batch";
+  if (chainId !== BigInt(cfg.pins.base.chainId)) return `the Base endpoint is on chain ${chainId}, not ${cfg.pins.base.chainId}`;
+  const needed = one * BigInt(cfg.minFundedMints);
+  if (balance < needed) return `the minter ${address} holds ${balance} wei and ${needed} is the least it is offered at: top it up`;
+  if (tipUnderCeiling(baseFee, tipRead, cfg) === null) return `gas on Base (base fee ${baseFee}, tip ${tipRead}) is above the ceiling of ${cfg.maxGasPriceWei} wei`;
   // An oracle that does not answer is assumed at the fallback, as a mint assumes it.
   const l1 = chain[4]?.ok ? big(chain[4].result) : null;
-  return l1 === null || l1 <= MINT_L1_FEE_MAX_WEI;
+  return l1 === null || l1 <= MINT_L1_FEE_MAX_WEI ? null : `the L1 data fee on Base (${l1} wei) is above the ceiling`;
 }
 
 /* ------------------------------------------ the sweep ---------------------------------------- */

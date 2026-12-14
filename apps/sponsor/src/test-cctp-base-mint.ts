@@ -2432,6 +2432,27 @@ section("14. Base's endpoint turns the Worker away: the one behind it answers th
   lines.length = 0;
   const blind = await listening(() => bm.mintOnBase(TESTNET, burn(206), deps()));
   check("every endpoint turning every read away: Base did not answer, nothing is signed", blind.kind === "waiting" && blind.reason === bm.MINT_WAIT.baseDown && base.sends.length === 0 && kv.strings.get(DAY_MINTS) === undefined, js(blind));
+  clockNow += 10_001;
+  const none = await listening(() => bm.workerMintsAvailable(TESTNET, { cfg: cfg(), now: clockNow }));
+  check(
+    "...the quote says workerMints false, and the log says that Base answered HTTP 429",
+    none === false && lines.some((l) => l === "[base-mint] the quote offers no mint by this Worker: Base answered HTTP 429"),
+    js(lines.filter((l) => l.includes("base-mint"))),
+  );
+  check("no log line carries an endpoint's path, where a provider's key sits", lines.length > 0 && !lines.some((l) => l.includes("SECOND-KEY")), String(lines.find((l) => l.includes("SECOND-KEY"))));
+
+  world();
+  base.balance = 1n;
+  lines.length = 0;
+  await listening(() => bm.workerMintsAvailable(TESTNET, { cfg: cfg(), now: CLOCK0 }));
+  check("a minter short of ETH: the quote's log line names the address to top up", lines.some((l) => l.includes(`the minter ${MINTER} holds 1 wei`) && l.includes("top it up")), js(lines));
+
+  world();
+  lines.length = 0;
+  await listening(() => bm.workerMintsAvailable(TESTNET, { cfg: cfg({ rpcUrl: "https://base.provider.test/v2/OWN-KEY" }), now: CLOCK0 }));
+  outside.length = 0; // that endpoint is none of the fakes, and the error it ends in quotes its url
+  check("an error that quotes the endpoint's url is logged without it", lines.some((l) => l.endsWith("Base did not answer: unexpected fetch the endpoint")) && !lines.some((l) => l.includes("OWN-KEY")), js(lines));
+
   world();
   base.turnsAway.first = "all";
   base.receiptAfter = 99;
