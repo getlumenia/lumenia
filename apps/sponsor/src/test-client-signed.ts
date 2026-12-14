@@ -39,6 +39,7 @@ import {
   type Horizon,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { isPublicRefusal } from "./lib/caps.js";
 import { NOT_SIGNED, TOO_LATE, refuseUnsigned, refuseUnsignedEnvelope, signedBy } from "./lib/client-signed.js";
 import { makeConfig } from "./lib/config.js";
@@ -87,42 +88,36 @@ function installStore(failing: () => string | null = () => null, losing: () => s
     const commands = JSON.parse(String(init?.body)) as string[][];
     log.push(...commands);
     if (commands.some((c) => c[0] === failing())) return new Response("down", { status: 500 });
-    const rows = commands.map(([op, key, value, ...flags]) => {
-      if (op === "EVAL") {
-        // The fenced scripts: nothing while KEYS[1] holds another value, else delete it and move the counters by ARGV[2].
-        const [held, ...counters] = flags.slice(0, Number(value));
-        const [mine, by] = flags.slice(Number(value));
-        if (store.get(held!) !== mine) return { result: 0 };
-        store.delete(held!);
-        for (const c of counters) store.set(c, String(Number(store.get(c) ?? "0") + Number(by)));
-        return { result: 1 };
-      }
-      const add = (by: number) => {
-        const n = Number(store.get(key!) ?? "0") + by;
-        store.set(key!, String(n));
-        return n;
-      };
-      if (op === "GET") return { result: store.get(key!) ?? null };
-      if (op === "SET" && flags.includes("NX") && store.has(key!)) return { result: null };
-      if (op === "SET") return store.set(key!, value!), { result: "OK" };
-      if (op === "DEL") return { result: store.delete(key!) ? 1 : 0 };
-      if (op === "INCR") return { result: add(1) };
-      if (op === "DECR") return { result: add(-1) };
-      if (op === "INCRBY") return { result: add(Number(value)) };
-      if (op === "SADD" || op === "SREM" || op === "SCARD") {
-        const names = new Set((store.get(key!) ?? "").split(" ").filter(Boolean));
-        if (op === "SCARD") return { result: names.size };
-        const moved = op === "SADD" ? !names.has(value!) && !!names.add(value!) : names.delete(value!);
-        store.set(key!, [...names].join(" "));
-        return { result: moved ? 1 : 0 };
-      }
-      if (op === "EXPIRE" || op === "PEXPIRE") return { result: 1 };
-      throw new Error(`unexpected store command ${op}`);
-    });
+    const rows = commands.map(run);
     if (commands.some((c) => c[0] === losing())) return new Response("lost", { status: 500 });
     return new Response(JSON.stringify(rows), { headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   return { store, log };
+
+  /** One command, as Upstash answers it. */
+  function run([op, key, value, ...flags]: string[]): Reply {
+    const add = (by: number): Reply => {
+      const n = Number(store.get(key!) ?? "0") + by;
+      store.set(key!, String(n));
+      return { result: n };
+    };
+    if (op === "EVAL") return answerEval([key!, value!, ...flags], { get: (k) => store.get(k) ?? null, run });
+    if (op === "GET") return { result: store.get(key!) ?? null };
+    if (op === "SET" && flags.includes("NX") && store.has(key!)) return { result: null };
+    if (op === "SET") return store.set(key!, value!), { result: "OK" };
+    if (op === "DEL") return { result: store.delete(key!) ? 1 : 0 };
+    if (op === "INCR") return add(1);
+    if (op === "INCRBY") return add(Number(value));
+    if (op === "SADD" || op === "SREM" || op === "SCARD") {
+      const names = new Set((store.get(key!) ?? "").split(" ").filter(Boolean));
+      if (op === "SCARD") return { result: names.size };
+      const moved = op === "SADD" ? !names.has(value!) && !!names.add(value!) : names.delete(value!);
+      store.set(key!, [...names].join(" "));
+      return { result: moved ? 1 : 0 };
+    }
+    if (op === "EXPIRE" || op === "PEXPIRE") return { result: 1 };
+    throw new Error(`unexpected store command ${op}`);
+  }
 }
 
 const sponsor = Keypair.random();
@@ -358,13 +353,13 @@ async function pilotPlaces(): Promise<void> {
       const endless = [await post(path, signed(tx(0), wallet)), await post(path, signed(tx(now() + REMEMBER_SECONDS), wallet))];
       check(`${path}: nor does a send that outlives its mark, and the reason names the clock`, endless.every((a) => a.status === 400 && a.error === TOO_LONG) && onPlaces().length === 0, endless.map((a) => `${a.status} ${a.error}`).join(" | "));
 
-      failing = "DECR";
+      failing = "EVAL";
       for (let i = 0; i < 6; i++) await post(path, tx());
       check(`${path}: nor while the store refuses to take a place back`, onPlaces().length === 0 && (store.get(placesKey) ?? "0") === "0", `${store.get(placesKey) ?? "0"} held`);
       failing = null;
       log.length = 0;
       const own = await post(path, signed(tx(now() + REMEMBER_SECONDS - 120), wallet));
-      check(`${path}: the wallet's own send does take one, and a refusal gives it back`, own.status === 400 && onPlaces().join(",") === "INCR,DECR" && store.get(placesKey) === "0", `${own.status} ${own.error}, ${onPlaces().join(",")}`);
+      check(`${path}: the wallet's own send does take one, and a refusal gives it back`, own.status === 400 && onPlaces().join(",") === "INCRBY,EVAL" && store.get(placesKey) === "0", `${own.status} ${own.error}, ${onPlaces().join(",")}`);
     }
   } finally {
     console.error = quiet;
@@ -450,7 +445,7 @@ async function copies(): Promise<void> {
     check("/v2-deposit: the first is refused, and its place comes back", refused.status === 400 && store.get(placesKey) === "2", `${refused.status}`);
     log.length = 0;
     const retried = await post("/v2-deposit", deposit);
-    check("/v2-deposit: one that did not happen may be posted again: its mark came back with the place", retried.status === 400 && log.some((c) => c[0] === "INCR" && c[1] === placesKey), `${retried.status}`);
+    check("/v2-deposit: one that did not happen may be posted again: its mark came back with the place", retried.status === 400 && log.some((c) => c[0] === "INCRBY" && c[1] === placesKey), `${retried.status}`);
 
     // The ways out need no place, and each copy of one was a bid from the day's fees, a signature and a submission.
     const me = wallet.publicKey();

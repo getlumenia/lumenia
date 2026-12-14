@@ -14,13 +14,14 @@
  * not an allowlist. Namespaced by network so a shared store can't let a testnet entry admit
  * a wallet on mainnet.
  *
- * The counter uses the same reserve-then-release pattern as caps: INCR reserves a slot on
- * check, and the caller releases (DECR) if the transaction fails — so only a LEDGER-CONFIRMED
- * value op permanently burns one of the wallet's slots. The canary's two accounts are counted per
- * UTC day instead of for life (`budgetOf`).
+ * The counter uses the same reserve-then-release pattern as caps (lib/reservation.ts): the check
+ * reserves a slot, and the caller releases it if the transaction fails — so only a LEDGER-CONFIRMED
+ * value op permanently burns one of the wallet's slots, also when an answer of the store is lost on
+ * the way. The canary's two accounts are counted per UTC day instead of for life (`budgetOf`).
  */
 import { isCanaryAccount } from "./canary-accounts.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { reserve, type Reservation } from "./reservation.js";
 import { storeFetch } from "./store-fetch.js";
 
 /** True only when the mainnet Worker is running in pilot mode. */
@@ -239,32 +240,23 @@ export async function enforcePilot(pubkey: string, now = Date.now()): Promise<Pi
     return { ok: false, reason: "this wallet is not on the pilot allowlist yet" };
   }
 
-  // Reserve a slot atomically. INCR is the single source of truth against concurrent requests.
+  // Reserve a slot atomically: the new total is the single source of truth against concurrent requests.
   const { key, limit, perDay } = budgetOf(pubkey, now);
-  let used: number;
+  let slot: Reservation;
   try {
-    const [count] = await pipe(kv, [["INCR", key], ...(perDay ? [["EXPIRE", key, CANARY_DAY_KEY_SECONDS]] : [])]);
-    // `NaN > limit` is false: an answer that is not a count must refuse, not admit. (Digits in a
-    // string are a count: that is how some Redis proxies write an integer.)
-    used = typeof count === "string" && /^-?\d+$/.test(count) ? Number(count) : (count as number);
-    if (!Number.isInteger(used)) throw new Error("the store answered without a count");
+    slot = await reserve(kv, [key], 1n, { store: "pilot store", ...(perDay ? { keepSeconds: CANARY_DAY_KEY_SECONDS } : {}) });
   } catch (e) {
     return { ok: false, reason: `pilot counter unavailable (fail-closed): ${(e as Error).message}` };
   }
 
-  if (used > limit) {
+  if (slot.totals[0]! > BigInt(limit)) {
     // Over budget: give the slot back so a rejected request doesn't permanently consume one.
-    await pipe(kv, [["DECR", key]]).catch(() => {});
+    await slot.giveBack();
     return { ok: false, reason: `pilot limit reached: ${limit} transactions used${perDay ? " today" : ""}` };
   }
 
-  return {
-    ok: true,
-    // The counter the slot came from, so a release after midnight does not hand one to the next day.
-    release: async () => {
-      await pipe(kv, [["DECR", key]]).catch(() => {});
-    },
-  };
+  // It goes back to the counter it came from, so a release after midnight does not hand one to the next day.
+  return { ok: true, release: slot.giveBack };
 }
 
 /** The lifecycle of a pilot application. */

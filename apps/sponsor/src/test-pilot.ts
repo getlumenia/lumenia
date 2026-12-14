@@ -37,6 +37,7 @@ import { handleProofMessage, proofNonce } from "./lib/handles.js";
 import { idForEmail } from "./lib/recovery-otp.js";
 import { putBox } from "./lib/recovery-store.js";
 import { saveContact, listContacts, MAX_PER_LIST, NEW_PER_CONNECTION } from "./lib/waitlist.js";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { pilotListLines, pilotStatusLines, waitlistLines } from "./lib/pilot-report.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import worker, { resetHealthCache, withPilotSlot } from "./worker.js";
@@ -50,8 +51,8 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL, and EVAL of
- * the code module's two fenced scripts) and the single-command paths (`/get/<key>`,
+ * the pipeline (GET/SET/DEL/INCR/INCRBY/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL, and EVAL
+ * of the service's fenced scripts, read by cli/fenced-script.ts) and the single-command paths (`/get/<key>`,
  * `/set/<key>?EX=` with the value as the body, `/del/<key>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
@@ -71,7 +72,7 @@ function installFakeKv(
     hang?: () => boolean;
     /** One request that fails: "refused" before it was carried out, "lost" after. */
     fault?: (cmds: string[][]) => "refused" | "lost" | undefined;
-    /** How INCR's answer is written. Unset: the number, as Upstash writes it. */
+    /** How a counter's answer is written. Unset: the number, as Upstash writes it. */
     counter?: () => "no field" | "null" | "digits" | undefined;
     mailStatus?: () => number;
     mailThrows?: () => boolean;
@@ -125,85 +126,82 @@ function installFakeKv(
     commands.push(...cmds);
     const fault = opts.fault?.(cmds);
     if (fault === "refused") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
-    const results = cmds.map((c) => {
-      const [op, k, arg] = c;
-      switch (op) {
-        case "GET":
-          return { result: store.has(k!) ? store.get(k!) : null };
-        case "GETDEL": {
-          const v = store.has(k!) ? store.get(k!) : null;
-          store.delete(k!);
-          ttls.delete(k!);
-          return { result: v };
-        }
-        case "SET": {
-          if (c.includes("NX") && store.has(k!)) return { result: null };
-          const ex = c.indexOf("EX");
-          setValue(k!, String(arg), ex > 0 && c[ex + 1] !== undefined ? Number(c[ex + 1]) : undefined);
-          return { result: "OK" };
-        }
-        case "DEL": {
-          const had = store.delete(k!);
-          ttls.delete(k!);
-          return { result: had ? 1 : 0 };
-        }
-        case "EVAL": {
-          // lib/recovery-otp.ts: act on KEYS[1] only while it still holds ARGV[1].
-          const [, script, , key2, held, next] = c;
-          if (!/^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then /.test(script!)) throw new Error("unexpected script");
-          if (store.get(key2!) !== held) return { result: 0 };
-          if (next === undefined) store.delete(key2!);
-          else store.set(key2!, next);
-          return { result: 1 };
-        }
-        case "INCR": {
-          const form = opts.counter?.();
-          if (form === "no field") return {};
-          if (form === "null") return { result: null };
-          const n = Number(store.get(k!) ?? "0") + 1;
-          store.set(k!, String(n));
-          return { result: form === "digits" ? String(n) : n };
-        }
-        case "DECR": {
-          const n = Number(store.get(k!) ?? "0") - 1;
-          store.set(k!, String(n));
-          return { result: n };
-        }
-        case "EXPIRE":
-          if (store.has(k!)) ttls.set(k!, Number(arg));
-          return { result: store.has(k!) ? 1 : 0 };
-        case "PEXPIRE":
-          // The windows of the limiter and the code budgets. Time does not pass in this fake.
-          return { result: store.has(k!) ? 1 : 0 };
-        case "SADD": {
-          const set = sets.get(k!) ?? new Set<string>();
-          const added = set.has(arg!) ? 0 : 1;
-          sets.set(k!, set.add(arg!));
-          return { result: added };
-        }
-        case "SREM":
-          return { result: sets.get(k!)?.delete(arg!) ? 1 : 0 };
-        case "SCARD":
-          return { result: sets.get(k!)?.size ?? 0 };
-        case "SISMEMBER":
-          return { result: sets.get(k!)?.has(arg!) ? 1 : 0 };
-        case "SMEMBERS":
-          return { result: [...(sets.get(k!) ?? new Set<string>())] };
-        case "SCAN": {
-          // SCAN <cursor> MATCH <glob> COUNT <n>: one page holds everything, the cursor comes back "0".
-          const at = c.indexOf("MATCH");
-          const glob = at > 0 ? String(c[at + 1]) : "*";
-          const re = new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
-          return { result: ["0", [...store.keys()].filter((key2) => re.test(key2))] };
-        }
-        default:
-          throw new Error(`unexpected command ${op}`);
-      }
-    });
+    const results = cmds.map(run);
     if (fault === "lost") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
     return ok(results);
   }) as typeof fetch;
   return { store, ttls, sets, mails, commands };
+
+  /** One command, as Upstash answers it. */
+  function run(c: string[]): Reply {
+    const [op, k, arg] = c;
+    const add = (amount: number): Reply => {
+      const form = opts.counter?.();
+      if (form === "no field") return {} as Reply;
+      if (form === "null") return { result: null };
+      const n = Number(store.get(k!) ?? "0") + amount;
+      store.set(k!, String(n));
+      return { result: form === "digits" ? String(n) : n };
+    };
+    switch (op) {
+      case "GET":
+        return { result: store.has(k!) ? store.get(k!) : null };
+      case "GETDEL": {
+        const v = store.has(k!) ? store.get(k!) : null;
+        store.delete(k!);
+        ttls.delete(k!);
+        return { result: v };
+      }
+      case "SET": {
+        if (c.includes("NX") && store.has(k!)) return { result: null };
+        const ex = c.indexOf("EX");
+        setValue(k!, String(arg), ex > 0 && c[ex + 1] !== undefined ? Number(c[ex + 1]) : undefined);
+        return { result: "OK" };
+      }
+      case "DEL": {
+        const had = store.delete(k!);
+        ttls.delete(k!);
+        return { result: had ? 1 : 0 };
+      }
+      case "EVAL":
+        return answerEval(c.slice(1), { get: (key) => store.get(key) ?? null, run });
+      case "INCR":
+        return add(1);
+      case "DECR":
+        return add(-1);
+      case "INCRBY":
+        return add(Number(arg));
+      case "EXPIRE":
+        if (store.has(k!)) ttls.set(k!, Number(arg));
+        return { result: store.has(k!) ? 1 : 0 };
+      case "PEXPIRE":
+        // The windows of the limiter and the code budgets. Time does not pass in this fake.
+        return { result: store.has(k!) ? 1 : 0 };
+      case "SADD": {
+        const set = sets.get(k!) ?? new Set<string>();
+        const added = set.has(arg!) ? 0 : 1;
+        sets.set(k!, set.add(arg!));
+        return { result: added };
+      }
+      case "SREM":
+        return { result: sets.get(k!)?.delete(arg!) ? 1 : 0 };
+      case "SCARD":
+        return { result: sets.get(k!)?.size ?? 0 };
+      case "SISMEMBER":
+        return { result: sets.get(k!)?.has(arg!) ? 1 : 0 };
+      case "SMEMBERS":
+        return { result: [...(sets.get(k!) ?? new Set<string>())] };
+      case "SCAN": {
+        // SCAN <cursor> MATCH <glob> COUNT <n>: one page holds everything, the cursor comes back "0".
+        const at = c.indexOf("MATCH");
+        const glob = at > 0 ? String(c[at + 1]) : "*";
+        const re = new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+        return { result: ["0", [...store.keys()].filter((key2) => re.test(key2))] };
+      }
+      default:
+        throw new Error(`unexpected command ${op}`);
+    }
+  }
 }
 function clearKv() {
   delete process.env.KV_REST_API_URL;
@@ -410,12 +408,41 @@ async function main() {
     for (const countless of ["no field", "null"] as const) {
       form = countless;
       const odd = await enforcePilot(W);
-      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): the store answered without a count/.test(odd.reason ?? ""), odd.reason);
+      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): pilot store error: the store answered without a count/.test(odd.reason ?? ""), odd.reason);
     }
     form = "digits";
     let admitted = 0;
     for (let i = 0; i < 6; i++) if ((await enforcePilot(W)).ok) admitted++;
     check("digits in a string are a count: five admitted, the sixth refused", admitted === 5, `${admitted}/6`);
+  }
+
+  console.log("[7d] an answer of the store that is lost on the way keeps no place");
+  {
+    const counted = (cmds: string[][]) => cmds.some((c) => c[0] === "INCRBY");
+    const givenBack = (cmds: string[][]) => cmds.some((c) => c[0] === "EVAL");
+    let lose: (cmds: string[][]) => boolean = () => false;
+    const { store } = installFakeKv({ fault: (cmds) => (lose(cmds) ? "lost" : undefined) });
+    await approvePilot(W);
+    const held = () => Number(store.get(`pilot:testnet:tx:${W}`) ?? "0");
+    lose = counted;
+    const refused = [];
+    for (let i = 0; i < 5; i++) refused.push((await enforcePilot(W)).ok);
+    check("five counts whose answer was lost: five refusals", refused.every((ok) => !ok), refused.join());
+    check("and no place of the five is held by them", held() === 0, `${held()} held`);
+    lose = () => false;
+    let admitted = 0;
+    const slots = [];
+    for (let i = 0; i < 6; i++) {
+      const p = await enforcePilot(W);
+      if (p.ok) admitted++, slots.push(p);
+    }
+    check("the wallet still has its five, and no sixth", admitted === 5 && held() === 5, `${admitted}/6, ${held()} held`);
+    lose = givenBack;
+    await slots[0]!.release?.();
+    check("a place given back whose answer was lost is given back once, not twice", held() === 4, `${held()} held`);
+    lose = () => false;
+    await slots[0]!.release?.();
+    check("and asking again for the same one changes nothing", held() === 4, `${held()} held`);
   }
 
   console.log("[8] the allowlist is namespaced per network");
