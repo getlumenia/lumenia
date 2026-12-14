@@ -147,9 +147,12 @@ export function NearSend() {
       {funder && mode === "one" ? <CreateLink funder={funder} onChange={bump} /> : null}
       {funder && mode === "many" ? <NearSendMany funder={funder} onChange={bump} onUseOwnKey={useOwnKey} /> : null}
       {hydrated ? <YourLinks funder={funder} version={version} onChange={bump} /> : null}
-      <p className="nr-foot">
-        Want an account of your own? Send a link to yourself above and open it: the account is made the moment you claim.
-      </p>
+      {/* With the form, not before it: standing here alone it would be pushed down when the form lands. */}
+      {hydrated ? (
+        <p className="nr-foot">
+          Want an account of your own? Send a link to yourself above and open it: the account is made the moment you claim.
+        </p>
+      ) : null}
       <ToastHost />
     </div>
   );

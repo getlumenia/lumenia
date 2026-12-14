@@ -2,14 +2,32 @@
 // callback, and a network read with explicit loading and error states (never a silent default).
 import { useEffect, useRef, useState } from "react";
 
-/** Runs `fn` every `ms` while `ms` is a number; pass null to stop. The latest `fn` is always used. */
+/**
+ * Runs `fn` every `ms` while `ms` is a number; pass null to stop. The latest `fn` is always used.
+ * A tab nobody is looking at does not tick: every user of this hook is a clock or a read of the
+ * ledger, so a hidden tab has nothing to gain from it. A tick missed while hidden runs once, the
+ * moment the tab is looked at again, so nobody comes back to an old answer.
+ */
 export function useInterval(fn: () => void, ms: number | null): void {
   const ref = useRef(fn);
   ref.current = fn;
   useEffect(() => {
     if (ms === null) return;
-    const id = setInterval(() => ref.current(), ms);
-    return () => clearInterval(id);
+    let missed = false;
+    const id = setInterval(() => {
+      if (document.visibilityState === "hidden") missed = true;
+      else ref.current();
+    }, ms);
+    const onShow = () => {
+      if (!missed || document.visibilityState === "hidden") return;
+      missed = false;
+      ref.current();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, [ms]);
 }
 

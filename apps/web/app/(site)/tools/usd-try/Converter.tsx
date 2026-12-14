@@ -44,7 +44,7 @@ export function Converter() {
         <span className="tool-figure-label">≈ in lira</span>
         <span className="tool-figure-value">{formatTry(n * rate)}</span>
       </div>
-      <p className="tool-fine">
+      <p className="tool-fine tool-fine--two">
         {live
           ? `Reference rate: ${formatUsd(1)} ≈ ${formatTry(rate)} (European Central Bank, updates each business day).`
           : `Indicative rate: ${formatUsd(1)} ≈ ${formatTry(rate)}.`}{" "}

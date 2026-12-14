@@ -82,6 +82,8 @@
   font-size: clamp(28px, 4.5vw, 40px); color: var(--pw-ink); font-variant-numeric: tabular-nums;
 }
 .tool-fine { margin-top: 16px; font-size: 13px; line-height: 1.55; color: var(--pw-muted) }
+/* The sentence grows by a line when the live rate lands; the second line's room is there already. */
+.tool-fine--two { min-height: 3.1em }
 
 /* ---- Comparison rows (/tools/cost) -------------------------------------------------------- */
 .tool-rows { display: flex; flex-direction: column; gap: 12px; margin-top: 8px }
