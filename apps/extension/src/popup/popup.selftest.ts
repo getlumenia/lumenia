@@ -35,6 +35,7 @@ import { CHECKING, pilotStanding, standingCopy, standingRefusal, type Standing }
 import type { ErrorCode, LinkRecord, PilotInfo } from "../lib/types";
 import { EMPTY_DRAFT, draftAfterLink, draftName, openRecord, recentReady } from "./flow";
 import { accountLine, askResultCopy, centsOf, dayWords, maskEmail, plainSentence, realMoneyTitle, restoredLine, shortAddress } from "./format";
+import { ifNobodyClaims, noteFor } from "./notes";
 import { describeProblem } from "./problems";
 
 let pass = 0;
@@ -167,6 +168,47 @@ for (const net of ["testnet", "public"] as const) {
 }
 check("the worker's sentences for the two limits are the website's too", MESSAGES["link-limit"] === copy.errors.linkLimit && MESSAGES["escrow-limit"] === copy.errors.escrowLimit);
 
+/* ------------------------------ what a link's two screens say ------------------------------ */
+const DAY_S = 1_799_625_600; // 2027-01-10 12:00 UTC: the same day everywhere this runs
+const link = (o: Partial<LinkRecord> = {}): LinkRecord => ({
+  v: 1,
+  net: "testnet",
+  linkHex: "ab".repeat(32),
+  sender: GOLDEN_PUB,
+  amount: "5.00",
+  from: "",
+  locked: false,
+  createdAt: (DAY_S - 7 * 86_400) * 1000,
+  expiry: DAY_S,
+  retrySafeAfter: 0,
+  innerHash: "cd".repeat(32),
+  phase: "confirmed",
+  status: "pending",
+  ...o,
+});
+const PILLS = ["waiting", "reclaimable", "claimed", "reclaimed", "returned", "closed", "uncertain", "checking", "failed"] as const;
+const BY_ITSELF = /by itself/;
+for (const homeBound of [true, false, undefined]) {
+  for (const pill of PILLS) {
+    const t = noteFor(link({ homeBound }), pill);
+    check(`note ${pill}, homeBound ${String(homeBound)}: one plain sentence or two, ASCII, no off-limits word`, t.length > 0 && ASCII.test(t) && !BANNED.test(t) && /\.$/.test(t), t);
+  }
+}
+check("an escrow that sends links home: waiting and expired links say so", (["waiting", "reclaimable"] as const).every((p) => BY_ITSELF.test(noteFor(link({ homeBound: true }), p))));
+check(
+  "any other escrow, or one nobody has asked yet: never 'by itself' before the money is back",
+  [false, undefined].every((homeBound) => (["waiting", "reclaimable", "closed"] as const).every((p) => !BY_ITSELF.test(noteFor(link({ homeBound }), p)))),
+);
+check("a link that came back says nobody claimed it, and the day", noteFor(link({ homeBound: true, status: "returned", returnedAt: DAY_S }), "returned") === `Nobody claimed it in time, so it came back to you by itself on ${dayWords(DAY_S)}.`);
+check("asked, and still here: the sentence says it has not come back, and to take it back", /hasn't come back by itself/.test(noteFor(link({ homeBound: true, returnAskedAt: 1 }), "reclaimable")) && /Take it back now/.test(noteFor(link({ homeBound: true, returnAskedAt: 1 }), "reclaimable")));
+check("under a link just made: 'comes back to you by itself' only where the escrow does that", ifNobodyClaims(link({ homeBound: true })) === `If nobody claims it by ${dayWords(DAY_S)}, it comes back to you by itself.`);
+check("  ...and 'you can take it back' everywhere else, and while nobody has asked", [false, undefined].every((homeBound) => ifNobodyClaims(link({ homeBound })) === `If nobody claims it by ${dayWords(DAY_S)}, you can take it back.`));
+const readySrc = readFileSync(new URL("./screens/LinkReady.tsx", import.meta.url), "utf8");
+const linksSrc = readFileSync(new URL("./screens/Links.tsx", import.meta.url), "utf8");
+check(
+  "both screens take these sentences from the one module, and neither keeps a copy of its own",
+  [readySrc, linksSrc].every((s) => /import \{[^}]*noteFor[^}]*\} from "\.\.\/notes"/.test(s) && !/It was claimed|came back to you|take-back went through/.test(s)) && /ifNobodyClaims\(latest\)/.test(readySrc),
+);
 
 /* ------------------------------ the header's real-money title ------------------------------ */
 const pilotAnswer = (o: Partial<PilotInfo>): PilotInfo => ({ pilot: true, approved: false, state: "none", used: 0, limit: 5, revoked: false, at: 0, ...o });
