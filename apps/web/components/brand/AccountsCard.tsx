@@ -31,11 +31,11 @@ import { useWallet } from "../../lib/wallet";
 import { backupRecord, backupRecords } from "../../lib/backup-record";
 import { disconnectTier } from "../../lib/leave-device";
 import { accountLine, shortAddress } from "../../lib/account-label";
-import { loadTotalUsd } from "../../lib/horizon";
+import { loadTotalUsd } from "../../lib/on-demand";
 import { formatUsd } from "../../lib/money";
 import { MoneyCard } from "./MoneyCard";
 import { RecoveryFlow } from "./RecoveryFlow";
-import { MAX_USER_ACCOUNTS } from "../../lib/new-account";
+import { MAX_USER_ACCOUNTS } from "../../lib/user-accounts";
 
 const CONFIRM_WORD = "REMOVE";
 

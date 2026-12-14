@@ -19,18 +19,13 @@
  *
  * Kept out of lib/wallet.tsx so it runs under the self-test (test:claimhome, with a fake IndexedDB).
  */
-import { getActive, listAccounts, pinKindIfMissing, savePhase2, setAccountKind } from "./keystore";
+import { listAccounts, savePhase2, setAccountKind } from "./keystore";
+import { MAX_USER_ACCOUNTS, WRONG_BACKUP_PASSWORD, pinActiveAsUser } from "./user-accounts";
 import { findCopy, unwrapWithPassword, type RecoveryBox } from "./recovery";
 import { localSignerFromSeed, type Signer } from "./signer";
-import { MAX_USER_ACCOUNTS } from "./new-account";
 import { DEFAULT_ARGON, type ArgonParams } from "./argon";
 
-/** Pin the active account as deliberate when its record carries no kind. Returns whether it wrote. */
-export async function pinActiveAsUser(): Promise<boolean> {
-  const active = await getActive();
-  if (!active) return false;
-  return pinKindIfMissing(active.pubkey, "user");
-}
+export { WRONG_BACKUP_PASSWORD, pinActiveAsUser };
 
 /**
  * The account `password` opens `box` to, or null when it does not open (a wrong password, or a box
@@ -51,9 +46,6 @@ export async function boxOpensTo(box: RecoveryBox, password: string): Promise<st
     seed.fill(0);
   }
 }
-
-/** The sentence a wrong password on somebody's own backup shows (contract 5.4). */
-export const WRONG_BACKUP_PASSWORD = "That password doesn't open this backup.";
 
 /**
  * Store the account `box` opens with `password` on this device, locked with that same password, as a

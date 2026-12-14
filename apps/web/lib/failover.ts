@@ -55,8 +55,9 @@
  *
  * WHERE IT IS WIRED. Every Horizon and RPC client the app builds is failoverHorizon or failoverRpc
  * (lib/horizon.ts, lib/lumendrop.ts, lib/sponsor.ts, lib/claim.ts, lib/send.ts, lib/sweep.ts,
- * lib/payout.ts, lib/swap.ts, the dev-only spike harness), and every raw read of either goes
- * through failoverFetch (lib/horizon.ts loadClaimableAmount and loadSubmitOutcome,
+ * lib/payout.ts, lib/swap.ts, the dev-only spike harness). The two, and their primary-only twins, live
+ * in lib/failover-clients.ts, so that this file, which every screen reaches through lib/network.ts,
+ * needs no library. Every raw read of either goes through failoverFetch (lib/horizon.ts loadClaimableAmount and loadSubmitOutcome,
  * lib/receivable.ts, lib/receive.ts, lib/payout.ts checkDestination, lib/swap.ts quotes,
  * lib/stats.ts). Code that pages through Horizon by hand follows a page's next link through
  * linkOnPrimary. The Base landing's client (lib/base-landing-net.ts) takes failoverFetch and
@@ -107,8 +108,6 @@
  *     primaryHorizon (lib/horizon.ts loadSubmitOutcome, lib/lumendrop.ts v2DepositLanded,
  *     the convert screen's watch).
  */
-import { Horizon, rpc } from "@stellar/stellar-sdk";
-
 /** How long an endpoint that failed is skipped before it is tried again. */
 export const STICKY_MS = 60_000;
 
@@ -639,7 +638,7 @@ function isRead(method: string | undefined, body: unknown): boolean {
   return m === "POST" && isRpcRead(body);
 }
 
-/* ------------------------------------------------------------------ SDK clients ------------ */
+/* ------------------------------------------------- under an SDK client (failover-clients.ts) -- */
 
 interface AdapterConfig {
   url?: string;
@@ -693,29 +692,6 @@ export function withFailover<S extends { httpClient: unknown }>(server: S, url: 
   };
   client.defaults.adapter = wrapped;
   return server;
-}
-
-/** A Soroban RPC client for `url` with failover to the endpoints registered behind it. */
-export function failoverRpc(url: string): rpc.Server {
-  return withFailover(new rpc.Server(url, isLoopbackUrl(url) ? { allowHttp: true } : undefined), url);
-}
-
-/** A Horizon client for `url` with failover to the endpoints registered behind it. */
-export function failoverHorizon(url: string): Horizon.Server {
-  return withFailover(new Horizon.Server(url, isLoopbackUrl(url) ? { allowHttp: true } : undefined), url);
-}
-
-/**
- * A Soroban RPC client that asks the primary alone (rule 9), for the read whose "nothing there"
- * decides something. It shares the cooldowns: a primary that fails here is skipped by the others.
- */
-export function primaryRpc(url: string): rpc.Server {
-  return withFailover(new rpc.Server(url, isLoopbackUrl(url) ? { allowHttp: true } : undefined), url, { primaryOnly: true });
-}
-
-/** A Horizon client that asks the primary alone (rule 9). */
-export function primaryHorizon(url: string): Horizon.Server {
-  return withFailover(new Horizon.Server(url, isLoopbackUrl(url) ? { allowHttp: true } : undefined), url, { primaryOnly: true });
 }
 
 /* ------------------------------------------------------------------ raw fetch -------------- */

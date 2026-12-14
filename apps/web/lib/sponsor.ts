@@ -14,7 +14,7 @@ import {
   TransactionBuilder,
   type Transaction,
 } from "@stellar/stellar-sdk";
-import { failoverHorizon } from "./failover";
+import { failoverHorizon } from "./failover-clients";
 import { activeNetwork, type NetworkConfig } from "./network";
 import type { Signer } from "./signer";
 import { assertSponsoredOnboarding, assertSponsoredTrustline, pinnedUsdcIssuer } from "./tx-guard";

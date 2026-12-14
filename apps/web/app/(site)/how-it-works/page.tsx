@@ -12,7 +12,7 @@
  * same ones the landing's proof strip and EVIDENCE.md cite.
  */
 import type { Metadata } from "next";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import SmoothScroll from "../../../components/brand/SmoothScroll";
 import { AmbientVideo } from "../../../components/site/AmbientVideo";
 import { SectionReveal } from "../../../components/site/sections/SectionReveal";
@@ -90,12 +90,11 @@ export default function HowItWorks() {
         <Beats />
 
         {/* The ONE strip where the chain is named with pride, on brand.md §4.4's Stellar-dark
-            pairing. `iris` is SectionReveal's dramatic entrance, reserved for exactly this. */}
-        <SectionReveal kind="iris">
+            pairing, and the one place SectionReveal's opening circle is used. */}
+        <SectionReveal>
           <section className="hw-proof" aria-labelledby="hw-proof-h">
-            {/* The brand kit's own dark aurora, catalogued at /brand-kit/assets as "the
-                Stellar/proof strip" — made for this surface and never wired up until now. The
-                poster ships to phones and the loop only mounts from 641px (AmbientVideo). */}
+            {/* The brand's own dark aurora, made for this strip. Phones keep the still picture; the
+                loop only mounts from 641px, when the strip comes near (AmbientVideo). */}
             <AmbientVideo
               className="hw-proof-bg"
               poster="/brand-kit-assets/bg-howitworks.webp"

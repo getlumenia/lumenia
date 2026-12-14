@@ -34,6 +34,9 @@
 import { Buffer } from "buffer";
 import { Keypair } from "@stellar/stellar-sdk";
 import { deriveKek, DEFAULT_ARGON } from "./argon";
+/* The floor for a claim password is read while somebody is still typing one, so it lives with the
+   other parts a send screen needs before the payment library is here. */
+export { claimPasswordProblem } from "./link-facts";
 
 /** Fragment marker for a password-locked link: `#p1.<seed>`. Plain links keep `#S…`. */
 const FRAGMENT_PREFIX = "p1.";
@@ -120,17 +123,4 @@ export async function unlockLink(
   const derived = Buffer.from(kp.rawPublicKey()).toString("hex");
   if (derived.toLowerCase() !== linkHex.toLowerCase()) return { ok: false };
   return { ok: true, secret: kp.secret() };
-}
-
-/**
- * A floor for claim passwords, softer than the recovery-password floor on purpose:
- * this one is spoken aloud on the phone or typed into a second app, so a 10-character
- * mixed-class rule would push people back to no password at all. Four characters of
- * anything is still theatre, though, so the floor is real.
- */
-export function claimPasswordProblem(pw: string): string | null {
-  if (pw.length < 6) return "Use at least 6 characters.";
-  if (/^\d+$/.test(pw) && pw.length < 8) return "A short number is easy to guess. Make it longer, or add letters.";
-  if (/^(.)\1+$/.test(pw)) return "That's one character repeated. Pick something else.";
-  return null;
 }

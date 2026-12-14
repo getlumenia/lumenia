@@ -5,7 +5,8 @@
  * account that doesn't exist yet returns an honest null / empty list.
  */
 import type { Horizon } from "@stellar/stellar-sdk";
-import { failoverFetch, failoverHorizon, primaryHorizon } from "./failover";
+import { failoverFetch } from "./failover";
+import { failoverHorizon, primaryHorizon } from "./failover-clients";
 import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
 

@@ -46,7 +46,8 @@ import {
 } from "../../lib/recovery-client";
 import { backupRecord, markBackedUp, recordEmailChange } from "../../lib/backup-record";
 import { accountLine, maskEmail, shortAddress } from "../../lib/account-label";
-import { boxOpensTo, WRONG_BACKUP_PASSWORD } from "../../lib/account-add";
+import { boxOpensTo } from "../../lib/on-demand";
+import { WRONG_BACKUP_PASSWORD } from "../../lib/user-accounts";
 import type { Signer } from "../../lib/signer";
 
 const field = "w-full rounded-[14px] border border-line bg-paper px-3 py-3 text-[16px] text-ink";

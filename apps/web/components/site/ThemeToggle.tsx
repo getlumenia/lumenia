@@ -1,8 +1,8 @@
 /**
- * ThemeToggle — the landing's light/dark switch, lives in SiteNav. Uses next-themes' resolvedTheme
- * (so it reflects the system default until the user picks) and flips between light and dark.
- * Renders a stable placeholder until mounted to avoid a hydration mismatch (the server can't know
- * the resolved theme). shadcn ghost icon button on the `.site-theme` Periwinkle scope.
+ * ThemeToggle: the light/dark switch, in SiteNav and in the app's settings. Uses next-themes'
+ * resolvedTheme (so it reflects the system default until the user picks) and flips between light and
+ * dark. Renders a stable placeholder until mounted to avoid a hydration mismatch (the server can't
+ * know the resolved theme). A plain button styled by site-nav.css, because it is on every public page.
  *
  * The flip is the boot opening's sibling (see sections/BootOpening.tsx): the boot pulls a circle of
  * light INTO the wordmark's "i"; this pushes one OUT of this button. Same circle() clip-path, same
@@ -23,7 +23,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { Button } from "@/components/ui/button";
+import "./site-nav.css";
 
 /** Matches the boot's contraction, so the two motions feel like one hand. */
 const SWEEP_MS = 720;
@@ -91,21 +91,20 @@ export function ThemeToggle() {
 
   return (
     <>
-      <Button
+      <button
         ref={buttonRef}
-        variant="ghost"
-        size="icon"
-        className="rounded-xl text-foreground/70 hover:text-foreground"
+        type="button"
+        className="sn-icon"
         aria-label={!mounted ? "Toggle theme" : isDark ? "Switch to light theme" : "Switch to dark theme"}
         onClick={flip}
       >
         {/* Until mounted the server can't know the resolved theme; render a stable icon (no mismatch). */}
         {isDark ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
-      </Button>
+      </button>
       {/* Portalled to <body> on purpose. The spark is position:fixed and placed by viewport
-          coordinates, but SiteNav's header carries a Motion transform and its nav a backdrop-blur —
-          either is enough to make itself the containing block for fixed descendants. Left in the
-          nav, the spark resolves against the nav's box and lands ~128px off the button. */}
+          coordinates, but a transform or a backdrop-filter anywhere above it (SiteNav has both)
+          becomes the containing block for fixed descendants. Left in the nav, the spark resolved
+          against the nav's box and landed ~128px off the button. */}
       {mounted && createPortal(<span ref={sparkRef} className="theme-spark" aria-hidden="true" />, document.body)}
     </>
   );

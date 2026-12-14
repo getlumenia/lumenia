@@ -36,12 +36,12 @@
 import { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import QRCode from "react-qr-code";
 import { Copy, Check, QrCode, ChevronDown } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
-import { loadTotalUsd } from "../../../lib/horizon";
+import { loadTotalUsd } from "../../../lib/on-demand";
 import { formatUsd } from "../../../lib/money";
 import { RecoveryFlow } from "../../../components/brand/RecoveryFlow";
+import { Qr } from "../../../components/brand/Qr";
 import { NetworkSwitcher } from "../../../components/brand/NetworkSwitcher";
 import { PilotStatusChip } from "../../../components/brand/PilotStatusChip";
 import { DisconnectButton } from "../../../components/brand/DisconnectButton";
@@ -464,7 +464,7 @@ export default function AccountPage() {
         {showQr && (
           <div className="mt-4 flex flex-col items-center gap-2">
             <div className="rounded-[16px] bg-white p-4">
-              <QRCode value={account.address} size={168} bgColor="#FFFFFF" fgColor="#000000" level="M" />
+              <Qr value={account.address} size={168} />
             </div>
             <p className="text-center text-xs text-ink-soft">
               Let them point their camera at this. It sends money here.

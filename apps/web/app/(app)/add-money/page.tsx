@@ -22,15 +22,13 @@
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import QRCode from "react-qr-code";
 import { AlertTriangle, Copy, Check, QrCode } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { activeNetwork } from "../../../lib/network";
-import { loadBalance, loadTotalUsd, loadXlmBalance } from "../../../lib/horizon";
+import { loadBalance, loadTotalUsd, loadXlmBalance, prepareAccount, warmLedger } from "../../../lib/on-demand";
 import { accountsForTotal } from "../../../lib/accounts-total";
-import { formatXlm, shouldOfferConversion, spendableXlm } from "../../../lib/swap";
-import { prepareAccount } from "../../../lib/sponsor";
+import { formatXlm, shouldOfferConversion, spendableXlm } from "../../../lib/xlm";
 import { isNeedsPassword } from "../../../lib/signer-error";
 import { markPublished } from "../../../lib/keystore";
 import { buildReceiveUri, moneyOrigin, NETWORK_LABEL, getTestMoney } from "../../../lib/receive";
@@ -40,6 +38,7 @@ import { copy } from "../../../lib/copy";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { ActivateMainnet } from "../../../components/brand/ActivateMainnet";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
+import { Qr } from "../../../components/brand/Qr";
 
 /**
  * The sponsor for the network this device is ACTUALLY on. A module-level constant here pointed at
@@ -50,6 +49,10 @@ import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 function sponsorUrl(): string {
   return activeNetwork().sponsorUrl;
 }
+
+/* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
+   (lib/on-demand.ts), not when the first effect asks. */
+warmLedger();
 
 export default function AddMoneyPage() {
   const { status, account, accounts, getSigner } = useWallet();
@@ -289,7 +292,7 @@ export default function AddMoneyPage() {
         {showQr && (
           <div className="mt-4 flex flex-col items-center gap-2">
             <div className="rounded-[16px] bg-white p-4">
-              <QRCode value={plainQr ? account.address : uri} size={176} bgColor="#FFFFFF" fgColor="#000000" level="M" />
+              <Qr value={plainQr ? account.address : uri} />
             </div>
             <button
               onClick={() => setPlainQr((v) => !v)}

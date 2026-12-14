@@ -1,6 +1,6 @@
 /**
- * Failover to a second Horizon and Soroban RPC in the web client (lib/failover.ts), offline: the
- * test that takes the primary away (SOW 3 D3, the web half; the Worker's half is
+ * Failover to a second Horizon and Soroban RPC in the web client (lib/failover.ts, its clients in
+ * lib/failover-clients.ts), offline: the test that takes the primary away (SOW 3 D3, the web half; the Worker's half is
  * apps/sponsor/src/test-failover.ts). Every provider is a local HTTP server on 127.0.0.1: a primary
  * that is down (a closed port), answers 503 or 429, resets the connection or never answers, and a
  * secondary that answers (for Horizon under a path, the way Ankr serves it, with links that name its
@@ -42,15 +42,12 @@ import {
   coolingEndpoints,
   endpointsFor,
   failoverFetch,
-  failoverHorizon,
-  failoverRpc,
   fallbacksFor,
   isHistoryList,
   linkOnPrimary,
-  primaryHorizon,
-  primaryRpc,
   registerEndpoints,
 } from "./failover";
+import { failoverHorizon, failoverRpc, primaryHorizon, primaryRpc } from "./failover-clients";
 
 let passed = 0;
 let failed = 0;
@@ -1163,7 +1160,7 @@ async function main(): Promise<void> {
   console.log("\n[8] every Horizon and RPC client in the app goes through failover");
   const files = (["app", "lib", "components"] as const).flatMap((top) => walk(join(WEB_ROOT, top)));
   const rel = (f: string) => relative(WEB_ROOT, f).split(sep).join("/");
-  const bareClients = files.filter((f) => rel(f) !== "lib/failover.ts" && /new\s+(?:rpc|Horizon|SorobanRpc)\.Server\s*\(/.test(readFileSync(f, "utf8"))).map(rel);
+  const bareClients = files.filter((f) => rel(f) !== "lib/failover-clients.ts" && /new\s+(?:rpc|Horizon|SorobanRpc)\.Server\s*\(/.test(readFileSync(f, "utf8"))).map(rel);
   ok(`no bare new rpc.Server / new Horizon.Server in app/, lib/ or components/ (${files.length} files)`, bareClients.length === 0, bareClients.join(", "));
   const rawReads = files
     .filter((f) => /(?<![\w$.])fetch\(\s*`\$\{[^}`]*(?:horizon|rpcurl|soroban)[^}`]*\}/i.test(readFileSync(f, "utf8")))
@@ -1196,7 +1193,7 @@ async function main(): Promise<void> {
     ["lib/safety/read.ts", [/failoverFetch\([\s\S]*?\{ attemptTimeoutMs: CALL_TIMEOUT_MS \}[\s\S]*?failoverFetch\([\s\S]*?\{ attemptTimeoutMs: CALL_TIMEOUT_MS \}/]],
   ];
   const unwired = WIRED.filter(([p, res]) => !res.every((re) => re.test(src(p)))).map(([p]) => p);
-  ok(`each module that reads Horizon or the RPC builds its client or fetch through lib/failover.ts (${WIRED.length} modules)`, unwired.length === 0, unwired.join(", "));
+  ok(`each module that reads Horizon or the RPC builds its client or fetch through lib/failover.ts or lib/failover-clients.ts (${WIRED.length} modules)`, unwired.length === 0, unwired.join(", "));
   const ext = readFileSync(join(WEB_ROOT, "..", "extension", "build.mjs"), "utf8");
   ok(
     'the browser extension builds with all four fallback variables "none" (its manifests allow exactly six hosts)',

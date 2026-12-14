@@ -336,7 +336,7 @@ function HelloBeat({ heading, onStart }: { heading?: HeadingRef; onStart?: () =>
           <div className="fr-bubble-top" aria-hidden="true">
             <span className="fr-bubble-mark">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/brand-kit-assets/mark-link.webp" alt="" width={18} height={18} />
+              <img src="/brand-kit-assets/mark-link-128.webp" alt="" width={18} height={18} />
             </span>
             <span className="fr-bubble-time">now</span>
           </div>

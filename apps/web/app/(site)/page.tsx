@@ -134,7 +134,7 @@ export default function Landing() {
             Pure CSS — it opens at first paint, with or without JS. */}
         <BootOpening />
         <Greeting />
-        {/* Section transitions = the brand-kit sticky-overlap (each section is position:sticky;top:0
+        {/* Section transitions = a sticky overlap (each section is position:sticky;top:0
             with a rising z-index, so the NEXT section slides up over the pinned previous one). The
             tall scroll-regions (scrub reel, pinned how-it-works, the FAQ-heavy Trust) can't pin
             without hiding content, so they stay relative and their neighbours overlay them instead.

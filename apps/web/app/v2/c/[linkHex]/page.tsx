@@ -19,8 +19,10 @@
  * This is a NEW route (the v1 /c/[id] is a separate one). It reuses the brand tokens.
  */
 import type { Metadata, Viewport } from "next";
+import { preconnect } from "react-dom";
 import { parseSlots } from "../../../../lib/link-fragment";
 import { v2ClaimMetadata } from "../../../../lib/claim-metadata";
+import { resolveNetwork } from "../../../../lib/network";
 import V2ClaimButton from "./V2ClaimButton";
 
 /**
@@ -52,6 +54,22 @@ export async function generateMetadata({
  */
 export const viewport: Viewport = { maximumScale: 5, themeColor: "#F5F3EF", viewportFit: "cover" };
 
+/**
+ * Open the connection to the ledger node while the page's script is still arriving. The amount is
+ * the first thing this screen shows and it is read from the escrow, so the first request it makes
+ * always goes there; on a phone the handshake alone is several round trips. The origin is the same
+ * for every link on a network, so it says nothing about this one.
+ */
+function openLedgerConnection(real: boolean): void {
+  let origin: string;
+  try {
+    origin = new URL(resolveNetwork(real ? "public" : null).rpcUrl).origin;
+  } catch {
+    return; // mainnet is not configured here: the claim screen says so itself
+  }
+  preconnect(origin, { crossOrigin: "anonymous" });
+}
+
 export default async function V2ClaimPage({
   params,
   searchParams,
@@ -71,6 +89,7 @@ export default async function V2ClaimPage({
   // friend opening a real transfer was told by the app itself that the money isn't real — on the
   // one screen a non-user ever sees, about the one thing they care about.
   const real = sp.n === "public";
+  openLedgerConnection(real);
 
   return (
     /* `claim-pw` is what makes this Periwinkle. Without it the page fell through to the retired

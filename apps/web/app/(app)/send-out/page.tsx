@@ -29,7 +29,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
-import { loadBalance } from "../../../lib/horizon";
+import { loadBalance } from "../../../lib/on-demand";
 import {
   checkDestination,
   guessOtherNetwork,

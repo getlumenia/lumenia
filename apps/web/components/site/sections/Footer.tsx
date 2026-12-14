@@ -1,12 +1,13 @@
 /**
- * Footer — the Periwinkle footer closing every page in the (site) group, over the living bg-footer
+ * Footer: the Periwinkle footer closing every page in the (site) group, over the living bg-footer
  * glow. The brand-kit messenger (avatar-heart, bg-removed + watermark cleaned) stands on a soft
- * ground-glow as a warm sign-off. Per the owner logo rule, no text "Lumenia" — the link mark stands
+ * ground-glow as a warm sign-off. Per the owner logo rule, no text "Lumenia": the link mark stands
+ * in its place.
  */
 import "./footer.css";
-import Link from "next/link";
 import { AvatarReveal } from "./AvatarReveal";
 import { AmbientVideo } from "../AmbientVideo";
+import { IntentLink } from "../IntentLink";
 import { FeedbackDialog } from "../../FeedbackDialog";
 import { copy } from "../../../lib/copy";
 import { realMoneyOpen, waitlistCta } from "../../../lib/real-money";
@@ -24,21 +25,23 @@ const COLS = [
 export function Footer() {
   return (
     <footer className="foot">
-      {/* Living footer glow — theme-aware: bg-footer (dark navy smoke) in dark, bg-soft (light lavender
-          drift) in light. Only the theme's video is shown (CSS); reduced-motion drops both. */}
-      <AmbientVideo className="foot-bg" poster="/brand-kit-assets/bg-footer.webp"
+      {/* Living footer glow, one per theme: bg-footer (dark navy smoke) in dark, bg-soft (light
+          lavender drift) in light. Only the showing theme's video is ever fetched. */}
+      <AmbientVideo theme="dark" className="foot-bg" poster="/brand-kit-assets/bg-footer.webp"
         sources={["/brand-kit-assets/video/bg-footer.webm", "/brand-kit-assets/video/bg-footer.mp4"]} />
-      <AmbientVideo className="foot-bg-light" poster="/brand-kit-assets/bg-soft.webp"
+      <AmbientVideo theme="light" className="foot-bg-light" poster="/brand-kit-assets/bg-soft.webp"
         sources={["/brand-kit-assets/video/bg-soft.webm", "/brand-kit-assets/video/bg-soft.mp4"]} />
       <div className="foot-scrim" aria-hidden="true" />
 
       <div className="foot-inner">
         <div className="foot-brand">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="foot-mark" src="/brand-kit-assets/mark-link.webp" loading="lazy" decoding="async" alt="Lumenia" />
+          <img className="foot-mark" src="/brand-kit-assets/mark-link-128.webp" width={40} height={40} loading="lazy" decoding="async" alt="Lumenia" />
           <p className="foot-tag">Money home, without the ordeal.</p>
           <AvatarReveal
-            src="/brand-kit-assets/avatar-heart-cut.webp"
+            src="/brand-kit-assets/avatar-heart-cut-480.webp"
+            width={480}
+            height={480}
             variant="rise"
             wrapClassName="foot-mascot-wrap"
             glowClassName="foot-mascot-glow"
@@ -51,7 +54,7 @@ export function Footer() {
             <div className="foot-col" key={c.title}>
               <span className="foot-ct">{c.title}</span>
               {c.links.map(([label, href]) => (
-                <Link key={href} href={href}>{label}</Link>
+                <IntentLink key={href} href={href}>{label}</IntentLink>
               ))}
             </div>
           ))}

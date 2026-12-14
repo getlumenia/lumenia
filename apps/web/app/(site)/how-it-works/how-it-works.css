@@ -87,7 +87,7 @@
   background: var(--pw-accent); transform: scaleY(0); transform-origin: top;
   transition: transform .85s cubic-bezier(.2, .75, .2, 1) .12s;
 }
-.hw-beat[data-in="true"]::after { transform: scaleY(1) }
+.hw-beat[data-in]::after { transform: scaleY(1) }
 .hw-beat:last-child::before, .hw-beat:last-child::after { display: none }
 
 /* The mark is the brand icon itself — the soft-3D tiles are already a rounded shape with their own
@@ -99,7 +99,7 @@
   opacity: 0; transform: translateY(10px) scale(.9);
   transition: opacity .5s ease .05s, transform .5s cubic-bezier(.2, .75, .2, 1) .05s;
 }
-.hw-beat[data-in="true"] .hw-beat-icon { opacity: 1; transform: none }
+.hw-beat[data-in] .hw-beat-icon { opacity: 1; transform: none }
 /* The numeral is the audit register: quiet, mono, and sitting above the heading rather than inside
    its line, where a mono glyph would fight the serif. */
 .hw-beat-n {
@@ -107,7 +107,7 @@
   font-size: 12px; font-weight: 600; letter-spacing: .08em; color: var(--pw-accent); margin-bottom: 7px;
 }
 .hw-beat-h {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(22px, 2.8vw, 34px); line-height: 1.1; letter-spacing: -.015em; color: var(--pw-ink);
   text-wrap: balance; padding-top: 1px;
 }
@@ -137,7 +137,7 @@
 /* The brand kit's dark aurora, over the navy. `screen` rather than plain opacity so the light
    ADDS to the gradient instead of greying it — the aurora is light on near-black, and laying it
    over at opacity alone would wash the navy toward its own black. The poster <img> and the <video>
-   share this class, so this applies to whichever AmbientVideo mounted. */
+   share this class, so it applies to whichever of the two AmbientVideo is showing. */
 .hw-proof-bg {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
   z-index: -2; opacity: .5; mix-blend-mode: screen;
@@ -150,7 +150,7 @@
 .hw-proof-inner { position: relative; max-width: 1060px; margin: 0 auto }
 .hw-proof-eyebrow { font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #b7ace8 }
 .hw-proof-h {
-  margin-top: 16px; font-family: "Sentient", Georgia, serif; font-weight: 600;
+  margin-top: 16px; font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(30px, 4.4vw, 54px); line-height: 1.02; letter-spacing: -.025em; color: #fff; text-wrap: balance;
 }
 .hw-proof-p { margin-top: 20px; font-size: clamp(16px, 1.8vw, 19px); line-height: 1.6; color: rgba(246, 247, 248, .78); max-width: 56ch }
@@ -198,7 +198,7 @@
 }
 .hw-close-inner { max-width: 640px; margin: 0 auto }
 .hw-close-h {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(30px, 4.6vw, 56px); line-height: 1.02; letter-spacing: -.025em; color: var(--pw-ink); text-wrap: balance;
 }
 .hw-close-p { margin: 18px auto 0; font-size: clamp(16px, 1.8vw, 19px); line-height: 1.55; color: var(--pw-muted); max-width: 46ch }
@@ -218,23 +218,12 @@
   .hw-beat-h { padding-top: 0 }
 }
 
-/* Reduced motion: the trail is already written and the icons are simply there. The composition is
-   identical — only the drawing of it is gone, which is what the preference asks for. */
-@media (prefers-reduced-motion: reduce) {
+/* Reduced motion, and a page whose script never arrived: the trail is already written and the icons
+   are simply there. The composition is identical, only the drawing of it is gone. */
+@media (prefers-reduced-motion: reduce), (scripting: none) {
   .hw-beat::after { transform: scaleY(1); transition: none }
   .hw-beat-icon { opacity: 1; transform: none; transition: none }
 }
-
-/* ---- The aurora's poster/video swap -----------------------------------------------------
-   AmbientVideo always server-renders the poster <img> and layers the <video> over it from 641px
-   (the gate is in the component, because CSS cannot do it: `preload="none"` is ignored when
-   autoplay is set, and `display:none` does not stop the fetch — both measured). Both carry
-   .hw-proof-bg, so every rule above already applies to whichever is present; all that is left here
-   is dropping the now-redundant poster once the video is on top of it. */
-@media (min-width: 641px) { img.hw-proof-bg { display: none } }
-/* Reduced motion never mounts the video, so the poster has to stay — the aurora simply holds still
-   instead of the strip losing its ground. */
-@media (prefers-reduced-motion: reduce) { img.hw-proof-bg { display: block } }
 
 /* ---- Large screens ----------------------------------------------------------------------
    Same pattern as the landing's own large-screen block: containers become

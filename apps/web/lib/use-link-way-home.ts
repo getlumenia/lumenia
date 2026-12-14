@@ -13,16 +13,16 @@
  */
 import { useEffect, useState } from "react";
 import { activeNetwork } from "./network";
+import { escrowSendsLinksHome } from "./on-demand";
+import type { ReturnSupport } from "./lumendrop";
 import {
   askOnceAboutSent,
-  escrowSendsLinksHome,
   homeView,
   returnReceiptOf,
   shouldAskOnSent,
   type HomeFacts,
   type HomeView,
   type LinkReturnReceipt,
-  type ReturnSupport,
 } from "./link-return";
 
 const V2_LINK = /^[0-9a-f]{64}$/i;
@@ -57,7 +57,12 @@ export function useLinkWayHome(link: {
   useEffect(() => {
     if (!v2 || held === null) return;
     const net = activeNetwork();
-    void escrowSendsLinksHome(net, holder ?? net.contract).then((answer) => setSupport({ key, holder, answer }));
+    escrowSendsLinksHome(net, holder ?? net.contract).then(
+      (answer) => setSupport({ key, holder, answer }),
+      () => {
+        /* the code that asks could not be fetched: the answer stays "unknown", which promises nothing */
+      },
+    );
   }, [v2, key, held, holder]);
 
   const facts: HomeFacts | null =

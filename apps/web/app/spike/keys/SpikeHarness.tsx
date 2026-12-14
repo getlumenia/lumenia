@@ -19,7 +19,7 @@ import {
 import { DEFAULT_ARGON, type ArgonParams } from "../../../lib/argon";
 import { savePhase2, unlockPhase2, savePhase1, unlockPhase1, clearKeystore } from "../../../lib/keystore";
 import { localSignerFromSeed } from "../../../lib/signer";
-import { failoverHorizon } from "../../../lib/failover";
+import { failoverHorizon } from "../../../lib/failover-clients";
 
 const HORIZON = "https://horizon-testnet.stellar.org";
 const explorer = (h: string) => `https://stellar.expert/explorer/testnet/tx/${h}`;

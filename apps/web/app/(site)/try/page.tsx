@@ -26,7 +26,7 @@
  * network it runs on is a detail on the send screen itself (and on /developers), not a headline here.
  */
 import type { Metadata } from "next";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { AmbientVideo } from "../../../components/site/AmbientVideo";
 import { Footer } from "../../../components/site/sections/Footer";
 import { Mascot } from "../../../components/brand/Mascot";
@@ -78,7 +78,7 @@ export default function Demo() {
           content paints at opacity 0, and never reconsiders once it does. */}
       <header className="pg-hero dm-hero">
         {/* The living lavender drift the landing uses under its own paper sections. AmbientVideo
-            keeps the loop off phones (poster only) — the gate cannot be done in CSS. */}
+            keeps the loop off phones (poster only); CSS cannot do that. */}
         <AmbientVideo
           className="dm-hero-bg"
           poster="/brand-kit-assets/bg-soft.webp"
@@ -149,9 +149,7 @@ export default function Demo() {
               install, and nothing here is real money.
             </p>
             <div className="pg-cta">
-              {/* prefetch={false}: a prefetched route hoists its own images into this document
-                  (docs/SITE_REDESIGN.md section 5), and the send screen is a client island anyway. */}
-              <Link className="pg-btn pg-btn-primary" href="/try/send" prefetch={false}>
+              <Link className="pg-btn pg-btn-primary" href="/try/send">
                 Send a link
               </Link>
               <Link className="pg-btn pg-btn-ghost" href="/ledger">

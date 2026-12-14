@@ -45,5 +45,6 @@ export { sendEvent } from "../../../web/lib/events";
 export { copy } from "../../../web/lib/copy";
 export { getTestMoney } from "../../../web/lib/receive";
 // LumenDrop 0.4.0: whether an escrow sends unclaimed links home (a read-only simulation), and the
-// sponsor's /v2-return, read strictly (lib/link-return.ts).
-export { escrowSendsLinksHome, askForReturn, type ReturnAnswer, type ReturnSupport } from "../../../web/lib/link-return";
+// sponsor's /v2-return, read strictly (lib/lumendrop.ts and lib/link-return.ts).
+export { askForReturn, type ReturnAnswer } from "../../../web/lib/link-return";
+export { escrowSendsLinksHome, type ReturnSupport } from "../../../web/lib/lumendrop";

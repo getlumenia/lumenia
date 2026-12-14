@@ -19,7 +19,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { Mascot } from "../../../components/brand/Mascot";
 import { Footer } from "../../../components/site/sections/Footer";
 import { AMO_LISTING_URL, extensionInstallLinks } from "../../../lib/extension-install";

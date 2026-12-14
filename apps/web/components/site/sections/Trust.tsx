@@ -1,19 +1,13 @@
 /**
- * Trust — section 6, "Where is my money, exactly?". Redesigned to be compact + interactive: the
- * escrow model is four soft-3D-iconed cards (shadcn <Card>, hover-lift, whileInView stagger) instead
- * of a text wall, and the questions are a proper shadcn <Accordion>. il-trust anchors the heading.
+ * Trust: section 6, "Where is my money, exactly?". The escrow model as four iconed cards instead of a
+ * wall of text, then the questions. il-trust anchors the heading.
+ *
+ * The questions are plain <details> sharing one name, so the browser opens one at a time by itself,
+ * finds the answers with its own "find in page", and works before any script arrives. It used to be a
+ * scripted accordion that left every closed answer out of the page: a reader, a search engine and a
+ * slow phone all saw sixteen questions without a single answer.
  */
-"use client";
-
-import { motion } from "motion/react";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Reveal } from "../Reveal";
 
 // Four trust facts — condensed from the comms §6 copy for the card format; the FAQ carries the depth.
 const TRUST_POINTS = [
@@ -42,76 +36,61 @@ const FAQ = [
   { q: "Is any of this actually real?", a: "Yes. The technology is live, and every claim in this page's proof is backed by real, publicly verifiable transfers. You can try the whole thing yourself, start to finish, so you don't have to take our word for any of it." },
 ];
 
-const EASE = [0.2, 0.7, 0.2, 1] as const;
+function Chevron() {
+  return (
+    <svg className="faq-acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
 
 export function Trust() {
   return (
     <section className="trust">
       <div className="trust-inner">
         <div className="trust-head">
-          <motion.div
-            className="trust-headcopy"
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.6 }}
-            transition={{ duration: 0.6, ease: EASE }}
-          >
+          <Reveal className="trust-headcopy" amount={0.6}>
             <p className="trust-eyebrow"><span className="trust-dot" />The honest answer</p>
             <h2 className="trust-h">Where is my money, exactly?</h2>
             <p className="trust-intro">Fair question. Four facts, then anything else you want to ask.</p>
-            <Badge variant="secondary" className="trust-badge">
+            <p className="trust-badge">
               <span className="trust-badge-star" aria-hidden="true" />
               Publicly verifiable
-            </Badge>
-          </motion.div>
-          <motion.figure
-            className="trust-il"
-            initial={{ opacity: 0, scale: 0.92, rotate: -3 }}
-            whileInView={{ opacity: 1, scale: 1, rotate: 0 }}
-            viewport={{ once: true, amount: 0.5 }}
-            transition={{ duration: 0.7, ease: EASE }}
-          >
+            </p>
+          </Reveal>
+          <Reveal as="figure" className="trust-il" y={0} scale={0.92} rotate={-3} duration={0.7}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand-kit-assets/il-trust.webp" loading="lazy" decoding="async" alt="A shield of soft periwinkle light around a calm centre, your money held safe in escrow" />
-          </motion.figure>
+            <img src="/brand-kit-assets/il-trust.webp" width={1200} height={896} loading="lazy" decoding="async" alt="A shield of soft periwinkle light around a calm centre, your money held safe in escrow" />
+          </Reveal>
         </div>
 
         <div className="trust-cards">
           {TRUST_POINTS.map((p, i) => (
-            <motion.div
-              key={p.lead}
-              initial={{ opacity: 0, y: 24 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.4 }}
-              transition={{ duration: 0.5, delay: i * 0.08, ease: EASE }}
-            >
-              <Card className="trust-card">
+            <Reveal key={p.lead} y={24} amount={0.4} duration={0.5} delay={i * 0.08}>
+              <div className="trust-card">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className="trust-card-icon" src={p.icon} loading="lazy" decoding="async" alt="" aria-hidden="true" />
+                <img className="trust-card-icon" src={p.icon} width={164} height={164} loading="lazy" decoding="async" alt="" aria-hidden="true" />
                 <h3 className="trust-card-lead">{p.lead}</h3>
                 <p className="trust-card-body">{p.body}</p>
-              </Card>
-            </motion.div>
+              </div>
+            </Reveal>
           ))}
         </div>
 
-        <motion.div
-          className="faq"
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.5, ease: EASE }}
-        >
+        <Reveal className="faq" amount={0.1} duration={0.5}>
           <h3 className="faq-h">Questions</h3>
-          <Accordion type="single" collapsible className="faq-acc">
-            {FAQ.map((f, i) => (
-              <AccordionItem key={f.q} value={`faq-${i}`} className="faq-acc-item">
-                <AccordionTrigger className="faq-acc-trigger">{f.q}</AccordionTrigger>
-                <AccordionContent className="faq-acc-content">{f.a}</AccordionContent>
-              </AccordionItem>
+          <div className="faq-acc">
+            {FAQ.map((f) => (
+              <details key={f.q} name="faq" className="faq-acc-item">
+                <summary className="faq-acc-trigger">
+                  <h4>{f.q}</h4>
+                  <Chevron />
+                </summary>
+                <p className="faq-acc-content">{f.a}</p>
+              </details>
             ))}
-          </Accordion>
-        </motion.div>
+          </div>
+        </Reveal>
       </div>
     </section>
   );

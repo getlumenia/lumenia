@@ -14,7 +14,7 @@
  * accent carries what shipped.
  */
 import type { Metadata } from "next";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { Footer } from "../../../components/site/sections/Footer";
 import { realMoneyOpen, waitlistCta } from "../../../lib/real-money";
 import "../../../components/site/page.css";

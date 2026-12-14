@@ -37,22 +37,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
-import { loadTotalUsd } from "../../../lib/horizon";
+import { createV2GroupLink, loadTotalUsd, v2DepositLanded, warmLedger } from "../../../lib/on-demand";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { getTestMoney } from "../../../lib/receive";
 import {
-  createV2GroupLink,
+  claimPasswordProblem,
   errorName,
   groupTotal,
   linkOrigin,
-  v2DepositLanded,
   DepositUncertainError,
-  MAX_POOL_SLOTS,
   maxPoolSlots,
   MAINNET_MAX_POOL_SLOTS,
-  MIN_POOL_SLOTS,
-} from "../../../lib/lumendrop";
-import { claimPasswordProblem } from "../../../lib/claim-password";
+} from "../../../lib/link-facts";
+import { MIN_POOL_SLOTS } from "../../../lib/link-fragment";
 import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -141,6 +138,10 @@ function closingLabel(unixSec: number): string {
    `loadReclaimableV2` and `/sent/[id]` probe `get_pool` on the strength of it, and without it a pool
    is asked about with `get_drop`, answers "nothing here", and reads as settled while the money is
    still on the link. The record is written before the deposit is posted, and confirmed after. */
+
+/* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
+   (lib/on-demand.ts), not when the first effect asks. */
+warmLedger();
 
 export default function GroupPage() {
   const { status, account, accounts, getSigner } = useWallet();

@@ -12,6 +12,7 @@
  *
  * RUN: pnpm --filter @lumenia/web test:linkreturn   (offline, no keys, no network)
  */
+import { readFileSync } from "node:fs";
 import {
   askForReturn,
   askOnceAboutSent,
@@ -31,7 +32,6 @@ import {
   RETURN_ASK_INTERVAL_MS,
   returnExpiredOnOpen,
   returnReceiptOf,
-  supportFromSimulation,
   type LinkReturnReceipt,
   type ReturnAnswer,
 } from "./link-return";
@@ -39,7 +39,7 @@ import type { ActivityItem } from "./horizon";
 import type { NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
 import type { SentRecord } from "./sent-links";
-import { supportFromSimulation as supportFromSimulationDirect, type ReclaimableV2 } from "./lumendrop";
+import { supportFromSimulation, type ReclaimableV2 } from "./lumendrop";
 
 let passed = 0;
 let failed = 0;
@@ -117,7 +117,13 @@ async function main() {
   console.log("\n[b] whether an escrow sends links home");
   ok("0.4.0's own 'nothing here' for a link nobody made: yes", supportFromSimulation("HostError: Error(Contract, #2)\n\nEvent log (newest first): ...") === "yes");
   ok("the VM's missing function on 0.2.0 (seen live 2026-12-11): no", supportFromSimulation("HostError: Error(WasmVm, MissingValue)") === "no");
-  ok("the escrow client and this module give the same answer (one function)", supportFromSimulationDirect === supportFromSimulation);
+  /* The app's shell imports lib/link-return.ts on every screen. Its one way to the escrow client (and
+     the payment library behind it) is the dynamic import at the moment something is asked. */
+  const own = readFileSync(new URL("./link-return.ts", import.meta.url), "utf8");
+  ok(
+    "the escrow client is fetched when the escrow is asked, never with the module",
+    (own.match(/await import\("\.\/lumendrop"\)/g) ?? []).length === 2 && !/^(?:import|export)(?! type)[^;]*from "\.\/lumendrop"/m.test(own),
+  );
   ok("any other error, or a simulation that succeeded, is 'unknown'", supportFromSimulation("HostError: Error(Contract, #10)") === "unknown" && supportFromSimulation("timeout") === "unknown" && supportFromSimulation(null) === "unknown");
 
   console.log("\n[c] the receipts this device keeps");

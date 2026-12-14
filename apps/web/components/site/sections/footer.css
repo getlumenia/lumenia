@@ -36,10 +36,10 @@
 .foot-inner{max-width:1120px;margin:0 auto;display:grid;grid-template-columns:1fr 1.25fr;gap:clamp(40px,6vw,90px);align-items:start}
 @media (max-width:760px){.foot-inner{grid-template-columns:1fr;gap:40px}}
 .foot-mark{height:40px;width:auto;display:block}
-.foot .foot-tag{margin-top:16px;font-family:"Sentient",Georgia,serif;font-weight:500;font-size:clamp(20px,2.5vw,29px);color:var(--pw-ink);max-width:15ch;line-height:1.12;letter-spacing:-.01em}
+.foot .foot-tag{margin-top:16px;font-family:"Sentient","Sentient Fallback",Georgia,serif;font-weight:500;font-size:clamp(20px,2.5vw,29px);color:var(--pw-ink);max-width:15ch;line-height:1.12;letter-spacing:-.01em}
 .foot-mascot-wrap{position:relative;width:-moz-fit-content;width:fit-content;margin-top:22px}
 .foot-mascot-glow{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);width:78%;height:30%;z-index:0;pointer-events:none;
-  border-radius:50%;background:radial-gradient(ellipse at center, color-mix(in srgb,#B7ACE8 42%,transparent), transparent 70%);filter:blur(15px)}
+  border-radius:50%;background:radial-gradient(ellipse at center, color-mix(in srgb,#B7ACE8 36%,transparent), color-mix(in srgb,#B7ACE8 12%,transparent) 46%, transparent 72%)}
 .foot-mascot{position:relative;z-index:1;width:clamp(158px,19vw,224px);height:auto;display:block;
   filter:drop-shadow(0 26px 34px rgba(110,95,206,.42));animation:footfloat 5.4s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.foot-mascot{animation:none}}
@@ -50,43 +50,18 @@
 .foot-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;padding-top:6px}
 @media (max-width:520px){.foot-nav{grid-template-columns:repeat(2,1fr)}}
 .foot-col{display:flex;flex-direction:column;gap:13px}
-.foot-ct{font-family:"Switzer",ui-sans-serif,sans-serif;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--pw-muted);margin-bottom:4px}
-.foot-col a,.foot-col .fb-trigger-link{font-family:"Switzer",ui-sans-serif,sans-serif;color:var(--pw-muted);text-decoration:none;font-size:15px;width:-moz-fit-content;width:fit-content;transition:color .18s,transform .18s}
+.foot-ct{font-family:"Switzer","Switzer Fallback",ui-sans-serif,sans-serif;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--pw-muted);margin-bottom:4px}
+.foot-col a,.foot-col .fb-trigger-link{font-family:"Switzer","Switzer Fallback",ui-sans-serif,sans-serif;color:var(--pw-muted);text-decoration:none;font-size:15px;width:-moz-fit-content;width:fit-content;transition:color .18s,transform .18s}
 .foot-col a:hover,.foot-col .fb-trigger-link:hover{color:var(--pw-accent);transform:translateX(3px);text-decoration:none}
 .foot-bottom{position:relative;z-index:1;max-width:1120px;margin:clamp(40px,6vh,64px) auto 0;padding-top:24px;border-top:1px solid var(--pw-line);
-  display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;font-family:"Switzer",ui-sans-serif,sans-serif;font-size:13px;color:var(--pw-muted)}
-.foot-seal{gap:8px;color:var(--pw-ink);background:color-mix(in srgb,var(--pw-accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--pw-accent) 30%,transparent);border-radius:999px;padding:6px 13px}
-.foot-seal-star{width:11px;height:11px;flex:none;background:#FDDA24;clip-path:polygon(50% 0%,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0% 50%,42% 42%)}
-
-/* Honour reduced-motion: drop the ambient bg videos (the footer keeps its flat paper base + poster).
-   Scoped to `video` because the poster <img> shares these classes — a still poster has no motion to
-   reduce, so it stays. AmbientVideo does not mount the <video> under reduced motion anyway, so this
-   is belt-and-braces. */
-@media (prefers-reduced-motion:reduce){video.foot-bg,video.foot-bg-light{display:none!important}}
+  display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;font-family:"Switzer","Switzer Fallback",ui-sans-serif,sans-serif;font-size:13px;color:var(--pw-muted)}
 
 /* Large screens (roughly 1900px and up) — same pattern as the landing's own large-screen block:
    the container becomes clamp(<today>, Xvw, <ceiling>), continuous and crossing over near 1900px,
    so nothing below that moves by a pixel. */
 .foot-inner,.foot-bottom{max-width:clamp(1120px,58vw,1640px)}
 
-/* Phones: still ambience, but no video decode. The gate is in AmbientVideo.tsx, not here — CSS
-   cannot do it (`preload="none"` is ignored when autoplay is set, and `display:none` does not stop
-   the fetch; both measured). What is left for CSS is making the poster <img> and the <video>
-   interchangeable: they share a class, so every rule above already applies to whichever is present. */
-img.foot-bg,img.foot-bg-light{
-  /* The poster is a real image, so it needs the fit the video got for free. */
-  object-fit:cover}
-/* Tablet and up the video mounts on top of its own poster; one layer is enough.
-   The theme selector has to be repeated, not just the class: `:root[data-theme="light"]
-   .foot-bg-light{display:block}` above scores (0,3,0) and would beat a plain `img.foot-bg-light`
-   (0,1,1) — which is exactly what happened, leaving the poster stacked under the video in light. */
-@media (min-width:641px){
-  img.foot-bg,img.foot-bg-light,
-  :root[data-theme="light"] img.foot-bg-light,
-  :root[data-theme="dark"] img.foot-bg{display:none}
-}
-/* Reduced motion never mounts the video (AmbientVideo checks it), so the poster has to stay —
-   the old rule blanked these layers outright and left the section bare. */
-@media (prefers-reduced-motion:reduce){
-  img.foot-bg,img.foot-bg-light{display:block}
-}
+/* Which background shows is decided above, by theme. Whether it is the still or the loop is decided
+   in AmbientVideo.tsx: the still is there at first paint and steps aside once its loop is playing,
+   and phones, reduced motion and data saving never mount the loop at all. The two share a class, so
+   every rule above applies to whichever is showing. */

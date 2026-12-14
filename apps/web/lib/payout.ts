@@ -30,7 +30,8 @@ import {
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
-import { failoverFetch, failoverHorizon } from "./failover";
+import { failoverFetch } from "./failover";
+import { failoverHorizon } from "./failover-clients";
 import { loadSubmitOutcome, loadTransfer } from "./horizon";
 import { activeNetwork } from "./network";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";

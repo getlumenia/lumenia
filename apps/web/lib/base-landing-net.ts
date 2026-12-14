@@ -12,7 +12,8 @@
 import { Operation, TransactionBuilder, rpc, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
 import { USDC_ISSUER, type NetworkConfig } from "./network";
-import { failoverFetch, failoverRpc } from "./failover";
+import { failoverFetch } from "./failover";
+import { failoverRpc } from "./failover-clients";
 import { readRelayReply } from "./lumendrop";
 import {
   APPROVE_LEDGERS,

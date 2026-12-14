@@ -7,7 +7,7 @@
  * all landed in front of the first paint. Served from our own origin the connection is already open.
  *
  * The family names are kept EXACTLY as Fontshare declares them ("Sentient" / "Switzer"), so every
- * font-family in landing.css and the brand-kit keeps working untouched. Regenerate with the same
+ * font-family in landing.css and on /brand keeps working untouched. Regenerate with the same
  * weights the (site) layout used to request: sentient@500,600 + switzer@400,500,600.
  * woff2 only — every browser that can run this landing supports it.
  */
@@ -15,3 +15,19 @@
 @font-face{font-family:'Switzer';src:url('/fonts/switzer-400.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
 @font-face{font-family:'Switzer';src:url('/fonts/switzer-500.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
 @font-face{font-family:'Switzer';src:url('/fonts/switzer-600.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap}
+
+/*
+ * Stand-ins for the moment before the files above arrive. Each is a font the device already has,
+ * stretched to the same average width and given the same line height as the face it stands in for, so
+ * the words take up the same room before and after the swap and nothing on the page moves.
+ *
+ * Measured in Chromium on 2026-12-14 over a paragraph of the site's own copy: Switzer runs 99.5% to
+ * 100.7% as wide as Arial and its 600 weight 94.8% as wide as Arial Bold; Sentient runs 109.8% as
+ * wide as Georgia. Line metrics are the faces' own (Switzer .98/.25 with a .12 gap, Sentient
+ * .96/.32 with .10) divided by that width. Roboto and Noto Serif are there for Android, which has
+ * neither Arial nor Georgia. They cover letters, figures and punctuation only: an arrow or a check mark,
+ * which Switzer does not have either, goes on to the system font as it always did.
+ */
+@font-face{font-family:'Switzer Fallback';src:local('Arial'),local('ArialMT'),local('Roboto'),local('Roboto-Regular'),local('Liberation Sans');font-weight:400 500;size-adjust:100%;ascent-override:98%;descent-override:25%;line-gap-override:12%;unicode-range:U+0-24F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2122}
+@font-face{font-family:'Switzer Fallback';src:local('Arial Bold'),local('Arial-BoldMT'),local('Roboto Bold'),local('Roboto-Bold'),local('Liberation Sans Bold');font-weight:600 700;size-adjust:94.8%;ascent-override:103.4%;descent-override:26.4%;line-gap-override:12.7%;unicode-range:U+0-24F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2122}
+@font-face{font-family:'Sentient Fallback';src:local('Georgia'),local('Noto Serif'),local('NotoSerif'),local('NotoSerif-Regular');font-weight:500;size-adjust:109.8%;ascent-override:87.4%;descent-override:29.1%;line-gap-override:9.1%;unicode-range:U+0-24F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2122}

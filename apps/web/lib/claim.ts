@@ -11,7 +11,7 @@
  */
 import { BASE_FEE, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
-import { failoverHorizon } from "./failover";
+import { failoverHorizon } from "./failover-clients";
 import { activeNetwork } from "./network";
 import { signedFacts, throwIfUnconfirmed } from "./unconfirmed";
 

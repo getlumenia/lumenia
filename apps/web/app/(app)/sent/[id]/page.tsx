@@ -9,13 +9,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { loadLinkStatus } from "../../../../lib/horizon";
+import { loadLinkStatus, loadPool, loadV2LinkState } from "../../../../lib/on-demand";
 import { markSentConfirmed, recallLink, shownStatus, type SentPhase } from "../../../../lib/sent-links";
 import { formatUsd } from "../../../../lib/money";
 import { copy as uiCopy } from "../../../../lib/copy";
 import { cameBackWords, settledWords } from "../../../../lib/taken-back";
 import { netKey } from "../../../../lib/scoped-store";
-import { loadPool, loadV2LinkState, type PoolState } from "../../../../lib/lumendrop";
+import type { PoolState } from "../../../../lib/lumendrop";
 import { explorerTx } from "../../../../lib/network";
 import { useLinkWayHome } from "../../../../lib/use-link-way-home";
 import { useWallet } from "../../../../lib/wallet";

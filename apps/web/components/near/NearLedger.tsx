@@ -28,6 +28,31 @@ function statusWord(status: DropStatus, expiresAtNs: string, now: number): { sta
   return isExpired(nsToMs(expiresAtNs), now) ? { status: "returned", label: "Expired" } : { status: "waiting", label: "Waiting" };
 }
 
+/**
+ * One row's worth of room while the rows are being read. The totals arrive with the page, so the
+ * number of rows is known before the rows are: the list takes its full height at once, and what
+ * stands under it (the pager, the note, the footer) does not jump when the rows land. The words
+ * are the shape of a real row and wrap the way one does; they are painted as bars, not as text.
+ */
+function WaitingRow() {
+  return (
+    <div className="nr-ledger-row nr-ledger-row--wait" aria-hidden="true">
+      <span className="nr-ledger-amt">
+        <i>$0.00</i>
+      </span>
+      <span className="nr-ledger-who">
+        <i>from 00000000...000000</i>
+        <br />
+        <i>made Jan 00, 0000, 00:00 AM, expires Jan 00, 0000, 00:00 AM.</i>
+        <span className="nr-ledger-more" />
+      </span>
+      <span className="nr-ledger-status nr-ledger-blank">
+        <StatusPill status="returned" label="Returned" />
+      </span>
+    </div>
+  );
+}
+
 export function NearLedger({ initialStats }: { initialStats: StatsView | null }) {
   const now = useNow(1000);
   const [page, setPage] = useState(0);
@@ -35,6 +60,7 @@ export function NearLedger({ initialStats }: { initialStats: StatsView | null })
   const live = stats.value.state === "ready" ? stats.value.value : initialStats;
   const total = live ? live.drops_created : null;
   const paging = ledgerPage(total ?? 0, page, LEDGER_PAGE_SIZE);
+  const expected = Math.max(0, Math.min(paging.limit, (total ?? 0) - paging.from_index));
   const rows = useLoadable(() => getDrops(paging.from_index, paging.limit), [paging.from_index, paging.limit], REFRESH_MS);
   // Only this browser's own drops get a memo and a create-transaction link. Read after mount: local
   // storage is not something the server render can see.
@@ -80,11 +106,20 @@ export function NearLedger({ initialStats }: { initialStats: StatsView | null })
 
       <div className="nr-ledger" aria-live="polite">
         {rows.value.state === "loading" && shown.length === 0 ? (
-          <div className="nr-ledger-row">
-            <span className="nr-ledger-who">
-              <Spinner /> Reading the links...
-            </span>
-          </div>
+          expected > 0 ? (
+            <>
+              {Array.from({ length: expected }, (_, i) => (
+                <WaitingRow key={i} />
+              ))}
+              <p className="sr-only">Reading the links...</p>
+            </>
+          ) : (
+            <div className="nr-ledger-row">
+              <span className="nr-ledger-who">
+                <Spinner /> Reading the links...
+              </span>
+            </div>
+          )
         ) : rows.value.state === "error" ? (
           <div className="nr-ledger-row">
             <div style={{ gridColumn: "1 / -1" }}>

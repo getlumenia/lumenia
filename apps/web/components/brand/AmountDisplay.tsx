@@ -1,15 +1,12 @@
 "use client";
 
 /**
- * AmountDisplay — the money, always tabular-nums and the heaviest weight on screen
- * (FRONTEND_PLAN §5). Optional Motion count-up when the amount enters the viewport
- * or on mount. Honors prefers-reduced-motion (snaps to the value, no animation).
+ * AmountDisplay: the money, always tabular-nums and the heaviest weight on screen. Optionally counts
+ * up to the amount on arrival. Honours prefers-reduced-motion (snaps to the value, no animation).
  *
- * NOT for the claim route: /c/[id] must stay Motion-free, so it uses its own
- * CSS-only count-up. This component is for /home, /send, /sent, landing.
+ * The claim route has its own CSS-only count-up; this one is for /home and /send.
  */
 import { useEffect, useState } from "react";
-import { animate } from "motion/react";
 import { formatUsd } from "../../lib/money";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +17,8 @@ const SIZE: Record<AmountSize, string> = {
   lg: "text-4xl leading-tight tracking-[-0.02em]",
   md: "text-2xl leading-tight tracking-[-0.01em]",
 };
+
+const COUNT_UP_MS = 800;
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -36,7 +35,7 @@ export function AmountDisplay({
   size?: AmountSize;
   countUp?: boolean;
   className?: string;
-  /** money = green (money arriving); ink = neutral (a balance at rest). */
+  /** money = the accent (money arriving); ink = neutral (a balance at rest). */
   tone?: "money" | "ink";
 }) {
   const target = typeof value === "string" ? Number.parseFloat(value) : value;
@@ -47,12 +46,16 @@ export function AmountDisplay({
       setDisplay(target);
       return;
     }
-    const controls = animate(0, target, {
-      duration: 0.8,
-      ease: "easeOut",
-      onUpdate: (v) => setDisplay(v),
-    });
-    return () => controls.stop();
+    let frame = 0;
+    let started = 0;
+    const tick = (now: number) => {
+      started ||= now;
+      const left = Math.max(0, 1 - (now - started) / COUNT_UP_MS);
+      setDisplay(left === 0 ? target : target * (1 - left * left));
+      if (left > 0) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
   }, [target, countUp]);
 
   return (

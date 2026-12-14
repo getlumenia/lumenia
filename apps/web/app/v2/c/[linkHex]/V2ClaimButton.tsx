@@ -43,7 +43,7 @@ import {
   type ResumeDecision,
 } from "../../../../lib/lumendrop";
 import { readClaimQuery } from "../../../../lib/link-fragment";
-import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, withAnswer, type LedgerRead } from "../../../../lib/claim-ledger";
+import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, recount, withAnswer, type LedgerRead } from "../../../../lib/claim-ledger";
 import { senderFirst, senderIn, settledCopy, type SettledAnswer } from "../../../../lib/claim-words";
 import { parseLinkFragment, unlockLink } from "../../../../lib/claim-password";
 import { classifyClaimError, type ClaimErrorInfo } from "../../../../lib/claim-error";
@@ -489,7 +489,14 @@ export default function V2ClaimButton({
         durationS: beacon.current.openedAt ? Math.round((Date.now() - beacon.current.openedAt) / 1000) : undefined,
       });
       // The shares the others still have, re-read from the escrow rather than counted down here.
-      if (isGroup.current) void refreshPool(net);
+      if (isGroup.current) {
+        const before = pool?.sharesLeft ?? null;
+        setPool(null); // the count from before this claim is wrong now, whatever the next read says
+        void recount(() => loadPool(linkHex, { net }), before, (ms) => new Promise((r) => setTimeout(r, ms))).then((p) => {
+          setPool(p);
+          if (p) setLedger(asAnswer({ phase: "amount", amount: p.perShare }));
+        });
+      }
       if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(30);
     } catch (e) {
       /* The key could not be kept: nothing was relayed (keepClaimKey threw before the relay). */
@@ -717,8 +724,9 @@ export default function V2ClaimButton({
         >
           See the public record ↗
         </a>
-        {/* What is left for the people still in the queue, read from the escrow after the claim. */}
-        {sharesLeft}
+        {/* What is left for the people still in the queue, read from the escrow after the claim. The
+            line keeps its room while it is being read, so the button under it does not move. */}
+        {group ? (sharesLeft ?? <p className="invisible text-sm font-medium" aria-hidden="true">0 shares left</p>) : null}
         {plan.inApp ? (
           <>
             <p className="text-sm font-medium text-ink" data-key-holder={plan.holder}>

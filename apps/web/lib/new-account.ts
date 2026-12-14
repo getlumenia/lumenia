@@ -27,9 +27,9 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { savePhase1, setActive, listAccounts, dropNeverOpened } from "./keystore";
 import { localSignerFromSeed } from "./signer";
 import { prepareAccount } from "./sponsor";
+import { MAX_USER_ACCOUNTS } from "./user-accounts";
 
-/** A device holds at most this many deliberate accounts. A bound against a stuck loop, not a target. */
-export const MAX_USER_ACCOUNTS = 8;
+export { MAX_USER_ACCOUNTS };
 
 export interface CreateAccountResult {
   address: string;

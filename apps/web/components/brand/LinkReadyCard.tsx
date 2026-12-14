@@ -21,8 +21,8 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Copy, Check, QrCode } from "lucide-react";
-import QRCode from "react-qr-code";
 import { MoneyCard } from "./MoneyCard";
+import { Qr } from "./Qr";
 import { copy as uiCopy } from "../../lib/copy";
 import { sendEvent } from "../../lib/events";
 import { shareMoneyLink } from "../../lib/share";
@@ -160,7 +160,7 @@ export function LinkReadyCard({
       {showQr ? (
         <div className="flex flex-col items-center gap-2">
           <div className="rounded-[14px] bg-white p-3">
-            <QRCode value={link} size={176} bgColor="#FFFFFF" fgColor="#000000" level="M" />
+            <Qr value={link} />
           </div>
           <p className="text-xs text-ink-soft">Whoever scans this can claim the money, like whoever holds the link.</p>
         </div>

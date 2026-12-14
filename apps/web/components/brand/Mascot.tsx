@@ -1,18 +1,18 @@
 /**
- * Mascot: the Lumenia messenger, in one of its five poses, framed so every pose stands the same
+ * Mascot: the Lumenia messenger, in one of its six poses, framed so every pose stands the same
  * height on screen.
  *
  * The cutouts were not made alike. The wave, phone and thumbs-up cutouts are cropped tight to the
- * character; the messenger and celebrate cutouts sit in a 1024px square with a wide transparent
- * margin. Drawn at one CSS size, the messenger came out at roughly two thirds of the height of the
+ * character; the messenger, celebrate and heart cutouts sit in a 1024px square with a wide
+ * transparent margin. Drawn at one CSS size, the messenger came out at roughly two thirds of the height of the
  * waving one, so a flow that changes pose between steps looked like it was zooming in and out.
  * Each pose therefore carries the box its character occupies inside the image (measured from the
  * alpha channel with `magick -alpha extract -threshold 10% -format %@`), and the frame below is sized
  * to THAT box. The image overflows it only where it is transparent.
  *
  * The bottom of every pose fades out into a soft pool of light, as on the landing's greeting. That
- * is a look, and also a fix: the messenger cutout carries a small maker's mark on its foot and the
- * celebrate cutout has square edge artefacts under its feet, and the fade is what hides both.
+ * is a look, and also a fix: the messenger and heart cutouts carry a small maker's mark on a foot
+ * and the celebrate cutout has square edge artefacts under its feet, and the fade hides all three.
  *
  * Brand rule for the character: use it AT an emotional beat (a hello, a question, an arrival, an
  * empty or a finished state), never as wallpaper, and never on the claim page's trust moment.
@@ -22,7 +22,7 @@
 import type { CSSProperties } from "react";
 import "./mascot.css";
 
-export type MascotPose = "messenger" | "wave" | "celebrate" | "phone" | "thumbsup";
+export type MascotPose = "messenger" | "wave" | "celebrate" | "phone" | "thumbsup" | "heart";
 export type MascotSize = "hero" | "lg" | "md" | "sm";
 
 interface PoseArt {
@@ -58,6 +58,13 @@ const POSES: Record<MascotPose, PoseArt> = {
     box: [165, 187, 696, 703],
     fade: [0.72, 0.92],
   },
+  heart: {
+    src: "/brand-kit-assets/avatar-heart-cut.webp",
+    w: 1024,
+    h: 1024,
+    box: [250, 187, 526, 712],
+    fade: [0.72, 0.92],
+  },
   wave: { src: "/brand-kit-assets/mascot-wave-cut.webp", w: 650, h: 720, box: [0, 0, 650, 720], fade: [0.82, 1] },
   phone: { src: "/brand-kit-assets/mascot-phone-cut.webp", w: 508, h: 720, box: [0, 0, 508, 720], fade: [0.82, 1] },
   thumbsup: { src: "/brand-kit-assets/mascot-thumbsup-cut.webp", w: 575, h: 720, box: [0, 0, 575, 720], fade: [0.82, 1] },
@@ -78,6 +85,12 @@ function fadeMask([start, end]: readonly [number, number]): string {
   return `linear-gradient(to bottom, ${stops.join(", ")})`;
 }
 
+/** Width over height of the character in a pose, for a layout that stands several side by side. */
+export function mascotRatio(pose: MascotPose): number {
+  const [, , w, h] = POSES[pose].box;
+  return w / h;
+}
+
 /** The image behind a pose, for warming the cache before the beat that shows it. */
 export function mascotSrc(pose: MascotPose): string {
   return POSES[pose].src;
@@ -89,6 +102,7 @@ export function Mascot({
   alt = "",
   enter = "rise",
   priority = false,
+  lazy = false,
   className,
 }: {
   pose: MascotPose;
@@ -99,6 +113,8 @@ export function Mascot({
   enter?: "rise" | "pop" | "none";
   /** The first beat's mascot is the largest thing on screen: fetch it first. */
   priority?: boolean;
+  /** Far down a long page: fetch it when it is nearly on screen. */
+  lazy?: boolean;
   className?: string;
 }) {
   const art = POSES[pose];
@@ -124,6 +140,7 @@ export function Mascot({
             width={art.w}
             height={art.h}
             decoding="async"
+            loading={lazy ? "lazy" : undefined}
             fetchPriority={priority ? "high" : undefined}
             draggable={false}
             style={{ width: pct(art.w / bw), left: pct(-x / bw), top: pct(-y / bh) }}

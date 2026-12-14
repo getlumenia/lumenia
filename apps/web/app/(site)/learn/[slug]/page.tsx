@@ -10,7 +10,7 @@
  * a fixed editorial order, so "what to read next" is simply the next one.
  */
 import type { Metadata } from "next";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../../components/site/IntentLink";
 import { notFound } from "next/navigation";
 import { jsonLdSafe } from "../../../../lib/utils";
 import { GUIDES, GUIDES_PUBLISHED, GUIDES_UPDATED, getGuide } from "../../../../lib/learn";

@@ -8,11 +8,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
-import { loadActivityForAccounts, loadTotalUsd, type ActivityItem } from "../../../lib/horizon";
+import { loadActivityForAccounts, loadTotalUsd, warmLedger } from "../../../lib/on-demand";
+import type { ActivityItem } from "../../../lib/horizon";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { withReturns } from "../../../lib/link-return";
 import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { ActivityRow } from "../../../components/brand/ActivityRow";
+
+/* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
+   (lib/on-demand.ts), not when the first effect asks. */
+warmLedger();
 
 export default function ActivityPage() {
   const { status, account, accounts } = useWallet();

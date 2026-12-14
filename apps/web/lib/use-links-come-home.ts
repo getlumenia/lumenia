@@ -6,8 +6,8 @@
  * sentence, which is true on every escrow.
  */
 import { useEffect, useState } from "react";
-import { escrowSendsLinksHome } from "./lumendrop";
 import { activeNetwork } from "./network";
+import { escrowSendsLinksHome } from "./on-demand";
 
 /**
  * `contract` names the escrow that holds the link when the screen knows it (a superseded escrow keeps
@@ -23,9 +23,14 @@ export function useLinksComeHome(opts: { contract?: string; network?: string; en
     setYes(false);
     if (!enabled) return;
     const net = activeNetwork();
-    void escrowSendsLinksHome(net, contract ?? net.contract).then((answer) => {
-      if (live) setYes(answer === "yes");
-    });
+    escrowSendsLinksHome(net, contract ?? net.contract).then(
+      (answer) => {
+        if (live) setYes(answer === "yes");
+      },
+      () => {
+        /* the code that asks could not be fetched: no answer, so the take-back sentence stays */
+      },
+    );
     return () => {
       live = false;
     };

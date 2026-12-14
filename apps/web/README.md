@@ -19,8 +19,8 @@ The app is split into three worlds that never share chrome:
 | `(app)` | `/home`, `/send`, `/sent/[id]`, `/request`, `/r/[id]`, `/account`, `/activity`, `/contacts`, `/notifications`, `/split`, `/unlock` | Periwinkle via the `.app-pw` token scope; real money surfaces; **all `noindex`** |
 | root | `/c/[id]`, `/v2/c/[linkHex]` | `/c/[id]` = the v1 classic claim, the route the SOW 1 claim used (no longer frozen: D2 changed it to read the amount from the ledger; it stays webfont-free and Motion-free, and the live-claim regression gates every change). `/v2/c/[linkHex]` = the v2 Soroban LumenDrop claim; the default shareable link-send is now v2. |
 
-Internal-only: `app/brand-kit/*` (design workspace) and `app/dev` are **404 in production** (a
-`NODE_ENV` guard); `app/spike` is a key-lifecycle harness kept for a deferred device measurement.
+`/brand` is the only brand page; `/brand-kit/*`, the old design workspace, redirects to it.
+Internal-only: `app/dev` is a **404 in production** (a `NODE_ENV` guard); `app/spike` is a key-lifecycle harness kept for a deferred device measurement.
 
 ## The claim route contract (`/c/[id]`)
 

@@ -4,9 +4,10 @@
  * account seed (Phase 2). Params are tunable so the browser-key-lifecycle spike can
  * find the band that's acceptable on a cheap Android inside the WhatsApp webview
  * (fast enough, no OOM). This module is the only place Argon2id is configured.
+ *
+ * hash-wasm itself is fetched when a key is derived, not when this file is imported: every screen
+ * imports the parameters above it through lib/wallet.tsx, and almost none of them derives a key.
  */
-import { argon2id } from "hash-wasm";
-
 export interface ArgonParams {
   /** memory cost in MiB */
   memMiB: number;
@@ -59,6 +60,7 @@ export async function deriveKek(
   salt: Uint8Array,
   p: ArgonParams,
 ): Promise<Uint8Array> {
+  const { argon2id } = await import("hash-wasm");
   return argon2id({
     password,
     salt,

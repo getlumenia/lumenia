@@ -8,10 +8,10 @@
  *
  *   - `askForReturn` asks the sponsor's /v2-return for one link and reads the answer strictly
  *     (`readReturnAnswer`): "returned" is only ever said with the transaction that did it.
- *   - `escrowSendsLinksHome` (lib/lumendrop.ts, re-exported here) asks the escrow itself whether it
- *     CAN: an escrow older than 0.4.0 has no return entrypoint, and on it every screen must keep
- *     saying that the money does not come back by itself. The answer comes from a read-only
- *     simulation, never from a setting someone could forget to flip.
+ *   - `escrowSendsLinksHome` (lib/lumendrop.ts) asks the escrow itself whether it CAN: an escrow
+ *     older than 0.4.0 has no return entrypoint, and on it every screen must keep saying that the
+ *     money does not come back by itself. The answer comes from a read-only simulation, never from a
+ *     setting someone could forget to flip.
  *   - `returnExpiredOnOpen` runs when the app opens: if the sweep is behind or down, the sender's
  *     own expired links are asked for, a few at a time, at most every ten minutes. It also asks what
  *     became of the links that ended while the app was closed (`unexplainedSends`): the sweep's
@@ -24,11 +24,14 @@
  *     and the notifications say "came back" instead of "received" (lib/horizon.ts `cameBack`).
  *   - `homeView` decides what /sent says about a link's way home, and `askOnceAboutSent` lets /sent
  *     ask the sponsor about a link past its expiry, once per page load.
+ *
+ * The app's shell imports this module on every screen, so it reaches the escrow client only when it
+ * is about to ask the escrow something: lib/lumendrop.ts brings @stellar/stellar-sdk with it (about
+ * 100 KB compressed), and nothing here may put that in front of a first picture
+ * (lib/app-weight.selftest.ts).
  */
-import { escrowSendsLinksHome, loadReclaimableV2, type ReclaimableV2, type ReturnSupport } from "./lumendrop";
-
-export { escrowSendsLinksHome, supportFromSimulation, type ReturnSupport } from "./lumendrop";
 import type { ActivityItem } from "./horizon";
+import type { ReclaimableV2, ReturnSupport } from "./lumendrop";
 import { activeNetwork, type NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
 import { readSentRecords, type SentRecord } from "./sent-links";
@@ -362,9 +365,9 @@ export async function returnExpiredOnOpen(address: string, deps: OnOpenDeps = {}
     return { ...result, why: "no storage to pace the asks with" };
   }
   try {
-    const support = await (deps.support ?? escrowSendsLinksHome)(net);
+    const support = await (deps.support ?? (async (n: NetworkConfig) => (await import("./lumendrop")).escrowSendsLinksHome(n)))(net);
     if (support !== "yes") return { ...result, why: support === "no" ? "this escrow does not send links home" : "could not tell whether this escrow sends links home" };
-    const held = await (deps.list ?? ((a: string) => loadReclaimableV2(a, { net })))(address);
+    const held = await (deps.list ?? (async (a: string) => (await import("./lumendrop")).loadReclaimableV2(a, { net })))(address);
     result.ran = true;
     const ask = deps.ask ?? askForReturn;
     const nowSec = () => Math.floor(now() / 1000);

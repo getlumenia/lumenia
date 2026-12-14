@@ -19,12 +19,22 @@ import { useRouter } from "next/navigation";
 import { Split } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
 import { activeNetwork } from "../../../lib/network";
-import { loadBalance, loadActivityForAccounts, loadIncomingClaims, loadLinkStatus, loadTotalUsd, type ActivityItem, type IncomingClaim } from "../../../lib/horizon";
+import {
+  collectIncoming,
+  loadActivityForAccounts,
+  loadBalance,
+  loadIncomingClaims,
+  loadLinkStatus,
+  loadTotalUsd,
+  settlePendingSweep,
+  sweepIntoHome,
+  warmLedger,
+} from "../../../lib/on-demand";
+import type { ActivityItem, IncomingClaim } from "../../../lib/horizon";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { withReturns } from "../../../lib/link-return";
 import { useReturnsLearned } from "../../../lib/use-returns-learned";
-import { collectIncoming } from "../../../lib/claim";
-import { forgetPendingSweep, pendingSweep, settlePendingSweep, sweepIntoHome } from "../../../lib/sweep";
+import { forgetPendingSweep, pendingSweep } from "../../../lib/pending-sweep";
 import { unlockPhase1, removeAccount, isPublished } from "../../../lib/keystore";
 import { sentFrom } from "../../../lib/sent-links";
 import { settleSenders } from "../../../lib/sent-senders";
@@ -74,9 +84,13 @@ const ACTIONS: Array<{ href: string; label: string; icon: string }> = [
 const EVENT_ACTIONS: Array<{ href: string; label: string; icon: string }> = [
   { href: "/send", label: "Send", icon: "/brand-kit-assets/icon-send.webp" },
   { href: "/request", label: "Ask", icon: "/brand-kit-assets/icon-hand.webp" },
-  { href: "/split", label: "Split", icon: "/brand-kit-assets/icon-receipt.webp" },
+  { href: "/split", label: "Split", icon: "/brand-kit-assets/icon-split.webp" },
   { href: "/send-out", label: "Cash out", icon: "/brand-kit-assets/icon-check.webp" },
 ];
+
+/* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
+   (lib/on-demand.ts), not when the first effect asks. */
+warmLedger();
 
 export default function HomePage() {
   const event = eventMode();
@@ -132,25 +146,31 @@ export default function HomePage() {
     // straight to a not-yet-swept per-link account raised the balance and showed no movement at
     // all: the balance said $20 and the list said nothing had happened. Each account's issuer
     // comes from its own trustline, so a look-alike token can never pose as money.
-    try {
-      const movements = await loadActivityForAccounts(
-        total.perAccount.map((p) => ({ address: p.address, issuer: p.issuer, isHome: p.address === account.address })),
-      );
-      // A link of this device's own that came back is told as that, not as money from someone.
-      setActivity(withReturns(movements, addresses));
-      setActivityFailed(false);
-    } catch {
-      setActivityFailed(true);
-    }
+    const readActivity = async () => {
+      try {
+        const movements = await loadActivityForAccounts(
+          total.perAccount.map((p) => ({ address: p.address, issuer: p.issuer, isHome: p.address === account.address })),
+        );
+        // A link of this device's own that came back is told as that, not as money from someone.
+        setActivity(withReturns(movements, addresses));
+        setActivityFailed(false);
+      } catch {
+        setActivityFailed(true);
+      }
+    };
     // The home trustline's own issuer pins the exact asset: a look-alike token can't pose as
     // money waiting. No trustline yet means nothing to collect into. A read that fails leaves the
     // list as it was; the card renders only for money that was actually read.
     const home = total.perAccount.find((p) => p.address === account.address);
-    try {
-      setWaiting(home?.issuer ? await loadIncomingClaims(account.address, home.issuer) : []);
-    } catch {
-      /* the previous list stands until a read lands */
-    }
+    const readWaiting = async () => {
+      try {
+        setWaiting(home?.issuer ? await loadIncomingClaims(account.address, home.issuer) : []);
+      } catch {
+        /* the previous list stands until a read lands */
+      }
+    };
+    // Neither needs the other's answer, so money waiting is not kept waiting for the history.
+    await Promise.all([readActivity(), readWaiting()]);
   }, [account, accounts]);
 
   useEffect(() => {

@@ -40,9 +40,9 @@
  * request_opened / request_paid all carry its hash, so created → opened → paid is
  * joinable end-to-end — the first fully joinable funnel in the product.
  */
-import { StrKey } from "@stellar/stellar-sdk";
-
 import { netKey } from "./scoped-store";
+import { isAccountAddress } from "./strkey";
+
 export interface Ask {
   nonce: string;
   /** Requested amount, "12.34" (always 2dp). */
@@ -85,7 +85,7 @@ export function parseAsk(nonce: string, params: { a?: string; n?: string; to?: s
   const name = (params.n ?? "").trim().slice(0, NAME_MAX);
   if (!name) return null;
   const to = params.to;
-  if (to !== undefined && !StrKey.isValidEd25519PublicKey(to)) return null;
+  if (to !== undefined && !isAccountAddress(to)) return null;
   return { nonce, amount: amount.toFixed(2), name, to };
 }
 
@@ -94,7 +94,7 @@ export function clampAskName(name: string): string {
 }
 
 export function isValidAddress(addr: string): boolean {
-  return StrKey.isValidEd25519PublicKey(addr);
+  return isAccountAddress(addr);
 }
 
 /** Local-only history so the asker can re-copy a link. Never sent to a server. */

@@ -87,7 +87,7 @@
 }
 .dm-steps-inner { max-width: 940px; margin: 0 auto }
 .dm-steps-h {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(24px, 3vw, 38px); line-height: 1.06; letter-spacing: -.02em; color: var(--pw-ink);
 }
 .dm-steps-grid {
@@ -98,7 +98,7 @@
    grid brand.md §8 rules out. */
 .dm-step { border-top: 2px solid color-mix(in srgb, var(--pw-accent) 45%, transparent); padding-top: 16px }
 .dm-step-t {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(18px, 2vw, 23px); line-height: 1.15; letter-spacing: -.01em; color: var(--pw-ink);
 }
 .dm-step-b { margin-top: 9px; font-size: clamp(14.5px, 1.5vw, 16px); line-height: 1.55; color: var(--pw-muted) }
@@ -125,7 +125,7 @@
   .dm-send-figure { order: 0 }
 }
 .dm-send-h {
-  margin-top: 14px; font-family: "Sentient", Georgia, serif; font-weight: 600;
+  margin-top: 14px; font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(24px, 3vw, 38px); line-height: 1.06; letter-spacing: -.02em; color: var(--pw-ink); text-wrap: balance;
 }
 .dm-send-p { margin-top: 14px; font-size: clamp(15.5px, 1.6vw, 17.5px); line-height: 1.6; color: var(--pw-muted); max-width: 54ch }
@@ -143,16 +143,6 @@
   /* The action is the page; on a phone it should span the measure rather than sit as a small pill. */
   .dm-btn { width: 100%; padding: 18px 24px }
 }
-
-/* ---- The drift's poster/video swap -------------------------------------------------------
-   AmbientVideo always server-renders the poster <img> and layers the <video> over it from 641px
-   (the gate is in the component: `preload="none"` is ignored when autoplay is set, and
-   `display:none` does not stop the fetch — both measured). Both carry .dm-hero-bg, so the rules
-   above already apply to whichever is present; this only drops the redundant poster. */
-@media (min-width: 641px) { img.dm-hero-bg { display: none } }
-/* Reduced motion never mounts the video, so the poster has to stay — otherwise the hero loses its
-   ground entirely rather than just its movement. */
-@media (prefers-reduced-motion: reduce) { img.dm-hero-bg { display: block } }
 
 /* ---- Large screens ----------------------------------------------------------------------
    Same pattern as the landing's own large-screen block and /how-it-works': containers become

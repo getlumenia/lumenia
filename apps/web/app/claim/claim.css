@@ -11,10 +11,10 @@
   display: flex; flex-direction: column; align-items: center;
   padding: max(12px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
   background: var(--paper); color: var(--ink);
-  font-family: "Switzer", ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+  font-family: "Switzer", "Switzer Fallback", ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
 }
 .nc :where(h1, h2, h3, p) { margin: 0 }
-.nc :where(h1, h2, h3) { font-family: "Sentient", Georgia, serif; letter-spacing: -.015em }
+.nc :where(h1, h2, h3) { font-family: "Sentient", "Sentient Fallback", Georgia, serif; letter-spacing: -.015em }
 /* One soft bloom of the accent behind the character, the first run's own light. */
 .nc-glow {
   position: absolute; z-index: -1; left: 50%; top: 38%; width: min(820px, 150vw); aspect-ratio: 1;

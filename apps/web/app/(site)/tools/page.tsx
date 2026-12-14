@@ -6,7 +6,7 @@
  * affordance. Copy carried over verbatim.
  */
 import type { Metadata } from "next";
-import Link from "next/link";
+import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { Footer } from "../../../components/site/sections/Footer";
 import "../../../components/site/page.css";
 import "../../../components/site/editorial.css";

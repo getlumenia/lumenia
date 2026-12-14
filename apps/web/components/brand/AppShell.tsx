@@ -20,6 +20,7 @@ import { returnExpiredOnOpen } from "../../lib/link-return";
 import { backupBlocksRealMoney } from "../../lib/pilot-access";
 import { hasBackup } from "../../lib/recovery-api";
 import { loadUnreadCount } from "../../lib/notifications";
+import { usePolling } from "../../lib/poll";
 import { TestnetBanner } from "./TestnetBanner";
 import { eventMode } from "../../lib/event-mode";
 import { FeedbackDialog } from "../FeedbackDialog";
@@ -156,45 +157,46 @@ function StartSendingLink() {
 function NotificationsBell() {
   const { account } = useWallet();
   const pathname = usePathname();
-  const [unread, setUnread] = useState(0);
+  const address = account?.address ?? null;
+  const [unread, setUnread] = useState<{ address: string; count: number } | null>(null);
 
+  // Visibility-gated foreground poll: while the tab is open, money that arrives (a
+  // paid request / a direct transfer) surfaces on the bell within ~15s WITHOUT a
+  // manual reopen. Web Push is deferred (no service worker, iOS PWA install gate,
+  // and no server-side money-arrival event — "waiting" is derived from Horizon
+  // client-side); closed-app reach is the WhatsApp channel's job. Pauses when the
+  // tab is hidden (battery + Horizon rate limits).
+  //
+  // Through lib/poll.ts, like every other poll here. The timer this had of its own asked again
+  // every 15s whether or not the last answer had come back, so on a slow connection the reads
+  // stacked (one count is up to five ledger requests), and it kept the same pace when the ledger
+  // was refusing them. One read at a time now, and further apart after each one that fails.
+  const { refreshNow } = usePolling(
+    async () => {
+      if (!address) return;
+      const count = await loadUnreadCount(address);
+      setUnread({ address, count });
+    },
+    { intervalMs: 15_000, enabled: address !== null },
+  );
+
+  // Re-check on route change too (e.g. after collecting on /notifications the dot clears).
   useEffect(() => {
-    if (!account) return setUnread(0);
-    let live = true;
-    const refresh = () =>
-      void loadUnreadCount(account.address).then((n) => {
-        if (live) setUnread(n);
-      });
-    refresh();
-    // Visibility-gated foreground poll: while the tab is open, money that arrives (a
-    // paid request / a direct transfer) surfaces on the bell within ~15s WITHOUT a
-    // manual reopen. Web Push is deferred (no service worker, iOS PWA install gate,
-    // and no server-side money-arrival event — "waiting" is derived from Horizon
-    // client-side); closed-app reach is the WhatsApp channel's job. Pauses when the
-    // tab is hidden (battery + Horizon rate limits).
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, 15000);
-    const onVis = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      live = false;
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-    // re-check on route change too (e.g. after collecting on /notifications the dot clears)
-  }, [account, pathname]);
+    if (address) refreshNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, pathname]);
+
+  // A count belongs to the account it was read for: never shown over another one.
+  const shown = unread && unread.address === address ? unread.count : 0;
 
   return (
     <Link
       href="/notifications"
       className="app-nav-icon relative"
-      aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+      aria-label={shown > 0 ? `Notifications, ${shown} unread` : "Notifications"}
     >
       <Bell className="size-[18px]" />
-      {unread > 0 && (
+      {shown > 0 && (
         <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-money ring-2 ring-[var(--paper)]" />
       )}
     </Link>

@@ -24,14 +24,20 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
-import { loadBalance, loadSubmitOutcome, loadTotalUsd } from "../../../lib/horizon";
+import {
+  createV2Link,
+  loadBalance,
+  loadSubmitOutcome,
+  loadTotalUsd,
+  payToAddress,
+  v2DepositLanded,
+  warmLedger,
+} from "../../../lib/on-demand";
 import { connectExternalWallet, disconnectExternalWallet, externalWalletSigner, walletsKitEnabled } from "../../../lib/wallets-kit";
 import type { Signer } from "../../../lib/signer";
-import { payToAddress, SendUnconfirmedError } from "../../../lib/send";
-import { submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
-import { createV2Link, DepositUncertainError, errorName, linkOrigin, v2DepositLanded } from "../../../lib/lumendrop";
+import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
+import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
-import { claimPasswordProblem } from "../../../lib/claim-password";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -143,6 +149,10 @@ type Ready =
 function shortName(name: string): string {
   return (name.trim().split(/\s+/)[0] ?? name).slice(0, 12);
 }
+
+/* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
+   (lib/on-demand.ts), not when the first effect asks. */
+warmLedger();
 
 export default function SendPage() {
   const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot, network } =

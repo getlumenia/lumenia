@@ -12,9 +12,7 @@ import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { activeNetwork } from "../../../lib/network";
 import { loadNotices, markAllSeen, type Notice } from "../../../lib/notifications";
-import { loadLinkStatus } from "../../../lib/horizon";
-import { collectIncoming } from "../../../lib/claim";
-import { reclaimV2 } from "../../../lib/lumendrop";
+import { collectIncoming, loadLinkStatus, reclaimV2, warmLedger } from "../../../lib/on-demand";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
 import { isUnconfirmedSubmit } from "../../../lib/unconfirmed";
 import { formatUsd } from "../../../lib/money";
@@ -73,6 +71,10 @@ function whenText(iso: string): string {
   if (h < 24) return `${h}h ago`;
   return `${Math.round(h / 24)}d ago`;
 }
+
+/* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
+   (lib/on-demand.ts), not when the first effect asks. */
+warmLedger();
 
 export default function NotificationsPage() {
   const { status, account, getSigner } = useWallet();

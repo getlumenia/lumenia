@@ -18,7 +18,8 @@
  * RUN (from apps/web): npx tsx lib/failover.livetest.ts
  */
 import { Keypair, NotFoundError } from "@stellar/stellar-sdk";
-import { DEFAULT_FALLBACKS, __setFailoverForTests, coolingEndpoints, endpointsFor, failoverFetch, failoverHorizon, failoverRpc } from "./failover";
+import { DEFAULT_FALLBACKS, __setFailoverForTests, coolingEndpoints, endpointsFor, failoverFetch } from "./failover";
+import { failoverHorizon, failoverRpc } from "./failover-clients";
 
 let passed = 0;
 let failed = 0;

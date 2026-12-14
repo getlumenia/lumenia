@@ -1,57 +1,40 @@
 /**
- * AvatarReveal — a reusable scroll-triggered entrance for the brand-kit mascots. The spring entrance
- * rides on the WRAPPER while the mascot img keeps its own CSS float on top, so the two transforms
- * never fight. Variants give each mascot a distinct, surprising arrival (rise / pop / drop).
+ * AvatarReveal: a mascot that arrives once, when its spot scrolls into view. The entrance rides on
+ * the WRAPPER (Reveal, a CSS transition) while the mascot image keeps its own CSS float on top, so
+ * the two transforms never fight. The variants give each mascot its own arrival.
  */
-"use client";
+import { Reveal } from "../Reveal";
 
-import { motion, type Transition, type TargetAndTransition } from "motion/react";
+type Variant = "rise" | "pop";
 
-type Variant = "rise" | "pop" | "drop";
-
-const ENTRANCE: Record<Variant, { initial: TargetAndTransition; animate: TargetAndTransition; transition: Transition }> = {
-  rise: {
-    initial: { opacity: 0, y: 70, scale: 0.7 },
-    animate: { opacity: 1, y: 0, scale: 1 },
-    transition: { type: "spring", stiffness: 120, damping: 12, mass: 0.9 },
-  },
-  pop: {
-    initial: { opacity: 0, scale: 0, rotate: -18 },
-    animate: { opacity: 1, scale: 1, rotate: 0 },
-    transition: { type: "spring", stiffness: 150, damping: 10 },
-  },
-  drop: {
-    initial: { opacity: 0, y: -56, scale: 0.82 },
-    animate: { opacity: 1, y: 0, scale: 1 },
-    transition: { type: "spring", stiffness: 130, damping: 13 },
-  },
+const ENTRANCE: Record<Variant, { y: number; scale: number; rotate: number }> = {
+  rise: { y: 70, scale: 0.7, rotate: 0 },
+  pop: { y: 0, scale: 0.01, rotate: -18 },
 };
 
 export function AvatarReveal({
   src,
+  width,
+  height,
   variant = "rise",
   className,
   wrapClassName,
   glowClassName,
 }: {
   src: string;
+  /** The image's own size, so the page keeps its place for it. */
+  width: number;
+  height: number;
   variant?: Variant;
   className?: string;
   wrapClassName?: string;
   glowClassName?: string;
 }) {
-  const e = ENTRANCE[variant];
   return (
-    <motion.div
-      className={wrapClassName}
-      initial={e.initial}
-      whileInView={e.animate}
-      viewport={{ once: true, amount: 0.5 }}
-      transition={e.transition}
-    >
+    <Reveal className={wrapClassName} amount={0.5} spring {...ENTRANCE[variant]}>
       {glowClassName && <span className={glowClassName} aria-hidden="true" />}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} loading="lazy" decoding="async" className={className} alt="" aria-hidden="true" />
-    </motion.div>
+      <img src={src} width={width} height={height} loading="lazy" decoding="async" className={className} alt="" aria-hidden="true" />
+    </Reveal>
   );
 }

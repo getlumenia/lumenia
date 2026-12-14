@@ -24,11 +24,10 @@
  *   - a classic balance that is gone (claimed or taken back): nothing can come back;
  *   - anything that could not be read: unknown, asked again on the next visit.
  */
-import { StrKey } from "@stellar/stellar-sdk";
 import { failoverFetch } from "./failover";
-import { v2SenderOf } from "./lumendrop";
 import { activeNetwork, type NetworkConfig } from "./network";
 import { readSentRecords, sendersUnknown, setSender, type SentRecord } from "./sent-links";
+import { isAccountAddress } from "./strkey";
 
 /** The account that funded a send, "nothing" when no account can be paid back for it, or "unknown". */
 export type SenderAnswer = { sender: string } | "nothing" | "unknown";
@@ -76,11 +75,14 @@ export async function classicSenderOf(balanceId: string, toAddress: string | und
   const later = claimants.filter((c) => c && typeof c.destination === "string" && c.predicate?.unconditional !== true);
   const others = claimants.filter((c) => c && typeof c.destination === "string" && c.destination !== toAddress);
   const pick = later.length === 1 ? later[0].destination : others.length === 1 ? others[0].destination : undefined;
-  return typeof pick === "string" && StrKey.isValidEd25519PublicKey(pick) ? pick : "unknown";
+  return isAccountAddress(pick) ? pick : "unknown";
 }
 
+/* The escrow client is fetched for the first record that needs it: /home runs this on every visit,
+   and a device whose records all name their account asks nothing (lib/on-demand.ts says why that
+   matters). A fetch that fails counts like a ledger that could not be read. */
 const liveDeps = (): SenderDeps => ({
-  v2Sender: (linkHex, group) => v2SenderOf(linkHex, { group }),
+  v2Sender: async (linkHex, group) => (await import("./lumendrop")).v2SenderOf(linkHex, { group }),
   classicSender: (balanceId, toAddress) => classicSenderOf(balanceId, toAddress),
   now: () => Date.now(),
   records: () => readSentRecords(),

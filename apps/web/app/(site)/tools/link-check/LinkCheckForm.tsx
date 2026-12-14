@@ -3,10 +3,13 @@
 /**
  * Paste a money link → is it still waiting, claimed, or returned? CLIENT-SIDE ONLY, and it NEVER
  * transmits the link's #fragment (the bearer key = cash): it reads only the public balance id from
- * the query and checks the ledger. The disclosure below says so explicitly. Logic unchanged.
+ * the query and checks the ledger. The disclosure below says so explicitly.
+ *
+ * The code that reads the ledger is fetched when somebody reaches for the box, not with the page
+ * (lib/on-demand.ts): most visitors read this page and leave.
  */
 import { useState } from "react";
-import { loadLinkStatus } from "../../../../lib/horizon";
+import { loadLinkStatus, warmLedger } from "../../../../lib/on-demand";
 
 export function LinkCheckForm() {
   const [link, setLink] = useState("");
@@ -29,7 +32,7 @@ export function LinkCheckForm() {
     try {
       setState(await loadLinkStatus(balanceId));
     } catch {
-      setState("error");
+      setState("unknown"); // the link is well formed; it is the check that did not happen
     }
   }
 
@@ -43,6 +46,7 @@ export function LinkCheckForm() {
         <input
           value={link}
           onChange={(e) => setLink(e.target.value)}
+          onFocus={warmLedger}
           placeholder="Paste a money link"
           aria-label="Money link"
           className="tool-input"
@@ -52,6 +56,9 @@ export function LinkCheckForm() {
 
       {state === "loading" && <p className="tool-status">Checking…</p>}
       {state === "error" && <p className="tool-error">That doesn&apos;t look like a valid money link.</p>}
+      {state === "unknown" && (
+        <p className="tool-error">We couldn&apos;t check this link just now. Try again in a moment.</p>
+      )}
       {state === "pending" && (
         <div className="tool-card">
           <p className="tool-note">

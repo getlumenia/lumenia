@@ -57,7 +57,7 @@
   overflow: hidden;
   background: var(--paper);
   color: var(--ink);
-  font-family: "Switzer", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Switzer", "Switzer Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -181,7 +181,7 @@
 .pk-h2,
 .pk-num,
 .pk-serif {
-  font-family: "Sentient", Georgia, "Times New Roman", serif;
+  font-family: "Sentient", "Sentient Fallback", Georgia, "Times New Roman", serif;
   font-weight: 500;
 }
 .pk-display {
@@ -637,7 +637,7 @@
   list-style: none;
 }
 .pk-steps-struck li {
-  font-family: "Sentient", Georgia, serif;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif;
   font-weight: 500;
   font-size: calc(var(--u) * 52);
   line-height: 1.12;
