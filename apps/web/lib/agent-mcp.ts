@@ -283,7 +283,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       description:
         "Put USDC from this agent's own Stellar account into Lumenia's on-ledger escrow behind a fresh link and return the link. " +
         "Send the link to the person you are paying; they need no wallet, no app and no XLM to claim it, and they pay no network fee. " +
-        "The link's #fragment is the bearer key: whoever holds the link can claim. Unclaimed money can be taken back after the expiry with reclaim_link (not automatic). " +
+        "The link's #fragment is the bearer key: whoever holds the link can claim. What nobody claims goes back to this account by itself after the expiry, where the escrow does that (LumenDrop 0.4.0 and later); on an older escrow nothing is automatic, and reclaim_link takes it back. " +
         `Amounts are USD with at most two decimals; the sponsor's caps apply (5 per link on mainnet), and this agent may send ${deps.budget.limit.toFixed(2)} in any 24 hours. ` +
         "This moves money and cannot be undone before the link expires: unless the person you work for named this amount and this recipient, ask them first.",
       annotations: PAYS,

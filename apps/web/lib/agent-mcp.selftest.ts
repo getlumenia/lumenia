@@ -139,7 +139,7 @@ async function main() {
     ok("tools are the four Stellar ones plus near_pay_link, near_pay_many, near_link_status, near_reclaim, near_balances, near_cross_chain_quote, near_receipts", names.join(",") === ALL_TOOLS, names.join(","));
     const create = tools.find((t) => t.name === "create_payment_link");
     ok("create_payment_link says the fragment is the bearer key", /bearer key/.test(create?.description ?? ""));
-    ok("...and that reclaim is not automatic", /not automatic/.test(create?.description ?? ""));
+    ok("...and what brings unclaimed money back, on either kind of escrow", /0\.4\.0 and later/.test(create?.description ?? "") && /older escrow nothing is automatic, and reclaim_link/.test(create?.description ?? ""));
     const nearPay = tools.find((t) => t.name === "near_pay_link");
     ok("near_pay_link says the fragment is the bearer key, names the /claim path, NEAR testnet and near_reclaim", /bearer key/.test(nearPay?.description ?? "") && (nearPay?.description ?? "").includes(`${NEAR_CLAIM_PATH}#`) && /NEAR testnet/.test(nearPay?.description ?? "") && /near_reclaim/.test(nearPay?.description ?? ""));
     ok("  ...and states the per-link cap and the daily budget from the configured rail", /20\.00 USDC per link/.test(nearPay?.description ?? "") && /50\.00 USDC per rolling 24 hours/.test(nearPay?.description ?? ""));
