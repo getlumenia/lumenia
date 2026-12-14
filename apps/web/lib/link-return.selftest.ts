@@ -7,6 +7,7 @@
  *   [d] what the app does when it opens: paced, gated on the escrow, bounded, never a signature
  *   [e] what /sent says about a link's way home, and its one ask per page load
  *   [f] the links that ended while the app was closed: which are still asked about, and which never
+ *   [g] which money in was a link coming back: named only where nothing else can explain the row
  *
  * RUN: pnpm --filter @lumenia/web test:linkreturn   (offline, no keys, no network)
  */
@@ -14,10 +15,12 @@ import {
   askForReturn,
   askOnceAboutSent,
   homeView,
+  markCameBack,
   noteNothing,
   readNothingNotes,
   shouldAskOnSent,
   unexplainedSends,
+  withReturns,
   MAX_RECEIPTS,
   MAX_RETURNS_PER_OPEN,
   readReturnAnswer,
@@ -31,6 +34,7 @@ import {
   type LinkReturnReceipt,
   type ReturnAnswer,
 } from "./link-return";
+import type { ActivityItem } from "./horizon";
 import type { NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
 import type { SentRecord } from "./sent-links";
@@ -280,6 +284,39 @@ async function main() {
   ok(`  ...at most ${MAX_RECEIPTS} of them`, readNothingNotes().length === MAX_RECEIPTS && !readNothingNotes().includes(id(1)));
   store.set(netKey("lumenia.returns.nothing"), '{"not":"a list"}');
   ok("  ...and garbage in storage reads as no notes, never a throw", same(readNothingNotes(), []));
+
+  console.log("\n[g] which money in was a link coming back");
+  const T = EXP + 60; // the second the ledger closed with the return in it
+  const row = (n: number, o: Partial<ActivityItem> = {}): ActivityItem => ({ id: `e${n}`, direction: "in", usd: "5.0000000", at: iso(T), ...o });
+  const receipts = (...ns: number[]): Record<string, LinkReturnReceipt> => Object.fromEntries(ns.map((n) => [id(n), { hash: H, at: T }]));
+  const marks = (items: ActivityItem[], rs: Record<string, LinkReturnReceipt>, records: Record<string, SentRecord>, addresses?: string[]) =>
+    markCameBack(items, rs, records, addresses).map((i) => i.cameBack ?? null);
+  ok("a row with the return's second and the link's amount is that link coming back", same(marks([row(1)], receipts(1), book(rec(1))), [id(1)]));
+  ok("  ...whatever way the amount is written ('5', '5.00', '5.0000000')", ["5", "5.0", "5.00", "5.0000000"].every((amount) => same(marks([row(1)], receipts(1), book(rec(1, { amount }))), [id(1)])));
+  ok("no receipt, no claim: the row stays 'received'", same(marks([row(1)], {}, book(rec(1))), [null]));
+  ok("another second, another amount or money going out is not it", same(marks([row(1, { at: iso(T + 1) }), row(2, { usd: "4.9999999" }), row(3, { direction: "out" })], receipts(1), book(rec(1))), [null, null, null]));
+  ok("two rows of that amount in that second and one link: either could be somebody's payment, so neither is named", same(marks([row(1), row(2)], receipts(1), book(rec(1))), [null, null]));
+  const twins = marks([row(1), row(2)], receipts(1, 2), book(rec(1), rec(2)));
+  ok("two equal links back in one second with two rows: both are links, one each", twins.every((m) => m !== null) && new Set(twins).size === 2);
+  ok("two equal links and one row: one of them went to another account, so nothing is named", same(marks([row(1)], receipts(1, 2), book(rec(1), rec(2))), [null]));
+  const potRec = rec(3, { amount: "9", slots: 3, perShare: "3" });
+  ok("a group link gives back up to its pot: one pot and one row in that second, and it is named", same(marks([row(1, { usd: "6.0000000" })], receipts(3), book(potRec)), [id(3)]) && same(marks([row(1, { usd: "9.0000000" })], receipts(3), book(potRec)), [id(3)]));
+  ok("  ...never for more than the pot held, nor for nothing", same(marks([row(1, { usd: "9.0000001" })], receipts(3), book(potRec)), [null]) && same(marks([row(1, { usd: "0.0000000" })], receipts(3), book(potRec)), [null]));
+  ok("  ...nor with a second unexplained row, nor with two pots", same(marks([row(1, { usd: "6" }), row(2, { usd: "2" })], receipts(3), book(potRec)), [null, null]) && same(marks([row(1, { usd: "6" })], receipts(3, 4), book(potRec, rec(4, { amount: "9", slots: 3 }))), [null]));
+  ok("a link and a pot back in the same second are told apart by the link's exact amount", same(marks([row(1, { usd: "6" }), row(2)], receipts(1, 3), book(rec(1), potRec)), [id(3), id(1)]));
+  ok("a link sent from an account these rows do not cover went back there, not here", same(marks([row(1)], receipts(1), book(rec(1, { fromAddress: "GOTHER" })), [ME]), [null]) && same(marks([row(1)], receipts(1), book(rec(1)), [ME, "GOTHER"]), [id(1)]));
+  ok("  ...and a record that does not say which account is still matched by second and amount", same(marks([row(1)], receipts(1), book(rec(1, { fromAddress: undefined })), [ME]), [id(1)]));
+  ok("a link this device took back is never told as having come back by itself", same(marks([row(1)], receipts(1), book(rec(1, { tookBackUsd: "5.0000000" }))), [null]));
+  ok("an amount that is not a plain decimal is skipped, never guessed", same(marks([row(1), row(2, { usd: "5e0" })], receipts(1), book(rec(1, { amount: "five" }))), [null, null]));
+  const input = [row(1)];
+  markCameBack(input, receipts(1), book(rec(1)));
+  ok("the rows handed in are left as they were", input[0]!.cameBack === undefined);
+  store.clear();
+  const untouched = [row(1)];
+  ok("with nothing kept on this device the very same list comes back", withReturns(untouched, [ME]) === untouched);
+  store.set(netKey("lumenia.sent"), JSON.stringify(book(rec(1))));
+  rememberReturn(id(1), { hash: H, at: T });
+  ok("from what this device keeps: the row is named", withReturns([row(1)], [ME])[0]!.cameBack === id(1));
   console.log("\n============================================================");
   if (failed === 0) console.log(` LINK RETURN SELF-TEST PASS (${passed}/${passed})`);
   else console.log(` LINK RETURN SELF-TEST FAIL: ${failed} of ${passed + failed}`);

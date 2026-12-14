@@ -19,12 +19,15 @@
  *   - the receipts (`rememberReturn`, `returnReceiptOf`) keep, on this device, the transaction that
  *     sent a link home, so /sent can show it. The escrow keeps one flag for claimed, taken back and
  *     returned, so a receipt is the only thing that licenses "came back to you".
+ *   - `markCameBack` pairs the receipts with the money-in rows they explain, so the activity list
+ *     and the notifications say "came back" instead of "received" (lib/horizon.ts `cameBack`).
  *   - `homeView` decides what /sent says about a link's way home, and `askOnceAboutSent` lets /sent
  *     ask the sponsor about a link past its expiry, once per page load.
  */
 import { escrowSendsLinksHome, loadReclaimableV2, type ReclaimableV2, type ReturnSupport } from "./lumendrop";
 
 export { escrowSendsLinksHome, supportFromSimulation, type ReturnSupport } from "./lumendrop";
+import type { ActivityItem } from "./horizon";
 import { activeNetwork, type NetworkConfig } from "./network";
 import { netKey } from "./scoped-store";
 import { readSentRecords, type SentRecord } from "./sent-links";
@@ -229,6 +232,78 @@ export function unexplainedSends(
     out.set(linkHex, { linkHex, group: typeof r.slots === "number", expiry });
   }
   return [...out.values()].sort((a, b) => b.expiry - a.expiry);
+}
+
+/* -------------------------- which money in was money back -------------------------- */
+
+/** A plain decimal amount in the smallest unit (seven places, like the asset), or null. */
+function unitsOf(amount: string): bigint | null {
+  const m = /^(\d+)(?:\.(\d{1,7}))?$/.exec(amount);
+  return m ? BigInt(m[1] ?? "0") * 10_000_000n + BigInt((m[2] ?? "").padEnd(7, "0")) : null;
+}
+
+/**
+ * Pure. The money-in rows that are a link coming back, marked with the link's id.
+ *
+ * The ledger shows a return as money in, like any other. What tells them apart is this device's
+ * receipt, whose second is the second the ledger closed with the return in it, the same one the row
+ * carries. Inside that second a one-to-one link comes back whole, so its row has exactly its amount;
+ * what a group link gives back is anything up to its pot, so it is named only when one pot and one
+ * row are left in that second. Whatever could be read two ways keeps saying "received": a plain word
+ * is never wrong, a wrong "came back" is.
+ *
+ * `addresses` are the accounts the rows were read from; a link sent from another one went back there.
+ */
+export function markCameBack(
+  items: readonly ActivityItem[],
+  receipts: Record<string, LinkReturnReceipt>,
+  records: Record<string, SentRecord>,
+  addresses?: readonly string[],
+): ActivityItem[] {
+  const bySecond = new Map<number, { linkHex: string; amount: bigint; group: boolean }[]>();
+  for (const r of Object.values(records)) {
+    if (!r || typeof r !== "object" || typeof r.balanceId !== "string") continue;
+    const linkHex = r.balanceId.toLowerCase();
+    const receipt = receipts[linkHex];
+    const amount = unitsOf(String(r.amount));
+    if (!receipt || amount === null || r.tookBackUsd) continue;
+    if (addresses && r.fromAddress && !addresses.includes(r.fromAddress)) continue;
+    const same = bySecond.get(receipt.at) ?? [];
+    if (!same.some((x) => x.linkHex === linkHex)) same.push({ linkHex, amount, group: typeof r.slots === "number" });
+    bySecond.set(receipt.at, same);
+  }
+  if (bySecond.size === 0) return [...items];
+
+  const cameBack = new Map<ActivityItem, string>();
+  for (const [second, links] of bySecond) {
+    const rows = items
+      .filter((i) => i.direction === "in" && Math.floor(Date.parse(i.at) / 1000) === second)
+      .map((item) => ({ item, amount: unitsOf(item.usd) }));
+    const singles = links.filter((l) => !l.group);
+    for (const amount of new Set(singles.map((l) => l.amount))) {
+      const back = singles.filter((l) => l.amount === amount);
+      const paid = rows.filter((r) => r.amount === amount);
+      // As many rows as links: each is one of them. Any other count, and a row could be somebody's payment.
+      if (back.length === paid.length) paid.forEach((r, i) => cameBack.set(r.item, back[i]!.linkHex));
+    }
+    const pots = links.filter((l) => l.group);
+    const left = rows.filter((r) => !cameBack.has(r.item));
+    const [pot] = pots;
+    const [row] = left;
+    if (pots.length === 1 && left.length === 1 && pot && row && row.amount !== null && row.amount > 0n && row.amount <= pot.amount) {
+      cameBack.set(row.item, pot.linkHex);
+    }
+  }
+  return items.map((i) => {
+    const linkHex = cameBack.get(i);
+    return linkHex ? { ...i, cameBack: linkHex } : i;
+  });
+}
+
+/** `markCameBack` from what this device keeps. Reads storage only: no request, and no receipt means no change. */
+export function withReturns(items: ActivityItem[], addresses?: readonly string[]): ActivityItem[] {
+  const receipts = readReturnReceipts();
+  return Object.keys(receipts).length === 0 ? items : markCameBack(items, receipts, readSentRecords(), addresses);
 }
 
 /* ------------------------------- when the app opens ------------------------------- */
