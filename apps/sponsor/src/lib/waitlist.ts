@@ -19,16 +19,27 @@
  * change a number somebody else is relying on.
  */
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { storeCommand } from "./store-command.js";
 
 const LISTS = new Set<string>(["waitlist", "cashout", "pilot"]);
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /**
- * Returns whether this address was NEW to the list. The caller uses it to decide whether anyone
- * needs telling: a set makes a repeat sign-up a no-op, and a repeat should not become a repeat
- * notification.
+ * The most addresses one list keeps. Far above the people who have ever asked, and small for the
+ * store it shares with the rate limits and the budgets: anybody can post here, so without a bound
+ * the lists grow for as long as somebody keeps inventing addresses.
  */
-export async function saveContact(list: string, email: string): Promise<{ ok: true; added: boolean }> {
+export const MAX_PER_LIST = 5_000;
+
+/** `added`: the address was NEW to the list. `ok: false`: it was not kept, and `reason` may be shown. */
+export type SavedContact = { ok: true; added: boolean } | { ok: false; reason: string };
+
+/**
+ * Put an address on a list. The caller uses `added` to decide whether anyone needs telling: a set
+ * makes a repeat sign-up a no-op, and a repeat should not become a repeat notification. An address
+ * the store did not take is never answered as kept (it used to be, with only a log line left).
+ */
+export async function saveContact(list: string, email: string): Promise<SavedContact> {
   if (!LISTS.has(list)) throw new Error("unknown list");
   const clean = email.trim().toLowerCase();
   if (clean.length > 200 || !EMAIL_RE.test(clean)) throw new Error("invalid email");
@@ -39,17 +50,18 @@ export async function saveContact(list: string, email: string): Promise<{ ok: tr
     console.log(`[contact:${list}] ${clean}`);
     return { ok: true, added: true };
   }
-  const res = await fetch(`${kv.url}/sadd/lumenia:${list}/${encodeURIComponent(clean)}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) {
-    console.log(`[contact:${list}] ${clean} (store returned ${res.status})`);
-    return { ok: true, added: false };
+  const key = `lumenia:${list}`;
+  try {
+    if (Number(await storeCommand(kv, ["SCARD", key], "contact store")) >= MAX_PER_LIST) {
+      console.error(`[contact:${list}] the list is full at ${MAX_PER_LIST} addresses: nothing was added`);
+      return { ok: false, reason: "This list is full right now." };
+    }
+    // SADD answers 1 for a new member, 0 for one that was already there.
+    return { ok: true, added: Number(await storeCommand(kv, ["SADD", key, clean], "contact store")) === 1 };
+  } catch (e) {
+    console.error(`[contact:${list}] ${e instanceof Error ? e.message : String(e)}`);
+    return { ok: false, reason: "This could not be saved. Try again in a minute." };
   }
-  // Upstash SADD answers 1 for a new member, 0 for one that was already there.
-  const body = (await res.json().catch(() => ({}))) as { result?: number };
-  return { ok: true, added: body.result === 1 };
 }
 
 /**
@@ -62,13 +74,6 @@ export async function listContacts(list: string): Promise<string[]> {
   if (!LISTS.has(list)) throw new Error("unknown list");
   const kv = kvConfigFromEnv();
   if (!kv) throw new Error("contact store not configured (KV_REST_API_URL / KV_REST_API_TOKEN)");
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([["SMEMBERS", `lumenia:${list}`]]),
-  });
-  if (!res.ok) throw new Error(`contact store returned ${res.status}`);
-  const [first] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
-  if (first?.error) throw new Error(`contact store error: ${first.error}`);
-  return Array.isArray(first?.result) ? first.result.map(String).sort() : [];
+  const members = await storeCommand(kv, ["SMEMBERS", `lumenia:${list}`], "contact store");
+  return Array.isArray(members) ? members.map(String).sort() : [];
 }

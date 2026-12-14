@@ -36,7 +36,7 @@ import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { handleProofMessage, proofNonce } from "./lib/handles.js";
 import { idForEmail } from "./lib/recovery-otp.js";
 import { putBox } from "./lib/recovery-store.js";
-import { saveContact, listContacts } from "./lib/waitlist.js";
+import { saveContact, listContacts, MAX_PER_LIST } from "./lib/waitlist.js";
 import { pilotListLines, pilotStatusLines, waitlistLines } from "./lib/pilot-report.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import worker, { resetHealthCache, withPilotSlot } from "./worker.js";
@@ -50,9 +50,9 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL, and EVAL of the code
- * module's two fenced scripts) and the single-command
- * paths (`/get/<key>`, `/set/<key>?EX=` with the value as the body, `/del/<key>`, `/sadd/<key>/<m>`).
+ * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SCARD/SMEMBERS/GETDEL, and EVAL of
+ * the code module's two fenced scripts) and the single-command paths (`/get/<key>`,
+ * `/set/<key>?EX=` with the value as the body, `/del/<key>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
  *
@@ -118,13 +118,6 @@ function installFakeKv(
       ttls.delete(key);
       return ok({ result: had ? 1 : 0 });
     }
-    if (cmd === "sadd" && key && member !== undefined) {
-      const set = sets.get(key) ?? new Set<string>();
-      const added = !set.has(member);
-      set.add(member);
-      sets.set(key, set);
-      return ok({ result: added ? 1 : 0 });
-    }
     const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
     const results = cmds.map((c) => {
       const [op, k, arg] = c;
@@ -176,6 +169,14 @@ function installFakeKv(
         case "PEXPIRE":
           // The windows of the limiter and the code budgets. Time does not pass in this fake.
           return { result: store.has(k!) ? 1 : 0 };
+        case "SADD": {
+          const set = sets.get(k!) ?? new Set<string>();
+          const added = set.has(arg!) ? 0 : 1;
+          sets.set(k!, set.add(arg!));
+          return { result: added };
+        }
+        case "SCARD":
+          return { result: sets.get(k!)?.size ?? 0 };
         case "SMEMBERS":
           return { result: [...(sets.get(k!) ?? new Set<string>())] };
         case "SCAN": {
@@ -1527,7 +1528,7 @@ async function answerMailChecks(): Promise<void> {
  * ------------------------------------------------------------------------------------------ */
 async function ownerCliChecks(): Promise<void> {
   console.log("[20] the owner CLI: counts per state, where each asked from, and the no-account waitlist");
-  const { store } = installFakeKv();
+  const { store, sets } = installFakeKv();
   process.env.STELLAR_NETWORK = "mainnet";
   const [P, A, D, R] = [0, 1, 2, 3].map(() => Keypair.random().publicKey()) as [string, string, string, string];
   store.set(`pilot:mainnet:status:${P}`, "pending");
@@ -1566,6 +1567,18 @@ async function ownerCliChecks(): Promise<void> {
     wl.length === 3 && wl[0]!.startsWith("waitlist: 2 address(es)") && wl[1] === "  amy@example.test" && wl[2] === "  zed@example.test",
     wl.join(" | "),
   );
+  // Anybody can post an address here, so a list has an end, and an address that was not kept is said not to be.
+  const twice = await saveContact("pilot", "AMY@example.test ");
+  check("the same address twice is on the list once, and is no news the second time", twice.ok && !twice.added, JSON.stringify(twice));
+  sets.set("lumenia:cashout", new Set(Array.from({ length: MAX_PER_LIST }, (_, i) => `${i}@example.test`)));
+  const full = await post("/waitlist", { list: "cashout", email: "one-more@example.test" }, "203.0.113.90");
+  check(
+    "a full list takes nobody else, and says so with a 503",
+    full.status === 503 && full.json.error === "This list is full right now." && sets.get("lumenia:cashout")!.size === MAX_PER_LIST,
+    JSON.stringify(full),
+  );
+  const other = await post("/waitlist", { list: "waitlist", email: "new@example.test" }, "203.0.113.91");
+  check("...while the other lists go on", other.status === 200, String(other.status));
   const st = pilotStatusLines("mainnet", R, await pilotStatus(R), await getPilotSrc(R));
   check("'pilot status' prints revoked and src", st.includes("  revoked:  true") && st.includes("  src:      -"), st.join(" | "));
   const sa = pilotStatusLines("mainnet", A, await pilotStatus(A), await getPilotSrc(A));
