@@ -22,9 +22,7 @@
  * connections from a signed read. Nothing here is mocked, and an unanswerable question renders as
  * "we don't know" rather than as a confident empty.
  */
-import { Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
 import { Mascot } from "../../../components/brand/Mascot";
@@ -34,21 +32,6 @@ import { AccountsCard } from "../../../components/brand/AccountsCard";
 import { WaysBackIn } from "../../../components/brand/WaysBackIn";
 import { DisconnectButton } from "../../../components/brand/DisconnectButton";
 import { ThemeToggle } from "../../../components/site/ThemeToggle";
-
-/**
- * The OAuth round trip lands back here as `?connected=<ticket>&provider=<p>`. useSearchParams is a
- * prerender bailout, so it is isolated behind its own Suspense boundary and nothing else on the
- * page pays for it.
- */
-function ConnectionsRegion() {
-  const params = useSearchParams();
-  return (
-    <WaysBackIn
-      connectedTicket={params.get("connected") ?? undefined}
-      ticketProvider={params.get("provider") ?? undefined}
-    />
-  );
-}
 
 /**
  * The way to the browser extension's install page. Shown with or without an account here, because
@@ -110,9 +93,7 @@ export default function SettingsPage() {
       <HandleCard />
       <AccountsCard />
 
-      <Suspense fallback={null}>
-        <ConnectionsRegion />
-      </Suspense>
+      <WaysBackIn />
 
       {/* 4. This device. Appearance and language are here because they are device settings, not
           money settings — and because leaving the device needs a home that is not three disclosures

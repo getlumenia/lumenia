@@ -604,6 +604,55 @@ function pagesAndWords(): void {
   ok("the website section: the email each account was backed up with", privacy.includes("This browser keeps, for each account on it, the email it was backed up with."));
 }
 
+/** The address bar and the tab's storage, faked: what a ticket leaves behind in each. */
+async function connectReturns(): Promise<void> {
+  console.log("\n[23] coming back from Google, GitHub or X (lib/connect-return.ts)");
+  // Imported here and not at the top: it reaches lib/network.ts, and theAsk() sets that one's host first.
+  const { CONNECT_RETURN_TTL_MS, dropConnectReturn, readConnectReturn, takeConnectReturn } = await import("./connect-return");
+  const card = code(source("components", "brand", "WaysBackIn.tsx"));
+  ok("the card reads the ticket through that module, and puts it in no address of its own", /takeConnectReturn\(\)/.test(card) && !/connected=/.test(card));
+  const ticket = "ab".repeat(24);
+  const read = readConnectReturn(`https://app.test/settings#connected=${ticket}&provider=github`);
+  ok("the ticket is read from after the #", read?.ticket === ticket && read.provider === "github");
+  ok("an older sponsor's query still works", readConnectReturn(`https://app.test/settings?connected=${ticket}&provider=x`)?.provider === "x");
+  ok("a provider this app does not know is no name to show", readConnectReturn(`https://app.test/settings#connected=${ticket}&provider=constructor`)?.provider === null);
+  ok(
+    "anything not shaped like a ticket is nothing",
+    ["", "#", "#connected=", "#connected=ABC", `#connected=${ticket}%22`, "#send"].every((h) => readConnectReturn(`https://app.test/settings${h}`) === null) &&
+      readConnectReturn("not an address") === null,
+  );
+
+  const kept = new Map<string, string>();
+  const bar = { href: `https://app.test/settings#connected=${ticket}&provider=google` };
+  const scope = globalThis as unknown as { window?: unknown; sessionStorage?: unknown };
+  const before = { window: scope.window, sessionStorage: scope.sessionStorage };
+  scope.window = {
+    location: { get href() { return bar.href; }, pathname: "/settings" },
+    history: { replaceState: (_state: unknown, _title: string, path: string) => { bar.href = `https://app.test${path}`; } },
+  };
+  scope.sessionStorage = {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  try {
+    ok("reading it takes it out of the address bar at once", takeConnectReturn(1_000)?.ticket === ticket && bar.href === "https://app.test/settings");
+    ok("it waits for the account to be unlocked on another page", takeConnectReturn(60_000)?.ticket === ticket);
+    ok("but never longer than the sponsor keeps it", takeConnectReturn(1_000 + CONNECT_RETURN_TTL_MS) === null && kept.size === 0);
+    bar.href = `https://app.test/settings#connected=${ticket}&provider=google`;
+    takeConnectReturn(2_000);
+    dropConnectReturn();
+    ok("a spent one is gone: a reload tries nothing", takeConnectReturn(2_001) === null && kept.size === 0);
+    scope.sessionStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+    bar.href = `https://app.test/settings#connected=${ticket}&provider=google`;
+    const once = takeConnectReturn(3_000);
+    dropConnectReturn();
+    ok("with storage switched off it is used once and nothing breaks", once?.ticket === ticket && takeConnectReturn(3_001) === null);
+  } finally {
+    Object.assign(scope, before);
+  }
+}
+
 async function main(): Promise<void> {
   console.log("============================================================");
   console.log(" SELF-TEST: who may switch to real money (pilot on, pilot retired)");
@@ -657,6 +706,7 @@ async function main(): Promise<void> {
   await theAsk();
   smallRules();
   pagesAndWords();
+  await connectReturns();
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} PILOT ACCESS SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);
