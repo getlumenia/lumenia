@@ -1015,6 +1015,16 @@ async function main() {
     check("TRY_AGAIN_LATER raises 'busy'", busy.busy, busy.message);
     const wrong = await outcomeOf(() => relayReclaimHandler(TESTNET, realSigner, { xdr: buildReclaim({ fn: "deposit" }).toXDR(), senderPublicKey: sender.publicKey() }, depsFor().deps));
     check("a non-reclaim method is still refused before any simulation", /only reclaim\/reclaim_pool/.test(wrong.message), wrong.message);
+
+    // A fee bump parses as a transaction too and has no `source` of its own: the refusal was a TypeError's text.
+    const bumped = (inner: Transaction): string => TransactionBuilder.buildFeeBumpTransaction(sender, feeBumpBase(inner), inner, TESTNET.networkPassphrase).toXDR();
+    for (const [route, handler, inner] of [
+      ["/v2-reclaim", relayReclaimHandler, buildReclaim({ fee: "1000000" })],
+      ["/v2-deposit", relayDepositHandler, buildInvoke({ fn: "deposit", args: [Address.fromString(sender.publicKey()).toScVal(), link(), i128(usdc(1)), expiry] })],
+    ] as const) {
+      const o = await outcomeOf(() => handler(TESTNET, realSigner, { xdr: bumped(inner), senderPublicKey: sender.publicKey() }, depsFor().deps));
+      check(`${route}: a fee bump in place of the transaction is refused in words that say what to send`, o.message === "send the signed transaction itself, not a fee bump", o.message);
+    }
   }
 
   console.log("[12] /v2-deposit moves only the sender's own USDC, and its bound never fails open");

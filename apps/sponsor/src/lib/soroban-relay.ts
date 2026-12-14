@@ -9,7 +9,7 @@
  * two claim methods, valid 32-byte link + 64-byte sig. The sponsor sources the tx (pays fees) and
  * can never lose value — it holds no USDC in this path.
  */
-import { rpc, Address, Contract, TransactionBuilder, scValToNative, xdr, type Account, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
+import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
@@ -778,6 +778,16 @@ export async function relayClaimHandler(
   }
 }
 
+/**
+ * The sender's own signed transaction. A fee bump of it parses too, and has no `source` of its own: the
+ * first check below then stopped on "Cannot read properties of undefined" where it should say what to send.
+ */
+function signedInner(config: SponsorConfig, envelope: string): Transaction {
+  const tx = TransactionBuilder.fromXDR(envelope, config.networkPassphrase);
+  if (!(tx instanceof Transaction)) throw new Error("send the signed transaction itself, not a fee bump");
+  return tx;
+}
+
 export interface RelayDepositInput {
   /** The sender-signed, fully-assembled inner deposit tx (base64 XDR). */
   xdr: string;
@@ -800,7 +810,7 @@ export async function relayDepositHandler(
   deps: RelayDeps = {},
 ): Promise<RelayClaimResult> {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
-  const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
+  const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
   if (inner.operations.length !== 1) throw new Error("deposit tx must have exactly 1 op");
@@ -992,7 +1002,7 @@ export async function relayReclaimHandler(
   deps: RelayDeps = {},
 ): Promise<RelayClaimResult> {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
-  const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
+  const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
   if (inner.operations.length !== 1) throw new Error("reclaim tx must have exactly 1 op");
