@@ -37,7 +37,7 @@
   "apps/web test:claimpw": 13,
   "apps/web test:sendrefusal": 39,
   "apps/web test:receive": 36,
-  "apps/web test:horizon": 112,
+  "apps/web test:horizon": 124,
   "apps/web test:claimerr": 102,
   "apps/web test:suggest": 8,
   "apps/web test:txguard": 48,

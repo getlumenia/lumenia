@@ -172,6 +172,8 @@ async function submitOutcomes(): Promise<void> {
     ledger?: number;
     tx?: Record<string, { status: number; successful?: boolean } | "throw">;
     account?: { status: number; sequence?: string } | "throw";
+    /** The account's own list of transactions, newest first. */
+    list?: Record<string, unknown>[] | "throw";
   }) => {
     const seen: string[] = [];
     const impl = (async (input: RequestInfo | URL) => {
@@ -187,6 +189,11 @@ async function submitOutcomes(): Promise<void> {
         if (a === "throw") throw new TypeError("Failed to fetch");
         if (!a) return new Response(JSON.stringify({ status: 404 }), { status: 404 });
         return new Response(JSON.stringify({ successful: a.successful }), { status: a.status });
+      }
+      if (/\/accounts\/\w+\/transactions\?/.test(url)) {
+        if (o.list === "throw") throw new TypeError("Failed to fetch");
+        if (!o.list) return new Response("down", { status: 503 });
+        return new Response(JSON.stringify({ _embedded: { records: o.list } }), { status: 200 });
       }
       if (url.includes("/accounts/")) {
         const a = o.account;
@@ -227,6 +234,50 @@ async function submitOutcomes(): Promise<void> {
     "its sequence number was used and neither hash is known: unknown, never a guess about whose it was",
     (await outcome(horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "101" } }))) === "unknown",
   );
+  {
+    /* The fourth read: whose transaction used the number. Records as Horizon wrote them for a
+       fee-bumped payment (testnet, 2026-12-14): the outer hash names the record, the inner one is in it. */
+    const USED = { closedAt: MAX_TIME - 100, account: { status: 200, sequence: "103" } };
+    const entry = (sequence: string, o: { outer?: string; inner?: string; ok?: boolean; source?: string } = {}) => ({
+      hash: o.outer ?? "ee".repeat(32),
+      source_account: o.source ?? SOURCE,
+      source_account_sequence: sequence,
+      successful: o.ok ?? true,
+      ...(o.inner ? { inner_transaction: { hash: o.inner }, fee_bump_transaction: { hash: o.outer ?? "ee".repeat(32) } } : {}),
+    });
+    ok(
+      "another payment of the same account used its number: failed, at once, whatever its deadline (it can never land now)",
+      (await outcome(horizon({ ...USED, list: [entry("103"), entry("102"), entry("101", { inner: "11".repeat(32) }), entry("100")] }))) === "failed",
+    );
+    ok(
+      "...also when that other payment itself failed: a failed one uses up its number too",
+      (await outcome(horizon({ ...USED, list: [entry("101", { ok: false })] }))) === "failed",
+    );
+    ok(
+      "the list names it when the look by hash did not: landed, by our own hash under the sponsor's",
+      (await outcome(horizon({ ...USED, list: [entry("102"), entry("101", { inner: INNER })] }), { hashes: [INNER] })) === "landed",
+    );
+    ok("...by the sponsor's hash", (await outcome(horizon({ ...USED, list: [entry("101", { outer: OUTER, inner: "22".repeat(32) })] }), { hashes: [OUTER.toUpperCase()] })) === "landed");
+    ok("...and failed when it is ours and it failed", (await outcome(horizon({ ...USED, list: [entry("101", { inner: INNER, ok: false })] }))) === "failed");
+    ok(
+      "a list that does not show the number answers nothing: unknown",
+      (await outcome(horizon({ ...USED, list: [entry("103"), entry("102")] }))) === "unknown" && (await outcome(horizon({ ...USED, list: [] }))) === "unknown",
+    );
+    ok(
+      "somebody else's transaction with the same number, paid TO this account, is not its own: unknown",
+      (await outcome(horizon({ ...USED, list: [entry("101", { source: "GSOMEBODYELSE" })] }))) === "unknown",
+    );
+    ok("a list that cannot be read: unknown", (await outcome(horizon({ ...USED, list: "throw" }))) === "unknown");
+    const damaged = { ...entry("101"), successful: undefined };
+    ok("a record that does not say how it ended: unknown", (await outcome(horizon({ ...USED, list: [damaged] }))) === "unknown");
+    const h = horizon({ ...USED, list: [entry("101")] });
+    await outcome(h);
+    const asked = h.seen[h.seen.length - 1] ?? "";
+    ok("failed ones are asked for too, newest first", asked.includes(`/accounts/${SOURCE}/transactions?`) && asked.includes("include_failed=true") && asked.includes("order=desc"), asked);
+    const unused = horizon({ closedAt: MAX_TIME - 100, account: { status: 200, sequence: "100" }, list: [] });
+    await outcome(unused);
+    ok("a number nobody used needs no fourth read", !unused.seen.some((u) => u.includes("/transactions?")));
+  }
   ok("the source account unreadable: unknown", (await outcome(horizon({ closedAt: MAX_TIME + 999, account: "throw" }))) === "unknown");
   ok("the source account answering 500: unknown", (await outcome(horizon({ closedAt: MAX_TIME + 999, account: { status: 500 } }))) === "unknown");
   ok("a payer's account that is gone: unknown (a payment does not close its source)", (await outcome(horizon({ closedAt: MAX_TIME + 999, account: { status: 404 } }))) === "unknown");
@@ -298,6 +349,14 @@ async function submitOutcomes(): Promise<void> {
     "the primary down, the payment on nobody's ledger: unknown, never 'failed' on a second provider's word",
     (await outcome2(horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "100" } }), horizon({ closedAt: "error", account: "throw" }))) === "unknown",
   );
+  {
+    const list = [{ hash: "ee".repeat(32), source_account: SOURCE, source_account_sequence: "101", successful: true }];
+    const used = { closedAt: MAX_TIME - 10, account: { status: 200, sequence: "101" } };
+    ok(
+      "whose transaction used the number is the primary's to say: a second provider's list is never asked",
+      (await outcome2(horizon({ ...used, list }), horizon(used))) === "unknown" && (await outcome2(horizon(used), horizon({ ...used, list }))) === "failed",
+    );
+  }
   ok(
     "a sweep, the primary down, a second provider that has never seen the account: unknown, the key stays",
     (await outcome2(horizon({ closedAt: MAX_TIME + 999, ledger: BORN + 500, account: { status: 404 } }), horizon({ closedAt: "error", account: "throw" }), sweep)) === "unknown",

@@ -398,17 +398,20 @@ export async function loadBalanceClaimer(
  *
  *   "landed"   it is in a ledger and it succeeded (for a sweep: the account it closes is gone)
  *   "failed"   it can no longer move anything: it was applied and failed, or no ledger can include it
- *              any more (its time bound has passed and its sequence number was never used)
+ *              any more (its time bound has passed and its sequence number was never used, or another
+ *              transaction of the same account used that number)
  *   "pending"  not seen yet, and it may still be included: say so and wait, never "send it again"
  *   "unknown"  we could not finish asking, or the answer would be a guess
  *
- * THREE READS, NOT ONE. A 404 for the hash is both "not yet" and "never" until the transaction's own
- * time bound has passed, so the latest LEDGER's close time is read first (ledger time decides a time
- * bound, and this device's clock can be minutes off), then each hash, then the source account: a
- * transaction applies only while its sequence number is the account's next one, so an account that
- * has moved past it has applied SOMETHING with that number, and if Horizon cannot name it by either
- * hash this answers "unknown" rather than guess whose it was. The margin covers one Horizon instance
- * behind a load balancer lagging the one that answered the ledger read.
+ * THREE READS, AND SOMETIMES A FOURTH. A 404 for the hash is both "not yet" and "never" until the
+ * transaction's own time bound has passed, so the latest LEDGER's close time is read first (ledger
+ * time decides a time bound, and this device's clock can be minutes off), then each hash, then the
+ * source account: a transaction applies only while its sequence number is the account's next one, so
+ * an account that has moved past it has applied SOMETHING with that number. Which one is the fourth
+ * read, the account's own list (numberTakenBy): this transaction after all, or another one of the
+ * same account, after which this one can never land. A list that does not show the number answers
+ * "unknown", never a guess. The margin covers one Horizon instance behind a load balancer lagging
+ * the one that answered the ledger read.
  *
  * `closesSource` is for the sweep, whose success merges its own source away: a 404 for that account
  * is the merge, and an account still there with its sequence used means the sweep did not land.
@@ -421,7 +424,7 @@ export async function loadBalanceClaimer(
  * WHO IS ASKED (lib/failover.ts rules 7 and 9). A record of the transaction is a fact, so the hash
  * is looked up with failover: these are the reads that settle a send whose answer was lost, and
  * the primary that lost it is the one most likely to be down. "It did not happen" is read off the
- * ledger time and the account, and those two are asked of the primary alone, so the three reads
+ * ledger time and the account, and those are asked of the primary alone, so the reads
  * never mix a fresh provider's clock with a stale provider's account. With the primary down the
  * answer is "landed", "pending" or "unknown", never "failed". `fetchImpl` and `primaryFetchImpl`
  * exist for the self-tests; one `fetchImpl` alone stands for one provider and answers every read.
@@ -439,6 +442,29 @@ function createdInLedger(sequence: string): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whose transaction used `sequence` of `source`, read off one page of the account's newest ones:
+ * "failed" ones are asked for too, because a transaction that fails uses up its number all the same.
+ * Null when the page does not show that number, which is no answer.
+ */
+async function numberTakenBy(
+  ask: (path: string) => Promise<Response>,
+  source: string,
+  sequence: string,
+): Promise<{ hashes: string[]; successful: boolean } | null> {
+  const res = await ask(`/accounts/${encodeURIComponent(source)}/transactions?order=desc&limit=200&include_failed=true`);
+  if (!res.ok) return null;
+  const page = (await res.json()) as { _embedded?: { records?: unknown } };
+  const records = Array.isArray(page?._embedded?.records) ? (page._embedded.records as Record<string, unknown>[]) : [];
+  // The list also holds what others sent TO this account; only its own transactions use its numbers.
+  const tx = records.find((r) => r?.source_account === source && String(r?.source_account_sequence) === sequence);
+  if (!tx || typeof tx.successful !== "boolean") return null;
+  // Under a fee bump the record is named by the outer hash, and carries both.
+  const hashOf = (v: unknown) => (v as { hash?: unknown } | null | undefined)?.hash;
+  const hashes = [tx.hash, hashOf(tx.inner_transaction), hashOf(tx.fee_bump_transaction)].filter((h): h is string => typeof h === "string");
+  return hashes.length > 0 ? { hashes, successful: tx.successful } : null;
 }
 
 export async function loadSubmitOutcome(
@@ -500,7 +526,14 @@ export async function loadSubmitOutcome(
   } catch {
     return "unknown";
   }
-  if (used) return check.closesSource ? "failed" : "unknown";
+  if (used) {
+    if (check.closesSource) return "failed";
+    // 4. Its number is gone: this transaction, or another one of the same account that took its place.
+    const took = await numberTakenBy(fromPrimary, check.source, check.sequence).catch(() => null);
+    if (!took) return "unknown";
+    const ours = check.hashes.some((h) => took.hashes.includes(h.toLowerCase()));
+    return ours && took.successful ? "landed" : "failed";
+  }
   if (check.maxTime > 0 && closedAt !== null && closedAt > check.maxTime + marginS) return "failed";
   return "pending";
 }
