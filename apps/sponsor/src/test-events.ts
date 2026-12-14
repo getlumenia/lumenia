@@ -92,9 +92,9 @@ check("refuses an unknown one", !accepts("password_typed"));
 check("refuses a missing one", !accepts(""));
 
 console.log("\n[2] events are COUNTED, not just logged");
-await recordEvent({ event: "claim_opened", cid: "aaaa1111" });
-await recordEvent({ event: "claim_opened", cid: "bbbb2222" });
-await recordEvent({ event: "claim_succeeded", cid: "aaaa1111", aid: "1111111111111111" });
+await recordEvent({ event: "claim_opened", cid: "aaaa1111aaaa1111" });
+await recordEvent({ event: "claim_opened", cid: "bbbb2222bbbb2222" });
+await recordEvent({ event: "claim_succeeded", cid: "aaaa1111aaaa1111", aid: "1111111111111111" });
 let s = (await eventsSummary())!;
 check("two opens counted", s.totals.claim_opened === 2, `got ${s.totals.claim_opened}`);
 check("one success counted", s.totals.claim_succeeded === 1);
@@ -323,7 +323,7 @@ console.log("\n[17] fields the allowlist does not name are dropped: an amount, a
    so the guarantee has to hold on this side too: a beacon is an event name and hashed ids, whatever a caller adds. */
 const LEAKY = {
   event: "claim_opened",
-  cid: "1eaf0001",
+  cid: "1eaf00011eaf0001",
   amount: "4.20",
   usd: 999,
   url: "https://getlumenia.com/v2/c/abc?a=4.20#SECRET",
@@ -348,7 +348,7 @@ const leakIssued = JSON.stringify(kv.log.slice(logBeforeLeak));
 const leakMarkers = ["4.20", "999", "http", "#", "SECRET", "Mallory", "amount", "usd"];
 check(
   "handleEvent drops an unknown field such as amount: the log line is the event and its hashed id only",
-  leakLines.length === 1 && leakLines[0] === '[event] {"event":"claim_opened","cid":"1eaf0001","aid":null}',
+  leakLines.length === 1 && leakLines[0] === '[event] {"event":"claim_opened","cid":"1eaf00011eaf0001","aid":null}',
   leakLines.join(" | "),
 );
 check("...and no counter command recordEvent issues carries the amount, the URL, the key or the name", leakMarkers.every((m) => !leakIssued.includes(m)), leakIssued);
@@ -358,7 +358,7 @@ delete process.env.KV_REST_API_URL;
 delete process.env.KV_REST_API_TOKEN;
 let threw = false;
 try {
-  await recordEvent({ event: "claim_opened", cid: "aaaa1111" });
+  await recordEvent({ event: "claim_opened", cid: "aaaa1111aaaa1111" });
 } catch {
   threw = true;
 }

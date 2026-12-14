@@ -133,8 +133,8 @@ export function durationBucket(seconds: number): DurationBucket {
   return "120+";
 }
 
-/** A hashed id is 16 lowercase hex characters. Anything else is not one of ours. */
-const HASH_RE = /^[0-9a-f]{1,32}$/;
+/** A hashed id is 16 lowercase hex characters (apps/web/lib/events.ts). Anything else is not one of ours. */
+const HASH_RE = /^[0-9a-f]{16}$/;
 
 const DAY_TTL_SECONDS = 180 * 24 * 60 * 60;
 
@@ -345,6 +345,7 @@ export interface EventsSummary {
   organic: {
     claimed: number;
     referral: number;
+    /** `funnel.both` less the seeded ones: accounts that claimed AND did something, not `funnel.acted`. */
     acted: number;
   };
   /**
