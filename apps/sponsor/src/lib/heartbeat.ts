@@ -10,6 +10,8 @@
  *   - GET /health unreachable (after retries), not 200, or not JSON;
  *   - /health names another network than the one asked;
  *   - a halt is on (env `SPONSOR_HALT` or the `sponsor:halt` KV key);
+ *   - the sponsor cannot sign (`ok` is false, or `signer.available` is false: a KMS outage, a disabled
+ *     key), so every value route fails. A Worker too old to report either is not a finding;
  *   - `watchdog.lastRun` missing, unparseable, in the future, or older than 35 minutes (the Worker's
  *     watchdog cron is every 15 minutes, so one missed run is tolerated and two are not);
  *   - `watchdog.lastFullRun` missing, in the future, or older than 3 hours;
@@ -60,6 +62,7 @@ export type FindingCode =
   | "not_json"
   | "wrong_network"
   | "halted"
+  | "signer_unavailable"
   | "watchdog_missing"
   | "watchdog_future"
   | "watchdog_stale"
@@ -128,6 +131,11 @@ export function evaluateHealth(target: HeartbeatTarget, r: HealthReading, nowMs:
   const halt = (h.halt ?? null) as { halted?: unknown; source?: unknown; reason?: unknown } | null;
   if (halt && halt.halted === true) {
     f("halted", `halt is ON (source ${String(halt.source ?? "unknown")}${typeof halt.reason === "string" && halt.reason ? `, reason: ${halt.reason}` : ""})`);
+  }
+
+  const signer = (h.signer ?? null) as { available?: unknown } | null;
+  if (h.ok === false || signer?.available === false) {
+    f("signer_unavailable", `the sponsor cannot sign (ok=${String(h.ok)}, signer.available=${String(signer?.available)}): every value route fails until the signer is back`);
   }
 
   const ref = r.serverDate ?? nowMs;

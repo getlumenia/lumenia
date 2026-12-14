@@ -251,6 +251,13 @@ async function main(): Promise<void> {
       check("and on testnet, where unconfigured alerting alone is no finding", codes(testnet, withMail("testnet", REFUSED)).map((f) => f.code).join() === "owner_mail_refused" && codes(testnet, health("testnet", { alerting: { configured: false, missing: ["RESEND_API_KEY"] } })).length === 0);
       check("a time that is no time is not repeated into the issue", !renderIssue(codes(mainnet, withMail("mainnet", { accepted: false, at: "@everyone <b>", status: 429 })), iso(0)).body.includes("@everyone"));
 
+      const cannotSign = (over: Record<string, unknown>) => codes(mainnet, health("mainnet", over)).map((f) => f.code).join();
+      check(
+        "the second watcher names a sponsor that cannot sign, from either field, as the workflow does",
+        cannotSign({ ok: false, signer: { kind: "kms", available: false } }) === "signer_unavailable" && cannotSign({ ok: false }) === "signer_unavailable" && cannotSign({ ok: true, signer: { kind: "kms", available: false } }) === "signer_unavailable",
+      );
+      check("and says nothing about a Worker too old to report either", cannotSign({ ok: undefined, signer: undefined }) === "");
+
       answers.testnet = withMail("testnet", null);
       answers.mainnet = withMail("mainnet", REFUSED);
       const cli = await new Promise<{ exit: number | null; out: string }>((resolve) => {
