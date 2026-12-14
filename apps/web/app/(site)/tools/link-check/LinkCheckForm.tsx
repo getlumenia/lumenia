@@ -6,10 +6,13 @@
  * disclosure below says so. Which link it is: lib/pasted-link.ts. What the answer says:
  * lib/link-check.ts.
  *
+ * An answer belongs to the text it was asked about. It goes as soon as the box changes, and one that
+ * arrives after that is not shown: "still waiting" must never stand under another link.
+ *
  * The code that reads the ledger is fetched when somebody reaches for the box, not with the page
  * (lib/on-demand.ts): most visitors read this page and leave.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { answerWords, checkLink, type LinkAnswer } from "../../../../lib/link-check";
 import { mainnetConfig, testnetConfig } from "../../../../lib/network";
 import { escrowSendsLinksHome, loadDrop, loadLinkStatus, loadPool, warmLedger } from "../../../../lib/on-demand";
@@ -36,9 +39,17 @@ const MARK: Record<LinkAnswer["state"], string> = { waiting: "⏳ ", late: "⏳ 
 export function LinkCheckForm() {
   const [link, setLink] = useState("");
   const [view, setView] = useState<View>({ step: "idle" });
+  const question = useRef(0); // which check the box is at: an answer to an earlier one is too late
+
+  function change(text: string) {
+    question.current++;
+    setLink(text);
+    setView({ step: "idle" });
+  }
 
   async function check(e: React.FormEvent) {
     e.preventDefault();
+    const asked = ++question.current;
     const pasted = readPastedLink(link, window.location.host);
     if (pasted.kind !== "practice" && pasted.kind !== "escrow") {
       setView({ step: "refused", words: notCheckedWords(pasted) });
@@ -52,7 +63,7 @@ export function LinkCheckForm() {
       { balance: loadLinkStatus, drop: loadDrop, pool: loadPool, sendsHome: escrowSendsLinksHome },
       Math.floor(Date.now() / 1000),
     );
-    setView({ step: "answered", answer, mainnet });
+    if (asked === question.current) setView({ step: "answered", answer, mainnet });
   }
 
   return (
@@ -65,7 +76,7 @@ export function LinkCheckForm() {
       <form onSubmit={check} className="tool-form" style={{ marginTop: "18px" }}>
         <input
           value={link}
-          onChange={(e) => setLink(e.target.value)}
+          onChange={(e) => change(e.target.value)}
           onFocus={warmLedger}
           placeholder="Paste a money link"
           aria-label="Money link"
