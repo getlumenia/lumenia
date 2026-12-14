@@ -23,7 +23,7 @@ grouped the same way; what is proven and what is still owed, row by row, is in
 ### SOW 3: where it runs (2026-12-14)
 
 The engineering was committed on 2026-12-13. The testnet Worker has run its sponsor code since
-2026-12-11, and since 2026-12-14 it runs a commit of it (version `bf59be91`, tag `a1e0a6d`). The
+2026-12-11, and since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The
 testnet escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC).
 **None of it is on mainnet yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
 escrow still runs LumenDrop 0.2.0. Every mainnet step
@@ -72,7 +72,7 @@ itself only when the escrow answers that it can.
   page's own reads as JSON (a failed read keeps its reason; endpoints appear as hosts only).
 - **A security review package** in [`security/`](security/): a STRIDE threat model, the invariant
   specification with the code and the tests behind each of the 23 invariants, every tool run with
-  its raw output, and a remediation log of our own reviews (167 rows, 28 of them open). It is a
+  its raw output, and a remediation log of our own reviews (167 rows, 25 of them open). It is a
   self-review, written with AI assistance. No third-party audit has been done.
 
 #### Fixed
