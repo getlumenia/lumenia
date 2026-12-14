@@ -12,10 +12,14 @@
  *     store and never reach the sponsor's key or the RPC; the same transaction, signed, does.
  * [3] the two routes that reserve a pilot place, through worker.fetch on the mainnet pilot's
  *     settings: nobody but the wallet can touch its places, not even while the store is dying.
+ * [4] a COPY of a transaction the wallet did sign (lib/posted-once.ts): public once it is on the
+ *     network, and it takes no second place, share of the day or signature, on either route.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:client-signed
  */
 import { Buffer } from "node:buffer";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   Account,
   Address,
@@ -40,9 +44,11 @@ import { feebumpHandler } from "./lib/feebump.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { payoutHandler } from "./lib/payout.js";
 import { approvePilot } from "./lib/pilot.js";
+import { postedOnce, rememberForSeconds } from "./lib/posted-once.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
+import { SubmitUnconfirmedError } from "./lib/stellar.js";
 import { relayDepositHandler, relayReclaimHandler, type RelayDeps } from "./lib/soroban-relay.js";
 import { sweepHandler } from "./lib/sweep.js";
 import worker from "./worker.js";
@@ -62,6 +68,8 @@ const messageOf = async (run: () => unknown): Promise<string> => {
   }
 };
 
+const realFetch = globalThis.fetch;
+
 /** The store, in memory: every command is logged, and one named command can be made to fail. */
 function installStore(failing: () => string | null = () => null) {
   const store = new Map<string, string>();
@@ -69,17 +77,19 @@ function installStore(failing: () => string | null = () => null) {
   process.env.KV_REST_API_URL = "https://store.test";
   process.env.KV_REST_API_TOKEN = "t";
   globalThis.fetch = (async (input: string | URL, init?: { body?: string }) => {
+    if (String(input).startsWith("http://127.0.0.1:")) return realFetch(input, init);
     if (!String(input).startsWith("https://store.test/pipeline")) throw new Error(`unexpected request to ${String(input)}`);
     const commands = JSON.parse(String(init?.body)) as string[][];
     log.push(...commands);
     if (commands.some((c) => c[0] === failing())) return new Response("down", { status: 500 });
-    const rows = commands.map(([op, key, value]) => {
+    const rows = commands.map(([op, key, value, ...flags]) => {
       const add = (by: number) => {
         const n = Number(store.get(key!) ?? "0") + by;
         store.set(key!, String(n));
         return n;
       };
       if (op === "GET") return { result: store.get(key!) ?? null };
+      if (op === "SET" && flags.includes("NX") && store.has(key!)) return { result: null };
       if (op === "SET") return store.set(key!, value!), { result: "OK" };
       if (op === "DEL") return { result: store.delete(key!) ? 1 : 0 };
       if (op === "INCR") return { result: add(1) };
@@ -254,8 +264,10 @@ async function everyRelay(): Promise<void> {
   }
 }
 
-async function pilotPlaces(): Promise<void> {
-  console.log("[3] only the wallet itself can touch its pilot places");
+const placesKey = `pilot:mainnet:tx:${wallet.publicKey()}`;
+
+/** The mainnet pilot's settings, on a service built afresh. */
+function onMainnetPilot(extra: Record<string, string> = {}): void {
   Object.assign(process.env, {
     STELLAR_NETWORK: "mainnet",
     PILOT_MODE: "1",
@@ -264,21 +276,28 @@ async function pilotPlaces(): Promise<void> {
     LUMENDROP_CONTRACT: ESCROW,
     RATE_CAP: "1000",
     ACCOUNT_RATE_CAP: "1000",
+    ...extra,
   });
   resetServiceCache();
   resetHaltCache();
-  const placesKey = `pilot:mainnet:tx:${wallet.publicKey()}`;
-  const post = async (path: string, tx: Transaction) => {
-    const res = await worker.fetch(
-      new Request(`https://sponsor.test${path}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" },
-        body: JSON.stringify({ xdr: tx.toXDR(), senderPublicKey: wallet.publicKey() }),
-      }),
-      {},
-    );
-    return { status: res.status, error: String(((await res.json()) as { error?: unknown }).error) };
-  };
+}
+
+async function post(path: string, tx: Transaction): Promise<{ status: number; body: Record<string, unknown>; error: string }> {
+  const res = await worker.fetch(
+    new Request(`https://sponsor.test${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" },
+      body: JSON.stringify({ xdr: tx.toXDR(), senderPublicKey: wallet.publicKey() }),
+    }),
+    {},
+  );
+  const body = (await res.json()) as Record<string, unknown>;
+  return { status: res.status, body, error: String(body.error) };
+}
+
+async function pilotPlaces(): Promise<void> {
+  console.log("[3] only the wallet itself can touch its pilot places");
+  onMainnetPilot();
   /* What the wallet really signs here is refused by the relay after the place is taken (an amount
      over the cap, another contract), so a place that was taken shows as one INCR and one DECR. */
   const quiet = console.error;
@@ -314,10 +333,119 @@ async function pilotPlaces(): Promise<void> {
   }
 }
 
+/** Horizon and the RPC, on this machine: what each was asked, and what it answers. */
+async function localLedger() {
+  const posts: string[] = [];
+  const rpc: { waiting: Array<() => void>; hold: boolean } = { waiting: [], hold: false };
+  const hashOf = new Map<string, string>();
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += String(d)));
+    req.on("end", () => void answer(req.url ?? "", body, res));
+  });
+  async function answer(url: string, body: string, res: ServerResponse): Promise<void> {
+    const send = (value: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
+    if (url.startsWith("/transactions")) {
+      const envelope = new URLSearchParams(body).get("tx")!;
+      posts.push(envelope);
+      // As Horizon answered on 2026-12-14: the same envelope again is the first one's success.
+      if (!hashOf.has(envelope)) hashOf.set(envelope, TransactionBuilder.fromXDR(envelope, Networks.PUBLIC).hash().toString("hex"));
+      return void send({ hash: hashOf.get(envelope), ledger: 7, successful: true });
+    }
+    if (url.startsWith("/claimable_balances")) return void send({ _links: {}, _embedded: { records: [{ id: BALANCE_ID }] } });
+    const { id, method } = JSON.parse(body) as { id: number; method: string };
+    if (method !== "simulateTransaction") throw new Error(`unexpected RPC call ${method}`);
+    if (rpc.hold) await new Promise<void>((go) => rpc.waiting.push(go));
+    send({ jsonrpc: "2.0", id, result: { error: "HostError: the escrow says no", events: [], latestLedger: 7 } });
+  }
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, posts, rpc, close: () => server.close() };
+}
+
+async function copies(): Promise<void> {
+  console.log("[4] a copy of the wallet's own transaction takes nothing");
+  const ledger = await localLedger();
+  const quiet = { error: console.error, warn: console.warn };
+  console.error = console.warn = () => {};
+  try {
+    const { store, log } = installStore();
+    onMainnetPilot({ HORIZON_URL: ledger.url, SOROBAN_RPC_URL: ledger.url, HORIZON_FALLBACK_URL: "none", SOROBAN_RPC_FALLBACK_URL: "none" });
+    await approvePilot(wallet.publicKey());
+    const onMain = (ops: xdr.Operation[], opts: { fee?: string; sequence?: string } = {}) => signed(build(ops, { network: Networks.PUBLIC, ...opts }), wallet);
+    /** Everything counted in somebody's name: the pilot's places and the day's budgets. */
+    const counted = () => JSON.stringify([...store].filter(([k]) => /^(pilot:mainnet:tx|caps|sends):/.test(k)).sort());
+
+    const send = onMain(sendOps());
+    const first = await post("/send-link", send);
+    const before = counted();
+    check("/send-link: the wallet's own send lands and takes one place", first.status === 200 && store.get(placesKey) === "1" && ledger.posts.length === 1, `${first.status} ${JSON.stringify(first.body)}`);
+    // What anybody reads from the ledger afterwards: with the sponsor's signature on it, and without.
+    const sponsorSigned = signed(TransactionBuilder.fromXDR(send.toXDR(), Networks.PUBLIC) as Transaction, sponsor);
+    const again = [];
+    for (const tx of [send, sponsorSigned, send, sponsorSigned, send, send]) again.push(await post("/send-link", tx));
+    check(
+      "/send-link: six copies are answered undecided, with the hash to ask the ledger about",
+      again.every((a) => a.status === 202 && a.error === "submit unconfirmed" && a.body.hash === send.hash().toString("hex")),
+      [...new Set(again.map((a) => `${a.status} ${JSON.stringify(a.body)}`))].join(" | "),
+    );
+    check("/send-link: and take no place, no share of the day and no submission", counted() === before && ledger.posts.length === 1, `${ledger.posts.length} submitted`);
+    check("/send-link: the wallet's next send is a new one and goes through", (await post("/send-link", onMain(sendOps(), { sequence: "42" }))).status === 200 && store.get(placesKey) === "2");
+
+    // /v2-deposit reads the escrow before it reserves the day, so a landed deposit's copy dies there. One
+    // posted while the first is still on its way used to pass.
+    const deposit = onMain(depositOps(), { fee: "1000000", sequence: "43" });
+    ledger.rpc.hold = true;
+    const onItsWay = post("/v2-deposit", deposit);
+    for (let i = 0; i < 1_000 && ledger.rpc.waiting.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    const during = counted();
+    const copy = await post("/v2-deposit", deposit);
+    check("/v2-deposit: a copy posted while the first is on its way is undecided too, and takes no place", copy.status === 202 && copy.body.hash === deposit.hash().toString("hex") && counted() === during && store.get(placesKey) === "3", `${copy.status} ${JSON.stringify(copy.body)}, ${store.get(placesKey)} places`);
+    ledger.rpc.hold = false;
+    ledger.rpc.waiting.forEach((go) => go());
+    const refused = await onItsWay;
+    check("/v2-deposit: the first is refused, and its place comes back", refused.status === 400 && store.get(placesKey) === "2", `${refused.status}`);
+    log.length = 0;
+    const retried = await post("/v2-deposit", deposit);
+    check("/v2-deposit: one that did not happen may be posted again: its mark came back with the place", retried.status === 400 && log.some((c) => c[0] === "INCR" && c[1] === placesKey), `${retried.status}`);
+  } finally {
+    Object.assign(console, quiet);
+    ledger.close();
+  }
+
+  // The mark by itself, for the outcomes the routes above do not reach.
+  const { store } = installStore();
+  const tx = signed(build(merge()), wallet);
+  const markKey = `posted:testnet:${tx.hash().toString("hex")}`;
+  const run = async (work: () => Promise<unknown>) => {
+    store.clear();
+    const said = await messageOf(() => postedOnce(tx, "testnet", work));
+    return { said, kept: store.has(markKey) };
+  };
+  check("a send that ended is remembered", (await run(async () => ({ hash: "ab" }))).kept);
+  check("one the network never ruled on is remembered: it may still land", (await run(async () => ({ hash: "ab", confirmed: false }))).kept && (await run(() => Promise.reject(new SubmitUnconfirmedError("no answer")))).kept);
+  check("one the pilot refused in words is not", !(await run(async () => ({ error: "not admitted to the pilot" }))).kept);
+  const busy = await run(() => Promise.reject(new Error("busy")));
+  check("nor one that failed before the network had it, and its error is passed on", !busy.kept && busy.said === "busy");
+  let failing: string | null = "SET";
+  installStore(() => failing);
+  const noStore = { warn: console.warn };
+  console.warn = () => {};
+  check("a store that cannot be read lets the transaction through: its places refuse where they must", (await postedOnce(tx, "testnet", async () => "ran")) === "ran");
+  Object.assign(console, noStore);
+  failing = null;
+  const inThree = signed(build(merge(), { maxTime: 1_800_000_180 }), wallet);
+  const endless = signed(build(merge(), { maxTime: 0 }), wallet);
+  check(
+    "a mark outlives the transaction's own window by a minute, and two days when it has none",
+    rememberForSeconds(inThree, 1_800_000_000_000) === 240 && rememberForSeconds(inThree, 1_800_000_500_000) === 60 && rememberForSeconds(endless) === 172_800,
+  );
+}
+
 async function main(): Promise<void> {
   checkItself();
   await everyRelay();
   await pilotPlaces();
+  await copies();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }

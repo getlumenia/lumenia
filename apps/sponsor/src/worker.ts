@@ -45,6 +45,7 @@ import {
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
+import { postedOnce } from "./lib/posted-once.js";
 import { kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
@@ -318,7 +319,8 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
  *
  * The give-back is one store write, so a store that stops answering between the two keeps the slot.
  * Both routes therefore check that the wallet signed the transaction BEFORE they come here
- * (lib/client-signed.ts): only the wallet itself can spend its own places that way, never a stranger.
+ * (lib/client-signed.ts), and that it was not posted before (lib/posted-once.ts): only the wallet
+ * itself can spend its own places, never a stranger, with a forged transaction or with a copy.
  */
 export async function withPilotSlot<T>(pubkey: string, run: () => Promise<T>): Promise<T | { error: string }> {
   if (!pilotEnabled()) return run();
@@ -737,9 +739,11 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        refuseUnsignedEnvelope(body.xdr, config.networkPassphrase, body.senderPublicKey); // before a pilot place is reserved
-        const out = await withPilotSlot(body.senderPublicKey, () =>
-          sendLinkHandler(server, config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
+        const tx = refuseUnsignedEnvelope(body.xdr, config.networkPassphrase, body.senderPublicKey); // before a pilot place is reserved
+        const out = await postedOnce(tx, config.network, () =>
+          withPilotSlot(body.senderPublicKey!, () =>
+            sendLinkHandler(server, config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
+          ),
         );
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         return json(200, out);
@@ -981,9 +985,11 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        refuseUnsignedEnvelope(body.xdr, config.networkPassphrase, body.senderPublicKey); // before a pilot place is reserved
-        const out = await withPilotSlot(body.senderPublicKey, () =>
-          relayDepositHandler(config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
+        const tx = refuseUnsignedEnvelope(body.xdr, config.networkPassphrase, body.senderPublicKey); // before a pilot place is reserved
+        const out = await postedOnce(tx, config.network, () =>
+          withPilotSlot(body.senderPublicKey!, () =>
+            relayDepositHandler(config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
+          ),
         );
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         /* 202, not 200, when the transaction is on the network but we could not observe it land.

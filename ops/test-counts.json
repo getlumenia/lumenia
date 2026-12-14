@@ -10,7 +10,7 @@
   "apps/sponsor test:identity": 102,
   "apps/sponsor test:identity-routes": 96,
   "apps/sponsor test:soroban-relay": 216,
-  "apps/sponsor test:client-signed": 44,
+  "apps/sponsor test:client-signed": 57,
   "apps/sponsor test:practice-money": 26,
   "apps/sponsor test:v2-return": 159,
   "apps/sponsor test:return-proof": 56,

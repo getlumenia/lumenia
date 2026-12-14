@@ -969,13 +969,13 @@ export async function relayDepositHandler(
     /* Charge, sign, send and watch (`payAndSubmit`). It throws a plain Error, or RelayBusyError
      * (503), only when nothing reached the network: the fee budget refused, the signer threw, the
      * send was refused outright, ERROR, or TRY_AGAIN_LATER. Those are the branches that can
-     * honestly say the money did not move, and the catch below gives the cap back for them. Two
-     * subrequests are reserved after the window: the cap release below and the pilot slot's
-     * (worker.ts, withPilotSlot), both for an on-ledger FAILED. */
+     * honestly say the money did not move, and the catch below gives the cap back for them. Three
+     * subrequests are reserved after the window: the cap release below, the pilot slot's and the
+     * transaction's mark (worker.ts: withPilotSlot, postedOnce), all for an on-ledger FAILED. */
     const { hash, got } = await payAndSubmit(server, signer, feeBump, "v2-deposit", deps, {
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
-      reserve: 2,
+      reserve: 3,
       onSent: () => listForReturn(config, calledFn, args),
       feeBudget: valueInFeeBudget(),
     });
