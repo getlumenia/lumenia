@@ -3333,6 +3333,32 @@ async function main() {
       check("runs that stay short do not keep missing the same channels", seen.size === 10, [...seen].join());
     }
     {
+      // How many runs in a row it takes to have read all of them, when each has room for `room` requests.
+      const round = async (size: number, room: number): Promise<{ least: number; runs: number }> => {
+        const { channels, run } = startPool(size);
+        const seen = new Set<number>();
+        let least = size;
+        let runs = 0;
+        while (seen.size < size && runs < 12) {
+          await withSubrequestMeter(() => run(T0 + runs * TURN), room);
+          const read = asked(channels);
+          least = Math.min(least, read.length);
+          for (const c of read) seen.add(c);
+          runs++;
+        }
+        return { least, runs: seen.size === size ? runs : Infinity };
+      };
+      /** The same in the room where a run reads `read` of them, whatever else it has to read. */
+      const reading = async (size: number, read: number) => {
+        let [room, r] = [40, await round(size, 40)];
+        while (r.least > read) r = await round(size, --room);
+        return r;
+      };
+      const [ten, nine] = [await reading(10, 7), await reading(9, 2)];
+      check("seven of ten read a run: all ten in two runs", ten.least === 7 && ten.runs === 2, JSON.stringify(ten));
+      check("a pool of nine, a count the stride of three divides, is gone round too at two a run", nine.least === 2 && nine.runs <= 9, JSON.stringify(nine));
+    }
+    {
       const { channels, run } = startPool(10);
       const r = await withSubrequestMeter(() => run(), 20);
       check("with nothing to spare no channel is read, and no request is spent on them", asked(channels).length === 0 && !trace.some((t) => t.includes(cursorOf(channels[0]!))) && r.lastFullRun === null, `${requests} requests`);
