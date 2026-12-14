@@ -19,7 +19,11 @@
  * Local-only and deliberately conservative: it can be wrong in the safe direction (a restore made
  * elsewhere reads "not backed up" and is merely asked again), never in the dangerous one. Every read
  * and write survives blocked storage, and nothing here touches localStorage when the module loads.
+ *
+ * The passkey behind a Face ID backup is remembered next to it, in lib/face-keys.ts, and forgotten
+ * with it.
  */
+import { forgetAllFaceKeys, forgetFaceKey } from "./face-keys";
 
 export interface BackupRecord {
   email: string | null;
@@ -119,6 +123,7 @@ export function forgetBackupRecord(pubkey: string): void {
     /* storage blocked */
   }
   setAlsoOpens(pubkey, []);
+  forgetFaceKey(pubkey);
 }
 
 /**
@@ -127,6 +132,7 @@ export function forgetBackupRecord(pubkey: string): void {
  * with the accounts it describes.
  */
 export function forgetAllBackupRecords(): void {
+  forgetAllFaceKeys();
   const ls = storage();
   if (!ls) return;
   try {

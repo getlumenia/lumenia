@@ -506,7 +506,9 @@ export default function Privacy() {
             With it, whether our server confirmed that backup belongs to the account. It is there so every
             screen can say which email opens which account, and so asking to join real money can use it.
             It leaves this browser only when you use it, to ask to join real money or to back up again,
-            and it goes when you remove that account from this browser.
+            and it goes when you remove that account from this browser. If you added Face ID, this browser
+            also keeps the id of the passkey that opens the backup, so that backing up again uses the same
+            one. That id never leaves this browser, and it goes with the account too.
           </p>
           <p>
             <strong>The links you send are listed only in the browser you sent them from.</strong> The

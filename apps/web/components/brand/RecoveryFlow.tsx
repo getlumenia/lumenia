@@ -45,6 +45,7 @@ import {
   type ConflictPlan,
 } from "../../lib/recovery-client";
 import { backupRecord, markBackedUp, recordEmailChange } from "../../lib/backup-record";
+import { faceKeyOf, markFaceKeyStored } from "../../lib/face-keys";
 import { accountLine, maskEmail, shortAddress } from "../../lib/account-label";
 import { boxOpensTo } from "../../lib/on-demand";
 import { WRONG_BACKUP_PASSWORD } from "../../lib/user-accounts";
@@ -69,7 +70,15 @@ interface Conflict {
 interface Stored {
   bound: boolean | null;
   release?: "released" | "not-yours" | "unknown";
+  /** Whether the Face ID copy went with it. Undefined when none was asked for. */
+  face?: "added" | "missed";
 }
+
+/** What the closing sentence adds about Face ID, so that a tick that did not work is not silent. */
+const FACE_OUTCOME: Record<NonNullable<Stored["face"]>, string> = {
+  added: " Face ID is added.",
+  missed: " Face ID didn't go through, so it was not added.",
+};
 
 /** The stored backup opens this account, but its row is tied to another key. */
 const TIED_ELSEWHERE = "That backup opens this account, but it is tied to another one. Use another email for this backup.";
@@ -130,6 +139,8 @@ export function RecoveryFlow({
   // (never in the WhatsApp webview, which can't create passkeys; the password floor stays).
   const [faceCapable, setFaceCapable] = useState(false);
   const [addFaceId, setAddFaceId] = useState(false);
+  /** An earlier backup made a passkey and stopped before it was stored (lib/face-keys.ts). */
+  const [faceUnfinished, setFaceUnfinished] = useState(false);
   /** The Face ID copy made on the first attempt, reused if a conflict asks for a second store. */
   const faceCopy = useRef<{ copy: PrfCopy; aliasId: string; aliasProof: string } | null>(null);
   useEffect(() => {
@@ -139,6 +150,12 @@ export function RecoveryFlow({
       live = false;
     };
   }, []);
+  const address = account?.address;
+  useEffect(() => {
+    if (!secure || !address || faceKeyOf(address)?.stored !== false) return;
+    setFaceUnfinished(true);
+    setAddFaceId(true);
+  }, [secure, address]);
 
   const typedEmail = email.trim();
   const emailOk = EMAIL_RE.test(typedEmail);
@@ -201,6 +218,7 @@ export function RecoveryFlow({
   async function storeThroughWallet(opts: { ticket?: string; replace?: boolean }): Promise<Stored> {
     let bound: boolean | null = null;
     let release: Stored["release"];
+    let face: Stored["face"];
     await secureRecovery(
       password,
       async (box, signer) => {
@@ -221,6 +239,7 @@ export function RecoveryFlow({
             alias = { aliasId: withFace.aliasId, aliasProof: withFace.aliasProof };
           } catch {
             /* declined / unavailable on this device → ship the password-only box (still a full backup) */
+            face = "missed";
           }
         }
         /* Signed by the key being backed up, which secureRecovery hands over from the seed it just
@@ -234,6 +253,10 @@ export function RecoveryFlow({
           alias,
         });
         bound = stored.bound;
+        if (alias) {
+          face = "added";
+          if (address) markFaceKeyStored(address);
+        }
         /* Change backup email (W14): the new row is stored, so untie the old one from this account.
            "not-yours" (the old row is tied to no account, or another) and "unknown" (an older
            server) leave the old email listed as one that may still open this account. */
@@ -243,10 +266,10 @@ export function RecoveryFlow({
       },
       rekey ? newPassword : undefined,
     );
-    return { bound, release };
+    return { bound, release, face };
   }
 
-  function finishSecure({ bound, release }: Stored, own: boolean) {
+  function finishSecure({ bound, release, face }: Stored, own: boolean) {
     if (!account) return;
     // Only now is "backed up" true, and for which email.
     if (replaceEmail && release) {
@@ -254,13 +277,12 @@ export function RecoveryFlow({
     } else {
       markBackedUp(account.address, typedEmail, bound);
     }
-    setDoneText(
-      own
-        ? `Backed up. This email now opens this account (${short}).`
-        : rekey
-          ? "Your money is backed up, and the new password is the one that opens it from now on."
-          : "Your money is backed up. On a new phone, your email and password bring it back.",
-    );
+    const backedUp = own
+      ? `Backed up. This email now opens this account (${short}).`
+      : rekey
+        ? "Your money is backed up, and the new password is the one that opens it from now on."
+        : "Your money is backed up. On a new phone, your email and password bring it back.";
+    setDoneText(backedUp + (face ? FACE_OUTCOME[face] : ""));
     setDoneLine(accountLine(account.address, backupRecord(account.address)).text);
     setStep("done");
     onDone?.();
@@ -591,6 +613,12 @@ export function RecoveryFlow({
     <div className="flex flex-col gap-3">
       {step === "start" ? (
         <>
+          {faceUnfinished && faceCapable && (
+            <p className="text-xs text-ink-soft">
+              Your last backup stopped before Face ID was saved, so Face ID can&apos;t bring this money back yet. Back up
+              again to finish it.
+            </p>
+          )}
           <input
             type="email"
             inputMode="email"

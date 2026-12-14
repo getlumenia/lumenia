@@ -17,7 +17,8 @@ import { passwordStrength } from "./password-strength";
 import { activeNetwork, setActiveNetwork, mainnetConfig, type NetworkId } from "./network";
 import { DEFAULT_ARGON } from "./argon";
 import { wrapWithPassword, unwrapWithPassword, wrapWithPrf, unwrapWithPrf, emptyBox, putCopy, findCopy, prfToBoxId, prfToAliasProof, type PasswordCopy, type RecoveryBox } from "./recovery";
-import { enrollPasskeyPrf, derivePasskeyPrf, assertPasskeyPrf } from "./passkey-prf";
+import { assertPasskeyPrf, facePrf } from "./passkey-prf";
+import { rememberFaceKey } from "./face-keys";
 import { fetchRecoveryBoxByPrfId } from "./recovery-api";
 import { migrateLegacySentLinks } from "./sent-links";
 import { toast, toastAfterReload } from "../components/brand/Toast";
@@ -664,7 +665,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // learn WHICH account it just unlocked without the user typing anything.
       const userId = accountKeyOf(account.address);
       if (!userId) throw new Error("unlocked key does not match this account");
-      const { prf } = await enrollPasskeyPrf({ userId, userName: `Lumenia ${account.address.slice(0, 6)}` });
+      const prf = await facePrf(account.address, userId);
       // A copy: the idle lock may wipe the session's own while the wrap is in flight.
       const seed = sessionSeed.current?.slice();
       if (!seed) throw new Error("locked");
@@ -694,7 +695,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // straight after the tap, so nothing may be awaited in between.
       const keys = loadWalletKeys();
       keys.catch(() => {});
-      const prf = await derivePasskeyPrf();
+      const { prf, credentialId } = await assertPasskeyPrf();
       let seed: Uint8Array;
       let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
       try {
@@ -709,6 +710,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         // Adopt device-locally with the device key (Phase 1) — they authenticated biometrically,
         // so no separate password; the "Back up your money" card can add one later.
         await savePhase1(pub, seed, "user"); // restored on purpose → never swept
+        rememberFaceKey(pub, credentialId, true);
         await adoptRestored(pub);
         setSessionSeed(seed);
         await afterSave?.(signer);
@@ -742,7 +744,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     // Started before the Face ID prompt, waited for after it (see restoreWithFaceId).
     const keys = loadWalletKeys();
     keys.catch(() => {});
-    const { prf, userHandle } = await assertPasskeyPrf();
+    const { prf, userHandle, credentialId } = await assertPasskeyPrf();
     let seed: Uint8Array;
     let box: RecoveryBox | null;
     let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
@@ -772,6 +774,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const before = await getHome();
     try {
       await savePhase1(pub, seed, "user"); // found on purpose → never swept
+      rememberFaceKey(pub, credentialId, true);
       await adoptRestored(pub);
       setSessionSeed(seed);
     } finally {
@@ -839,7 +842,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     // Started before the Face ID prompt, waited for after it (see restoreWithFaceId).
     const keys = loadWalletKeys();
     keys.catch(() => {});
-    const { prf } = await assertPasskeyPrf();
+    const { prf, credentialId } = await assertPasskeyPrf();
     let seed: Uint8Array;
     let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
     try {
@@ -861,6 +864,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       seed.fill(0);
       throw new Error("That Face ID belongs to different money on this phone.");
     }
+    rememberFaceKey(account.address, credentialId, true);
     setSessionSeed(seed);
     seed.fill(0);
   }, [account, setSessionSeed]);
