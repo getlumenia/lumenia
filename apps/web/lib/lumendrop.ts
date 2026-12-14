@@ -1419,6 +1419,8 @@ export interface ReclaimableV2 {
   /** How many shares the pool held, and how many were taken before it closed. */
   slots?: number;
   taken?: number;
+  /** The escrow that holds it: whether it also goes home by itself is asked of that one. */
+  contract?: string;
 }
 
 /* ------------------------------- reading a pool ------------------------------- */
@@ -1995,13 +1997,14 @@ export async function loadReclaimableV2(sender: string, opts?: { net?: NetworkCo
               group: true,
               slots: pool.slots,
               taken: pool.taken,
+              contract: pool.contract,
             };
           }
           return null;
         }
         const drop = await readDrop(server, linkHex, net, sender);
         if (drop && !drop.claimed && nowSec >= drop.expiry && drop.amount > 0n) {
-          return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry };
+          return { linkHex, usd: stroopsToUsdc(drop.amount), expiry: drop.expiry, contract: drop.contract };
         }
       } catch {
         /* unreadable / archived ⇒ skip (it isn't reclaimable right now) */

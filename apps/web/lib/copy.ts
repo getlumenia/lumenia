@@ -173,6 +173,17 @@ export const copy = {
     hint: "It's yours to take back. Until you do, it can still be claimed.",
     take: "Take it back",
     taking: "Taking it back…",
+    /** The same money where the escrow sends links home (0.4.0 only, see the note at the top). */
+    comesBackHint: "It can't be claimed any more, and it's on its way back to you by itself. You can also take it back now.",
+    groupRow: (amount: string) => `${amount} is still on your group link`,
+    groupHint: "The link has closed. Whatever nobody took is yours to take back.",
+    groupComesBackHint: "The link has closed. What nobody took is on its way back to you by itself. You can also take it back now.",
+    /** Money in that this device holds the return of (lib/link-return.ts): licensed by that receipt. */
+    returnedLabel: "Came back",
+    returnedRow: (amount: string) => `${amount} came back to you`,
+    returnedHint: "Nobody claimed it in time.",
+    groupReturnedHint: "Nobody took that part in time.",
+    seeReturn: "See the return",
   },
   link: LINK_COPY,
   /**
