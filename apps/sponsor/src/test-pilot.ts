@@ -15,6 +15,7 @@ import {
   revokePilot,
   pilotStatus,
   pilotEnabled,
+  filePilotRequest,
   mintApprovalToken,
   verifyApprovalToken,
   startPilotRequest,
@@ -1402,6 +1403,23 @@ async function legacyPathChecks(): Promise<void> {
   check("revoking a wallet deletes the email marker that names it", !store.has(seenKey));
   await revokePilot(Keypair.random().publicKey());
   check("and a revoke of some other wallet leaves another email's marker alone", store.get(keepKey) === L3);
+
+  // A wallet that asks again with another address: the first one no longer leads to it.
+  const L4 = Keypair.random().publicKey();
+  const [FIRST, SECOND] = ["first@example.test", "second@example.test"];
+  const firstKey = `pilot:mainnet:seen:${await idForEmail(FIRST)}`;
+  const secondKey = `pilot:mainnet:seen:${await idForEmail(SECOND)}`;
+  await filePilotRequest(L4, FIRST, "web", { inboxProof: "code" });
+  await filePilotRequest(L4, SECOND, "web", { inboxProof: "code" });
+  check("asking again with another email erases the first one's marker", !store.has(firstKey) && store.get(secondKey) === L4);
+  await filePilotRequest(L4, SECOND, "web", { inboxProof: "code" });
+  check("asking again with the same email keeps it", store.get(secondKey) === L4);
+  await filePilotRequest(L3, FIRST, "web", { inboxProof: "code" });
+  await filePilotRequest(L4, FIRST, "web", { inboxProof: "code" });
+  await filePilotRequest(L3, SECOND, "web", { inboxProof: "code" });
+  check("a marker that meanwhile names another wallet is left alone", store.get(firstKey) === L4 && store.get(secondKey) === L3);
+  await revokePilot(L4);
+  check("and a revoke then leaves nothing that ties an address to the wallet", ![...store].some(([k, v]) => k.startsWith("pilot:mainnet:seen:") && v === L4));
   clearMainnetEnv();
 }
 

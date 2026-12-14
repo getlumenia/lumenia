@@ -326,6 +326,17 @@ export async function startPilotRequest(
   return { created: true, state: "pending" };
 }
 
+/**
+ * The command that erases an email's latest-wallet marker, when it names this wallet; none otherwise.
+ * A wallet that asks again with another address leaves nothing that ties it to the first one, and one
+ * taken off the pilot leaves nothing at all.
+ */
+async function dropSeenMarker(kv: NonNullable<ReturnType<typeof kvConfigFromEnv>>, email: string, pubkey: string): Promise<(string | number)[][]> {
+  const key = await seenEmailKey(email);
+  const [seen] = await pipe(kv, [["GET", key]]);
+  return seen === pubkey ? [["DEL", key]] : [];
+}
+
 /** Where a signed ask came from. */
 export type PilotSource = "web" | "ext";
 /** How the asker proved the email is theirs: a code mailed to it, or a backup row it protects. */
@@ -375,13 +386,14 @@ export async function filePilotRequest(
   if (!kv) throw new Error("pilot store not configured (KV_REST_API_URL / KV_REST_API_TOKEN)");
   const clean = email.trim().toLowerCase();
   const seenKey = await seenEmailKey(clean);
-  const [st, appr, tx, revoked, seen, mailed] = await pipe(kv, [
+  const [st, appr, tx, revoked, seen, mailed, before] = await pipe(kv, [
     ["GET", statusKey(pubkey)],
     ["GET", apprKey(pubkey)],
     ["GET", txKey(pubkey)],
     ["GET", revokedKey(pubkey)],
     ["GET", seenKey],
     ["GET", mailedKey(pubkey)],
+    ["GET", emailKey(pubkey)],
   ]);
   const now = readState(st, appr, revoked);
   const used = Number(tx ?? 0);
@@ -401,6 +413,7 @@ export async function filePilotRequest(
     ["SET", emailKey(pubkey), clean, "EX", PILOT_EMAIL_RETENTION_SECONDS],
     ["SET", seenKey, pubkey, "EX", PILOT_EMAIL_RETENTION_SECONDS],
     ...(src ? [["SET", srcKey(pubkey), src, "EX", PILOT_EMAIL_RETENTION_SECONDS]] : []),
+    ...(typeof before === "string" && before !== "" && before !== clean ? await dropSeenMarker(kv, before, pubkey) : []),
   ];
   const recentlyMailed = mailed === "1";
   const base = { other, used, limit, inboxProof: opts.inboxProof, ...(src ? { src } : {}) };
@@ -563,12 +576,7 @@ export async function revokePilot(pubkey: string): Promise<void> {
   // address and this wallet are tied together. It is keyed by the email's hash, so read the stored
   // contact first, before it is erased below.
   const [email] = await pipe(kv, [["GET", emailKey(pubkey)]]);
-  let seenDel: (string | number)[][] = [];
-  if (typeof email === "string" && email !== "") {
-    const seenKey = await seenEmailKey(email);
-    const [seen] = await pipe(kv, [["GET", seenKey]]);
-    if (seen === pubkey) seenDel = [["DEL", seenKey]];
-  }
+  const seenDel = typeof email === "string" && email !== "" ? await dropSeenMarker(kv, email, pubkey) : [];
   // The status follows the allowlist: a revoked wallet reads as declined, never as "approved"
   // with no allowlist flag behind it (which told the web "you're approved" for a wallet the value
   // routes refuse). Declined is also a state a fresh request does not reopen by itself. The revoked
