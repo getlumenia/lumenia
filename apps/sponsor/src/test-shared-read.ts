@@ -5,11 +5,18 @@
  * [2] the request that started it is gone: the two shapes the Workers runtime gives that (a promise
  *     it refuses, a promise that never settles), and what the requests that were waiting get.
  * [3] an answer this isolate wrote itself beats a read that was still out.
+ * [4] keyed reads: bounded, separate.
+ * [5] THE RULE, checked over every file the Worker loads: no module-level variable and no class
+ *     field holds a promise, except in lib/shared-read.ts. On Workers such a promise dies with the
+ *     request that made it and takes the isolate with it (2026-12-14).
  *
  * The same thing in the real runtime, with a request that is really cancelled: test-cancelled-request.ts.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:shared-read
  */
+import { dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { JOIN_MS, SharedRead, SharedReads } from "./lib/shared-read.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 
@@ -150,6 +157,74 @@ console.log("\n[4] one per key");
   k.clear();
   await of("a");
   check("clear forgets every key", reads.at(-1) === "a" && reads.length === 6);
+}
+
+console.log("\n[5] the rule: nothing else in the Worker keeps a promise between requests");
+{
+  /** SCAN_SRC points the scan at another checkout (the code before the fix, to see what it finds there). */
+  const src = process.env.SCAN_SRC ? resolve(process.env.SCAN_SRC) : dirname(fileURLToPath(import.meta.url));
+  const config = ts.readConfigFile(resolve(src, "../tsconfig.json"), ts.sys.readFile);
+  const options: ts.CompilerOptions = { ...ts.parseJsonConfigFileContent(config.config, ts.sys, resolve(src, "..")).options, noEmit: true };
+
+  /** Every module variable and class field of our own files in `program` that can hold a promise. */
+  const scan = (program: ts.Program) => {
+    const checker = program.getTypeChecker();
+    const ours = (f: ts.SourceFile) => !f.isDeclarationFile && f.fileName.startsWith(`${src}/`);
+    const isHelper = (f: ts.SourceFile) => relative(src, f.fileName) === "lib/shared-read.ts"; // the one that knows how
+    const containers = new Set(["Map", "Set", "WeakMap", "Array", "ReadonlyMap", "ReadonlyArray", "ReadonlySet"]);
+    /** A promise itself, in a union, in a container, or in a field of a type of ours. A function that returns one does not count. */
+    const holds = (type: ts.Type, seen: ReadonlySet<ts.Type> = new Set()): boolean => {
+      if (seen.size > 5 || seen.has(type)) return false;
+      const deeper = new Set(seen).add(type);
+      if (type.isUnionOrIntersection()) return type.types.some((t) => holds(t, deeper));
+      const name = type.getSymbol()?.getName() ?? "";
+      if (name === "Promise" || name === "PromiseLike") return true;
+      if (containers.has(name)) return checker.getTypeArguments(type as ts.TypeReference).some((t) => holds(t, deeper));
+      if (type.getCallSignatures().length) return false;
+      const home = type.getSymbol()?.declarations?.[0]?.getSourceFile();
+      if (!home || !ours(home) || isHelper(home)) return false; // a library's own business, or the helper
+      return checker.getPropertiesOfType(type).some((p) => (p.valueDeclaration ? holds(checker.getTypeOfSymbolAtLocation(p, p.valueDeclaration), deeper) : false));
+    };
+    const found: string[] = [];
+    let looked = 0;
+    const files = program.getSourceFiles().filter((f) => ours(f) && !isHelper(f));
+    for (const f of files) {
+      const look = (node: ts.Node, named: ts.Node, label: string) => {
+        looked++;
+        if (holds(checker.getTypeAtLocation(named))) found.push(`${relative(src, f.fileName)}:${f.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${label}`);
+      };
+      for (const s of f.statements) {
+        if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) look(d, d.name, d.name.getText());
+      }
+      const classes = (n: ts.Node): void => {
+        if (ts.isClassLike(n)) for (const m of n.members) if (ts.isPropertyDeclaration(m)) look(m, m.name, `${n.name?.text ?? "class"}.${m.name.getText()}`);
+        ts.forEachChild(n, classes);
+      };
+      classes(f);
+    }
+    return { found, looked, files: files.length };
+  };
+
+  const worker = scan(ts.createProgram([resolve(src, "worker.ts")], options));
+  check("the scan covers the Worker and its libraries", worker.files > 40 && worker.looked > 300, `${worker.files} files, ${worker.looked} variables and fields`);
+  check("no module variable and no class field holds a promise", worker.found.length === 0, worker.found.join("; "));
+
+  // It has to see the shapes that were there until 2026-12-14, or the line above means nothing.
+  const shapes = `
+    type V = { halted: boolean };
+    let pending: Promise<V> | null = null;
+    const inflight = new Map<string, Promise<V>>();
+    let cache: { at: number; value: Promise<V> } | null = null;
+    class Probe { private inFlight: Promise<boolean> | null = null; constructor(private readonly probe: () => Promise<boolean>) {} }
+    const fine = { read: async (): Promise<V> => ({ halted: false }) };
+    const alsoFine = new Map<string, V>();
+    export { pending, inflight, cache, Probe, fine, alsoFine };`;
+  const file = resolve(src, "lib/__shapes.ts");
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, version, ...rest) => (name === file ? ts.createSourceFile(name, shapes, version, true) : read(name, version, ...rest));
+  const trial = scan(ts.createProgram([file], options, host)).found.map((f) => f.split(" ")[1]);
+  check("the four shapes of the old bug are what it finds, and only they", trial.join() === "pending,inflight,cache,Probe.inFlight", trial.join());
 }
 
 console.log(`\n${fail === 0 ? "✅" : "❌"} SHARED READ SELF-TEST ${pass}/${pass + fail}`);
