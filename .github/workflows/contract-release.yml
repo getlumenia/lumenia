@@ -160,9 +160,10 @@ jobs:
             echo "Verify the attestation: \`gh attestation verify lumen_drop-${VERSION}.wasm --repo ${GITHUB_REPOSITORY}\`,"
             echo "or read it by hash: https://api.github.com/repos/${GITHUB_REPOSITORY}/attestations/sha256:${SHA256}"
             echo
-            echo "Rebuild it yourself on Linux x86_64 (this build ran on ubuntu-24.04; the same source built on"
-            echo "macOS gives different bytes): check out this tag, install the same stellar-cli and rustc, run"
-            echo "\`stellar contract build --locked\` in contracts/lumen-drop and compare the sha256."
+            echo "Rebuild it yourself on Linux x86_64 (this build ran on ubuntu-24.04): check out this tag, install"
+            echo "the same stellar-cli and rustc, run \`stellar contract build --locked\` in contracts/lumen-drop and"
+            echo "compare the sha256. A build on a Mac has other bytes; \`python3 ops/wasm-program.py A.wasm B.wasm\`"
+            echo "shows that it is the same program with its functions in another order."
             echo
             echo '```'
             cat dist/meta.txt

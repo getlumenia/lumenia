@@ -579,7 +579,9 @@ remains.
   - 0.4.0 names its source in its metadata (`source_repo=github:getlumenia/lumenia`).
   - CI's `contract-pin` job runs the same build on every push and compares it with the pin. Its
     first runs (2026-12-13) showed that the pins, first written from macOS builds, did not
-    reproduce on the Linux runner; they now carry the runner's hashes (PK-19).
+    reproduce on the Linux runner; they now carry the runner's hashes (PK-19). Since 2026-12-14
+    the job also checks that the public builds of 0.3.0 and 0.4.0 are the programs testnet has,
+    with their functions in another order (`ops/wasm-program.py`).
 - **Tamper.6.R.3**: the watchdog pins the escrow's running code hash and halts on a change
   (Elevation.1.R.4).
 - **Tamper.6.R.4**: secret scanning and push protection are on (GitHub settings, read
@@ -597,10 +599,9 @@ remains.
     2026-12-12: none of its code is in the contract's wasm (TOOL_OUTPUTS.md, row 16), and both
     advisory configs carry a dated note. What stays open is the reading itself, which has to be
     repeated on every SDK bump (PK-2).
-  - Testnet runs macOS builds of 0.3.0 (installed) and 0.4.0 (proposed) that no public build
-    reproduces: the Linux runner builds the same source to other bytes, and the pins were
-    corrected to the runner's hashes on 2026-12-13. Those two builds carry no attestation;
-    mainnet is to get only released files (PK-19).
+  - Testnet has macOS builds of 0.3.0 (installed) and 0.4.0 (proposed), which carry no attestation.
+    They are the same programs as the public builds and have other bytes (PK-19); mainnet is to get
+    only released files.
 
 **Tamper.7, web app code tampering (Critical)**
 
@@ -1054,7 +1055,7 @@ and risks no money.
 - **Elevation.1.R.5**: public evidence during the notice.
   - Release pins and the SEP-55 attestation let anyone match a proposed hash to public source
     (Tamper.6.R.2). The 0.4.0 hash proposed on testnet on 2026-12-11 is a macOS build without
-    one (PK-19).
+    one; CI shows that it is the same program as the public build (PK-19).
   - A public risk page shows the owner, its signers and thresholds, pending proposals, and an Atom
     feed of governance events (`apps/web/app/(site)/safety/`, `apps/web/lib/safety/`). The reads it
     is drawn from are also served as JSON (`/safety/data.json`), so a script can watch the same
@@ -1206,9 +1207,9 @@ Yes. Writing the monitoring plan and the package index turned up three more, all
   workflow reports it from the push that carries the new file);
 - the return sweep paged nobody about links it cannot return (DoS.8, PK-18; the watchdog pages
   them, on testnet since 2026-12-12);
-- the wasm pins came from macOS builds, which the public Linux runner does not reproduce. CI
-  now rebuilds with the release's compiler on every push and the pins carry the runner's
-  hashes; testnet still runs the macOS builds (Tamper.6, PK-19).
+- the wasm pins came from macOS builds, whose bytes the public Linux runner does not reproduce. CI
+  now rebuilds with the release's compiler on every push, the pins carry the runner's hashes, and
+  the builds testnet has are checked to be the same programs (Tamper.6, PK-19).
 
 Two reviews made after this model was written logged more: the failover layer (FO-1 to FO-5) and
 the Worker's own mint on Base (BM-1 to BM-22, Elevation.5.R.3).
