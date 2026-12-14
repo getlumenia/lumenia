@@ -24,6 +24,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
 import { failoverHorizon } from "./failover-clients";
+import { loadTransfer } from "./horizon";
 import { activeNetwork } from "./network";
 import { claimFragment } from "./link-fragment";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
@@ -76,7 +77,13 @@ async function postJson(url: string, body: unknown, signed?: SignedFacts): Promi
      submitted it, so it is the ledger's to settle, like the 202, and never "nothing moved". */
   if (signed && UNDECIDED_STATUS.has(res.status)) throw new UnconfirmedSubmitError(route, "", signed);
   if (!res.ok) throw new Error(`${new URL(url).pathname} → ${res.status}: ${text}`);
-  return JSON.parse(text) as Record<string, unknown>;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch (e) {
+    /* A 2xx that is not the sponsor's JSON (a proxy's page) is not its word either way. */
+    if (signed) throw new UnconfirmedSubmitError(route, "", signed);
+    throw e;
+  }
 }
 
 /**
@@ -125,16 +132,21 @@ async function submitSponsoredCB(opts: {
   // Fixed by the transaction itself, so it is known before the reply (see SendUnconfirmedError).
   // Index 1 is the createClaimableBalance op, the shape the sponsor's send policy pins.
   const expectedId = inner.getClaimableBalanceId(1);
+  const signed = signedFacts(inner);
   let res: { hash: string; balanceId: string };
   try {
     res = (await postJson(
       `${base}/send-link`,
       { xdr: inner.toXDR(), senderPublicKey: sender },
-      signedFacts(inner),
+      signed,
     )) as { hash: string; balanceId: string };
   } catch (e) {
     if (isUnconfirmedSubmit(e)) throw new SendUnconfirmedError(e, expectedId);
-    throw e;
+    /* Refused, and then one look all the same: the browser may have sent this payment before by itself
+       and kept that answer from us (lib/lumendrop.ts, postDeposit). Horizon finds it by our own hash. */
+    const landed = (await loadTransfer(signed.innerHash).catch(() => null))?.successful === true;
+    if (!landed) throw e;
+    res = { hash: signed.innerHash, balanceId: expectedId };
   }
 
   return { hash: res.hash, balanceId: res.balanceId || expectedId, usdcIssuer: issuer };

@@ -1220,7 +1220,16 @@ async function main() {
       reset();
       reply = () => json(status, body);
       const r = await outcome(lumendrop.createV2Link(onExt));
-      ok(`a ${status} is still a plain refusal carrying the sponsor's words, and the escrow is not asked`, isPlain(r, new RegExp(`^/v2-deposit \\S+ ${status}: `)) && askedNothing());
+      ok(`a ${status} is still a plain refusal carrying the sponsor's words, once the escrow has said it holds nothing`, isPlain(r, new RegExp(`^/v2-deposit \\S+ ${status}: `)) && askedDrop());
+      reset();
+      reply = () => json(status, body);
+      viewAnswer = "held";
+      const repeated = await outcome(lumendrop.createV2Link(onExt));
+      ok(`  ...and a link, when the escrow holds the drop: what a ${status} refused was the browser's own repeat`, "value" in repeated && repeated.value.hash === "" && repeated.value.link.includes(`/v2/c/${repeated.value.linkHex}`));
+      reset();
+      reply = () => json(status, body);
+      viewAnswer = "unreadable";
+      ok("  ...and still the refusal when the escrow cannot be asked: the sponsor did answer", isPlain(await outcome(lumendrop.createV2Link(onExt)), new RegExp(`^/v2-deposit \\S+ ${status}: `)));
     }
     reset();
     reply = () => json(200, { hash: HASH });
@@ -1242,7 +1251,12 @@ async function main() {
     ok("group: a reply whose body cannot be read is the uncertain error", isUncertain(await outcome(lumendrop.createV2GroupLink(onExtGroup))) && askedPool());
     reset();
     reply = () => json(503, { error: "the relay is busy, try again shortly" });
-    ok("group: a 503 is a plain refusal, and the escrow is not asked", isPlain(await outcome(lumendrop.createV2GroupLink(onExtGroup)), /^\/v2-deposit \S+ 503: /) && askedNothing());
+    ok("group: a 503 is a plain refusal, once get_pool has said it holds nothing", isPlain(await outcome(lumendrop.createV2GroupLink(onExtGroup)), /^\/v2-deposit \S+ 503: /) && askedPool());
+    reset();
+    reply = () => json(503, { error: "the relay is busy, try again shortly" });
+    viewAnswer = "held";
+    const groupRepeated = await outcome(lumendrop.createV2GroupLink(onExtGroup));
+    ok("group: and a link when the pot is there", "value" in groupRepeated && groupRepeated.value.hash === "" && groupRepeated.value.total === "7.5000000" && askedPool());
 
     // --- the v1 sponsored payment (lib/send.ts payToAddress): the same statuses are undecided ---------
     const sendLib = await import("./send");
@@ -1253,9 +1267,19 @@ async function main() {
     }) as typeof Horizon.Server.prototype.loadAccount;
     const sponsorKp = Keypair.random();
     const health = { sponsorPublicKey: sponsorKp.publicKey(), usdcIssuer: network.USDC_ISSUER.testnet, usdcCode: "USDC" };
-    // /health is the first request a payment makes; the answer under test is the second one's.
+    // /health is the first request a payment makes; the answer under test is the second one's. `ledger` is what
+    // Horizon answers about the payment's own hash, nothing by default.
+    let ledger: () => Response = () => json(404, {});
+    const asked = () => sent.filter((s) => s.url.includes("/transactions/")).map((s) => s.url.split("/transactions/")[1]!);
     const answerSendLink = (make: () => Response) => {
-      reply = () => (sent[sent.length - 1]!.url.endsWith("/health") ? json(200, health) : make());
+      reply = () => {
+        const url = sent[sent.length - 1]!.url;
+        return url.endsWith("/health") ? json(200, health) : url.includes("/transactions/") ? ledger() : make();
+      };
+    };
+    const signedHash = () => {
+      const post = sent.find((s) => s.url.endsWith("/send-link") || s.url.endsWith("/payout"))!;
+      return hex(TransactionBuilder.fromXDR((JSON.parse(String(post.init.body)) as { xdr: string }).xdr, testnet.passphrase).hash());
     };
     const pay = () => outcome(sendLib.payToAddress({ sponsorUrl: SPONSOR, signer: sender, amount: "1.00", to: Keypair.random().publicKey() }));
     const isSendUnconfirmed = (r: { value: unknown } | { error: unknown }): r is { error: InstanceType<typeof sendLib.SendUnconfirmedError> } =>
@@ -1286,12 +1310,63 @@ async function main() {
         reset();
         answerSendLink(() => json(status, body));
         const r = await pay();
-        ok(`payToAddress: a ${status} is a plain refusal with the sponsor's words`, "error" in r && !isSendUnconfirmed(r) && r.error instanceof Error && new RegExp(`^/send-link \\S+ ${status}: `).test(r.error.message));
+        ok(`payToAddress: a ${status} is a plain refusal with the sponsor's words, once the ledger has been asked for the payment`, "error" in r && !isSendUnconfirmed(r) && r.error instanceof Error && new RegExp(`^/send-link \\S+ ${status}: `).test(r.error.message) && asked().join() === signedHash());
+        reset();
+        answerSendLink(() => json(status, body));
+        ledger = () => json(200, { successful: true, created_at: "2026-12-15T00:00:00Z" });
+        const repeated = await pay();
+        ok(`  ...and a payment when the ledger has it: what a ${status} refused was the browser's own repeat`, "value" in repeated && repeated.value.hash === signedHash() && /^[0-9a-f]{72}$/.test(repeated.value.balanceId));
+        ledger = () => json(200, { successful: false, created_at: "2026-12-15T00:00:00Z" });
+        ok("  ...but not when the ledger has it as failed", "error" in (await pay()));
+        ledger = () => json(404, {});
       }
+      reset();
+      answerSendLink(() => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
+      ok("payToAddress: a 200 that is not the sponsor's JSON is the unconfirmed error, never a thrown SyntaxError", isSendUnconfirmed(await pay()));
       reset();
       answerSendLink(() => json(200, { hash: HASH, balanceId: "00".repeat(36) }));
       const r200 = await pay();
       ok("payToAddress: a 200 returns the hash and the balance id", "value" in r200 && r200.value.hash === HASH && r200.value.balanceId === "00".repeat(36));
+
+      // --- the cash-out (lib/payout.ts sendOut): the one payment with no way back ------------------------
+      const payoutLib = await import("./payout");
+      const cashOut = () => outcome(payoutLib.sendOut({ sponsorUrl: SPONSOR, signer: sender, amount: "1.00", destination: Keypair.random().publicKey() }));
+      const isPayoutUncertain = (r: { value: unknown } | { error: unknown }) => "error" in r && r.error instanceof payoutLib.PayoutUncertainError && r.error.hash === signedHash();
+      reset();
+      answerSendLink(() => json(200, { hash: HASH }));
+      const out200 = await cashOut();
+      ok("sendOut: a 200 is the sponsor's word, and the ledger is not asked", "value" in out200 && out200.value.hash === HASH && asked().length === 0);
+      for (const [status, body] of [
+        [400, { error: "amount above the cap" }],
+        [400, { error: "that transaction has expired; build and sign it again" }],
+        [429, { error: "too many requests" }],
+        [503, { error: "sponsor temporarily halted" }],
+      ] as [number, { error: string }][]) {
+        reset();
+        answerSendLink(() => json(status, body));
+        const refused = await cashOut();
+        ok(`sendOut: a ${status} (${body.error}) is a plain refusal, once the ledger has been asked for the payment`, "error" in refused && refused.error instanceof Error && !isPayoutUncertain(refused) && refused.error.message.includes(body.error) && asked().join() === signedHash());
+        reset();
+        answerSendLink(() => json(status, body));
+        ledger = () => json(200, { successful: true, created_at: "2026-12-15T00:00:00Z" });
+        const repeated = await cashOut();
+        ok("  ...and a payment when the ledger has it, so nobody is told to pay an exchange twice", "value" in repeated && repeated.value.hash === signedHash());
+        ledger = () => json(404, {});
+      }
+      reset();
+      answerSendLink(() => json(202, { error: "submit unconfirmed", hash: HASH }));
+      ok("sendOut: a 202 the ledger says nothing about yet is the uncertain error, with the payment's own hash", isPayoutUncertain(await cashOut()));
+      reset();
+      answerSendLink(() => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
+      ok("sendOut: a 200 that is not the sponsor's JSON is settled by the ledger too", isPayoutUncertain(await cashOut()));
+      // Last: a ledger that does not answer is turned away for a while (lib/failover.ts), in this process too.
+      ledger = () => json(500, {});
+      for (const [name, run] of [["payToAddress", pay], ["sendOut", cashOut]] as const) {
+        reset();
+        answerSendLink(() => json(400, { error: "amount above the cap" }));
+        const r = await run();
+        ok(`${name}: a refusal stays one when the ledger cannot be asked`, "error" in r && r.error instanceof Error && / 400: .*amount above the cap/.test(r.error.message));
+      }
     } finally {
       Horizon.Server.prototype.loadAccount = realLoadAccount;
     }

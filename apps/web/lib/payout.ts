@@ -431,8 +431,10 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
   }
   /* Three outcomes, and conflating them is what sends money twice.
    *
-   * A definite rejection that says why never reached the ledger: the caps and floors keep their
-   * text on every network and the rate limiter answers 429 with its own, so those throw normally.
+   * A definite rejection that says why was given before anything was submitted: the caps and floors
+   * keep their text on every network and the rate limiter answers 429 with its own, so those throw
+   * normally, after one look at the ledger: the browser may have sent this payment before by itself
+   * and kept that answer from us (lib/lumendrop.ts, postDeposit).
    *
    * Everything else is undecided BY THIS ANSWER, and only by it. `submit unconfirmed` is the
    * sponsor's word for a submission Horizon never ruled on (apps/sponsor/src/lib/stellar.ts) and
@@ -444,6 +446,13 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
   if (UNCONFIRMED_STATUS.has(res.status) || /submit unconfirmed/i.test(text) || sponsorGaveNoReason(text)) {
     return await settle(`/payout → ${res.status}: ${text}`);
   }
-  if (!res.ok) throw new Error(`/payout → ${res.status}: ${text}`);
-  return JSON.parse(text) as PayoutResult;
+  if (!res.ok) {
+    if ((await payoutRecord(hash)) === "confirmed") return { hash };
+    throw new Error(`/payout → ${res.status}: ${text}`);
+  }
+  try {
+    return JSON.parse(text) as PayoutResult;
+  } catch {
+    return await settle(`/payout → ${res.status}, and not the sponsor's answer`); // a proxy's page
+  }
 }

@@ -353,9 +353,11 @@ function depositUndecided(status: number, ok: boolean, text: string | null): boo
  * link key, with the whole amount escrowed twice. If we cannot read the escrow either, we say so, and
  * the caller must not offer a plain "try again".
  *
- * A refusal (a 4xx, or the sponsor's 503) never reached the ledger, so those throw plainly with the
- * sponsor's words: the pilot gate, the caps, the rate limiter and the anti-drain validator all answer
- * before anything is submitted.
+ * A refusal (a 4xx, or the sponsor's 503) is given before anything is submitted: the pilot gate, the
+ * caps, the rate limiter and the anti-drain validator all answer first. So it throws plainly with the
+ * sponsor's words, after one look at the escrow. What was refused is THIS request, and a browser can
+ * send one twice by itself: Chromium repeated a post whose connection had gone quiet, 130 s later, and
+ * handed the page only the second answer, a refusal of a deposit that had landed by the first.
  */
 async function postDeposit(d: {
   sponsorUrl: string;
@@ -367,9 +369,10 @@ async function postDeposit(d: {
   group: boolean;
   net: NetworkConfig;
 }): Promise<string> {
+  const ask = () => v2DepositLanded(d.linkHex, d.sender, { group: d.group, net: d.net });
   /** No answer to go by: the escrow's word, or the uncertain error, or `nothingMoved` once that is proven. */
   const settle = async (nothingMoved: string): Promise<void> => {
-    const landed = await v2DepositLanded(d.linkHex, d.sender, { group: d.group, net: d.net });
+    const landed = await ask();
     if (landed === true) return;
     if (landed === "unknown" || Date.now() < d.retrySafeAfter) throw new DepositUncertainError(d.linkHex, d.link, d.retrySafeAfter);
     throw new Error(nothingMoved);
@@ -388,7 +391,7 @@ async function postDeposit(d: {
   }
   const text = await answerText(res);
   if (depositUndecided(res.status, res.ok, text)) await settle(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
-  else if (!res.ok) throw new Error(`/v2-deposit → ${res.status}: ${text}`);
+  else if (!res.ok && (await ask()) !== true) throw new Error(`/v2-deposit → ${res.status}: ${text}`);
   return depositHashOf(text);
 }
 

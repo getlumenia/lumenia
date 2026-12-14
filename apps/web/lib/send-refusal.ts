@@ -7,9 +7,10 @@
  * tomorrow. The pot screen showed the sponsor's own words instead, which were written for an operator
  * ("canary cap: ... exceeds the daily escrow cap").
  *
- * Every refusal below is raised before anything is submitted, so "your money hasn't moved" is true of
- * all of them. A sentence this module does not know answers null and the screen keeps its general
- * line. The escrow's own refusals, read before anything is signed, are lib/deposit-refusal.ts, and the
+ * Every refusal below is given before anything is submitted, and the code that raises it has asked the
+ * ledger once whether an earlier copy of the same request got through (lib/lumendrop.ts, postDeposit),
+ * so "your money hasn't moved" is true of all of them. A sentence this module does not know answers
+ * null and the screen keeps its general line. The escrow's own refusals, read before anything is signed, are lib/deposit-refusal.ts, and the
  * pilot's, a 403, is pilotRefusal below: it comes with what the person can do about it.
  */
 import { shortAddress } from "./account-label";
