@@ -1,0 +1,109 @@
+# Excerpts from the contract-security workflow (.github/workflows/contract-security.yml), run 49284789437, started by hand on
+# 2026-12-14 at 12:20:13 UTC on the branch sow3/engineering, commit 3d2a30519c965c8236dc7fa4e5afa790969a6916.
+# The LumenDrop 0.4.0 source is the one this package is frozen at: src/lib.rs sha256 3ac0fea7..., src/test.rs sha256 692b5a1f....
+# It is the first run of the workflow as changed that day: a surviving mutant, or a scanner finding nobody has read, now fails its job.
+# https://github.com/getlumenia/lumenia/actions/runs/49284789437
+# Lines are copied verbatim from the job logs (timestamps kept, terminal colour codes removed).
+
+## Scout static analysis (job 151636562736): could not run
+2026-12-14T12:20:31.6229972Z ##[group]Run cargo scout-audit -o sarif --output-path scout.sarif || true
+2026-12-14T12:20:31.6622687Z [INFO] Validating CLI arguments...
+2026-12-14T12:20:34.2172021Z [INFO] Getting detector names...
+2026-12-14T12:20:35.7224712Z [INFO] Compiling detectors...
+2026-12-14T12:21:12.4685488Z [ERROR] Failed to build detectors:
+2026-12-14T12:21:12.4687388Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-14T12:21:12.4689108Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-14T12:21:12.4907669Z [INFO] Validating CLI arguments...
+2026-12-14T12:21:13.0532002Z [INFO] Getting detector names...
+2026-12-14T12:21:13.2257531Z [INFO] Compiling detectors...
+2026-12-14T12:21:15.6319515Z [ERROR] Failed to build detectors:
+2026-12-14T12:21:15.6321282Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-14T12:21:15.6323189Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-14T12:21:15.6533429Z [INFO] Validating CLI arguments...
+2026-12-14T12:21:16.1915073Z [INFO] Getting detector names...
+2026-12-14T12:21:16.3576043Z [INFO] Compiling detectors...
+2026-12-14T12:21:17.0646513Z [ERROR] Failed to build detectors:
+2026-12-14T12:21:17.0647922Z      → Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+2026-12-14T12:21:17.0649078Z [ERROR] Failed to build detector library (Path: /home/runner/.cargo/git/checkouts/scout-audit-09014e1b5af96d1c/089f4a5/nightly/2025-09-18/detectors/soroban)
+(the job's own conclusion is success: the step records a Scout that cannot run instead of failing on it)
+
+## Fuzzing, escrow_solvency target, 600 s (job 151636562343)
+2026-12-14T12:20:33.3253079Z rustc 1.102.0-nightly (a27f10be2 2026-12-13)
+2026-12-14T12:20:36.3874171Z ##[group]Run cargo fuzz run escrow_solvency --target x86_64-unknown-linux-gnu -- -max_total_time=600
+2026-12-14T12:22:59.9788474Z INFO: Running with entropic power schedule (0xFF, 100).
+2026-12-14T12:22:59.9789366Z INFO: Seed: 2041474068
+2026-12-14T12:22:59.9853909Z INFO: Loaded 1 modules   (302165 inline 8-bit counters): 302165 [0x61e83c4c6880, 0x61e83c5104d5), 
+2026-12-14T12:22:59.9878379Z INFO: Loaded 1 PC tables (302165 PCs): 302165 [0x61e83c5104d8,0x61e83c9aca28), 
+2026-12-14T12:33:01.0034624Z #95781	DONE   cov: 9417 ft: 32285 corp: 887/34Kb lim: 86 exec/s: 159 rss: 545Mb
+2026-12-14T12:33:01.0062606Z Done 95781 runs in 601 second(s)
+(no crash, no sanitizer report; job conclusion: success)
+
+## Mutation testing (job 151636563243)
+2026-12-14T12:20:40.5582630Z ##[group]Run PROPTEST_CASES=16 cargo mutants -f src/lib.rs --timeout 120 -j 2
+2026-12-14T12:20:40.6512619Z Found 127 mutants to test
+2026-12-14T12:21:39.5607388Z ok       Unmutated baseline in 56s build + 2s test
+2026-12-14T12:29:02.4953845Z 127 mutants tested in 8m: 112 caught, 15 unviable
+(the step no longer ends in `|| true`; job conclusion: success)
+
+## OpenZeppelin soroban-scanner (job 151636562735, artifact soroban-scanner-report)
+{
+  "errors": [],
+  "scanned": [
+    "contracts/lumen-drop/src/test.rs",
+    "contracts/lumen-drop/src/rehearsal.rs",
+    "contracts/lumen-drop/src/lib.rs"
+  ],
+  "detector_responses": {
+    "contract-without-functions": {
+      "findings": [
+        {
+          "instances": [
+            {
+              "path": "contracts/lumen-drop/src/lib.rs",
+              "offset_start": 15363,
+              "offset_end": 15396,
+              "fixes": [],
+              "extra": {
+                "metavars": {
+                  "CONTRACT_NAME": "LumenDrop"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "metadata": {}
+    },
+    "file-without-no-std": {
+      "findings": [
+        {
+          "instances": [
+            {
+              "path": "contracts/lumen-drop/src/rehearsal.rs",
+              "offset_start": 0,
+              "offset_end": 0,
+              "fixes": [],
+              "extra": {
+                "metavars": null
+              }
+            },
+            {
+              "path": "contracts/lumen-drop/src/test.rs",
+              "offset_start": 0,
+              "offset_end": 0,
+              "fixes": [],
+              "extra": {
+                "metavars": null
+              }
+            }
+          ]
+        }
+      ],
+      "errors": [],
+      "metadata": {}
+    }
+  }
+}
+the scanner exited with 0
+(every finding is one of the three already read and judged, see ../TOOL_OUTPUTS.md; job conclusion: success)

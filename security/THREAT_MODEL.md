@@ -495,7 +495,8 @@ remains.
 - **Tamper.3.R.2**: the upgrade path was rehearsed on recorded mainnet and testnet state: 0.2.0 to
   0.3.0, the 7-day notice, 0.4.0, then every open link returned (`contracts/lumen-drop/rehearsal/`).
 - **Tamper.3.R.3**: a solvency fuzz target (`contracts/lumen-drop/fuzz/fuzz_targets/escrow_solvency.rs`)
-  runs in the weekly CI. On 0.4.0 it ran for ten minutes on 2026-12-13 (77,488 runs, no crash).
+  runs in the weekly CI. On 0.4.0 it has run twice for ten minutes: 77,488 runs on 2026-12-13 and
+  95,781 on 2026-12-14, no crash.
 - **Residual (open):**
   - No third-party audit.
   - The comment above the `DropEmpty` guard of `claim_share` still calls one mutant equivalent. It
