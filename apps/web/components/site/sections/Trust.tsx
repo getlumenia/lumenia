@@ -7,12 +7,27 @@
  * scripted accordion that left every closed answer out of the page: a reader, a search engine and a
  * slow phone all saw sixteen questions without a single answer.
  */
+import type { ReactNode } from "react";
+import { IntentLink as Link } from "../IntentLink";
 import { Reveal } from "../Reveal";
 
-// Four trust facts — condensed from the comms §6 copy for the card format; the FAQ carries the depth.
-const TRUST_POINTS = [
+/**
+ * Four trust facts; the FAQ carries the depth.
+ *
+ * "Us included" is about the rules a link waits under: they name two people and no function of the
+ * contract moves held money anywhere else. It is not the whole answer while the contract has an
+ * owner who can install new code, so that is said in the same breath, with the page that reads live
+ * who that is (P1-6, P1-44 in security/REMEDIATION_LOG.md; lib/safety/safety.selftest.ts holds it).
+ */
+const TRUST_POINTS: { icon: string; lead: string; body: ReactNode }[] = [
   { icon: "/brand-kit-assets/icon-shield.webp", lead: "Not with us.", body: "Your money moves into escrow the moment you send. We never hold it, so we can't lend it or lose it." },
-  { icon: "/brand-kit-assets/icon-key.webp", lead: "Only two people can move it.", body: "Your recipient can claim it. If they don't within 7 days, you can take it back: it doesn't come back by itself. Nobody else can touch it, including us." },
+  { icon: "/brand-kit-assets/icon-key.webp", lead: "Only two people can move it.", body: (
+      <>
+        Your recipient can claim it. If they don&apos;t within 7 days, you can take it back: it doesn&apos;t come back by
+        itself. The rules it waits under give nobody else a way in, us included. Those rules can still be changed, and the{" "}
+        <Link href="/safety">safety page</Link> shows who can do that and how much notice it takes.
+      </>
+    ) },
   { icon: "/brand-kit-assets/icon-check.webp", lead: "Every claim is checkable.", body: "Each transfer is a public record. Don't believe this page? Open it and check for yourself." },
   { icon: "/brand-kit-assets/icon-hand.webp", lead: "Not a bank.", body: "No accounts, no balance we control, nothing with our name on it. We move money from you to someone you love, then step out of the way." },
 ];
