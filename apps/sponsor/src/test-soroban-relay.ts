@@ -41,6 +41,7 @@ import {
   LINK_EXPIRED_REFUSAL,
   feeBumpBase,
   groupClaimFailureToken,
+  groupRefusalFromSimulation,
   isRelayBusy,
   relayClaimHandler,
   relayDepositHandler,
@@ -1232,7 +1233,29 @@ async function main() {
     const lateShare = await outcomeOf(() =>
       relayClaimHandler(TESTNET, realSigner, { ...claimInput(), method: "claim_share" }, undefined, depsFor({ sim: { error: expiredError } }).deps),
     );
-    check("/v2-claim: the same code on a group share keeps the group path's own answer (never the one-to-one sentence)", !lateShare.publicRefusal && /^v2-claim simulation failed: HostError: Error\(Contract, #9\)$/.test(lateShare.message), lateShare.message);
+    check("/v2-claim: the same code on a group share is the group path's own token (never the one-to-one sentence)", lateShare.publicRefusal && lateShare.message === "group-claim-failed: expired" && oneLineNoMoney(lateShare.message, stranger.publicKey()), lateShare.message);
+    /* A pot refuses the same three ways BEFORE a fee as after one, and the claim screen must hear the
+       same token: "simulation failed" reads as "try again", and the answer can never change. */
+    const shareRefusal = async (error: string, method: "claim" | "claim_share" = "claim_share") => {
+      const net = depsFor({ sim: { error } });
+      const out = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, { ...claimInput(), method }, undefined, net.deps));
+      return { ...out, sent: net.calls.send };
+    };
+    const coded = (n: number) => eventLogError(stranger.publicKey()).replace(/#13/g, `#${n}`);
+    const dup = await shareRefusal(coded(8));
+    check("/v2-claim: a payout that already holds a share is told so at simulation, and nothing is sent", dup.publicRefusal && dup.message === "group-claim-failed: already-claimed-this" && dup.sent === 0, `${dup.message}, sent ${dup.sent}`);
+    const full = await shareRefusal(coded(7));
+    check("/v2-claim: an empty pot says so at simulation, and nothing is sent", full.publicRefusal && full.message === "group-claim-failed: drop-empty" && full.sent === 0, `${full.message}, sent ${full.sent}`);
+    const badKey = await shareRefusal("HostError: Error(Crypto, InvalidInput)\n\nEvent log (newest first):\n   0: ...");
+    check("/v2-claim: a pot's link key that does not fit is named at simulation", badKey.publicRefusal && badKey.message === "group-claim-failed: bad-link-key", badKey.message);
+    const other = await shareRefusal(coded(13));
+    check("/v2-claim: a code a pot has no word for stays a plain failure, so the screen keeps its retry", !other.publicRefusal && /^v2-claim simulation failed: HostError: Error\(Contract, #13\)$/.test(other.message), other.message);
+    const oneToOne = await shareRefusal(coded(8), "claim");
+    check("/v2-claim: a one-to-one claim never gets a pot's token", !oneToOne.publicRefusal && /simulation failed/.test(oneToOne.message), oneToOne.message);
+    check(
+      "groupRefusalFromSimulation: only the first line counts, so a code inside the event log names nothing",
+      groupRefusalFromSimulation("HostError: Error(Budget, ExceededLimit)") === null && groupRefusalFromSimulation("host asked: Error(Contract, #8)") === null && groupRefusalFromSimulation("") === null,
+    );
     const rec = await outcomeOf(() =>
       relayReclaimHandler(TESTNET, realSigner, { xdr: buildReclaim({ fee: "1000000" }).toXDR(), senderPublicKey: sender.publicKey() }, depsFor({ sim: { error: eventLogError(sender.publicKey()) } }).deps),
     );
