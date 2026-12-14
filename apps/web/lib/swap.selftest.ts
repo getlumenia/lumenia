@@ -11,13 +11,17 @@
  *     a transaction BACK (an external wallet signs a copy), so the destination is checked on the
  *     returned bytes, not only on the operation we built.
  *  3. A FAILURE READ AS A SUCCESS. An answer with no result code is not a failure and is not a
- *     success; it is a question for the balance, and it is never rendered as either.
+ *     success; it is a question about that one transaction, asked by its hash, and it is never
+ *     rendered as either. A balance cannot answer it: somebody else's payment raises it too.
  *
  * Offline: no network, no keys that hold anything, no signing of anything that exists. The quote
  * readers are driven through their own `fetchImpl` seam with recorded Horizon bodies.
  *
  * RUN: pnpm --filter @lumenia/web test:swap
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Account, Asset, Keypair, Memo, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import { sanitizeAmountInput } from "./money";
 import { testnetConfig, USDC_ISSUER } from "./network";
@@ -41,6 +45,7 @@ import {
   spendableXlm,
   SWAP_FEE_STROOPS,
   toStroops,
+  watchStep,
   watchUntil,
   type SwapQuote,
 } from "./swap";
@@ -400,8 +405,20 @@ async function main() {
     ok("no retry while the signed conversion can still land", !retryAllowed(dies, dies - 1));
     ok("no retry at the exact moment either", !retryAllowed(dies, dies));
     ok("a retry once it can no longer be included", retryAllowed(dies, dies + 1));
-    ok("the watch outlives the transaction", watchUntil(dies, dies - 45_000) === dies + 5_000);
-    ok("and is never shorter than fifty seconds", watchUntil(dies, dies) === dies + 50_000);
+    ok("the watch outlives the transaction, and the minute the ledger's reader waits past it", watchUntil(dies, dies - 45_000) === dies + 75_000);
+    ok("and is never shorter than fifty seconds", watchUntil(dies, dies + 60_000) === dies + 110_000);
+    ok("a record that succeeded is the conversion, whenever it is read", watchStep("landed", 10, 5) === "landed");
+    ok("one that can no longer land moved nothing", watchStep("failed", 1, 5) === "nothing-moved");
+    ok("not seen yet, or not answered: ask again until the deadline", watchStep("pending", 4, 5) === "ask-again" && watchStep("unknown", 4, 5) === "ask-again");
+    ok("  ...and then say that it is not known, never that nothing moved", watchStep("pending", 6, 5) === "give-up" && watchStep("unknown", 6, 5) === "give-up");
+  }
+
+  console.log("\n[10b] a lost answer is settled by the transaction itself, not by the balance");
+  {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(app)", "add-money", "convert", "page.tsx"), "utf8");
+    const watch = page.slice(page.indexOf("async function watchLedger"), page.indexOf("async function convert()"));
+    ok("the screen asks for the hash it handed over, with the account's sequence number and its last moment", /hashes: \[handedOver\.hash\], source: account!\.address, sequence: handedOver\.sequence, maxTime: handedOver\.maxTime/.test(watch) && /loadSubmitOutcome\(check, net\)/.test(watch));
+    ok("  ...and compares no balance", !/toStroops|loadBalance/.test(watch));
   }
 
   console.log("\n[11] every failure named, and an unknown one never reads as success");
