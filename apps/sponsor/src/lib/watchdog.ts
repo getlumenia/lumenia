@@ -1729,7 +1729,9 @@ async function checkWasmHash(
   const observed = running.toString("hex");
 
   const storeKey = `watchdog:wasm:${contract}`;
-  const envPin = process.env.LUMENDROP_WASM_HASH;
+  // Compared in lower case, as the announced hash below is: a pin pasted in capitals is the same hash, and a
+  // mismatch here halts the sponsor.
+  const envPin = process.env.LUMENDROP_WASM_HASH?.trim().toLowerCase() || undefined;
   let pinned = envPin ?? null;
   if (!pinned) {
     const pinRead = await kvRead(storeKey);

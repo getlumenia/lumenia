@@ -861,6 +861,13 @@ async function main() {
     );
   }
 
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = ` ${WASM.toUpperCase()} `;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a pin pasted in capitals, with a space, is the same hash: it must not halt the sponsor", WASM !== WASM.toUpperCase() && !r.autoHalted && !halted() && !has(r.alerts, TRIPWIRE_WASM_CHANGED) && r.checked.includes("escrow-wasm"), titles(r.alerts).join(","));
+  }
+
   console.log("[9] state expiry: a page inside the floor, an info line outside, never a halt");
   quiet();
   process.env.LUMENDROP_WASM_HASH = WASM;
