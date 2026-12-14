@@ -4,7 +4,10 @@
  */
 export function formatUsd(amount: string | number): string {
   const n = typeof amount === "string" ? Number.parseFloat(amount) : amount;
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  /* Under a cent, two decimals say "$0.00" about money that is there (review P1-24), so the digits it
+     does have are shown: $0.002. Seven is everything the ledger keeps. */
+  const digits = n !== 0 && Math.abs(n) < 0.01 ? 7 : 2;
+  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
 }
 
 export function formatTry(amount: string | number): string {
