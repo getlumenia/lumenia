@@ -239,13 +239,14 @@ export default function Privacy() {
               kept beside it, and the ledger shows all of it too.
             </li>
             <li>
-              <strong>Daily counts for your account:</strong> how many payments, claims, moves home and
-              transfers out it asked the sponsor to pay for that day, and how often it took practice
-              dollars. Claims, moves home and transfers out are counted by the id of their transaction,
-              which the ledger shows too, so that the same one never counts twice. Practice dollars are
-              also counted for your IP address, or the block it belongs to. These keep one person from
-              using up what everybody shares, and each is deleted two days after the last thing it
-              counted.
+              <strong>Daily counts for your account:</strong> how many payments it asked the sponsor to
+              pay for that day, how often it collected a payment sent straight to it, moved money home
+              or sent money out, and how often it took practice dollars. Collecting, moving home and
+              sending out are counted by the id of their transaction, which the ledger shows too, so
+              that the same one never counts twice. Opening a money link is not counted for your
+              account. Practice dollars are also counted for your IP address, or the block it belongs
+              to. These keep one person from using up what everybody shares, and each is deleted two
+              days after the last thing it counted.
             </li>
             <li>
               <strong>When someone claims:</strong> the link&apos;s id and the brand-new account that
@@ -253,8 +254,10 @@ export default function Privacy() {
               the sponsor learns nothing new about who claimed what, apart from the IP address of the
               moment. Each time it opens a new account, for a claim or for anyone starting out, it keeps
               that account&apos;s address for two days as a marker that the account was already opened,
-              so a retry costs nothing. Beyond those markers, the daily counts above and the hashed
-              counters below, it keeps no record of claims.
+              so a retry costs nothing. While a claim is on its way, for 90 seconds at the most, it
+              also holds the link&apos;s id, the account and the transaction&apos;s id, so that one link
+              is not claimed twice at once. Beyond that, those markers and the hashed counters below,
+              it keeps no record of claims.
             </li>
             <li>
               <strong>When your app moves money home</strong> (see Fresh accounts below): the claim
@@ -354,7 +357,8 @@ export default function Privacy() {
               the server that failed, with a short reference and the reason. The reason is one line,
               every account or contract address in it is cut to its first four characters, and a refused
               deposit, claim, take-back, payout or sweep is logged without its amount. If the database cannot be
-              reached, a waitlist sign-up or a report goes into the log instead, so it is not lost.
+              reached, a report goes into the log instead, so it is not lost. A waitlist sign-up is not
+              taken then, and has to be sent again.
               Cloudflare, which runs these servers, stores log lines only if its log storage (Workers
               Logs) is switched on for them, and then deletes them after 3 days, or 7 on a paid plan.
             </li>
