@@ -24,7 +24,7 @@ monitor IDs to MONITORING_PLAN.md.
 | 2026-12-14 | Browser tests of the web app against the live testnet Worker, and a pass over the sponsor's open rows | `PK-21` to `PK-24` |
 | 2026-12-14 | The rehearsal of the returns on LumenDrop 0.4.0, and the Base mint's re-checks against live services | `PK-25` to `PK-27`, `BM-22` |
 | 2026-12-14 | A pass over the web client's open rows, with every browser test repeated on the result | `PK-28` |
-| 2026-12-14 | A second pass over the open rows of sections 3, 4 and 7, the same evening | `PK-29` to `PK-36` |
+| 2026-12-14 | A second pass over the open rows of sections 3, 4 and 7, the same evening | `PK-29` to `PK-37` |
 
 The "Found" column gives the review that first recorded the finding.
 
@@ -68,7 +68,7 @@ In the evening of 2026-12-14 the open rows of sections 3, 4 and 7 were worked th
 follows pull request #72 (`sow3/open-findings`, the commits from `37220a7` on). Closed there: P1-6, P1-9,
 P1-12, P1-17, P1-19, P1-35, P1-44, P1-56, P1-72, P1-74, P1-75, P2-11, P2-21, P2-30 to P2-33, P2-39 and
 BM-19; in part P1-39, P1-51 and P2-35. BM-18 and PK-14 stay open, and their rows now say why; P1-49 and
-P1-61 wait for a step of the owner's. PK-29 to PK-36, found on the way, were added. Nothing of it is
+P1-61 wait for a step of the owner's. PK-29 to PK-37, found on the way, were added. Nothing of it is
 deployed: neither Worker runs these commits, and the website carries none of them. No other row was
 re-read that day.
 
@@ -116,12 +116,12 @@ low.
 | Delta review, 2026-11-08 | 20 | 5 | 7 | 0 | 5 | 0 | 3 | 0 |
 | Sponsor, ops, CI, contract (P1, P2) | 40 | 6 | 7 | 14 | 9 | 1 | 2 | 1 |
 | Web client and extension (P1, P2) | 29 | 0 | 1 | 26 | 1 | 0 | 1 | 0 |
-| Package review, 2026-12-11, and later finds | 36 | 3 | 14 | 16 | 0 | 1 | 2 | 0 |
+| Package review, 2026-12-11, and later finds | 37 | 3 | 14 | 17 | 0 | 1 | 2 | 0 |
 | Failover review, 2026-12-11 | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
 | Base mint review, 2026-12-11, and its live re-checks | 22 | 0 | 19 | 1 | 0 | 2 | 0 | 0 |
-| **Total** | **175** | **29** | **55** | **62** | **15** | **4** | **9** | **1** |
+| **Total** | **176** | **29** | **55** | **63** | **15** | **4** | **9** | **1** |
 
-In short: of 175 rows, 146 are closed in code (29 wherever they apply, 55 on testnet only, 62 on the two branches that wait for their merge), 15 are partly fixed, 4 are open, 9 wait on an owner action, and 1 cannot be verified.
+In short: of 176 rows, 147 are closed in code (29 wherever they apply, 55 on testnet only, 63 on the two branches that wait for their merge), 15 are partly fixed, 4 are open, 9 wait on an owner action, and 1 cannot be verified.
 
 ## 1. P0 findings (2026-11-02 numbering)
 
@@ -215,7 +215,7 @@ N6 and N7 were local tooling notes.
 | P1-68 | 2026-10-20 | P1 | CCTP evidence | Spike 4 cannot fail (it prints PROVEN unconditionally), its burn was only simulated, and documents cite it as the CCTP fallback. | It ends in an error unless the interface answered as expected, says that the burn was simulated, and names the spikes that burn for real (7, 13, 14 and 15; `evidence/sow3/cctp-outbound-testnet.md`). PROGRESS.md section 4e says the same. Run on testnet on 2026-12-14: exit 0. | fixed, on the branch |
 | P1-70 | 2026-10-20 | P1 | relay tests | The relay's "mainnet" test section runs with testnet caps, so the $5 cap is never asserted, and two suites cannot run. | The section runs under the caps `[env.mainnet.vars]` commits: $5 is relayed, one stroop more is refused, and nothing is relayed without the store; `test:legacy` (9/9) and `test:v2-concurrency` ran on testnet on 2026-12-14 without a secret (`4b3e87e` to `4049e3c`). | fixed |
 | P1-71 | 2026-10-11 | P1 | watchdog tests | The watchdog's fixture fed only `paused` and no value fields, so the suite stayed green while the tripwire was blind. | Fixtures for every allowed and forbidden shape (`fade065`). | fixed |
-| P1-74 | 2026-10-20 | P1 | test harnesses | No suite pins an expected count: a suite can print PASS at 0 of 0, and CI reads exit codes only. | Every suite CI runs starts through `ops/counted.mjs`, which holds it to its number in `ops/test-counts.json` (74 suites, 10,797 checks on 2026-12-14). Fewer checks, 0 of 0, a result nobody can read or a suite without a number fail the run, and so does one that CI starts any other way (`554fd9d`). | fixed, on the branch |
+| P1-74 | 2026-10-20 | P1 | test harnesses | No suite pins an expected count: a suite can print PASS at 0 of 0, and CI reads exit codes only. | Every suite CI runs starts through `ops/counted.mjs`, which holds it to its number in `ops/test-counts.json` (75 suites, 10,842 checks on 2026-12-14). Fewer checks, 0 of 0, a result nobody can read or a suite without a number fail the run, and so does one that CI starts any other way (`554fd9d`). | fixed, on the branch |
 | P2-30 | 2026-10-20 | P2 | sponsor onboarding | A pilot slot is reserved before validation, with a best-effort give-back; a channel account can be named as a recipient; fees have no surge headroom. | All six relays check that the named account signed, before they take its pilot place, a share of the day or a bid (`f0433dd`, `test:client-signed` 44/44); see PK-29. No account is opened for one of our own channels (`4fbd4bc`), and an opening bids the headroom every other route has (`a3890fc`). | fixed, on the branch |
 | P2-31 | 2026-10-20 | P2 | sponsor cash-out | The sponsor fee-bumps cash-outs for any wallet that sets the device flag, bounded only by the day budget, whose exhaustion also blocks exits. | Cash-outs, sweeps and claims stay open to every account on purpose: a way out must not need an approval. One account gets 50 of them a day (`a4d5525`), and the last fifth of the day's fee budget is kept for getting money out, so new links stop first (`f395767`, `test:caps` 299/299). | fixed, on the branch |
 | P2-32 | 2026-10-20 | P2 | anti-drain | A liquidity-pool trustline throws a TypeError (still a refusal); the signer is not strict by default; one branch is unreachable. | A trustline on a pool is refused for its asset, in all five places that compare one, and a fee bump sent to `/v2-deposit` or `/v2-reclaim` in place of the transaction is refused in words that say what to send (it ended in the text of a TypeError too). The signer is mandatory in the policy's type, and a policy without one refuses (`6741442`). `test:antidrain` 104/104, `test:soroban-relay` 216/216. | fixed, on the branch |
@@ -299,6 +299,7 @@ N6 and N7 were local tooling notes.
 | PK-34 | 2026-12-14 | low | web, refusals | Several refusals were told as something else: one connection's share of the day as everybody's, a spent day limit as "try again", a wrong backup code as "that took too long", and the group page printed the service's raw answer. An opening whose answer was lost was called a failure, and the next press opened a second account beside the first. | Each says what happened and when trying again can work, and an account whose key is kept is opened rather than replaced (`37220a7`, `edabe69`, `8228694`, `dc49da5`, `9dc3f13`, `7d221cb`; `test:claimerr` 97/97, `test:sendrefusal` 24/24). | fixed, on the branch |
 | PK-35 | 2026-12-14 | low | names, federation | Another wallet's page could not read the account behind a name: the federation answer allowed one origin, and SEP-0002 asks for every origin. | `/federation` answers every origin; the other routes keep theirs (`b3b5ed1`, `test:identity-routes`). | fixed, on the branch |
 | PK-36 | 2026-12-14 | medium | web, keys | An account cannot be carried to another wallet: the app has no way to show its key, and a backup opens only in this app. If this site went away, the money would stay on the ledger with nothing to sign for it. The texts did not say so. | The questions and `/safety` say it (`ac0c8b7`). An export behind the password is a decision about the product, and the owner's. | owner action |
+| PK-37 | 2026-12-14 | medium | web, link checker | The public link checker (`/tools/link-check`) knew only the first kind of practice link. It called every link the product makes today invalid, and it never looked at the address: a look-alike page that carried a real link's id would have been told "still waiting". | It asks the escrow on the link's own network, says when a practice link has no value, and refuses to vouch for an address that is not ours. The key is still neither read nor sent (`cdedb6c`, `test:linkcheck` 45/45, and ten real and made-up links of both networks pasted in a browser). | fixed, on the branch |
 
 ## 6. Findings of the 2026-12-11 failover review
 
