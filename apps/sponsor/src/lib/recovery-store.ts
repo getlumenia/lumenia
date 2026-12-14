@@ -22,6 +22,7 @@
  * The client wrap/unwrap lives in apps/web/lib/recovery.ts (Spike S1, proven 7/7).
  */
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { storeCommand } from "./store-command.js";
 import { PublicRefusal } from "./caps.js";
 import { verifyHandleProof, type ProofInput } from "./handles.js";
 
@@ -184,29 +185,25 @@ async function readRow(prefix: string, id: string): Promise<StoredRow | null> {
     const v = mem.get(prefix + id);
     return v ? parseRow(v) : null;
   }
-  const res = await fetch(`${kv.url}/get/${prefix}${id}`, {
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) throw new Error(`recovery store returned ${res.status}`);
-  const data = (await res.json()) as { result?: string | null };
-  return data.result ? parseRow(data.result) : null;
+  const raw = await storeCommand(kv, ["GET", prefix + id], "recovery store");
+  return typeof raw === "string" && raw ? parseRow(raw) : null;
 }
 
-async function writeRow(prefix: string, id: string, row: StoredRow): Promise<void> {
+/**
+ * Write a row. With `onlyIfNew` it is written only when there is none, and the answer says whether it
+ * was: two first backups of one email that arrive together must not paint over each other.
+ */
+async function writeRow(prefix: string, id: string, row: StoredRow, opts: { onlyIfNew?: boolean } = {}): Promise<boolean> {
   const json = JSON.stringify(row);
   if (json.length > MAX_BOX_BYTES) throw new Error("box too large");
   const kv = kvConfigFromEnv();
   if (!kv) {
+    if (opts.onlyIfNew && mem.has(prefix + id)) return false;
     mem.set(prefix + id, json);
     console.log(`[recovery:put] ${prefix}${id.slice(0, 8)}… (no KV — in-memory fallback)`);
-    return;
+    return true;
   }
-  const res = await fetch(`${kv.url}/set/${prefix}${id}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}` },
-    body: json, // Upstash SET: the raw request body is the value
-  });
-  if (!res.ok) throw new Error(`recovery store returned ${res.status}`);
+  return (await storeCommand(kv, ["SET", prefix + id, json, ...(opts.onlyIfNew ? ["NX"] : [])], "recovery store")) === "OK";
 }
 
 async function deleteRow(prefix: string, id: string): Promise<void> {
@@ -215,11 +212,7 @@ async function deleteRow(prefix: string, id: string): Promise<void> {
     mem.delete(prefix + id);
     return;
   }
-  const res = await fetch(`${kv.url}/del/${prefix}${id}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) throw new Error(`recovery store returned ${res.status}`);
+  await storeCommand(kv, ["DEL", prefix + id], "recovery store");
 }
 
 async function getBoxAt(prefix: string, rawId: unknown): Promise<RecoveryBox | null> {
@@ -304,13 +297,16 @@ export async function putBox(
   const id = validateId(rawId);
   const box = validateBox(rawBox);
   const ownerHash = await ownerHashFrom(id, owner);
-  const existing = await readRow(KEY_EMAIL, id);
+  let existing = await readRow(KEY_EMAIL, id);
   if (!existing) {
     if (!ownerHash && process.env.RECOVERY_REQUIRE_OWNER === "1") {
       throw new PublicRefusal(OWNER_REQUIRED_ERROR, "owner-required");
     }
-    await writeRow(KEY_EMAIL, id, { box, ...(ownerHash ? { ownerHash } : {}) });
-    return { ok: true, bound: ownerHash !== null };
+    const first = await writeRow(KEY_EMAIL, id, { box, ...(ownerHash ? { ownerHash } : {}) }, { onlyIfNew: true });
+    if (first) return { ok: true, bound: ownerHash !== null };
+    // Another first backup of this email landed in between: this one is judged against it, below.
+    existing = await readRow(KEY_EMAIL, id);
+    if (!existing) throw new Error("recovery store answered that the row exists and does not");
   }
   if (existing.ownerHash) {
     if (!ownerHash) throw new PublicRefusal(NEEDS_SIGNATURE_ERROR);
@@ -400,12 +396,7 @@ export async function mintRecoveryTicket(rawId: unknown): Promise<string> {
     ticketMem.set(ticket, { id, exp: Date.now() + RECOVERY_TICKET_TTL_SEC * 1000 });
     return ticket;
   }
-  const res = await fetch(`${kv.url}/set/${KEY_TICKET}${ticket}?EX=${RECOVERY_TICKET_TTL_SEC}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}` },
-    body: id, // Upstash SET: the raw request body is the value
-  });
-  if (!res.ok) throw new Error(`recovery store returned ${res.status}`);
+  await storeCommand(kv, ["SET", KEY_TICKET + ticket, id, "EX", RECOVERY_TICKET_TTL_SEC], "recovery store");
   return ticket;
 }
 
@@ -419,15 +410,7 @@ export async function consumeRecoveryTicket(rawTicket: unknown, rawId: unknown):
     ticketMem.delete(rawTicket);
     return hit !== undefined && hit.exp > Date.now() && hit.id === rawId;
   }
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([["GETDEL", KEY_TICKET + rawTicket]]),
-  });
-  if (!res.ok) throw new Error(`recovery store returned ${res.status}`);
-  const [first] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
-  if (first?.error) throw new Error(`recovery store error: ${first.error}`);
-  return first?.result === rawId;
+  return (await storeCommand(kv, ["GETDEL", KEY_TICKET + rawTicket], "recovery store")) === rawId;
 }
 
 /** Fetch the EMAIL-keyed box, or null. Always OTP-gated at the route. */
