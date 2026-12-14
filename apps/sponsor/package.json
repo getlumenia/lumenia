@@ -52,6 +52,7 @@
     "test:halt-drill": "tsx src/test-halt-drill.ts",
     "test:protocol-tripwire": "tsx src/test-protocol-tripwire.ts",
     "test:failover": "tsx src/test-failover.ts",
+    "test:shared-read": "tsx src/test-shared-read.ts",
     "test:pilot": "tsx src/test-pilot.ts",
     "test:legacy": "tsx src/test-legacy-fallback.ts",
     "test:watchdog": "tsx src/test-watchdog.ts",
