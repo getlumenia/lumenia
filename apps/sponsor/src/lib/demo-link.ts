@@ -6,10 +6,11 @@
  * link. SEPARATE from the sponsor key + the user faucet path; aggressively
  * rate-limited by the caller. Testnet only.
  */
-import { BASE_FEE, Claimant, Keypair, Operation, TransactionBuilder, type Horizon } from "@stellar/stellar-sdk";
+import { Claimant, Keypair, Operation, type Horizon } from "@stellar/stellar-sdk";
 import type { SponsorConfig } from "./config.js";
+import { submitPracticeTx } from "./practice-tx.js";
 import type { SponsorSigner } from "./signer.js";
-import { submit, createdBalanceIdFromResult } from "./stellar.js";
+import { createdBalanceIdFromResult } from "./stellar.js";
 
 export interface DemoLinkResult {
   balanceId: string;
@@ -32,17 +33,13 @@ export async function demoLinkHandler(
   faucet: SponsorSigner,
 ): Promise<DemoLinkResult> {
   const bearer = Keypair.random();
-  const acc = await server.loadAccount(faucet.publicKey());
   const claimants = [
     new Claimant(bearer.publicKey(), Claimant.predicateUnconditional()),
     new Claimant(faucet.publicKey(), Claimant.predicateNot(Claimant.predicateBeforeRelativeTime(DEMO_RECLAIM_SECONDS))),
   ];
-  const tx = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: config.networkPassphrase })
-    .addOperation(Operation.createClaimableBalance({ asset: config.usdc, amount: DEMO_AMOUNT, claimants }))
-    .setTimeout(180)
-    .build();
-  await faucet.sign(tx);
-  const { resultXdr } = await submit(server, tx);
+  const { resultXdr } = await submitPracticeTx(server, config, faucet, [
+    Operation.createClaimableBalance({ asset: config.usdc, amount: DEMO_AMOUNT, claimants }),
+  ]);
 
   // Read the created CB id from THIS tx's result (the createClaimableBalance is op 0),
   // not a "newest CB where the bearer is a claimant" query. The bearer is a fresh

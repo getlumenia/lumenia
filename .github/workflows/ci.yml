@@ -90,6 +90,7 @@ jobs:
           pnpm --filter @lumenia/sponsor test:identity-routes
           pnpm --filter @lumenia/sponsor test:soroban-relay
           pnpm --filter @lumenia/sponsor test:client-signed
+          pnpm --filter @lumenia/sponsor test:practice-money
           pnpm -C apps/sponsor run test:v2-return
           pnpm --filter @lumenia/sponsor test:return-proof
           pnpm --filter @lumenia/sponsor test:build-attestation
