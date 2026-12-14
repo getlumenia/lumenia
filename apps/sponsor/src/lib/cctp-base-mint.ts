@@ -114,20 +114,32 @@
  *     And while a KMS signer cannot be built, neither the status route nor the sweep can name the
  *     signing key: there guard 5 rests on the hash alone.
  *
- * Env: CCTP_BASE_MINTER_KEY (secret), CCTP_BASE_RPC_URL (the status reader's own, default the
- * pinned public endpoint), CCTP_BASE_MAX_GAS_PRICE_GWEI (default 0.1 on mainnet, 1 on testnet),
- * CCTP_BASE_MAX_DAY_MINTS (default 10 / 200), CCTP_BASE_MAX_DAY_ETH (default 0.002 / 0.05) and
- * CCTP_BASE_MIN_FUNDED_MINTS (default 3: the quote offers a Worker mint only while the key's balance
- * covers this many mints at the gas ceiling).
+ * WHICH BASE ENDPOINT. Every request to Base goes through lib/failover.ts. A read that its endpoint
+ * turns away (HTTP 429), fails or leaves waiting for BASE_READ_TIMEOUT_MS is asked of the next one.
+ * The send goes to the next endpoint only after one turned it away before doing anything, as the same
+ * signed bytes; any other failure leaves it "unknown" and it is not sent again in that request. So a
+ * burn still has one transaction at a time, whichever endpoint took it. What an endpoint that is
+ * behind the others can do: hide a nonce spent a moment ago (a mint that then reverts, at this
+ * Worker's cost, once) or answer an EVM nonce already used (that mint is refused or never lands, its
+ * reservation goes back, and the next read signs afresh). Never a second mint: Circle's contract
+ * takes each CCTP nonce once.
+ *
+ * Env: CCTP_BASE_MINTER_KEY (secret), CCTP_BASE_RPC_URL and CCTP_BASE_RPC_FALLBACK_URL (the status
+ * reader's own, default the pinned public endpoint and the two behind it), CCTP_BASE_MAX_GAS_PRICE_GWEI
+ * (default 0.1 on mainnet, 1 on testnet), CCTP_BASE_MAX_DAY_MINTS (default 10 / 200),
+ * CCTP_BASE_MAX_DAY_ETH (default 0.002 / 0.05) and CCTP_BASE_MIN_FUNDED_MINTS (default 3: the quote
+ * offers a Worker mint only while the key's balance covers this many mints at the gas ceiling).
  */
 import { Address, FeeBumpTransaction, Keypair, StrKey, Transaction, TransactionBuilder, rpc, type xdr } from "@stellar/stellar-sdk";
 import { encodeFunctionData, keccak256, toFunctionSelector, type Hex } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import type { SponsorConfig, StellarNetwork } from "./config.js";
 import {
+  BASE_READ_TIMEOUT_MS,
   CCTP_BURN_METHOD,
   CCTP_OUT_STANDARD_FINALITY,
   SIX_DECIMAL_UNIT,
+  baseRpcUrlFromEnv,
   checkBurnMessage,
   checkMintRecipient,
   cctpOutPins,
@@ -141,7 +153,7 @@ import {
   type ParsedBurnMessage,
   type WorkerMintView,
 } from "./cctp-outbound.js";
-import { failoverRpc } from "./failover.js";
+import { failoverFetch, failoverRpc } from "./failover.js";
 import { HALT_KEY, haltKey, isHalted } from "./kill-switch.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { SharedReads } from "./shared-read.js";
@@ -170,12 +182,16 @@ export const MINT_L1_FEE_MAX_WEI = L1_FEE_FALLBACK_WEI;
 const TYPICAL_MINT_SIZE = 800;
 /** OP Stack predeploy: GasPriceOracle. */
 export const GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000f";
-/** What one mint attempt may still cost in subrequests (the lock, the batch, the caps, the record, the send, a few polls, the settle). */
-export const MINT_SUBREQUESTS = 13;
+/**
+ * What one mint attempt may still cost in subrequests: the lock, the batch, the caps, the record, the
+ * send, a few polls and the settle, and two further endpoints for the batch and for the send.
+ */
+export const MINT_SUBREQUESTS = 17;
 /**
  * The per-nonce record while an attempt is between its lock and its send: one batch of Base reads
- * (8 s at most) and two store writes (2 s each). A minute covers that several times over, and is all
- * an attempt that died there (a cancelled request, a store that lost the release) costs its burn.
+ * (12 s at most: three endpoints, none of which answers) and two store writes (2 s each). A minute
+ * covers that more than three times, and is all an attempt that died there (a cancelled request, a
+ * store that lost the release) costs its burn.
  */
 const MINTING_TTL_S = 60;
 /** The per-nonce record once a transaction exists: a week, the longest a claim screen may come back. */
@@ -193,7 +209,8 @@ const REBROADCAST_EVERY_S = 60;
 /** ...and is declared dead after this long when another transaction took its nonce slot. */
 const DEAD_AFTER_MS = 120_000;
 const DAY_KEY_TTL_S = "172800";
-const BASE_RPC_TIMEOUT_MS = 8_000;
+/** The longest the send is waited for. Past it the transaction may be out there, so it is never cut short like a read. */
+const BASE_SEND_TIMEOUT_MS = 8_000;
 const RECEIPT_POLL_MS = 1_500;
 const RECEIPT_POLLS = 8;
 
@@ -296,7 +313,7 @@ export function baseMintConfigFromEnv(network: StellarNetwork): BaseMintConfig {
   return {
     network,
     pins,
-    rpcUrl: (process.env.CCTP_BASE_RPC_URL ?? "").trim() || pins.base.rpcUrl,
+    rpcUrl: baseRpcUrlFromEnv(network),
     key,
     keyMalformed: Boolean(rawKey && rawKey.trim() !== "" && !key),
     maxGasPriceWei: decimalUnits(process.env.CCTP_BASE_MAX_GAS_PRICE_GWEI, 9) ?? (mainnet ? GWEI / 10n : GWEI),
@@ -453,22 +470,28 @@ async function errorTextOf(res: Response): Promise<string | undefined> {
   }
 }
 
-/** One HTTP request to Base: one call, or several as one JSON-RPC batch (one subrequest either way). */
+/** An error's text without any url in it: an endpoint's url can carry a provider's key. */
+const withoutUrls = (text: string): string => text.replace(/https?:\/\/\S+/gi, "the endpoint");
+
+/**
+ * One HTTP request to Base: one call, or several as one JSON-RPC batch (one subrequest either way, and
+ * one more for each endpoint that did not serve it).
+ */
 async function baseRpc(url: string, calls: Array<{ method: string; params: unknown[] }>): Promise<RpcAnswer[]> {
   const body =
     calls.length === 1
       ? { jsonrpc: "2.0", id: 1, method: calls[0]!.method, params: calls[0]!.params }
       : calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, method: c.method, params: c.params }));
+  const isSend = calls.some((c) => c.method === "eth_sendRawTransaction");
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(BASE_RPC_TIMEOUT_MS),
-    });
+    res = await failoverFetch(
+      url,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+      { attemptTimeoutMs: isSend ? BASE_SEND_TIMEOUT_MS : BASE_READ_TIMEOUT_MS },
+    );
   } catch (e) {
-    throw new BaseRpcUnavailable(`Base did not answer: ${(e as Error).message}`);
+    throw new BaseRpcUnavailable(`Base did not answer: ${withoutUrls((e as Error).message)}`);
   }
   if (!res.ok) throw new BaseRpcUnavailable(`Base answered HTTP ${res.status}`, res.status, await errorTextOf(res));
   let json: unknown;
@@ -1473,8 +1496,8 @@ export function applyOutcome(status: CctpBurnStatus, out: BaseMintOutcome, pins:
 /* ------------------------------------------ the quote ---------------------------------------- */
 
 const AVAILABILITY_CACHE_MS = 5_000;
-/** Keyed on the configuration it was read under. Longer to join than the Base request's own deadline. */
-const availability = new SharedReads<boolean>(AVAILABILITY_CACHE_MS, 1, BASE_RPC_TIMEOUT_MS + 2_000);
+/** Keyed on the configuration it was read under. Longer to join than a Base request that asks three endpoints in vain. */
+const availability = new SharedReads<boolean>(AVAILABILITY_CACHE_MS, 1, 3 * BASE_READ_TIMEOUT_MS + 2_000);
 
 /** Tests only: forget the cached availability. */
 export function __resetBaseMintForTests(): void {
@@ -1488,9 +1511,10 @@ export function __resetBaseMintForTests(): void {
  * endpoint is the pinned chain, the key's balance covers CCTP_BASE_MIN_FUNDED_MINTS mints at the
  * ceiling, and gas on Base is under the Worker's own ceilings right now (the price rule and the L1
  * fee bound a mint is held to: a quote that says yes while they say no sends the recipient into a
- * burn nobody mints until the fee falls). Anything unread is false. One store read and one Base request, cached
- * per isolate for a few seconds with the read in flight shared, so an anonymous GET is not an
- * amplifier onto Base.
+ * burn nobody mints until the fee falls). Anything unread is false, and the log says why: a "no" is
+ * all a visitor sees, and until 2026-12-14 nothing told the operator that Base was turning the Worker
+ * away. One store read and one Base request, cached per isolate for a few seconds with the read in
+ * flight shared, so an anonymous GET is not an amplifier onto Base.
  */
 export function workerMintsAvailable(config: SponsorConfig, deps: { cfg?: BaseMintConfig; now?: number } = {}): Promise<boolean> {
   const cfg = deps.cfg ?? baseMintConfigFromEnv(config.network);
@@ -1498,13 +1522,22 @@ export function workerMintsAvailable(config: SponsorConfig, deps: { cfg?: BaseMi
   if (!address) return Promise.resolve(false);
   const now = deps.now ?? Date.now();
   const key = JSON.stringify([config.network, cfg.rpcUrl, String(cfg.maxGasPriceWei), cfg.maxDayMints, String(cfg.maxDayWei), cfg.minFundedMints, address, kvConfigFromEnv()?.url ?? null]);
-  return availability.get(key, () => readAvailability(config, cfg, address, now).catch(() => false), now);
+  return availability.get(
+    key,
+    async () => {
+      const no = await whyNotAvailable(config, cfg, address, now).catch((e) => withoutUrls(firstLine((e as Error).message)));
+      if (no !== null) console.warn(`[base-mint] the quote offers no mint by this Worker: ${no}`);
+      return no === null;
+    },
+    now,
+  );
 }
 
-async function readAvailability(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<boolean> {
+/** Null when a mint could be made right now, else why not, in words for the log. */
+async function whyNotAvailable(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<string | null> {
   const kv = kvConfigFromEnv();
-  if (!kv) return false;
-  if (await isHalted()) return false;
+  if (!kv) return "no store is configured";
+  if (await isHalted()) return "the sponsor is halted";
   const one = perMintMaxWei(cfg);
   const keys = baseMintKeys(config.network, now);
   const [store, chain] = await Promise.all([
@@ -1517,22 +1550,24 @@ async function readAvailability(config: SponsorConfig, cfg: BaseMintConfig, addr
       { method: "eth_call", params: [l1BoundCall(TYPICAL_MINT_SIZE), "latest"] },
     ]),
   ]);
-  if (haltIsSet(store.slice(1))) return false;
+  if (haltIsSet(store.slice(1))) return "the sponsor is halted";
   const counts = store[0]?.result;
-  if (!Array.isArray(counts)) return false;
+  if (!Array.isArray(counts)) return "the day's counters could not be read";
   const mints = BigInt(String(counts[0] ?? "0") || "0");
   const wei = BigInt(String(counts[1] ?? "0") || "0");
-  if (mints >= BigInt(cfg.maxDayMints) || wei + one > cfg.maxDayWei) return false;
+  if (mints >= BigInt(cfg.maxDayMints) || wei + one > cfg.maxDayWei) return `today's limit is spent (${mints} mints, ${wei} wei)`;
   const chainId = chain[0]?.ok ? big(chain[0].result) : null;
   const balance = chain[1]?.ok ? big(chain[1].result) : null;
-  if (chainId !== BigInt(cfg.pins.base.chainId) || balance === null) return false;
-  if (balance < one * BigInt(cfg.minFundedMints)) return false;
   const baseFee = baseFeeOf(chain[2]);
   const tipRead = chain[3]?.ok ? big(chain[3].result) : null;
-  if (baseFee === null || tipRead === null || tipUnderCeiling(baseFee, tipRead, cfg) === null) return false;
+  if (chainId === null || balance === null || baseFee === null || tipRead === null) return "Base answered only part of the batch";
+  if (chainId !== BigInt(cfg.pins.base.chainId)) return `the Base endpoint is on chain ${chainId}, not ${cfg.pins.base.chainId}`;
+  const needed = one * BigInt(cfg.minFundedMints);
+  if (balance < needed) return `the minter ${address} holds ${balance} wei and ${needed} is the least it is offered at: top it up`;
+  if (tipUnderCeiling(baseFee, tipRead, cfg) === null) return `gas on Base (base fee ${baseFee}, tip ${tipRead}) is above the ceiling of ${cfg.maxGasPriceWei} wei`;
   // An oracle that does not answer is assumed at the fallback, as a mint assumes it.
   const l1 = chain[4]?.ok ? big(chain[4].result) : null;
-  return l1 === null || l1 <= MINT_L1_FEE_MAX_WEI;
+  return l1 === null || l1 <= MINT_L1_FEE_MAX_WEI ? null : `the L1 data fee on Base (${l1} wei) is above the ceiling`;
 }
 
 /* ------------------------------------------ the sweep ---------------------------------------- */

@@ -17,10 +17,16 @@
  * rules 7 and 8): an account it does not know is never "not found" on its word, and the sponsor's
  * history (the watchdog's operations scan) is never read from it.
  *
+ * Base, since 2026-12-14: each network's Base endpoint taken away the same way, with BASE_FALLBACKS
+ * behind it, read with the mint's own batch; then each endpoint behind it alone, on the chain it was
+ * chosen for. (What a laptop cannot show is why they are there: Base's own endpoint turns away a
+ * Worker, not a laptop. That measurement is in lib/failover.ts.)
+ *
  * RUN: pnpm -C apps/sponsor check:live-failover
  */
 import { Keypair, NotFoundError } from "@stellar/stellar-sdk";
-import { DEFAULT_FALLBACKS, __setFailoverForTests, coolingEndpoints, failoverFetch, failoverRpc } from "./lib/failover.js";
+import { BASE_FALLBACKS, DEFAULT_FALLBACKS, __setFailoverForTests, coolingEndpoints, failoverFetch, failoverRpc, registerEndpoints } from "./lib/failover.js";
+import { CCTP_OUT_PINS, nonceUsedOnBase } from "./lib/cctp-outbound.js";
 import { USDC_ISSUERS, defaultHorizon, defaultSorobanRpc, makeConfig, passphraseFor, type StellarNetwork } from "./lib/config.js";
 import { horizon } from "./lib/stellar.js";
 import { subrequestsUsed, withSubrequestMeter } from "./lib/subrequests.js";
@@ -138,9 +144,47 @@ async function readNetwork(network: StellarNetwork): Promise<void> {
   check("one Worker request's subrequests: six reads cost eight (two primary attempts, then sticky)", used === 8, `${used} subrequests`);
 }
 
+/** The plain burn of 2026-12-11, minted on Base Sepolia (evidence/sow3/cctp-outbound-testnet.md, run 1): its CCTP nonce is spent. */
+const MINTED_NONCE = "0xb26c076d22e8c691d99db5a8b7a182a61d235fb2f4bf717512b4829103f6adb9";
+
+async function readBase(network: StellarNetwork): Promise<void> {
+  const pin = CCTP_OUT_PINS[network].base;
+  const behind = BASE_FALLBACKS[pin.rpcUrl] ?? [];
+  const away = `https://base-${network}.primary-taken-away.invalid`;
+  registerEndpoints(away, behind);
+  console.log(`\n[${pin.name}] primary ${hostOf(away)}: taken away; behind it: ${behind.map(hostOf).join(", ")}`);
+  const ask = async (url: string) => {
+    const calls = [
+      { method: "eth_chainId", params: [] },
+      { method: "eth_getBlockByNumber", params: ["latest", false] },
+      { method: "eth_maxPriorityFeePerGas", params: [] },
+    ];
+    const res = await failoverFetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, ...c }))),
+    });
+    const rows = (await res.json()) as Array<{ id?: number; result?: unknown }>;
+    const result = (id: number) => (Array.isArray(rows) ? rows.find((r) => r.id === id)?.result : undefined);
+    return { status: res.status, chain: Number(result(1)), block: Number((result(2) as { number?: string } | undefined)?.number) };
+  };
+  const line = (r: Awaited<ReturnType<typeof timed<Awaited<ReturnType<typeof ask>>>>>) =>
+    r.value ? `HTTP ${r.value.status}, chain ${r.value.chain}, block ${r.value.block}, ${r.ms} ms` : why(r.error);
+  const through = await timed(() => ask(away));
+  check("a batch of reads with the primary away: answered by the next endpoint, on the pinned chain", through.value?.chain === pin.chainId && through.value.block > 0, line(through));
+  for (const url of behind) {
+    const alone = await timed(() => ask(url));
+    check(`${hostOf(url)} alone: the pinned chain`, alone.value?.chain === pin.chainId && alone.value.block > 0, line(alone));
+  }
+  if (network === "testnet") {
+    const spent = await timed(() => nonceUsedOnBase(away, pin.messageTransmitterV2, MINTED_NONCE));
+    check("the status reader (usedNonces) with the primary away: the burn minted on 2026-12-11 is minted", spent.value === true, `${String(spent.value)}, ${spent.ms} ms`);
+  }
+}
+
 async function main(): Promise<void> {
   console.log("============================================================");
-  console.log(" LIVE CHECK - the Worker's failover to the second Horizon and RPC, read-only");
+  console.log(" LIVE CHECK - the Worker's failover to the second Horizon and RPC, and behind Base's endpoint, read-only");
   console.log("============================================================");
   console.log(`  run at ${new Date().toISOString()}`);
   __setFailoverForTests({
@@ -151,6 +195,8 @@ async function main(): Promise<void> {
   });
   await readNetwork("testnet");
   await readNetwork("mainnet");
+  await readBase("testnet");
+  await readBase("mainnet");
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} LIVE FAILOVER CHECK ${passed}/${passed + failed}`);
   process.exit(failed > 0 ? 1 : 0);
 }

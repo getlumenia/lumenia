@@ -1,6 +1,6 @@
 /**
- * Failover to a second Horizon and Soroban RPC (lib/failover.ts), offline: the test that takes the
- * primary away (SOW 3). Every provider is a local HTTP server on 127.0.0.1: a primary that is down
+ * Failover to a second Horizon and Soroban RPC (lib/failover.ts), and to the endpoints behind Base's
+ * own for the mint there, offline: the test that takes the primary away (SOW 3). Every provider is a local HTTP server on 127.0.0.1: a primary that is down
  * (a closed port), answers 503 or 429, resets the connection or never answers, and a secondary that
  * answers. It proves that reads succeed through the secondary, that the primary is skipped for the
  * sticky period and tried first again after it, that a send which may have reached the network is
@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { Account, Keypair, NetworkError, Networks, NotFoundError, Operation, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import {
   ATTEMPT_TIMEOUT_MS,
+  BASE_FALLBACKS,
   DEFAULT_FALLBACKS,
   FAILOVER_RESERVE,
   PRIMARY_ONLY_TIMEOUT_MS,
@@ -846,7 +847,51 @@ async function main(): Promise<void> {
   const afterLocal = await failoverFetch(`${primary.url}/accounts/${known}`);
   check("...so the next call still asks the primary first", afterLocal.status === 200 && ((await afterLocal.json()) as { name?: string }).name === "primary" && primary.hits.length === 1);
 
-  console.log("[7] every runtime client goes through failover");
+  console.log("[7] Base: the endpoints behind its own public ones, and its JSON-RPC methods");
+  fresh(...all);
+  check(
+    "each of Base's own public endpoints has two others behind it, https and of other operators",
+    Object.entries(BASE_FALLBACKS).length === 2 &&
+      Object.entries(BASE_FALLBACKS).every(([p, f]) => f.length === 2 && fallbacksFor(p).length === 2 && [p, ...f].every((u) => u.startsWith("https://")) && new Set([p, ...f].map((u) => new URL(u).host.split(".").slice(-2).join("."))).size === 3),
+  );
+  check('"none" turns Base\'s failover off too', Object.keys(BASE_FALLBACKS).every((p) => fallbacksFor(p, "none").length === 0));
+  check("Base is the Worker's alone: the web client's module names no endpoint of it", !Object.entries(BASE_FALLBACKS).flat(2).some((u) => web.includes(new URL(u).host)));
+  const BASE_READS = ["eth_chainId", "eth_getBlockByNumber", "eth_maxPriorityFeePerGas", "eth_getTransactionCount", "eth_getBalance", "eth_call", "eth_estimateGas", "eth_getTransactionReceipt"];
+  check("the eight methods the mint reads Base with are reads; eth_sendRawTransaction is not", BASE_READS.every((m) => READ_METHODS.has(m)) && !READ_METHODS.has("eth_sendRawTransaction"));
+  const batchOf = (...methods: string[]): RequestInit => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(methods.map((method, i) => ({ jsonrpc: "2.0", id: i + 1, method, params: [] }))),
+  });
+  registerEndpoints(primary.url, [secondary.url, third.url]);
+  primary.mode = "429";
+  const batched = await failoverFetch(primary.url, batchOf(...BASE_READS));
+  check("a batch of the eight, turned away (429): asked whole of the next endpoint, once", batched.status === 200 && primary.hits.length === 1 && secondary.hits.length === 1 && third.hits.length === 0);
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url, third.url]);
+  primary.mode = "429";
+  secondary.mode = "429";
+  const onThird = await failoverFetch(primary.url, batchOf(...BASE_READS));
+  check("the second turning it away as well: the third answers", onThird.status === 200 && third.hits.length === 1);
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url, third.url]);
+  primary.modes.set("rpc:eth_sendRawTransaction", "429");
+  const rawTx = await failoverFetch(primary.url, rpcBody("eth_sendRawTransaction"));
+  check("eth_sendRawTransaction turned away (429) goes on to the next endpoint, once", rawTx.status === 200 && primary.hits.length === 1 && secondary.count("rpc:eth_sendRawTransaction") === 1 && third.hits.length === 0);
+  for (const mode of ["503", "reset"] as const) {
+    fresh(...all);
+    registerEndpoints(primary.url, [secondary.url, third.url]);
+    primary.modes.set("rpc:eth_sendRawTransaction", mode);
+    const out = await failoverFetch(primary.url, rpcBody("eth_sendRawTransaction")).then((r) => r.status, () => 0);
+    check(`eth_sendRawTransaction that ended in ${mode === "503" ? "HTTP 503" : "a dropped connection"} may have reached the chain: never resent`, out === (mode === "503" ? 503 : 0) && secondary.hits.length + third.hits.length === 0, `${out}`);
+  }
+  fresh(...all);
+  registerEndpoints(primary.url, [secondary.url]);
+  primary.mode = "503";
+  const mixedBase = await failoverFetch(primary.url, batchOf("eth_chainId", "eth_sendRawTransaction"));
+  check("a batch with a send in it is a send", mixedBase.status === 503 && secondary.hits.length === 0);
+
+  console.log("[8] every runtime client goes through failover");
   const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
   const libFiles = ["stellar", "soroban-relay", "v2-return", "expiry-keeper", "cctp-relay", "cctp-outbound", "watchdog", "service", "channels"];
   const bare = libFiles.filter((f) => /new (rpc|Horizon)\.Server\(/.test(src(`./lib/${f}.ts`)));
@@ -858,6 +903,12 @@ async function main(): Promise<void> {
   );
   check("lib/stellar.ts horizon() is failoverHorizon", /return failoverHorizon\(config\.horizonUrl\);/.test(src("./lib/stellar.ts")));
   const wd = src("./lib/watchdog.ts");
+  const baseMint = src("./lib/cctp-base-mint.ts");
+  const outbound = src("./lib/cctp-outbound.ts");
+  check(
+    "every request to Base goes through failoverFetch: the mint's one door to it, and the status reader's",
+    !/[^.\w]fetch\(/.test(baseMint.replace(/^\s*(?:\*|\/\/|\/\*).*$/gm, "")) && /res = await failoverFetch\(\s*url,/.test(baseMint) && /fetchImpl: typeof fetch = readBase\)/.test(outbound) && /readBase = [^\n]*failoverFetch\(input, init, \{ attemptTimeoutMs: BASE_READ_TIMEOUT_MS \}\)/.test(outbound),
+  );
   check("the watchdog's Horizon and RPC reads use failoverFetch", /await failoverFetch\(url\);/.test(wd) && /await failoverFetch\(url, \{\s*method: "POST"/.test(wd));
   check(
     "the watchdog's scan of the sponsor's and the channels' operations is a history list, so it is the primary's alone (a second provider's shorter list can never hide an operation)",

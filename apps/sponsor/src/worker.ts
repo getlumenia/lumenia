@@ -25,7 +25,7 @@ import { payoutHandler } from "./lib/payout.js";
 import { sweepHandler } from "./lib/sweep.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
-import { cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
+import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
 import { baseMintEnabled, notePlainBurn, noteUndecidedBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
 import {
   NearRelayRefusal,
@@ -788,7 +788,7 @@ const handlers = {
           if (rl.limited) return json(429, { error: rl.reason });
           const status = await readCctpBurnStatus(config.network, hash, {
             stellarRpcUrl: config.sorobanRpcUrl,
-            baseRpcUrl: process.env.CCTP_BASE_RPC_URL || undefined,
+            baseRpcUrl: baseRpcUrlFromEnv(config.network), // with the endpoints behind it: Base's own turns a Worker away (lib/failover.ts)
           });
           // An attested plain burn is minted here by the Worker when its minter key is set (unchanged otherwise).
           // The mint is handed to waitUntil as well as awaited: a claim screen that closes mid-request

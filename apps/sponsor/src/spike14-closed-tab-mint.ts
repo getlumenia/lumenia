@@ -96,7 +96,7 @@ async function main(): Promise<void> {
   if (health.network !== undefined && health.network !== "testnet") throw new Error("testnet only");
   const quote = (await (await fetch(`${SPONSOR_URL}/cctp-burn/quote`)).json()) as { workerMints?: boolean };
   console.log(`Worker ${SPONSOR_URL}, version ${health.version?.id ?? "?"} tag ${health.version?.tag ?? "?"}; its quote says workerMints ${String(quote.workerMints)}`);
-  if (quote.workerMints !== true) throw new Error("this Worker does not mint on Base itself: CCTP_BASE_MINTER_KEY is not set, or its key is short of ETH");
+  if (quote.workerMints !== true) throw new Error("this Worker offers no mint on Base: CCTP_BASE_MINTER_KEY is not set, or its log says why ([base-mint] the quote offers no mint ...)");
 
   const recipient = privateKeyToAccount(generatePrivateKey()).address;
   const usdc = () => base.readContract({ address: PINS.base.usdc as Hex, abi: ERC20_ABI, functionName: "balanceOf", args: [recipient] });

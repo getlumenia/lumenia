@@ -1,5 +1,6 @@
 /**
- * A second Horizon and a second Soroban RPC behind the primary ones, with automatic failover.
+ * A second Horizon and a second Soroban RPC behind the primary ones, with automatic failover; and,
+ * for the Worker alone, two more endpoints behind Base's own (see BASE below).
  *
  * SOW 3: "A second RPC and Horizon provider with automatic failover in the Worker and the web
  * client, proven by a test that takes the primary away." This is the Worker's half; the web
@@ -42,13 +43,36 @@
  *   out), rpc.lightsail.network (the operator of the mainnet primary mainnet.sorobanrpc.com, so not
  *   a second provider). Ankr's mainnet RPC and Horizon also answered and are the next choice.
  *
+ * BASE. The Worker also reads Base (has this burn been minted?) and sends its own mint there
+ * (lib/cctp-outbound.ts, lib/cctp-base-mint.ts). Base calls its public endpoints "free, rate limited,
+ * and best effort" and "not suitable for production apps" (docs.base.org, "Connecting to Base", read
+ * 2026-12-14). The limit is 25 requests a second PER ADDRESS, and a Worker's requests leave from an
+ * address it shares with other people's Workers, so the endpoint turns this one away for traffic that
+ * is not its own. A laptop never sees that. Measured on 2026-12-14 from Cloudflare's network
+ * (Frankfurt), the mint's own batch of eight calls, answered in full:
+ *
+ *   Base Sepolia   https://sepolia.base.org                    58 of 69 (the others HTTP 429)
+ *                  https://base-sepolia-rpc.publicnode.com     29 of 29
+ *                  https://base-sepolia-public.nodies.app      23 of 23
+ *   Base           https://mainnet.base.org                    2 of 30 (the others HTTP 429)
+ *                  https://base-mainnet.g.alchemy.com/public   23 of 23
+ *                  https://base-public.nodies.app              23 of 23
+ *
+ *   BASE_FALLBACKS holds them. All are keyless and serve eth_sendRawTransaction. Not chosen, same
+ *   measurement: PublicNode on Base mainnet (3 of 11), Tenderly's gateway (8 of 11), thirdweb (2 of 5 on
+ *   mainnet), dRPC (a batch of three at most), BlastAPI (its Sepolia service is gone) and 1RPC, LlamaRPC,
+ *   Lava, ZAN, MeowRPC, BlockPI, OnFinality and therpc, which did not serve the batch at all. These are
+ *   still public endpoints: for real money an operator sets CCTP_BASE_RPC_URL to an endpoint of their
+ *   own, and may name these behind it in CCTP_BASE_RPC_FALLBACK_URL.
+ *
  * CONFIGURATION. HORIZON_URL and SOROBAN_RPC_URL still pick the primary. HORIZON_FALLBACK_URL and
  * SOROBAN_RPC_FALLBACK_URL pick the endpoints behind it (comma-separated, tried in order; "none"
- * turns failover off). Unset, a DEFAULT primary gets the endpoint above and any other primary gets
- * none, so a suite or an operator who points the primary somewhere on purpose is never failed over
- * to a public network behind their back. An endpoint is an https origin plus an optional path
- * (http only on loopback, no query string). A provider key belongs in that path, in a Worker
- * secret, never in this file; the log lines name hosts, never paths.
+ * turns failover off), and CCTP_BASE_RPC_URL and CCTP_BASE_RPC_FALLBACK_URL do the same for Base.
+ * Unset, a DEFAULT primary gets the endpoints above and any other primary gets none, so a suite or an
+ * operator who points the primary somewhere on purpose is never failed over to a public network
+ * behind their back. An endpoint is an https origin plus an optional path (http only on loopback, no
+ * query string). A provider key belongs in that path, in a Worker secret, never in this file; the log
+ * lines name hosts, never paths.
  *
  * THE RULES
  *  1. One ordered list per primary, primary first. A call goes to the endpoints that are not
@@ -63,11 +87,12 @@
  *     up, it only said "slow down"). Calls skip it, and once that has passed the primary is tried
  *     first again. An answer from an endpoint ends its cooldown.
  *  4. A READ (GET or HEAD, or a JSON-RPC POST whose every method is in READ_METHODS) that fails
- *     moves on to the next endpoint, at most once per endpoint per call. A read that still has no
+ *     moves on to the next endpoint, at most once per endpoint per call. A batch goes whole to one
+ *     endpoint, so its answers are one node's view. A read that still has no
  *     answer and never asked the primary, because the primary was cooling down, asks it once
  *     before giving up: one slow answer must not hand every read to a second provider's failures.
- *  5. A SEND (sendTransaction, Horizon's POST /transactions or /transactions_async, any POST not
- *     known to be a read) moves on ONLY after a refusal before anything was done: a 429, or a
+ *  5. A SEND (sendTransaction, Horizon's POST /transactions or /transactions_async, Base's
+ *     eth_sendRawTransaction, any POST not known to be a read) moves on ONLY after a refusal before anything was done: a 429, or a
  *     second provider's 401 or 403. A send that failed any other way may have reached the
  *     network: it is rethrown unchanged, so payAndSubmit (lib/soroban-relay.ts) and submit
  *     (lib/stellar.ts) keep calling it undecided (SubmitUnconfirmedError, 202 with the hash), and
@@ -123,7 +148,24 @@ export const DEFAULT_FALLBACKS: Readonly<Record<string, readonly string[]>> = Ob
   "https://mainnet.sorobanrpc.com": ["https://soroban-rpc.mainnet.stellar.gateway.fm"],
 });
 
-/** The JSON-RPC methods that only read. Every other method, sendTransaction above all, is a send. */
+/**
+ * The endpoints behind Base's own public ones (lib/cctp-outbound.ts CCTP_OUT_PINS `base.rpcUrl`),
+ * keyed by the primary. The header has the measurement they were chosen on. The Worker's alone: the
+ * web client asks the sponsor about Base and never reads Base itself.
+ */
+export const BASE_FALLBACKS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  "https://sepolia.base.org": ["https://base-sepolia-rpc.publicnode.com", "https://base-sepolia-public.nodies.app"],
+  "https://mainnet.base.org": ["https://base-mainnet.g.alchemy.com/public", "https://base-public.nodies.app"],
+});
+
+/** The endpoints behind a default primary, Stellar's or Base's, by its base (origin and path). */
+const behindDefault = (base: string): readonly string[] => DEFAULT_FALLBACKS[base] ?? BASE_FALLBACKS[base] ?? [];
+const DEFAULT_PRIMARIES: readonly string[] = [...Object.keys(DEFAULT_FALLBACKS), ...Object.keys(BASE_FALLBACKS)];
+
+/**
+ * The JSON-RPC methods that only read: the Stellar RPC's, then the ones this service asks Base for.
+ * Every other method is a send, sendTransaction and eth_sendRawTransaction above all.
+ */
 export const READ_METHODS: ReadonlySet<string> = new Set([
   "getHealth",
   "getNetwork",
@@ -136,6 +178,14 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
   "getFeeStats",
   "getVersionInfo",
   "simulateTransaction",
+  "eth_chainId",
+  "eth_getBlockByNumber",
+  "eth_maxPriorityFeePerGas",
+  "eth_getTransactionCount",
+  "eth_getBalance",
+  "eth_call",
+  "eth_estimateGas",
+  "eth_getTransactionReceipt",
 ]);
 
 interface Endpoint {
@@ -207,7 +257,7 @@ export function fallbacksFor(primary: string, configured?: string): string[] {
   if (text.toLowerCase() === "none") return [];
   if (text === "") {
     const head = parseEndpoint(primary, true);
-    return head ? [...(DEFAULT_FALLBACKS[head.base] ?? [])] : [];
+    return head ? [...behindDefault(head.base)] : [];
   }
   const out: string[] = [];
   for (const item of text.split(/[\s,]+/)) {
@@ -229,9 +279,10 @@ export function fallbacksFor(primary: string, configured?: string): string[] {
 }
 
 /**
- * Record the endpoints behind a primary (config.ts makeConfig calls this). Every client built for
- * that primary afterwards, and every failoverFetch under it, uses this list. Returns the list's
- * fallbacks as kept (deduplicated, invalid entries dropped).
+ * Record the endpoints behind a primary (config.ts makeConfig calls this for Horizon and the RPC,
+ * lib/cctp-outbound.ts baseRpcUrlFromEnv for Base). Every client built for that primary afterwards,
+ * and every failoverFetch under it, uses this list. Returns the list's fallbacks as kept
+ * (deduplicated, invalid entries dropped).
  */
 export function registerEndpoints(primary: string, fallbacks: readonly string[]): string[] {
   const head = parseEndpoint(primary, true);
@@ -245,7 +296,7 @@ export function registerEndpoints(primary: string, fallbacks: readonly string[])
   return list.slice(1).map((e) => e.root);
 }
 
-/** The ordered endpoint list for a primary: registered, else primary plus its default fallback. */
+/** The ordered endpoint list for a primary: registered, else the primary and its default fallbacks. */
 export function endpointsFor(url: string): string[] {
   return listFor(url).map((e) => e.root);
 }
@@ -256,7 +307,7 @@ function listFor(url: string): Endpoint[] {
   const known = registry.get(head.base);
   if (known) return known;
   const list: Endpoint[] = [head];
-  for (const d of DEFAULT_FALLBACKS[head.base] ?? []) {
+  for (const d of behindDefault(head.base)) {
     const e = parseEndpoint(d, false);
     if (e) list.push(e);
   }
@@ -288,7 +339,7 @@ function targetUrl(e: Endpoint, suffix: string): string {
 /** The registered (or default) list whose PRIMARY a request url falls under; the longest wins. */
 function listForRequest(url: string): { list: Endpoint[]; suffix: string } | null {
   const lists = [...registry.values()];
-  for (const primary of Object.keys(DEFAULT_FALLBACKS)) {
+  for (const primary of DEFAULT_PRIMARIES) {
     const head = parseEndpoint(primary, true);
     if (head && !registry.has(head.base)) lists.push(listFor(primary));
   }
@@ -688,7 +739,8 @@ async function wholeAnswer(res: Response): Promise<Response> {
 }
 
 /**
- * fetch with failover, for the code that reads Horizon or the RPC without the SDK (the watchdog).
+ * fetch with failover, for the code that reads Horizon, the RPC or Base without the SDK (the watchdog,
+ * the mint on Base).
  * A url under a registered or default primary follows the rules above. Any other url goes straight
  * to fetch, and so does a Request object: it is sent once to the url it names, whichever endpoint
  * that is, with no failover (nothing in this codebase passes one). A body that cannot be sent twice
