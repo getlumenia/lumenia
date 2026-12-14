@@ -22,6 +22,7 @@ instructions of wasm32v1-none, Soroban's target, and stops at any other.
 Usage:
   python3 ops/wasm-program.py FILE.wasm              the fingerprint and the sections' hashes
   python3 ops/wasm-program.py A.wasm B.wasm          the same program or not (exit 0 or 1)
+  python3 ops/wasm-program.py --expect HASH FILE.wasm   does FILE have this fingerprint (exit 0 or 1)
   python3 ops/wasm-program.py --selftest FILE.wasm   shuffle FILE's functions, then break it, and
                                                      see that only the second changes the fingerprint
 """
@@ -350,6 +351,10 @@ def main() -> int:
     try:
         if len(arguments) == 2 and arguments[0] == "--selftest":
             return 0 if selftest(open(arguments[1], "rb").read()) else 1
+        if len(arguments) == 3 and arguments[0] == "--expect":
+            got = show(arguments[2], open(arguments[2], "rb").read())
+            print("the expected program" if got == arguments[1] else f"NOT the expected program, which is {arguments[1] or 'not named'}")
+            return 0 if got == arguments[1] else 1
         if not 1 <= len(arguments) <= 2 or arguments[0].startswith("-"):
             raise SystemExit(__doc__)
         files = [open(path, "rb").read() for path in arguments]

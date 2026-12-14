@@ -261,6 +261,8 @@ jobs:
         working-directory: contracts/lumen-drop
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the last step builds an earlier commit
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.LUMENDROP_RUST_TOOLCHAIN }}
@@ -293,13 +295,26 @@ jobs:
             exit 1
           fi
           echo "reproduced the pin for $version: $built"
-      # A Mac builds this source to other bytes of the same size. The hash cannot say whether that is
-      # another program; this can (ops/wasm-program.py reads the functions in any order).
-      - name: The program behind the hash
+      # Testnet runs builds made on a Mac: other bytes of the same size. The hash cannot say whether that
+      # is another program. The fingerprint can, it reads the functions in any order.
+      - name: The public build is the program testnet has
         run: |
+          set -euo pipefail
           wasm=target/wasm32v1-none/release/lumen_drop.wasm
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
           python3 ../../ops/wasm-program.py --selftest "$wasm"
-          python3 ../../ops/wasm-program.py "$wasm"
+          python3 ../../ops/wasm-program.py --expect "$(awk -v v="$version" '$1 == "#" && $2 == "program" && $3 == v { print $4 }' release-pins.txt)" "$wasm"
+      # The next mainnet install, whose source is no longer the one above. Its commit has to stay in the
+      # history: a squash or a rebase at the merge would lose it, and this step would say so.
+      - name: "0.3.0: the same two checks on the commit its tag names"
+        run: |
+          set -euo pipefail
+          note() { awk -v k="$1" '$1 == "#" && $2 == k && $3 == "0.3.0" { print $4 }' release-pins.txt; }
+          git worktree add --detach "$RUNNER_TEMP/v0.3.0" "$(note source)"
+          (cd "$RUNNER_TEMP/v0.3.0/contracts/lumen-drop" && stellar contract build --locked)
+          wasm="$RUNNER_TEMP/v0.3.0/contracts/lumen-drop/target/wasm32v1-none/release/lumen_drop.wasm"
+          echo "$(awk '$1 == "0.3.0" { print $2 }' release-pins.txt)  $wasm" | sha256sum -c -
+          python3 ../../ops/wasm-program.py --expect "$(note program)" "$wasm"
 
   # The testnet commitment spike (SOW 2, D2): a separate crate that is never deployed to mainnet. Its
   # tests are the wrong-reveal cases and the solvency property, so they run where anyone can see them.
