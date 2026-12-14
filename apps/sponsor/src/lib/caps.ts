@@ -925,6 +925,20 @@ export function feeBudgetFromEnv(network = process.env.STELLAR_NETWORK ?? "testn
   return { maxDayFeeStroops: BigInt(Math.floor(xlm * Number(USDC_STROOPS))) };
 }
 
+/**
+ * What money going IN may spend of that budget: four fifths. The last fifth is kept for getting
+ * money OUT (claims, take-backs, cash-outs, the sweep home, an account opened to claim).
+ *
+ * Every route shares one day's budget, and the ways in are the ones a stranger can drive up: with one
+ * ceiling for all, a day of links made in bulk would close the exits for everybody until midnight.
+ * A link that cannot be made costs its sender a wait; a claim that is refused keeps somebody from
+ * money that is already theirs. Passed by /send-link and /v2-deposit, the two routes that put money
+ * into a link.
+ */
+export function valueInFeeBudget(budget = feeBudgetFromEnv()): FeeBudget {
+  return { maxDayFeeStroops: (budget.maxDayFeeStroops * 4n) / 5n };
+}
+
 /** The fee bucket, same shape and namespacing as `dayKey`, counting stroops of fee bids. */
 export function feeDayKey(now: number, network = process.env.STELLAR_NETWORK ?? "testnet"): string {
   return `caps:${network}:fees:${utcDay(now)}`;

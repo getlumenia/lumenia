@@ -19,7 +19,7 @@
  */
 import { TransactionBuilder, type FeeBumpTransaction, type Transaction, type Horizon } from "@stellar/stellar-sdk";
 import { validateInnerTransaction, ALLOWED_SEND_OP_TYPES, type InnerTxPolicy } from "./anti-drain.js";
-import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, USDC_STROOPS } from "./caps.js";
+import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, USDC_STROOPS, valueInFeeBudget } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import { checkSendBudget, sendBudgetFromEnv } from "./send-budget.js";
 import type { SponsorConfig } from "./config.js";
@@ -104,7 +104,7 @@ export async function sendLinkHandler(
      * cannot be built until the inner is signed (the builder copies the inner envelope as it is)
      * and nothing may be signed on a refused charge. A refusal throws into the catch below, which
      * gives the escrow reservation back: nothing was signed, nothing was submitted. */
-    const charge = await chargeSponsorFee(totalFee);
+    const charge = await chargeSponsorFee(totalFee, valueInFeeBudget());
 
     let feeBump: FeeBumpTransaction;
     try {

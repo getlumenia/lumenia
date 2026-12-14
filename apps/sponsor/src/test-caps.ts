@@ -49,6 +49,7 @@ import {
   type CapVerdict,
   type FeeBudget,
   type OnboardingBudget,
+  valueInFeeBudget,
 } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
 import { makeConfig } from "./lib/config.js";
@@ -1207,6 +1208,17 @@ async function main() {
     check(`${route.name}: the signer threw, nothing was signed, so the bid came back`, (openKv.store.get(todayFeeKey) ?? 0n) === 0n, `${openKv.store.get(todayFeeKey)}`);
   }
   storeAtSign = null;
+  /* The last fifth of the day is kept for getting money out: at four fifths a new link is refused
+     and every route that gives people their money still runs. */
+  const fourFifths = (testnetBudget * 4n) / 5n;
+  for (const route of routes) {
+    const kv = installFakeKv();
+    kv.store.set(todayFeeKey, fourFifths);
+    const got = await outcome(route.run);
+    const expected = route.name === "/send-link" ? "fee-refused" : "signed";
+    check(`${route.name}: with four fifths of the day spent, ${expected === "signed" ? "still runs: money out" : "refused: money in"}`, got === expected, got);
+  }
+  check("four fifths of mainnet's 15 XLM is 12", valueInFeeBudget(feeBudgetFromEnv("mainnet")).maxDayFeeStroops === 120_000_000n);
   // /send-link also reserves escrow: a fee refusal is a pre-submit fault, so that reservation goes back.
   const sendKv = installFakeKv();
   sendKv.store.set(todayFeeKey, testnetBudget);

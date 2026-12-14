@@ -10,7 +10,7 @@
  * can never lose value — it holds no USDC in this path.
  */
 import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
-import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
+import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc, valueInFeeBudget, type FeeBudget } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
@@ -422,7 +422,9 @@ function describeThrow(e: unknown): string {
  *     `window.reserve` is what the CALLER still fetches after this returns (a cap, pilot or channel
  *     release), and the settle here is reserved on top of it;
  *   - `window.onSent` is told the hash as soon as the transaction may be on the network (accepted, or
- *     sent without an answer), before the wait.
+ *     sent without an answer), before the wait;
+ *   - `window.feeBudget` is the share of the day's fee budget this caller may use, the whole of it
+ *     when not given (lib/caps.ts, `valueInFeeBudget`).
  *
  * Returns the hash, the last poll answer (SUCCESS, FAILED, or NOT_FOUND after the window) and `cut`,
  * true when the budget ended the window before the network decided (the transaction may then still
@@ -435,9 +437,9 @@ export async function payAndSubmit(
   tx: Transaction | FeeBumpTransaction,
   label: string,
   deps: RelayDeps,
-  window: { pollMs: number; maxPolls: number; reserve?: number; onSent?: (hash: string) => Promise<void> },
+  window: { pollMs: number; maxPolls: number; reserve?: number; onSent?: (hash: string) => Promise<void>; feeBudget?: FeeBudget },
 ): Promise<{ hash: string; got: rpc.Api.GetTransactionResponse; cut: boolean }> {
-  const charge = await chargeSponsorFee(tx.fee);
+  const charge = await chargeSponsorFee(tx.fee, window.feeBudget);
   await signCharged(charge, () => signer.sign(tx));
   const hash = tx.hash().toString("hex");
 
@@ -975,6 +977,7 @@ export async function relayDepositHandler(
       maxPolls: V2_SUBMIT_MAX_POLLS,
       reserve: 2,
       onSent: () => listForReturn(config, calledFn, args),
+      feeBudget: valueInFeeBudget(),
     });
 
     if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };

@@ -920,6 +920,17 @@ async function main() {
     );
   }
 
+  {
+    // The last fifth of the day is kept for getting money out (lib/caps.ts, valueInFeeBudget).
+    kv.reset();
+    kv.spendFees(16_000_000_000n); // four fifths of the 2,000 XLM testnet day
+    const deposited = await relayDeposit(TESTNET, deposit("1000000"), undefined, depsFor().deps);
+    check("at four fifths of the day a new link is refused with the public sentence", !deposited.accepted && deposited.message === FEE_BUDGET_REFUSAL, deposited.message);
+    const claimed = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, claimInput(), undefined, depsFor({ get: ["SUCCESS"] }).deps));
+    check("and a claim still lands", !!claimed.returned && claimed.returned.confirmed === true, claimed.message);
+    kv.reset();
+  }
+
   console.log("[10] /v2-claim: the assembled fee is bounded, and an undecided submit is reported as one (items a, g)");
   {
     kv.reset();

@@ -998,7 +998,7 @@ async function main() {
     check("but not the full-run stamp: a check failed", r.lastFullRun === null && !kv.has(lastFullRunKey("testnet")));
   }
 
-  console.log("[11] the fee budget: a page at 80 percent, an info line below, an info line when unreadable");
+  console.log("[11] the fee budget: a page at 75 percent, an info line below, an info line when unreadable");
   quiet();
   process.env.LUMENDROP_WASM_HASH = WASM;
   process.env.MAX_DAY_FEE_XLM = "10";
@@ -1010,10 +1010,12 @@ async function main() {
     check("the page carries the numbers in XLM", /8\.5 of 10 XLM/.test(a?.detail ?? ""), a?.detail.slice(0, 40));
     check("does NOT halt", !r.autoHalted && !halted());
   }
+  world.feeSpent = 76_000_000n;
+  check("and it pages before the four fifths at which new links are refused", has((await runWatchdog(config, SPONSOR, WORKER)).alerts, "Sponsor fee budget nearly spent"));
   world.feeSpent = 30_000_000n;
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
-    check("below 80 percent only the info line", has(r.alerts, "Sponsor fee budget") && !has(r.alerts, "Sponsor fee budget nearly spent"));
+    check("below 75 percent only the info line", has(r.alerts, "Sponsor fee budget") && !has(r.alerts, "Sponsor fee budget nearly spent"));
   }
   world.feeSpent = null;
   {
