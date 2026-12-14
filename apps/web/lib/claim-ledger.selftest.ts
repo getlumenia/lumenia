@@ -156,8 +156,8 @@ const REFUSALS: [number, DepositRefusal, string | null][] = [
   [18, "escrow-limit", copy.errors.escrowLimit],
   [1000, "paused", copy.errors.linksPaused],
   [10, "not-enough", copy.errors.notEnough],
+  [12, "clock", copy.errors.clockWrong],
   [1, "other", null],
-  [12, "other", null],
   [170, "other", null],
 ];
 for (const [n, refusal, words] of REFUSALS) {
@@ -168,9 +168,10 @@ for (const [n, refusal, words] of REFUSALS) {
 ok("text with no contract error in it is 'other'", ["", "Error(WasmVm, MissingValue)", "Error(Auth, InvalidAction)", "timeout"].every((t) => depositRefusalOf(t) === "other"));
 ok("the error keeps the text other code reads ('deposit simulation failed: ...')", /^deposit simulation failed: HostError/.test(new DepositRefusedError("deposit", sim(17)).message) && /^group deposit simulation failed: /.test(new DepositRefusedError("group deposit", sim(17)).message));
 ok("only that error gets these words: an Error with the same text does not", depositRefusalWords(new Error(`deposit simulation failed: ${sim(17)}`)) === null && depositRefusalWords(null) === null);
-const SENTENCES = [copy.errors.linkLimit, copy.errors.escrowLimit, copy.errors.linksPaused, copy.errors.notEnough, copy.errors.linkNotMade];
+const SENTENCES = [copy.errors.linkLimit, copy.errors.escrowLimit, copy.errors.linksPaused, copy.errors.notEnough, copy.errors.clockWrong, copy.errors.linkNotMade];
 ok("every one of them says the money has not moved, in plain words", SENTENCES.every((s) => /Your money hasn't moved/.test(s) && !CHAIN_WORDS.test(s) && /^[\x20-\x7e]*$/.test(s)));
 ok("  ...and only the ones that another try can fix say to try again", /try again later/i.test(copy.errors.escrowLimit) && /try again later/i.test(copy.errors.linksPaused) && !/try again/i.test(copy.errors.linkLimit) && !/try again/i.test(copy.errors.notEnough));
+ok("a wrong clock says what to do first, and does not guess which way it is wrong", /Set the date and time to automatic, then try again/.test(copy.errors.clockWrong) && !/ahead|behind|fast|slow/i.test(copy.errors.clockWrong));
 
 async function counts() {
   console.log("\n[g] the shares left, after this phone took one");

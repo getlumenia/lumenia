@@ -205,9 +205,9 @@ async function main() {
     beforePrepared = () => new DepositRefusedError("deposit", "HostError: Error(Contract, #17)\n\nEvent log (newest first): ...");
     const overLimit = await client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
     ok("over the escrow's limit for one link: a refusal in plain words, with no link and no contract error", overLimit.isError === true && textOf(overLimit).includes(copy.errors.linkLimit) && !/Contract|HostError|#17/.test(textOf(overLimit)) && overLimit.structuredContent === undefined, textOf(overLimit));
-    beforePrepared = () => new DepositRefusedError("deposit", "HostError: Error(Contract, #12)");
+    beforePrepared = () => new DepositRefusedError("deposit", "HostError: Error(Contract, #2)");
     const odd = await client.callTool({ name: "create_payment_link", arguments: { amount: "2" } });
-    ok("  ...any other refusal keeps the error as it is, for whoever runs the agent", odd.isError === true && /Error\(Contract, #12\)/.test(textOf(odd)), textOf(odd));
+    ok("  ...any other refusal keeps the error as it is, for whoever runs the agent", odd.isError === true && /Error\(Contract, #2\)/.test(textOf(odd)), textOf(odd));
     beforePrepared = null;
   }
 

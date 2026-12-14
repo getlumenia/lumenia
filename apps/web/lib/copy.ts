@@ -295,6 +295,8 @@ export const copy = {
     // The escrow's own pause, which never stops a claim. The service's halt stops both: sendRefusals.halted.
     linksPaused: "New links are paused right now. Your money hasn't moved, and links already out keep working. Please try again later.",
     notEnough: "That's more than you have. Your money hasn't moved.",
+    // The escrow was asked for a closing time that has passed, or that is further away than it allows.
+    clockWrong: "This device's clock is wrong. Your money hasn't moved. Set the date and time to automatic, then try again.",
     linkNotMade: "We couldn't make that link. Your money hasn't moved.",
     // Collect: the waiting money is already GONE (collected earlier, or the sender
     // reclaimed it after 7 days). Terminal, not retryable — the list refreshes so

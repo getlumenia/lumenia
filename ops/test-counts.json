@@ -51,7 +51,7 @@
   "apps/web test:agentmcp": 165,
   "apps/web test:linkprivacy": 83,
   "apps/web test:claimmeta": 65,
-  "apps/web test:claimledger": 142,
+  "apps/web test:claimledger": 143,
   "apps/web test:claimhome": 206,
   "apps/web test:pilotaccess": 231,
   "apps/web test:linkreturn": 90,
