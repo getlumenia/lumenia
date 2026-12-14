@@ -16,7 +16,8 @@
  *      relays escrow calls and pays fees and rent, and that short ALLOWLIST (`SPONSOR_ALLOWED_OPS`)
  *      is all it may source. A payment, a merge, a SetOptions, a funded create_account or a call
  *      into any other contract in its history is the signature of a stolen key. It is one of the
- *      two findings that HALT the sponsor on their own.
+ *      two findings that HALT the sponsor on their own. Its CHANNEL accounts (lib/channels.ts) are
+ *      held to the same list, `CHANNELS_PER_RUN` of them on each run, after every other check.
  *   3. **Escrow governance events**: pause / unpause / upgrade proposals and cancellations /
  *      ownership transfers / limit changes are rare and human-initiated. An unexpected one means
  *      the owner keys are in other hands.
@@ -58,7 +59,7 @@
  * operator's script started from a shell that holds the production store's variables can neither
  * stop a live sponsor nor move its scan past an operation the Worker has not seen yet.
  */
-import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { SponsorConfig, StellarNetwork } from "./config.js";
 import { PROTOCOL_HEADS_UP_HOLD_MS, protocolAlerts, readProtocols } from "./protocol-tripwire.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
@@ -68,6 +69,7 @@ import { ownerMailKey, parseOwnerMail, recordOwnerMail, type OwnerMailOutcome } 
 import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.js";
 import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
+import { subrequestsLeft } from "./subrequests.js";
 import { failoverFetch } from "./failover.js";
 import { SWEEP_STOPPED_UNSUPPORTED, parkedKey, returnBacklog } from "./return-index.js";
 import {
@@ -113,6 +115,9 @@ import {
  *     contract, the XLM or USDC Stellar Asset Contract above all, is value leaving the sponsor;
  *   - extend_footprint_ttl and restore_footprint: rent. The state-expiry runbook lets any funded
  *     key pay it, the sponsor hot key included, and both move nothing.
+ *
+ * A CHANNEL account sources a subset: the relayed contract calls and the keeper's rent. The
+ * onboarding sandwich it lends its sequence to names the sponsor and the recipient as the sources.
  *
  * `set_options` stays out on purpose, as before: it is how a stolen key adds a signer or drops a
  * threshold BEFORE the operation that moves value, and catching the preparation is the only chance
@@ -396,6 +401,25 @@ export function isAutoHaltTripwire(title: string): boolean {
 export const OPS_PAGE_SIZE = 100;
 export const OPS_MAX_PAGES = 10;
 
+/**
+ * How many of the sponsor's channel accounts one run reads. Each costs a Horizon request and about
+ * 0.1 ms of CPU to derive its address, so the pool takes turns, set by the clock: ten a run goes
+ * round the testnet pool of forty in four runs, an hour, and reads a pool of ten on every run.
+ */
+export const CHANNELS_PER_RUN = 10;
+
+/** The watchdog's cron interval (wrangler.toml `crons`), which the channel turns are counted in. */
+export const RUN_INTERVAL_MS = 15 * 60_000;
+
+/**
+ * Subrequests the channel scan leaves for what follows it: the halt, the cursors with the blind
+ * ledger, the list of live pages, the mail with its outcome and the two stamps take two each, and so
+ * does the cooldown of every page (a read and a write), the one the scan may add included.
+ */
+function channelScanReserve(alerts: Alert[]): number {
+  return 12 + 2 * alerts.filter((a) => a.severity !== "info").length;
+}
+
 /** A forbidden operation older than this pages without halting (the watchdog never saw it happen). */
 export const FORBIDDEN_OP_HALT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -407,9 +431,10 @@ export const EVENTS_PAGE_SIZE = 200;
 
 /**
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
- * `near-relayer` completes trivially on a Worker whose environment names no NEAR rail (mainnet).
+ * `near-relayer` completes trivially on a Worker whose environment names no NEAR rail (mainnet), and
+ * `channel-accounts` on one without a channel pool.
  */
-const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "near-relayer"] as const;
+const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "near-relayer", "channel-accounts"] as const;
 
 function networkOf(config: SponsorConfig): StellarNetwork {
   return config.networkPassphrase.includes("Public") ? "mainnet" : "testnet";
@@ -554,17 +579,22 @@ async function kvSetExpiring(key: string, value: string, seconds: number): Promi
  * answered OK. Never throws.
  */
 async function kvSetBody(key: string, value: string): Promise<boolean> {
+  return kvSetMany([[key, value]]);
+}
+
+/** `kvSetBody` for several keys in one request; true only when the store answered OK to every one. */
+async function kvSetMany(pairs: Array<[key: string, value: string]>): Promise<boolean> {
   const kv = kvConfigFromEnv();
   if (!kv) return false;
   try {
     const res = await storeFetch(`${kv.url}/pipeline`, {
       method: "POST",
       headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-      body: JSON.stringify([["SET", key, value]]),
+      body: JSON.stringify(pairs.map(([key, value]) => ["SET", key, value])),
     });
     if (!res.ok) return false;
-    const [set] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
-    return set?.result === "OK";
+    const sets = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    return pairs.every((_, i) => sets[i]?.result === "OK");
   } catch {
     return false;
   }
@@ -622,8 +652,8 @@ interface Run {
   /** Store writes (cursors, baseline) happen only on the Worker's scheduled run (`heartbeat`). */
   persist: boolean;
   confirmDelayMs: number;
-  /** Where the forbidden-operation scan would move its cursor, and whether it raised the tripwire. */
-  opsCursor?: { key: string; to: string; tripped: boolean };
+  /** Where each forbidden-operation scan would move its cursor, and whether it raised the tripwire. */
+  opsCursors: Array<{ key: string; to: string; tripped: boolean }>;
   /** Set when the wasm tripwire fired: what the auto-halt page tells the operator to pin first. */
   wasmRepin?: { observed: string; source: "env" | "store"; storeKey: string };
   /**
@@ -823,8 +853,7 @@ async function checkSponsorAccount(
    * creation re-judged months of history, and with no store it re-read the same oldest page on
    * every run and never saw a new operation. The cursor is not written here: runWatchdog writes it
    * after the halt step, so a tripwire whose halt failed is found again, and retried, next run. */
-  const cursorKey = `watchdog:ops:${sponsorPublicKey}`;
-  const cursorRead = await kvRead(cursorKey);
+  const cursorRead = await kvRead(opsCursorKey(sponsorPublicKey));
   if (!cursorRead.ok) {
     // Skipped, not restarted: this run is then not a full run, and no cursor is written.
     throw new StoreUnavailableError(
@@ -832,7 +861,29 @@ async function checkSponsorAccount(
         `rather than restarted from the newest page, which would jump over every operation since the cursor`,
     );
   }
-  const cursor = cursorRead.value;
+  await scanOperations(config, { account: sponsorPublicKey, who: "The sponsor", cursor: cursorRead.value, maxPages: OPS_MAX_PAGES }, alerts, run);
+  return true;
+}
+
+/** Where the scan of one account's operations stopped: the sponsor's, or one of its channels'. */
+function opsCursorKey(account: string): string {
+  return `watchdog:ops:${account}`;
+}
+
+interface OperationScan {
+  account: string;
+  /** How the page names the account: "The sponsor", or one of its channels. */
+  who: string;
+  /** The stored cursor; null starts from the newest page. */
+  cursor: string | null;
+  maxPages: number;
+  /** For an account that is not read on every run: count its condition pages by this, not by title (Alert.key). */
+  key?: string;
+}
+
+/** Walk one account's operations from its cursor and judge every one it SOURCED; the caller has read the cursor. */
+async function scanOperations(config: SponsorConfig, scan: OperationScan, alerts: Alert[], run: Run): Promise<void> {
+  const { account, who, cursor, maxPages } = scan;
   /* The one-day leniency below is for a COLD start only (no cursor: a first run, no store, a key the
      store lost), where the newest page can hold a planned SetOptions from weeks ago. A forward scan
      halts on whatever it reaches, however late: an operation reached late because incoming traffic
@@ -844,9 +895,9 @@ async function checkSponsorAccount(
   let next = cursor;
   let tripped = false;
   const inspect = (op: Record<string, unknown>): void => {
-    if (String(op.source_account ?? "") !== sponsorPublicKey) return;
+    if (String(op.source_account ?? "") !== account) return;
     // Allowlisted, not denylisted (SPONSOR_ALLOWED_OPS): anything but the known shapes is the signal.
-    const why = forbiddenSponsorOp(op, config, sponsorPublicKey);
+    const why = forbiddenSponsorOp(op, config, account);
     if (why === null) return;
     const tx = String(op.transaction_hash ?? "?");
     // One page per operation (Alert.key), so a second one inside the cooldown is mailed too.
@@ -864,7 +915,7 @@ async function checkSponsorAccount(
         title: FORBIDDEN_OP_OLD_TITLE,
         ...once,
         detail:
-          `The sponsor sourced ${why} at ${createdAt} (transaction ${tx}), more than a day ago, and the watchdog ` +
+          `${who} sourced ${why} at ${createdAt} (transaction ${tx}), more than a day ago, and the watchdog ` +
           `is only now reading it (a first run, or a scan cursor the store lost). Not halted. If it was not a ` +
           `planned SetOptions or other operation you made, treat the key as compromised: halt and rotate ` +
           `(ops/RUNBOOK_SPONSOR_KEY.md section 4).`,
@@ -878,13 +929,14 @@ async function checkSponsorAccount(
       title: TRIPWIRE_FORBIDDEN_OP,
       ...once,
       detail:
-        `The sponsor sourced ${why}. The sponsor only opens 0-XLM accounts, sponsors their reserves, relays ` +
+        `${who} sourced ${why}. The sponsor only opens 0-XLM accounts, sponsors their reserves, relays ` +
         `escrow calls and pays fees and rent. Transaction ${tx}${createdAt ? ` at ${createdAt}` : ""}. Treat the key ` +
         `as compromised: halt (ops/RUNBOOK_SPONSOR_KEY.md section 4) and rotate.`,
     });
   };
 
-  const opsUrl = `${base}/accounts/${sponsorPublicKey}/operations`;
+  const base = config.horizonUrl.replace(/\/$/, "");
+  const opsUrl = `${base}/accounts/${account}/operations`;
   if (!cursor) {
     const page = await fetchJson<OpsPage>(`${opsUrl}?order=desc&limit=${OPS_PAGE_SIZE}`);
     const records = page._embedded?.records ?? [];
@@ -909,25 +961,75 @@ async function checkSponsorAccount(
       full = records.length >= OPS_PAGE_SIZE;
       if (next === from) break; // a page that does not move the cursor would be read again forever
       // A page that raised the tripwire halts the sponsor before the next page is read.
-      if (tripped && full && pages < OPS_MAX_PAGES) await run.haltNow?.();
-    } while (full && pages < OPS_MAX_PAGES);
+      if (tripped && full && pages < maxPages) await run.haltNow?.();
+    } while (full && pages < maxPages);
     if (full) {
       const lagMs = run.now - Date.parse(reached);
       alerts.push({
         severity: "page",
         title: OPS_SCAN_BEHIND_TITLE,
+        ...(scan.key ? { key: scan.key } : {}),
         detail:
-          `This run read ${pages * OPS_PAGE_SIZE} operations of ${sponsorPublicKey} (${OPS_MAX_PAGES} pages, the per-run ` +
+          `This run read ${pages * OPS_PAGE_SIZE} operations of ${account} (${maxPages} ${maxPages === 1 ? "page" : "pages"}, the per-run ` +
           `bound) and more remain: it reached operations from ${reached || "an unknown time"}` +
           (Number.isFinite(lagMs) ? `, ${Math.round(lagMs / 60_000)} minutes behind the clock` : "") +
-          `. Payments TO the sponsor are listed too, so a burst of incoming operations can bury a forbidden one, ` +
-          `and until the scan catches up a theft would neither page nor halt. Nothing was halted for this; the next ` +
-          `run continues from here. If it repeats, read ${opsUrl}?order=desc by hand or halt.`,
+          `. Payments TO the account are listed too, so a burst of incoming operations can bury a forbidden one, ` +
+          `and until the scan catches up a theft would neither page nor halt. Nothing was halted for this; its next ` +
+          `scan continues from here. If it repeats, read ${opsUrl}?order=desc by hand or halt.`,
       });
     }
   }
-  if (next && next !== cursor) run.opsCursor = { key: cursorKey, to: next, tripped };
-  return true;
+  if (next && next !== cursor) run.opsCursors.push({ key: opsCursorKey(account), to: next, tripped });
+}
+
+/**
+ * The sponsor's channel accounts, held to the sponsor's own allowlist: each has a key of its own, so
+ * a stolen one spends without ever showing in the sponsor's operations. One page each, the turn set
+ * by the clock, and only while the run keeps the requests it still needs (`channelScanReserve`). A
+ * channel left out waits for its next turn, and a run that left one out is not a full run.
+ */
+async function checkChannels(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
+  const pool = config.channelSecrets;
+  if (pool.length === 0) return true;
+  const size = Math.min(CHANNELS_PER_RUN, pool.length);
+  const runs = Math.ceil(pool.length / CHANNELS_PER_RUN);
+  let read = 0;
+  if (subrequestsLeft() > channelScanReserve(alerts)) {
+    const turn = Math.floor(run.now / RUN_INTERVAL_MS);
+    const from = Math.floor(turn / runs); // one further on each round, so runs that are cut short do not keep missing the same ones
+    const accounts = Array.from({ length: size }, (_, i) => Keypair.fromSecret(pool[(turn * CHANNELS_PER_RUN + ((from + i) % size)) % pool.length]!).publicKey());
+    const cursors = await kvReadMany(accounts.map(opsCursorKey));
+    if (!cursors.ok) {
+      throw new StoreUnavailableError(`the channel scan cursors could not be read (${cursors.error}), so the scan was skipped rather than restarted from the newest page`);
+    }
+    for (const [i, account] of accounts.entries()) {
+      if (subrequestsLeft() <= channelScanReserve(alerts)) break;
+      try {
+        await scanOperations(
+          config,
+          { account, who: `The sponsor's channel account ${account} (one of CHANNEL_SECRETS)`, cursor: cursors.values[i] ?? null, maxPages: 1, key: account },
+          alerts,
+          run,
+        );
+        read += 1;
+      } catch (e) {
+        if (e instanceof SourceBusyError) throw e; // Horizon is out of reach for all of them
+        alerts.push({
+          severity: "page",
+          title: "Channel account unreadable",
+          key: account, // not by title: the next run reads other channels, and this one would look cleared
+          detail: `The operations of channel ${account} could not be read: ${(e as Error).message}. Unobserved until this clears; take it out of CHANNEL_SECRETS if it is gone.`,
+        });
+      }
+      await run.haltNow?.(); // a forbidden operation halts before the next channel is read
+    }
+  }
+  alerts.push({
+    severity: "info",
+    title: "Channel accounts",
+    detail: `${read} of this run's ${size} read, ${pool.length} in the pool; a full round takes ${runs} run${runs === 1 ? "" : "s"}, ${(runs * RUN_INTERVAL_MS) / 60_000} minutes.`,
+  });
+  return read === size;
 }
 
 /** The `key` of a one-shot alert: the event's own id, else its transaction, else none (the title counts). */
@@ -2186,6 +2288,7 @@ export async function runWatchdog(
     now,
     persist: opts.heartbeat === true,
     confirmDelayMs: opts.confirmDelayMs ?? WASM_CONFIRM_DELAY_MS,
+    opsCursors: [],
   };
   const readInstance = instanceReader(config, config.lumendropContract ?? "");
   const readDependents = dependentsReader(config, readInstance);
@@ -2366,6 +2469,12 @@ export async function runWatchdog(
     }
   }
 
+  try {
+    if (await checkChannels(config, alerts, run)) checked.push("channel-accounts");
+  } catch (e) {
+    checkFailed("Watchdog check failed: channel accounts", "Channel accounts are unobserved until this clears", e);
+  }
+
   /* THE STORE OUTAGE, as one line. A store that cannot be read is the blind source every check
    * rests on at once: the scans above were skipped (never restarted), the cooldown and the heartbeat
    * below cannot be written. Paging each skipped check at once, with no cooldown to hold it, mailed
@@ -2413,21 +2522,20 @@ export async function runWatchdog(
   await haltNow();
   // A halt is NEW when its key was absent before this run wrote it (unknown counts as absent).
   const freshHalt = autoHalted && before !== true;
-  /* The forbidden-operation cursor moves only once the halt step is decided. Past a tripwire it
+  /* The forbidden-operation cursors move only once the halt step is decided. Past a tripwire one
    * moves only after the halt has landed (or when this run was never going to halt), so a halt
    * write that failed is retried by the next run instead of being scanned past for good. */
-  let cursorDone = false;
-  const moveOpsCursor = async (): Promise<boolean> => {
-    if (cursorDone) return false;
-    cursorDone = true;
-    const ops = run.opsCursor;
-    if (!run.persist || !ops || (ops.tripped && opts.autoHalt && !autoHalted)) return false;
-    return kvSet(ops.key, ops.to);
+  let cursorsDone = false;
+  const moveOpsCursors = async (): Promise<boolean> => {
+    if (cursorsDone) return false;
+    cursorsDone = true;
+    const movable = run.persist ? run.opsCursors.filter((c) => !(c.tripped && opts.autoHalt && !autoHalted)) : [];
+    return movable.length > 0 && kvSetMany(movable.map((c) => [c.key, c.to]));
   };
   const tripped = alerts.filter((a) => isAutoHaltTripwire(a.title));
   if (tripped.length > 0 && opts.autoHalt) {
     const why = tripwireWhy();
-    const scanMoved = autoHalted ? await moveOpsCursor() : false;
+    const scanMoved = autoHalted ? await moveOpsCursors() : false;
     alerts.push(
       autoHalted
         ? {
@@ -2456,7 +2564,7 @@ export async function runWatchdog(
     });
   }
 
-  await moveOpsCursor(); // no-op when the halt branch above already moved it
+  await moveOpsCursors(); // no-op when the halt branch above already moved them
 
   /* The blind ledger, written BEFORE anything is logged or mailed: a failure this run let wait rests
    * on the start time this write keeps. When the store refuses it, the next run would find no start

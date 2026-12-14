@@ -1781,9 +1781,10 @@ const handlers = {
        KMS call, so a KMS outage cannot stop the one stop that needs no store (lib/service.ts). This
        is the Worker's own scheduled run, the only caller that may halt and write the heartbeat:
        `runWatchdog` is read-only without both flags (lib/watchdog.ts, contract 5). The run is both
-       handed to waitUntil and awaited, so it is covered by the cron's own duration either way. */
+       handed to waitUntil and awaited, so it is covered by the cron's own duration either way.
+       Under the meter, like the sweeps: the channel scan takes only the requests the run has left. */
     const { config } = serviceConfigFromEnv();
-    const run = runWatchdog(config, config.sponsorAccountId, { autoHalt: true, heartbeat: true }).then((r) => {
+    const run = withSubrequestMeter(() => runWatchdog(config, config.sponsorAccountId, { autoHalt: true, heartbeat: true })).then((r) => {
       console.log(`[watchdog] checked ${r.checked.join(", ")}: ${r.alerts.length} alert(s); heartbeat ${r.lastRun}; full run ${r.lastFullRun}`);
       if (r.autoHalted) console.error("[watchdog] AUTO-HALT written: every value route answers 503 until an operator clears it");
     });

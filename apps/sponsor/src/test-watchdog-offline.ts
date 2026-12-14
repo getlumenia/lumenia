@@ -22,6 +22,7 @@
  *   - the governance scan does not skip the events past a full getEvents page;
  *   - the alert cooldown is per network and starts only once Resend has accepted the email;
  *   - a one-shot event alert (a governance event, a forbidden operation) is held only as a repeat of the SAME event;
+ *   - the sponsor's channel accounts are held to the same allowlist, ten a run, inside the run's subrequests;
  *   - the kill switch honours the env flag, the namespaced key and the legacy key, clears cleanly,
  *     and fails OPEN on a store error (decided and disclosed, not an accident);
  *   - the Worker's scheduled handler scans the sponsor ACCOUNT, not the signer, and stamps the heartbeat.
@@ -91,6 +92,7 @@ import {
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
 import { SWEEP_STOPPED_UNSUPPORTED, dueKey, parkedKey, sweepStampKey } from "./lib/return-index.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
+import { SUBREQUEST_BUDGET, withSubrequestMeter } from "./lib/subrequests.js";
 import {
   HALT_KEY,
   clearHalt,
@@ -161,6 +163,8 @@ interface World {
   /** Horizon answers the account without a native balance. */
   accountUnreadable: boolean;
   ops: Op[];
+  /** Accounts with operations of their own (null: Horizon has no such account, a 404). Every other account reads `ops`. */
+  opsOf: Map<string, Op[] | null>;
   events: Array<{ topic: string[]; ledger: number; txHash: string }>;
   runningWasm: string;
   /** Per-read answers for the escrow instance, used up in order; null = no instance entry on that read. */
@@ -203,6 +207,8 @@ interface World {
   feeSpent: bigint | null;
   /** Every SET inside a store pipeline fails (a store refusing the halt write); plain /set/ still works. */
   pipelineSetFails: boolean;
+  /** The same for matching keys only (a store that refuses one write while the rest works). */
+  setFails: RegExp | null;
   /** Plain GETs of matching keys answer 500 (a store that fails one read while the rest works). */
   getFails: RegExp | null;
   /** Pipelines that start with a GET answer this many ms late (a read still in flight). */
@@ -229,6 +235,7 @@ const world: World = {
   sponsoring: 10,
   accountUnreadable: false,
   ops: [],
+  opsOf: new Map(),
   events: [],
   runningWasm: WASM,
   wasmReads: [],
@@ -254,6 +261,7 @@ const world: World = {
   retryAfter: null,
   feeSpent: 0n,
   pipelineSetFails: false,
+  setFails: null,
   getFails: null,
   readDelayMs: 0,
   readHangs: false,
@@ -285,6 +293,8 @@ const haltReasons: string[] = [];
 let haltedAtFirstRpc: boolean | null = null;
 /** Every Soroban RPC request, answered or not. */
 let rpcRequests = 0;
+/** Every request of any kind, answered or not: what a run spends of the Worker's subrequests. */
+let requests = 0;
 
 function instanceEntryXdr(hashHex: string): string {
   return xdr.LedgerEntryData.contractData(
@@ -403,6 +413,7 @@ function text(body: string, status = 500, headers: Record<string, string> = {}):
 /** Routes every fetch the watchdog, the caps reader and the kill switch make. */
 async function fakeFetch(url: string | URL, init?: { method?: string; body?: string }): Promise<Response> {
   const u = String(url);
+  requests++;
 
   if (u.startsWith("https://horizon.fake/")) {
     horizonRequests.push(u);
@@ -411,12 +422,14 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
     if (world.down.has("horizon-404")) return json({ title: "Resource Missing", status: 404 }, 404);
     if (/\/operations\?/.test(u)) {
       opsRequests.push(u);
+      const own = world.opsOf.get(u.split("/")[4]!);
+      if (own === null) return json({ title: "Resource Missing", status: 404 }, 404);
       // Horizon's paging: asc returns the records AFTER the cursor, desc the records BEFORE it
       // (newest first without one), at most `limit` of them.
       const q = new URL(u).searchParams;
       const limit = Number(q.get("limit") ?? "10");
       const cursor = q.get("cursor");
-      const sorted = [...world.ops].sort((a, b) => Number(a.paging_token) - Number(b.paging_token));
+      const sorted = [...(own ?? world.ops)].sort((a, b) => Number(a.paging_token) - Number(b.paging_token));
       const records =
         q.get("order") === "desc"
           ? sorted.filter((o) => !cursor || Number(o.paging_token) < Number(cursor)).reverse().slice(0, limit)
@@ -505,7 +518,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
         cmds.map(([op, key, value]) => {
           if (op === "GET") return { result: kv.has(key!) ? kv.get(key!) : null };
           if (op === "SET") {
-            if (world.pipelineSetFails) return { error: "READONLY You can't write against a read only replica." };
+            if (world.pipelineSetFails || world.setFails?.test(key!)) return { error: "READONLY You can't write against a read only replica." };
             kv.set(key!, String(value));
             return { result: "OK" };
           }
@@ -560,6 +573,8 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
     throw new Error(`fake kv: unexpected path ${path}`);
   }
 
+  if (u.startsWith("https://near.fake")) return json({ jsonrpc: "2.0", id: 1, result: { amount: "10000000000000000000000000" } });
+
   if (u === "https://api.resend.com/emails") {
     if (world.down.has("resend")) throw new Error("fetch failed: ECONNRESET");
     const body = JSON.parse(String(init?.body ?? "{}")) as { subject: string; text: string };
@@ -578,6 +593,7 @@ function quiet(): void {
   world.sponsoring = 10;
   world.accountUnreadable = false;
   world.ops = [];
+  world.opsOf.clear();
   world.events = [];
   world.runningWasm = WASM;
   world.wasmReads = [];
@@ -603,6 +619,7 @@ function quiet(): void {
   world.retryAfter = null;
   world.feeSpent = 0n;
   world.pipelineSetFails = false;
+  world.setFails = null;
   world.getFails = null;
   world.readDelayMs = 0;
   world.readHangs = false;
@@ -620,6 +637,7 @@ function quiet(): void {
   haltReasons.length = 0;
   haltedAtFirstRpc = null;
   rpcRequests = 0;
+  requests = 0;
   resetHaltCache();
   resetWatchdogMemory(); // the outage clock and the mailed stamps this process keeps between runs
   delete process.env.SPONSOR_HALT;
@@ -2902,6 +2920,235 @@ async function main() {
       const r = await runWatchdog(config, SPONSOR, {});
       check("with a pin the check needs no store at all: a lowered threshold is CRITICAL without one", titles(r.alerts, "critical").includes(OWNER_SIGNERS_CHANGED_TITLE), titles(r.alerts).join(" | "));
     }
+  }
+
+  /* Each channel account has a key of its own, so a stolen one spends without ever showing in the
+     sponsor's operations. A pool of ten is read whole on every run; a longer one takes turns. */
+  console.log("[38] the sponsor's CHANNEL accounts: the same allowlist, page and halt, ten a run in turns, inside the run's subrequests");
+  {
+    const TURN = 15 * 60_000;
+    const T0 = Math.floor(Date.now() / (40 * TURN)) * 40 * TURN; // pools of ten and of forty both start at their first channel here
+    const funder = stranger.publicKey();
+    const poolOf = (n: number) => Array.from({ length: n }, (_, i) => Keypair.fromRawEd25519Seed(Buffer.alloc(32, i + 1)));
+    const cursorOf = (c: Keypair) => `watchdog:ops:${c.publicKey()}`;
+    /** What a channel's history really holds: its creation, money sent to it, the calls it relays, and rent. */
+    const traffic = (c: Keypair): Op[] => {
+      const me = c.publicKey();
+      const paidOut = [{ from: CONTRACT, to: funder, amount: "0.0100000", asset_code: "USDC" }];
+      return [
+        op("create_account", funder, 1, 60_000, { starting_balance: "2.0000000" }),
+        op("payment", funder, 2),
+        op("invoke_host_function", me, 3, 60_000, invoke(CONTRACT, "claim", paidOut)),
+        op("invoke_host_function", me, 4, 60_000, invoke(CONTRACT, "claim_share", paidOut)),
+        op("invoke_host_function", me, 5, 60_000, invoke(CONTRACT, "return_drop", paidOut)),
+        op("invoke_host_function", me, 6, 60_000, invoke(CCTP_TESTNET_FORWARDER, "mint_and_forward")),
+        op("extend_footprint_ttl", me, 7),
+      ];
+    };
+    const startPool = (n: number) => {
+      quiet();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+      process.env.LUMENDROP_OWNER_PIN = OWNER_LINE;
+      mailOn();
+      const channels = poolOf(n);
+      for (const c of channels) world.opsOf.set(c.publicKey(), traffic(c));
+      const cfg = makeConfig({
+        network: "testnet",
+        sponsorSecret: sponsor.secret(),
+        usdcIssuer: USDC_ISSUERS.testnet,
+        lumendropContract: CONTRACT,
+        horizonUrl: "https://horizon.fake",
+        sorobanRpcUrl: "https://rpc.fake",
+        channelSecrets: channels.map((c) => c.secret()),
+      });
+      return { channels, run: (at = T0) => runWatchdog(cfg, SPONSOR, { ...WORKER, now: at }) };
+    };
+    /** The channels whose operations were asked for since the last call, by their place in the pool. */
+    const asked = (channels: Keypair[]) =>
+      opsRequests.splice(0).map((u) => channels.findIndex((c) => u.includes(`/${c.publicKey()}/`))).filter((i) => i >= 0);
+
+    const UNREADABLE = "Channel account unreadable";
+    const roundLine = (r: { alerts: Alert[] }) => detail(r.alerts, "Channel accounts");
+    const loud = (alerts: Alert[]) => titles(alerts.filter((a) => a.severity !== "info"));
+
+    {
+      const { channels, run } = startPool(10);
+      world.ops = [op("create_account", SPONSOR, 1)];
+      const r = await run();
+      check(
+        "a channel's own traffic stays quiet: no page, no halt, and the run is a full run",
+        loud(r.alerts).length === 0 && !r.autoHalted && r.checked.includes("channel-accounts") && r.lastFullRun !== null,
+        loud(r.alerts).join(" | "),
+      );
+      check("a pool of ten is read whole, each cursor at its channel's newest operation", asked(channels).length === 10 && channels.every((c) => kv.get(cursorOf(c)) === "7"), roundLine(r));
+      const touching = (verb: string) => trace.filter((t) => t.startsWith(`kv:pipeline ${verb} watchdog:ops:`)).map((t) => t.split(", ").length);
+      check("at one store request for the ten cursors, and one to write them and the sponsor's", touching("GET").join() === "10" && touching("SET").join() === "11", `read ${touching("GET")}, written ${touching("SET")}`);
+    }
+
+    {
+      const { channels, run } = startPool(10);
+      const thief = channels[3]!;
+      for (const c of channels) kv.set(cursorOf(c), "7");
+      world.opsOf.get(thief.publicKey())!.push(op("payment", thief.publicKey(), 8));
+      const r = await run();
+      const page = detail(r.alerts, TRIPWIRE_FORBIDDEN_OP);
+      check("a payment SOURCED by a channel is the sponsor's own tripwire: CRITICAL, and it halts", titles(r.alerts, "critical").includes(TRIPWIRE_FORBIDDEN_OP) && r.autoHalted && halted(), titles(r.alerts).join(" | "));
+      check("one mail with the sponsor's CRITICAL subject", resend.length === 1 && /^CRITICAL: Lumenia testnet alert: Sponsor SOURCED a forbidden operation/.test(resend[0]!.subject), resend.map((m) => m.subject).join(" / "));
+      check("and the page names the channel and what it sourced", page.includes(`The sponsor's channel account ${thief.publicKey()} (one of CHANNEL_SECRETS) sourced a payment`), page);
+      const pages = indexesOf("horizon:ops"); // the sponsor's own page, then the channels'
+      check("the halt is in the store before the next channel is read", haltWrites().length === 1 && haltWrites()[0]! > pages[4]! && haltWrites()[0]! < pages[5]!, `halt at ${haltWrites().join()}, pages at ${pages.join()}`);
+      check("and the scan moved past it once the halt had landed, so a resume does not halt again", kv.get(cursorOf(thief)) === "8" && !(await run(T0 + TURN)).autoHalted);
+    }
+
+    {
+      const { channels, run } = startPool(10);
+      const old = channels[6]!.publicKey();
+      world.opsOf.get(old)!.push(op("set_options", old, 8, 3 * DAY));
+      const r = await run();
+      check("a first read that finds one from three days ago pages, naming the channel, and does not halt", detail(r.alerts, FORBIDDEN_OP_OLD_TITLE).includes(`channel account ${old}`) && !r.autoHalted && !halted(), loud(r.alerts).join(" | "));
+    }
+
+    {
+      const { channels, run } = startPool(10);
+      const thief = channels[3]!;
+      for (const c of channels) kv.set(cursorOf(c), "6");
+      world.opsOf.get(thief.publicKey())!.push(op("account_merge", thief.publicKey(), 8));
+      world.setFails = /^sponsor:halt:/;
+      const r1 = await run();
+      check(
+        "a halt the store refuses leaves THAT channel's cursor in place and moves the other nine",
+        has(r1.alerts, AUTO_HALT_FAILED_TITLE) && !halted() && channels.every((c) => kv.get(cursorOf(c)) === (c === thief ? "6" : "7")),
+        channels.map((c) => kv.get(cursorOf(c))).join(),
+      );
+      world.setFails = null;
+      const r2 = await run(T0 + TURN);
+      check("so the next run finds the operation again and halts", has(r2.alerts, TRIPWIRE_FORBIDDEN_OP) && r2.autoHalted && halted() && kv.get(cursorOf(thief)) === "8");
+    }
+
+    {
+      const { channels, run } = startPool(40);
+      const turns: number[][] = [];
+      let last = "";
+      for (let i = 0; i < 5; i++) {
+        last = roundLine(await run(T0 + i * TURN));
+        turns.push(asked(channels));
+      }
+      check("a pool of forty takes turns: ten a run, every channel once in four runs", turns.every((t) => t.length === 10) && new Set(turns.slice(0, 4).flat()).size === 40, turns.map((t) => `${t[0]}-${t[9]}`).join(", "));
+      check("the fifth run reads the first ten again", [...turns[4]!].sort((a, b) => a - b).join() === turns[0]!.join(), turns[4]!.join());
+      check("and the run's own line says how long a round takes", last === "10 of this run's 10 read, 40 in the pool; a full round takes 4 runs, 60 minutes.", last);
+    }
+
+    {
+      const { channels, run } = startPool(40);
+      const busy = channels[0]!;
+      kv.set(cursorOf(busy), "0");
+      world.opsOf.set(busy.publicKey(), Array.from({ length: 250 }, (_, i) => op("payment", funder, i + 1)));
+      const behind: boolean[] = [];
+      for (let i = 0; i <= 8; i++) behind.push(has((await run(T0 + i * TURN)).alerts, OPS_SCAN_BEHIND_TITLE));
+      check("a channel with 250 new operations is read one page a turn: behind at two turns, level at the third", behind.join() === "true,false,false,false,true,false,false,false,false" && kv.get(cursorOf(busy)) === "250", `${behind.join()} cursor ${kv.get(cursorOf(busy))}`);
+      check("and is mailed ONCE: the runs that read other channels do not count it as cleared", resend.length === 1 && resend[0]!.text.includes(busy.publicKey()), `${resend.length} mail(s)`);
+    }
+
+    {
+      const { channels, run } = startPool(10);
+      const [gone, next] = [channels[2]!.publicKey(), channels[7]!.publicKey()];
+      world.opsOf.set(gone, null);
+      const r1 = await run();
+      check("a channel Horizon does not know pages by its address, and the other nine are still read", detail(r1.alerts, UNREADABLE).includes(gone) && asked(channels).length === 10 && kv.get(cursorOf(channels[9]!)) === "7", detail(r1.alerts, UNREADABLE));
+      check("that run is not a full run, and never halts for it", !r1.checked.includes("channel-accounts") && r1.lastFullRun === null && r1.lastRun !== null && !r1.autoHalted);
+      world.opsOf.set(next, null);
+      await run(T0 + TURN);
+      check("the next run mails the second one that goes, and not the first again", resend.length === 2 && resend[1]!.text.includes(next) && !resend[1]!.text.includes(gone), resend.map((m) => m.text.slice(0, 140)).join(" / "));
+    }
+
+    {
+      const { channels, run } = startPool(10);
+      world.down.add("horizon");
+      const r = await run();
+      const asks = horizonRequests.filter((u) => channels.some((c) => u.includes(c.publicKey()))).length;
+      check("Horizon out of reach is ONE waiting line for all of them, not ten pages", titles(r.alerts, "info").includes("Watchdog check failed: channel accounts") && !has(r.alerts, UNREADABLE) && asks === 2, `${asks} requests for channels`);
+    }
+    {
+      const { channels, run } = startPool(10);
+      world.down.add("kv");
+      const r = await run();
+      check("cursors the store cannot read: the channels are skipped, never restarted, inside the store's one line", /channel accounts \(the channel scan cursors could not be read/.test(detail(r.alerts, STORE_UNAVAILABLE_TITLE)) && asked(channels).length === 0, detail(r.alerts, STORE_UNAVAILABLE_TITLE));
+    }
+
+    /* The run's budget. The scan is the last check, so it may spend only what the run does not need after it. */
+    {
+      const { channels, run } = startPool(10);
+      const r = await withSubrequestMeter(() => run(), 34);
+      const read = asked(channels).length;
+      check("a run short of requests stops between two channels, inside its budget", read > 0 && read < 10 && requests <= 34, `${read} read, ${requests} requests`);
+      check("it says so, is not a full run, and still writes its heartbeat", roundLine(r).startsWith(`${read} of this run's 10 read`) && !r.checked.includes("channel-accounts") && r.lastFullRun === null && r.lastRun !== null, roundLine(r));
+      const seen = new Set<number>();
+      for (let i = 1; i <= 10 && seen.size < 10; i++) {
+        await withSubrequestMeter(() => run(T0 + i * TURN), 34);
+        for (const c of asked(channels)) seen.add(c);
+      }
+      check("runs that stay short do not keep missing the same channels", seen.size === 10, [...seen].join());
+    }
+    {
+      const { channels, run } = startPool(10);
+      const r = await withSubrequestMeter(() => run(), 20);
+      check("with nothing to spare no channel is read, and no request is spent on them", asked(channels).length === 0 && !trace.some((t) => t.includes(cursorOf(channels[0]!))) && r.lastFullRun === null, `${requests} requests`);
+    }
+
+    /* Through the Worker's own handler, with the settings each network really has: its wasm and owner
+       pins, the mail keys and, on testnet, the NEAR rail and the protocol tripwire. */
+    const scheduled = async (network: "testnet" | "mainnet", channels: Keypair[]) => {
+      const env: Record<string, string> = {
+        STELLAR_NETWORK: network,
+        SPONSOR_SECRET: sponsor.secret(),
+        SPONSOR_ACCOUNT_ID: SPONSOR,
+        USDC_ISSUER: USDC_ISSUERS[network],
+        HORIZON_URL: "https://horizon.fake",
+        SOROBAN_RPC_URL: "https://rpc.fake",
+        LUMENDROP_CONTRACT: CONTRACT,
+        CHANNEL_SECRETS: channels.map((c) => c.secret()).join(","),
+        ...(network === "testnet" ? NEAR_ENV : {}),
+      };
+      Object.assign(process.env, env);
+      const pending: Array<Promise<unknown>> = [];
+      await worker.scheduled({}, env, { waitUntil: (p) => void pending.push(p) });
+      await Promise.all(pending);
+    };
+    const NEAR_ENV = { NEAR_NETWORK: "testnet", NEAR_RPC_URL: "https://near.fake", NEAR_ESCROW_ID: "escrow.testnet", NEAR_USDC_ID: "usdc.testnet", NEAR_RELAYER_ACCOUNT_ID: "relayer.testnet" };
+    for (const network of ["testnet", "mainnet"] as const) {
+      const { channels } = startPool(10);
+      await scheduled(network, channels);
+      check(
+        `the Worker's scheduled run on ${network} reads a pool of ten, is a full run, and spends at most ${SUBREQUEST_BUDGET} requests`,
+        asked(channels).length === 10 && !!kv.get(lastFullRunKey(network)) && resend.length === 0 && requests <= SUBREQUEST_BUDGET,
+        `${requests} requests, ${resend.length} mails`,
+      );
+      for (const name of Object.keys(NEAR_ENV)) delete process.env[name];
+    }
+    {
+      const { channels } = startPool(10);
+      for (const c of channels) world.opsOf.set(c.publicKey(), null);
+      await scheduled("testnet", channels);
+      check(
+        "ten channels gone at once still fit that budget, the mail and the stamp included (the handler must run the watchdog under the meter)",
+        requests <= SUBREQUEST_BUDGET && resend.length === 1 && !!kv.get(lastRunKey("testnet")),
+        `${requests} requests, ${asked(channels).length} channels asked for`,
+      );
+    }
+    {
+      const { channels } = startPool(10);
+      const thief = channels[0]!.publicKey();
+      world.opsOf.get(thief)!.push(op("payment", thief, 8));
+      world.xlm = "20.0000000"; // the float page and the capacity page
+      world.instanceUntil = world.latest + 17_280; // the state-expiry page
+      await scheduled("testnet", channels);
+      check(
+        "a theft by a channel on a day with three other pages: halted, mailed and stamped inside the same budget",
+        halted() && resend.length === 1 && /^CRITICAL: /.test(resend[0]!.subject) && !!kv.get(lastRunKey("testnet")) && requests <= SUBREQUEST_BUDGET,
+        `${requests} requests, ${asked(channels).length} channels read; ${resend[0]?.subject}`,
+      );
+    }
+    for (const name of [...Object.keys(NEAR_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
   }
 
   console.log("\n============================================================");
