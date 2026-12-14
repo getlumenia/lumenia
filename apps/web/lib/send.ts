@@ -112,13 +112,15 @@ async function submitSponsoredCB(opts: {
     new Claimant(opts.claimantDestination, Claimant.predicateUnconditional()),
     new Claimant(sender, Claimant.predicateNot(Claimant.predicateBeforeRelativeTime(RECLAIM_AFTER_SECONDS))),
   ];
-  const inner = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
-    .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: sender, source: health.sponsorPublicKey }))
-    .addOperation(Operation.createClaimableBalance({ asset: USDC, amount: opts.amount, claimants, source: sender }))
-    .addOperation(Operation.endSponsoringFutureReserves({ source: sender }))
-    .setTimeout(180)
-    .build();
-  await opts.signer.sign(inner); // sender signs create + end
+  // The sender signs the middle and the end; the sponsor adds its own signature for the beginning.
+  const inner = await opts.signer.sign(
+    new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
+      .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: sender, source: health.sponsorPublicKey }))
+      .addOperation(Operation.createClaimableBalance({ asset: USDC, amount: opts.amount, claimants, source: sender }))
+      .addOperation(Operation.endSponsoringFutureReserves({ source: sender }))
+      .setTimeout(180)
+      .build(),
+  );
 
   // Fixed by the transaction itself, so it is known before the reply (see SendUnconfirmedError).
   // Index 1 is the createClaimableBalance op, the shape the sponsor's send policy pins.

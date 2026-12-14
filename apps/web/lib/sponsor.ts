@@ -178,8 +178,8 @@ export async function prepareAccount({
   } else {
     assertSponsoredOnboarding(sandwich, signer.publicKey(), net.id);
   }
-  await signer.sign(sandwich);
+  const signed = await signer.sign(sandwich);
   onSubmitting?.();
-  const { hash } = await submitOrConfirm(server, sandwich, net);
+  const { hash } = await submitOrConfirm(server, signed, net);
   return { hash };
 }

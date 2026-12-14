@@ -392,8 +392,7 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
 
   if (memo) builder.addMemo(memo);
 
-  const inner = builder.build();
-  await opts.signer.sign(inner);
+  const inner = await opts.signer.sign(builder.build());
 
   const hash = inner.hash().toString("hex");
   /* The moment after which the ledger's silence stops being "not yet" and becomes proof. A

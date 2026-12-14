@@ -411,7 +411,7 @@ async function refusedOpening(ks: Keystore): Promise<void> {
 
   const sponsor = source("lib", "sponsor.ts");
   ok("prepareAccount says so just before it sends, after its checks and the signature",
-    /await signer\.sign\(sandwich\);\s*onSubmitting\?\.\(\);\s*const \{ hash \} = await submitOrConfirm\(server, sandwich, net\);/.test(sponsor));
+    /const signed = await signer\.sign\(sandwich\);\s*onSubmitting\?\.\(\);\s*const \{ hash \} = await submitOrConfirm\(server, signed, net\);/.test(sponsor));
   const shell = source("components", "brand", "AppShell.tsx");
   ok("the app shell opens an account that is not there on practice money too",
     /function KeepAccountReceivable\(\) \{[\s\S]{0,160}if \(!account\) return;\s*\/\/[^\n]*\n\s*void ensureCanReceive\(account\.address,/.test(shell));

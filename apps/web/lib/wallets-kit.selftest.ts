@@ -9,6 +9,9 @@
  *
  * RUN: pnpm --filter @lumenia/web test:walletkit   (offline, no keys)
  */
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Account, Asset, BASE_FEE, FeeBumpTransaction, Keypair, Networks, Operation, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import type { NetworkConfig } from "./network";
 import { externalWalletSigner, walletsKitEnabled, type SignXdr } from "./wallets-kit";
@@ -133,6 +136,18 @@ async function main() {
       () => signer(async () => { throw new Error("User declined"); }).sign(unsignedTx()),
       "declined",
     );
+  }
+
+  console.log("\n[callers] what is submitted is what the signer returned, never what it was handed");
+  {
+    const lib = fileURLToPath(new URL(".", import.meta.url));
+    const sources = readdirSync(lib)
+      .filter((f) => f.endsWith(".ts") && !/\.(selftest|livetest|tool)\.ts$/.test(f))
+      .map((f) => [f, readFileSync(join(lib, f), "utf8")] as const);
+    const signs = sources.filter(([, text]) => /signer\.sign\(/.test(text)).map(([f]) => f);
+    const drops = sources.filter(([, text]) => /^\s*(await |void )?[\w.]*signer\.sign\(/m.test(text)).map(([f]) => f);
+    ok("the modules that sign were found", signs.length >= 7, signs.join(", "));
+    ok("none of them throws the returned transaction away", drops.length === 0, drops.join(", "));
   }
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} WALLETS KIT ADAPTER SELF-TEST ${passed}/${passed + failed}`);

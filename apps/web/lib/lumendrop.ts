@@ -1915,8 +1915,8 @@ export async function reclaimV2(opts: {
     .build();
   const sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw new Error(`reclaim simulation failed: ${sim.error}`);
-  const prepared = rpc.assembleTransaction(tx, sim).build();
-  await opts.signer.sign(prepared); // sender authorizes (source-account auth); sponsor fee-bumps
+  // The sender authorizes (source-account auth); the sponsor fee-bumps.
+  const prepared = await opts.signer.sign(rpc.assembleTransaction(tx, sim).build());
 
   const base = opts.sponsorUrl.replace(/\/$/, "");
   opts.onPosting?.();
