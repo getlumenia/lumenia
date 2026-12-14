@@ -9,7 +9,7 @@
  * two claim methods, valid 32-byte link + 64-byte sig. The sponsor sources the tx (pays fees) and
  * can never lose value — it holds no USDC in this path.
  */
-import { rpc, Address, Contract, TransactionBuilder, scValToNative, xdr, type Account, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
+import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
@@ -633,6 +633,18 @@ export function groupClaimFailureToken(events: readonly xdr.DiagnosticEvent[] | 
   return "unknown";
 }
 
+/**
+ * The same refusals read off a SIMULATION, where the host puts the failing error in the first line of
+ * the message ("HostError: Error(Contract, #8)"). Null for anything that is not one of them: an
+ * unreadable or temporary answer must stay a plain failure, because the claim screen shows these
+ * tokens as final.
+ */
+export function groupRefusalFromSimulation(head: string): string | null {
+  if (/^HostError: Error\(Crypto, /.test(head)) return "bad-link-key";
+  const code = /^HostError: Error\(Contract, #(\d+)\)/.exec(head)?.[1];
+  return code ? GROUP_CLAIM_ERROR_TOKENS[Number(code)] ?? null : null;
+}
+
 export async function relayClaimHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
@@ -697,8 +709,14 @@ export async function relayClaimHandler(
     const sim = await server.simulateTransaction(tx);
     // The first line only: the rest is the event log, which carries the payout address in full.
     if (rpc.Api.isSimulationError(sim)) {
-      if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(simErrorHead(sim.error))) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
-      throw new Error(`v2-claim simulation failed: ${simErrorHead(sim.error)}`);
+      const head = simErrorHead(sim.error);
+      if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(head)) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
+      /* A pot's refusal is the same answer before a fee as after one, so it goes out under the same
+       * name. Without this, a phone whose earlier claim landed (its answer lost, the money since moved
+       * on) was told "simulation failed", which the claim screen can only file as "try again". */
+      const refused = input.method === "claim_share" ? groupRefusalFromSimulation(head) : null;
+      if (refused) throw new PublicRefusal(`group-claim-failed: ${refused}`);
+      throw new Error(`v2-claim simulation failed: ${head}`);
     }
     /* `claim` and `claim_share` take no `require_auth` (the link key's Ed25519 signature IS the
      * authorization, checked inside the contract), so a simulation that records any authorization
@@ -778,6 +796,16 @@ export async function relayClaimHandler(
   }
 }
 
+/**
+ * The sender's own signed transaction. A fee bump of it parses too, and has no `source` of its own: the
+ * first check below then stopped on "Cannot read properties of undefined" where it should say what to send.
+ */
+function signedInner(config: SponsorConfig, envelope: string): Transaction {
+  const tx = TransactionBuilder.fromXDR(envelope, config.networkPassphrase);
+  if (!(tx instanceof Transaction)) throw new Error("send the signed transaction itself, not a fee bump");
+  return tx;
+}
+
 export interface RelayDepositInput {
   /** The sender-signed, fully-assembled inner deposit tx (base64 XDR). */
   xdr: string;
@@ -800,7 +828,7 @@ export async function relayDepositHandler(
   deps: RelayDeps = {},
 ): Promise<RelayClaimResult> {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
-  const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
+  const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
   if (inner.operations.length !== 1) throw new Error("deposit tx must have exactly 1 op");
@@ -992,7 +1020,7 @@ export async function relayReclaimHandler(
   deps: RelayDeps = {},
 ): Promise<RelayClaimResult> {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
-  const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
+  const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
   if (inner.operations.length !== 1) throw new Error("reclaim tx must have exactly 1 op");

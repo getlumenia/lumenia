@@ -38,7 +38,11 @@ import {
   BLIND_GRACE_MS,
   AUTO_HALT_SKIPPED_TITLE,
   AUTO_HALT_TITLE,
+  CODE_MISSING_TITLE,
+  EVENTS_MAX_CALLS,
+  EVENTS_MISSED_TITLE,
   EVENTS_PAGE_SIZE,
+  EVENTS_SCAN_BEHIND_TITLE,
   FORBIDDEN_OP_OLD_TITLE,
   OPS_MAX_PAGES,
   OPS_PAGE_SIZE,
@@ -73,6 +77,7 @@ import {
   WASM_UNCONFIRMED_TITLE,
   alertingStatus,
   cooldownSlug,
+  eventsCursorLedger,
   forbiddenSponsorOp,
   isAutoHaltTripwire,
   lastFullRunKey,
@@ -172,8 +177,18 @@ interface World {
   /** The escrow instance does not exist (archived, or a wrong id). */
   instanceMissing: boolean;
   latest: number;
+  /** The first ledger whose events the RPC still keeps (a window of 120,960, seven days, as the public nodes have). */
+  oldest: number;
+  /** How many ledgers the node that answers getEvents is behind the one that names the newest. */
+  eventsLag: number;
+  /** getEvents answers without a cursor (a version of the RPC that names none). */
+  eventsNoCursor: boolean;
+  /** getEvents fails from this call on (the first is 1), with Cloudflare's throttle; null: never. */
+  eventsFailFrom: number | null;
   instanceUntil: number;
   codeUntil: number;
+  /** The RPC has no live entry for the escrow's code (archived). */
+  codeMissing: boolean;
   /** The escrow's USDC balance entry on the SAC: its expiry, and whether the RPC has no live entry for it. */
   balanceUntil: number;
   balanceMissing: boolean;
@@ -241,8 +256,13 @@ const world: World = {
   wasmReads: [],
   instanceMissing: false,
   latest: 1_000_000,
+  oldest: 1_000_000 - 120_959,
+  eventsLag: 0,
+  eventsNoCursor: false,
+  eventsFailFrom: null,
   instanceUntil: 1_000_000 + 1_000_000,
   codeUntil: 1_000_000 + 1_000_000,
+  codeMissing: false,
   balanceUntil: 1_000_000 + 1_000_000,
   balanceMissing: false,
   owner: OWNER,
@@ -293,6 +313,8 @@ const haltReasons: string[] = [];
 let haltedAtFirstRpc: boolean | null = null;
 /** Every Soroban RPC request, answered or not. */
 let rpcRequests = 0;
+/** Where each getEvents call asked to start: a ledger, or the cursor it was given. */
+const eventsAsked: Array<number | string> = [];
 /** Every request of any kind, answered or not: what a run spends of the Worker's subrequests. */
 let requests = 0;
 
@@ -453,7 +475,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
     if (world.down.has("rpc-answer")) return json({ jsonrpc: "2.0", id: 1, error: { message: "startLedger must be within the ledger range" } });
     const req = JSON.parse(String(init?.body ?? "{}")) as {
       method: string;
-      params?: { keys?: string[]; startLedger?: number; pagination?: { limit?: number } };
+      params?: { keys?: string[]; startLedger?: number; pagination?: { limit?: number; cursor?: string } };
     };
     /* Which entry a getLedgerEntries asks for: the escrow instance, the wasm code, or the escrow's USDC
      * balance entry on the SAC (contract data too, but its key is the ["Balance", escrow] vector). */
@@ -466,12 +488,38 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
     const firstKey = req.params?.keys?.[0];
     trace.push(req.method === "getLedgerEntries" && firstKey ? `rpc:getLedgerEntries:${kindOf(firstKey)}` : `rpc:${req.method}`);
     if (req.method === "getLatestLedger") return json({ jsonrpc: "2.0", id: 1, result: { sequence: world.latest } });
+    if (req.method === "getHealth") return json({ jsonrpc: "2.0", id: 1, result: { status: "healthy", latestLedger: world.latest, oldestLedger: world.oldest, ledgerRetentionWindow: 120_960 } });
     if (req.method === "getEvents") {
-      // Ascending, from startLedger, at most `limit`: the shape the governance scan relies on.
-      const start = req.params?.startLedger ?? 0;
-      const limit = req.params?.pagination?.limit ?? 100;
-      const events = world.events.filter((e) => e.ledger >= start).slice(0, limit);
-      return json({ jsonrpc: "2.0", id: 1, result: { events, latestLedger: world.latest } });
+      /* As stellar-rpc answers (read live on both networks, 2026-12-14): ascending, from startLedger or
+       * from just past the cursor, at most `limit` events and never more than 10,000 ledgers in one
+       * call; a start outside the window is refused. The cursor is the last event of a full page and
+       * the end of the ledgers looked through otherwise: the ledger in its high 32 bits, here with the
+       * event's place in `world.events` below it. */
+      const { cursor, limit = 100 } = req.params?.pagination ?? {};
+      eventsAsked.push(cursor ?? req.params?.startLedger ?? Number.NaN);
+      if (world.eventsFailFrom !== null && eventsAsked.length >= world.eventsFailFrom) return text("error code: 1015", 429);
+      const tip = world.latest - world.eventsLag;
+      const at = cursor === undefined ? null : BigInt(cursor.split("-")[0]!);
+      const start = at === null ? (req.params?.startLedger ?? 0) : Number(at >> 32n);
+      if (start < world.oldest || start > tip) {
+        return json({ jsonrpc: "2.0", id: 1, error: { code: -32600, message: `startLedger must be within the ledger range: ${world.oldest} - ${tip}` } });
+      }
+      const end = Math.min(start + 10_000, tip + 1); // exclusive
+      const place = (ledger: number, i: number): bigint => (BigInt(ledger) << 32n) | (BigInt(i) << 12n);
+      const found = world.events
+        .map((e, i) => ({ e, at: place(e.ledger, i) }))
+        .filter((x) => x.e.ledger >= start && x.e.ledger < end && (at === null || x.at > at))
+        .slice(0, limit);
+      const full = found.length === limit;
+      return json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          events: found.map((x) => x.e),
+          latestLedger: tip,
+          ...(world.eventsNoCursor ? {} : { cursor: `${full ? found[limit - 1]!.at : place(end - 1, 0xfffff)}-0000000001` }),
+        },
+      });
     }
     if (req.method === "getLedgerEntries") {
       // The real RPC echoes each entry's key and leaves out the entries it has no live copy of.
@@ -492,7 +540,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
           accountReads.push(asked);
           return world.ownerAccountMissing ? [] : [{ key: k, xdr: accountEntryXdr(world.ownerAccountWrong ? OWNER_SIGNER_A : asked) }];
         }
-        return [{ key: k, xdr: "AAAA", liveUntilLedgerSeq: world.codeUntil }];
+        return world.codeMissing ? [] : [{ key: k, xdr: "AAAA", liveUntilLedgerSeq: world.codeUntil }];
       });
       return json({ jsonrpc: "2.0", id: 1, result: { latestLedger: world.latest, entries } });
     }
@@ -599,8 +647,14 @@ function quiet(): void {
   world.wasmReads = [];
   world.instanceMissing = false;
   world.latest = 1_000_000;
+  world.oldest = world.latest - 120_959;
+  world.eventsLag = 0;
+  world.eventsNoCursor = false;
+  world.eventsFailFrom = null;
+  eventsAsked.length = 0;
   world.instanceUntil = world.latest + 1_000_000;
   world.codeUntil = world.latest + 1_000_000;
+  world.codeMissing = false;
   world.balanceUntil = world.latest + 1_000_000;
   world.balanceMissing = false;
   world.owner = OWNER;
@@ -807,6 +861,13 @@ async function main() {
     );
   }
 
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = ` ${WASM.toUpperCase()} `;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a pin pasted in capitals, with a space, is the same hash: it must not halt the sponsor", WASM !== WASM.toUpperCase() && !r.autoHalted && !halted() && !has(r.alerts, TRIPWIRE_WASM_CHANGED) && r.checked.includes("escrow-wasm"), titles(r.alerts).join(","));
+  }
+
   console.log("[9] state expiry: a page inside the floor, an info line outside, never a halt");
   quiet();
   process.env.LUMENDROP_WASM_HASH = WASM;
@@ -823,6 +884,22 @@ async function main() {
   {
     const r = await runWatchdog(config, SPONSOR, WORKER);
     check("far from expiry the check reports an info line", has(r.alerts, "Escrow contract state expiry") && !has(r.alerts, "Escrow contract state expiry approaching"));
+  }
+
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  world.codeMissing = true;
+  {
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    const page = detail(r.alerts, CODE_MISSING_TITLE);
+    check("no live code entry: a page of its own, where the run used to report the days of the other two", titles(r.alerts, "page").includes(CODE_MISSING_TITLE), titles(r.alerts).join(","));
+    check(
+      "it names the hash and carries the restore command, then the extend one",
+      page.includes(`stellar contract restore --wasm-hash ${WASM} --durability persistent`) && page.includes(`stellar contract extend --wasm-hash ${WASM} --ledgers-to-extend 3000000`),
+      page,
+    );
+    check("the instance and the balance are still reported, and nothing says the code has days left", /instance until ledger/.test(detail(r.alerts, "Escrow contract state expiry")) && !/code until ledger/.test(detail(r.alerts, "Escrow contract state expiry")));
+    check("never a halt, and the run is a full run: the check did its job", !r.autoHalted && !halted() && r.lastFullRun !== null);
   }
 
   console.log("[10] a check that cannot run reports its own failure, never halts, never stops the others");
@@ -1304,6 +1381,9 @@ async function main() {
       STORE_UNAVAILABLE_TITLE,
       FORBIDDEN_OP_OLD_TITLE,
       OPS_SCAN_BEHIND_TITLE,
+      EVENTS_SCAN_BEHIND_TITLE,
+      EVENTS_MISSED_TITLE,
+      CODE_MISSING_TITLE,
       WASM_UNCONFIRMED_TITLE,
       AUTO_HALT_FAILED_TITLE,
       AUTO_HALT_SKIPPED_TITLE,
@@ -1629,20 +1709,156 @@ async function main() {
     check("and a mismatch both reads agree on halts", r.autoHalted && has(r.alerts, TRIPWIRE_WASM_CHANGED));
   }
 
-  console.log("[26] a full getEvents page: the ledger cursor stops at its last event, so the next run sees the rest");
+  console.log("[26] the governance scan goes on from where the last answer stopped READING: a full page, a long outage, a window the RPC no longer keeps");
+  const LEDGER_CURSOR = `watchdog:ledger:${CONTRACT}`;
+  const governance = (alerts: Alert[]) => titles(alerts).filter((t) => t.startsWith("Escrow governance event"));
   quiet();
   process.env.LUMENDROP_WASM_HASH = WASM;
   {
     const base = world.latest - 600; // inside the cold-start lookback of 720 ledgers
     world.events = Array.from({ length: 250 }, (_, i) => ({ topic: [topic("claimed")], ledger: base + i, txHash: "cd".repeat(32) }));
     world.events[230] = { topic: [topic("paused")], ledger: base + 230, txHash: "f0".repeat(32) };
-    const r1 = await runWatchdog(config, SPONSOR, WORKER);
-    check(`a full page of ${EVENTS_PAGE_SIZE} does not reach the 231st event`, !titles(r1.alerts).some((t) => t.startsWith("Escrow governance event")));
-    check("so the cursor stops at the last event returned, not at the latest ledger", kv.get(`watchdog:ledger:${CONTRACT}`) === String(base + EVENTS_PAGE_SIZE - 1), kv.get(`watchdog:ledger:${CONTRACT}`));
-    const r2 = await runWatchdog(config, SPONSOR, WORKER);
-    check("and the next run reads on from there and pages the governance event", has(r2.alerts, "Escrow governance event: paused"));
-    check("then the cursor reaches the latest ledger", kv.get(`watchdog:ledger:${CONTRACT}`) === String(world.latest));
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check(`a full page of ${EVENTS_PAGE_SIZE} is read on in the same run: the 231st event pages`, has(r.alerts, "Escrow governance event: paused"));
+    check("with the cursor the answer gave, in two calls, and the scan is on time", eventsAsked.length === 2 && typeof eventsAsked[1] === "string" && kv.get(LEDGER_CURSOR) === String(world.latest) && !has(r.alerts, EVENTS_SCAN_BEHIND_TITLE), eventsAsked.join());
   }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    const many = EVENTS_MAX_CALLS * EVENTS_PAGE_SIZE;
+    const base = world.latest - 700;
+    world.events = Array.from({ length: many + 50 }, (_, i) => ({ topic: [topic("claimed")], ledger: base + i, txHash: "cd".repeat(32) }));
+    world.events[many + 20] = { topic: [topic("paused")], ledger: base + many + 20, txHash: "f0".repeat(32) };
+    const r1 = await runWatchdog(config, SPONSOR, WORKER);
+    check(`${EVENTS_MAX_CALLS} full pages are the most one run reads`, eventsAsked.length === EVENTS_MAX_CALLS && governance(r1.alerts).length === 0, `${eventsAsked.length} calls`);
+    check("the cursor then stops at the last event returned, not at the latest ledger", kv.get(LEDGER_CURSOR) === String(base + many - 1), kv.get(LEDGER_CURSOR));
+    check("and the run says it is behind, as a page that never halts", titles(r1.alerts, "page").includes(EVENTS_SCAN_BEHIND_TITLE) && !r1.autoHalted && !halted(), titles(r1.alerts).join(","));
+    const r2 = await runWatchdog(config, SPONSOR, WORKER);
+    check("the next run reads on from there and pages the governance event", has(r2.alerts, "Escrow governance event: paused") && !has(r2.alerts, EVENTS_SCAN_BEHIND_TITLE));
+    check("then the cursor reaches the latest ledger", kv.get(LEDGER_CURSOR) === String(world.latest));
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    // Nothing is wrong and one call is enough: what a run every fifteen minutes does.
+    kv.set(LEDGER_CURSOR, String(world.latest - 180));
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("a run on time makes one call, from the ledger the last one stopped in, and asks nothing about the window", eventsAsked.join() === String(world.latest - 180) && !trace.includes("rpc:getHealth") && governance(r.alerts).length === 0, `${eventsAsked.join()} ${trace.filter((t) => t.startsWith("rpc:")).join()}`);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    /* Seventeen hours without a run. One call looks through 10,000 ledgers, and a page that was not
+       full used to be taken as read to the newest one: this proposal was skipped without a word. */
+    const from = world.latest - 12_500;
+    kv.set(LEDGER_CURSOR, String(from));
+    world.events = [{ topic: [topic("upgrade_proposed")], ledger: from + 11_000, txHash: "f1".repeat(32) }];
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("seventeen hours blind: the event past the first 10,000 ledgers is paged in the same run", governance(r.alerts).includes("Escrow governance event: upgrade_proposed"), titles(r.alerts).join(","));
+    check("with a second call from the cursor the first one gave", eventsAsked.length === 2 && eventsAsked[0] === from && eventsCursorLedger(eventsAsked[1]) === from + 9_999, eventsAsked.join());
+    check("and the scan is on time again", kv.get(LEDGER_CURSOR) === String(world.latest) && !has(r.alerts, EVENTS_SCAN_BEHIND_TITLE) && !has(r.alerts, EVENTS_MISSED_TITLE), kv.get(LEDGER_CURSOR));
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    /* Five days without a run, inside the seven the RPC keeps: the start used to be moved to a day back. */
+    const from = world.latest - 86_400;
+    kv.set(LEDGER_CURSOR, String(from));
+    world.events = [
+      { topic: [topic("ownership_transfer")], ledger: from + 5, txHash: "f2".repeat(32) },
+      { topic: [topic("limits_proposed")], ledger: from + 61_000, txHash: "f3".repeat(32) },
+    ];
+    mailOn();
+    const paged: string[] = [];
+    let runs = 0;
+    let behind = 0;
+    let first: Awaited<ReturnType<typeof runWatchdog>> | null = null;
+    while (kv.get(LEDGER_CURSOR) !== String(world.latest) && runs < 10) {
+      const r = await runWatchdog(config, SPONSOR, WORKER);
+      first ??= r;
+      paged.push(...governance(r.alerts));
+      if (has(r.alerts, EVENTS_SCAN_BEHIND_TITLE)) behind += 1;
+      runs += 1;
+    }
+    check("five days blind: the scan starts where it stood, a day back is not assumed", eventsAsked[0] === from && trace.includes("rpc:getHealth"), String(eventsAsked[0]));
+    check("both events are paged, the one five days old and the one in the middle", paged.includes("Escrow governance event: ownership_transfer") && paged.includes("Escrow governance event: limits_proposed"), paged.join(","));
+    check("it catches up in three runs, and says it is behind until it has", runs === 3 && behind === 2, `${runs} runs, behind in ${behind}`);
+    check("nothing is reported as lost, and nothing halts", !has(first!.alerts, EVENTS_MISSED_TITLE) && !halted());
+    check("the page says how far it got and why it stopped", /up to ledger 943597, 56403 ledgers \(about 78\.3 hours\) short of the newest, 1000000: 3 reads are the most one run makes/.test(detail(first!.alerts, EVENTS_SCAN_BEHIND_TITLE)), detail(first!.alerts, EVENTS_SCAN_BEHIND_TITLE).slice(0, 200));
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    /* Longer than the RPC keeps: the start is refused, so the scan begins where the window does and says what it lost. */
+    const from = world.oldest - 8_000;
+    kv.set(LEDGER_CURSOR, String(from));
+    world.events = [{ topic: [topic("paused")], ledger: world.oldest + 20, txHash: "f4".repeat(32) }];
+    mailOn();
+    const r1 = await runWatchdog(config, SPONSOR, WORKER);
+    const page = detail(r1.alerts, EVENTS_MISSED_TITLE);
+    check("past the window: the ledgers that cannot be read any more are a page that names them", titles(r1.alerts, "page").includes(EVENTS_MISSED_TITLE) && page.startsWith(`Ledgers ${from} to ${world.oldest + 11}, about 11.1 hours,`), page.slice(0, 120));
+    check("with what to read by hand instead", /-- pending_upgrade, and the same for limits, pending_limits, paused and get_owner/.test(page));
+    check("the scan goes on from the first ledgers the RPC keeps", eventsAsked[0] === world.oldest + 12 && has(r1.alerts, "Escrow governance event: paused"), String(eventsAsked[0]));
+    check("the run is a full run that never halts", r1.checked.includes("escrow-governance") && !r1.autoHalted && !halted());
+    const mails = resend.length;
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("and the gap is mailed once", resend.filter((m) => m.text.includes(EVENTS_MISSED_TITLE)).length === 1 && mails === 1, `${resend.filter((m) => m.text.includes(EVENTS_MISSED_TITLE)).length} of ${resend.length} mails`);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    // The public endpoint is several nodes: the one that answers getEvents may be a few ledgers behind.
+    kv.set(LEDGER_CURSOR, String(world.latest - 180));
+    world.eventsLag = 4;
+    world.events = [{ topic: [topic("paused")], ledger: world.latest - 2, txHash: "f5".repeat(32) }];
+    const r1 = await runWatchdog(config, SPONSOR, WORKER);
+    check("a node four ledgers behind: the scan stops where that node stood, without a page or a second call", kv.get(LEDGER_CURSOR) === String(world.latest - 4) && eventsAsked.length === 1 && !has(r1.alerts, EVENTS_SCAN_BEHIND_TITLE), `${kv.get(LEDGER_CURSOR)} ${eventsAsked.join()}`);
+    world.latest += 180;
+    world.eventsLag = 0;
+    const r2 = await runWatchdog(config, SPONSOR, WORKER);
+    check("so the event it had not seen yet is paged by the next run", has(r2.alerts, "Escrow governance event: paused"));
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    const from = world.latest - 15_000;
+    kv.set(LEDGER_CURSOR, String(from));
+    world.events = [{ topic: [topic("paused")], ledger: from + 40, txHash: "f6".repeat(32) }];
+    world.eventsFailFrom = 2;
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("the RPC stops answering between two calls: what was read is paged and kept", has(r.alerts, "Escrow governance event: paused") && kv.get(LEDGER_CURSOR) === String(from + 9_999), kv.get(LEDGER_CURSOR));
+    check("and the run says it is behind, and why", /the RPC did not answer the next read/.test(detail(r.alerts, EVENTS_SCAN_BEHIND_TITLE)) && r.checked.includes("escrow-governance"), detail(r.alerts, EVENTS_SCAN_BEHIND_TITLE));
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    kv.set(LEDGER_CURSOR, String(world.latest - 180));
+    world.eventsFailFrom = 1;
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("an RPC that answers no call at all: the check did not run, and the cursor stays", !r.checked.includes("escrow-governance") && kv.get(LEDGER_CURSOR) === String(world.latest - 180) && has(r.alerts, "Watchdog check failed: escrow governance"));
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    const from = world.latest - 25_000;
+    kv.set(LEDGER_CURSOR, String(from));
+    const r = await withSubrequestMeter(() => runWatchdog(config, SPONSOR, WORKER), 30);
+    check("a run short of requests makes one call and leaves the rest to the next", eventsAsked.length === 1 && kv.get(LEDGER_CURSOR) === String(from + 9_999) && /keeps the requests its other checks need/.test(detail(r.alerts, EVENTS_SCAN_BEHIND_TITLE)), `${eventsAsked.length} calls, ${requests} requests`);
+    check("and stays inside its budget with every other check made", requests <= 30 && ["escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns"].every((c) => r.checked.includes(c)), `${requests} requests: ${r.checked.join()}`);
+  }
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  {
+    kv.set(LEDGER_CURSOR, String(world.latest - 180));
+    world.eventsNoCursor = true;
+    const r = await runWatchdog(config, SPONSOR, WORKER);
+    check("an answer that names no cursor is read as before: to the newest ledger", kv.get(LEDGER_CURSOR) === String(world.latest) && !has(r.alerts, EVENTS_SCAN_BEHIND_TITLE));
+  }
+  check(
+    "a cursor's ledger is read from its high 32 bits, and anything else is no ledger",
+    eventsCursorLedger("0004294967296000000-0000000001") === 1_000_000 && eventsCursorLedger(undefined) === null && eventsCursorLedger("abc") === null && eventsCursorLedger("") === null,
+    String(eventsCursorLedger("0004294967296000000-0000000001")),
+  );
 
   console.log("[27] the Worker's scheduled handler scans the sponsor ACCOUNT, not the signer key, and stamps the heartbeat");
   quiet();

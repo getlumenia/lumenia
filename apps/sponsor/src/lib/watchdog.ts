@@ -385,6 +385,10 @@ export const AUTO_HALT_SKIPPED_TITLE = "Auto-halt not attempted (read-only run)"
 export const FORBIDDEN_OP_OLD_TITLE = "Sponsor sourced a forbidden operation over a day ago";
 /** The forbidden-operation scan could not reach the newest operation within one run. */
 export const OPS_SCAN_BEHIND_TITLE = "Watchdog forbidden-operation scan is behind";
+/** The governance scan could not reach the newest ledger within one run. */
+export const EVENTS_SCAN_BEHIND_TITLE = "Watchdog governance scan is behind";
+/** Ledgers passed unread and the RPC keeps their events no longer: what the escrow did in them was never paged. */
+export const EVENTS_MISSED_TITLE = "Escrow events the watchdog can no longer read";
 /** One read showed a wasm mismatch and the confirming read did not. */
 export const WASM_UNCONFIRMED_TITLE = "Escrow WASM mismatch not confirmed - no auto-halt";
 
@@ -411,6 +415,9 @@ export const CHANNELS_PER_RUN = 10;
 /** The watchdog's cron interval (wrangler.toml `crons`), which the channel turns are counted in. */
 export const RUN_INTERVAL_MS = 15 * 60_000;
 
+/** Ledger close time the day counts assume. Stellar targets 5s; the alert says which it used. */
+const SECONDS_PER_LEDGER = 5;
+
 /**
  * Subrequests the channel scan leaves for what follows it: the halt, the cursors with the blind
  * ledger, the list of live pages, the mail with its outcome and the two stamps take two each, and so
@@ -428,6 +435,33 @@ export const WASM_CONFIRM_DELAY_MS = 2_000;
 
 /** getEvents page size of the governance scan. */
 export const EVENTS_PAGE_SIZE = 200;
+
+/**
+ * How many getEvents calls one run of the governance scan may make. One call looks through at most
+ * 10,000 ledgers, about fourteen hours (measured on both networks on 2026-12-14: a start 17,280
+ * ledgers back stopped 7,281 short of the newest), so a run on time needs one. After an outage three
+ * of them read about 41 hours a run, and the seven days the public RPC keeps in five runs.
+ */
+export const EVENTS_MAX_CALLS = 3;
+
+/** A day of ledgers at five seconds each: a scan further behind than this first asks what the RPC still keeps. */
+const DAY_LEDGERS = 86_400 / SECONDS_PER_LEDGER;
+
+/** The RPC's window moves on while the scan asks: start this many ledgers (a minute) inside its oldest one. */
+const EVENTS_WINDOW_MARGIN = 12;
+
+/**
+ * Ledgers between two runs. A read that ends this close to the newest ledger is on time: the node that
+ * answered was a little behind the one that named the newest, and the next run reads the rest.
+ */
+const ON_TIME_LEDGERS = RUN_INTERVAL_MS / 1000 / SECONDS_PER_LEDGER;
+
+/**
+ * Subrequests the governance scan leaves, beyond `channelScanReserve`, for the checks that follow it:
+ * the instance and its confirming read, the code, the balance with the owner's account, the owner's
+ * baseline, the fee meter, the return index, the NEAR relayer and the two protocol reads.
+ */
+const GOVERNANCE_SCAN_RESERVE = 10;
 
 /**
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
@@ -716,9 +750,6 @@ function ttlFloorDays(): number {
   const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
   return Number.isFinite(n) && n > 0 ? n : 21;
 }
-
-/** Ledger close time the day count assumes. Stellar targets 5s; the alert says which it used. */
-const SECONDS_PER_LEDGER = 5;
 
 /**
  * Fetch JSON from an upstream the watchdog does not control, and fail in a way a human can read.
@@ -1038,6 +1069,99 @@ function eventKey(id: string | undefined, txHash: string | undefined): { key?: s
   return key ? { key } : {};
 }
 
+/** One event of a getEvents answer, as far as the governance check reads it. */
+interface EscrowEvent {
+  id?: string;
+  topic?: string[];
+  value?: string;
+  ledger?: number;
+  txHash?: string;
+}
+
+/** The ledger a getEvents cursor points at: the high 32 bits of its first part. Null for anything that is not one. */
+export function eventsCursorLedger(cursor: unknown): number | null {
+  const m = typeof cursor === "string" ? /^(\d{1,20})(?:-\d+)?$/.exec(cursor) : null;
+  return m ? Number(BigInt(m[1]!) >> 32n) : null;
+}
+
+/**
+ * The escrow's events from ledger `start` on, read until the newest ledger or until this run has
+ * spent what it may, and the ledger the next run starts from.
+ *
+ * An answer says how far it READ, and that is what the cursor in the store follows. A full page stops
+ * at its last event (getEvents answers in ascending order). A page that is not full stops at the end
+ * of the ledgers the call looked through, which its `cursor` names, and which is the newest ledger
+ * only when the scan started close to it. Until 2026-12-14 a page that was not full was taken as read
+ * to the newest ledger, so after fourteen hours without a run every event past the first 10,000
+ * ledgers was skipped and nothing said so. An answer without a cursor names no end; it is still taken
+ * as read to the newest ledger, which is right for a run on time.
+ *
+ * The next run reads the ledger it stopped in once more (a repeated page is absorbed by its key), and
+ * starts at least one ledger further, so a single ledger with more events than a page cannot hold the
+ * scan in place forever.
+ */
+async function readEscrowEvents(
+  config: SponsorConfig,
+  start: number,
+  latest: number,
+  alerts: Alert[],
+): Promise<{ events: EscrowEvent[]; next: number }> {
+  const events: EscrowEvent[] = [];
+  let next = start;
+  let cursor: string | undefined;
+  let calls = 0;
+  let stopped = "";
+  for (;;) {
+    let answer: { events?: EscrowEvent[]; cursor?: string };
+    try {
+      answer = await rpcCall<{ events?: EscrowEvent[]; cursor?: string }>(config.sorobanRpcUrl, "getEvents", {
+        ...(cursor === undefined ? { startLedger: start } : {}),
+        filters: [{ type: "contract", contractIds: [config.lumendropContract] }],
+        pagination: { limit: EVENTS_PAGE_SIZE, ...(cursor === undefined ? {} : { cursor }) },
+      });
+    } catch (e) {
+      if (calls === 0) throw e; // nothing was read: the check did not run
+      stopped = `the RPC did not answer the next read (${(e as Error).message})`; // keep what was read
+      break;
+    }
+    calls += 1;
+    const list = answer.events ?? [];
+    events.push(...list);
+    const full = list.length >= EVENTS_PAGE_SIZE;
+    const read = full
+      ? list.reduce((m, ev) => (typeof ev.ledger === "number" && ev.ledger > m ? ev.ledger : m), 0)
+      : (eventsCursorLedger(answer.cursor) ?? latest);
+    if (!full && latest - read <= ON_TIME_LEDGERS) return { events, next: Math.min(read, latest) };
+    next = Math.max(read, next, start + 1);
+    if (typeof answer.cursor !== "string" || answer.cursor === cursor) {
+      stopped = "the RPC named no place to read on from";
+      break;
+    }
+    if (calls >= EVENTS_MAX_CALLS) {
+      stopped = `${calls} reads are the most one run makes`;
+      break;
+    }
+    if (subrequestsLeft() <= GOVERNANCE_SCAN_RESERVE + channelScanReserve(alerts)) {
+      stopped = "the run keeps the requests its other checks need";
+      break;
+    }
+    cursor = answer.cursor;
+  }
+  const behind = Math.max(latest - next, 0);
+  alerts.push({
+    severity: "page",
+    title: EVENTS_SCAN_BEHIND_TITLE,
+    detail:
+      `This run read the escrow's events up to ledger ${next}, ${behind} ledgers (about ` +
+      `${((behind * SECONDS_PER_LEDGER) / 3600).toFixed(1)} hours) short of the newest, ${latest}: ${stopped}. ` +
+      `The next run goes on from there, so nothing is skipped, but an upgrade or limit proposal, a pause or an ` +
+      `owner transfer in the ledgers still to come is paged that much later. Either the runs before this one read ` +
+      `nothing for a while, or the escrow published a burst of events. If this repeats on every run, read the ` +
+      `events of ${config.lumendropContract} by hand.`,
+  });
+  return { events, next };
+}
+
 async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
   if (!config.lumendropContract) return true; // no escrow configured: nothing to watch
   const rpcUrl = config.sorobanRpcUrl;
@@ -1056,29 +1180,40 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
   const latest = (await rpcCall<{ sequence?: number }>(rpcUrl, "getLatestLedger")).sequence;
   // Without a latest ledger there is no window to scan: a check that could not run says so.
   if (!latest) throw new Error("getLatestLedger answered without a ledger sequence");
-  // On a cold start (no cursor) look back a bounded window — ~1h at 5s ledgers by default,
-  // tunable so a first run after an incident can sweep further. With a cursor we resume from
-  // it, clamped to ~24h so a long outage cannot ask the RPC for more history than it retains.
+  // On a cold start (no cursor) look back a bounded window: about an hour at 5 s ledgers by default,
+  // tunable so a first run after an incident can sweep further. With a cursor, go on from it.
   const lookback = Number.parseInt(process.env.WATCHDOG_LOOKBACK_LEDGERS ?? "720", 10) || 720;
-  const startLedger = saved
-    ? Math.max(Number.parseInt(saved, 10), latest - 17_280)
-    : Math.max(latest - lookback, 1);
+  let startLedger = saved ? Number.parseInt(saved, 10) : Math.max(latest - lookback, 1);
 
-  // An out-of-range startLedger (the RPC only retains a rolling window) comes back as a
-  // JSON-RPC error, and `rpcCall` throws it rather than swallowing it: it means the watchdog
-  // has a blind spot, which is a real condition.
-  const events = await rpcCall<{ events?: Array<{ id?: string; topic?: string[]; value?: string; ledger?: number; txHash?: string }> }>(
-    rpcUrl,
-    "getEvents",
-    {
-      startLedger,
-      filters: [{ type: "contract", contractIds: [config.lumendropContract] }],
-      pagination: { limit: EVENTS_PAGE_SIZE },
-    },
-  );
+  /* The RPC keeps a rolling window (seven days on the public nodes) and refuses a start before it. A
+   * scan more than a day behind therefore asks what is still kept, starts there, and SAYS which ledgers
+   * it can no longer read. Until 2026-12-14 the start was moved to a day back without a word. Any other
+   * start the RPC refuses is thrown by `rpcCall`: the check did not run, and the run says so. */
+  if (latest - startLedger > DAY_LEDGERS) {
+    const { oldestLedger } = await rpcCall<{ oldestLedger?: number }>(rpcUrl, "getHealth");
+    if (typeof oldestLedger !== "number") throw new Error("getHealth answered without the oldest ledger it keeps");
+    const oldest = oldestLedger + EVENTS_WINDOW_MARGIN;
+    if (startLedger < oldest) {
+      alerts.push({
+        severity: "page",
+        title: EVENTS_MISSED_TITLE,
+        detail:
+          `Ledgers ${startLedger} to ${oldest - 1}, about ` +
+          `${(((oldest - startLedger) * SECONDS_PER_LEDGER) / 3600).toFixed(1)} hours, passed while this watchdog was ` +
+          `not reading, and the RPC keeps events only from ledger ${oldestLedger} on. Whatever the escrow announced in ` +
+          `them was never paged: an upgrade or limit proposal, a pause, an owner transfer. What is still in force ` +
+          `shows in the contract's state; read it now: stellar contract invoke --id ${config.lumendropContract} ` +
+          `--network ${networkOf(config)} --source-account <any funded account> --send=no -- pending_upgrade, and the ` +
+          `same for limits, pending_limits, paused and get_owner (an older version of the contract has only some of ` +
+          `them). An explorer that keeps the history shows the events themselves (stellar.expert). The code and the ` +
+          `owner's signers are checked on every run by their state, so a change of those is not hidden by this.`,
+      });
+      startLedger = oldest;
+    }
+  }
 
-  const list = events.events ?? [];
-  for (const ev of list) {
+  const scan = await readEscrowEvents(config, startLedger, latest, alerts);
+  for (const ev of scan.events) {
     const topics = ev.topic ?? [];
     const names = topics.map(decodeTopic);
     const hit = names.find((n) => GOVERNANCE_EVENTS.has(n));
@@ -1137,18 +1272,7 @@ async function checkGovernance(config: SponsorConfig, alerts: Alert[], run: Run)
       }
     }
   }
-  /* A full page means the window held more events than one call returns (getEvents answers in
-   * ascending order). Jumping to `latest` then skipped everything after the last one returned, a
-   * governance event included, so a full page moves the cursor only to the ledger of the last
-   * event it returned: the next run reads on from there (re-reading that one ledger, whose repeat
-   * page the cooldown absorbs). At least one ledger forward, so a single ledger holding more events
-   * than a page cannot pin the scan in place forever. */
-  let nextLedger = latest;
-  if (list.length >= EVENTS_PAGE_SIZE) {
-    const reached = list.reduce((m, ev) => (typeof ev.ledger === "number" && ev.ledger > m ? ev.ledger : m), 0);
-    nextLedger = Math.max(reached, startLedger + 1);
-  }
-  if (run.persist) await kvSet(cursorKey, String(nextLedger));
+  if (run.persist) await kvSet(cursorKey, String(scan.next));
   return true;
 }
 
@@ -1478,6 +1602,7 @@ const EXTEND_LEDGERS = 3_000_000;
 
 /** The page's titles, shared with the offline suite. */
 export const STATE_EXPIRY_TITLE = "Escrow contract state expiry approaching";
+export const CODE_MISSING_TITLE = "Escrow contract code entry not found";
 export const USDC_BALANCE_MISSING_TITLE = "Escrow USDC balance entry not found";
 
 /**
@@ -1520,6 +1645,22 @@ async function checkStateExpiry(
   if (!latest || lives.length === 0) throw new Error("the RPC answered without ledger expiry data");
 
   const daysOf = (until: number) => ((until - latest) * SECONDS_PER_LEDGER) / 86_400;
+  if (hash && !code) {
+    /* The instance names this code, so it was on the ledger once, and the RPC does not return an
+     * archived entry: its absence means it archived. Until 2026-12-14 the missing entry was left out
+     * of the list below and the run reported the days of the other two as if all were well. Never a
+     * halt: nothing moved, and the state is whole once the entry is restored. */
+    alerts.push({
+      severity: "page",
+      title: CODE_MISSING_TITLE,
+      detail:
+        `The escrow's instance runs wasm ${hex} and the RPC has no live ledger entry for that code, so it has ` +
+        `ARCHIVED: every claim, take-back and return fails until it is restored. Restore it from any funded key: ` +
+        `stellar contract restore --wasm-hash ${hex} --durability persistent --source-account ${anyKey} ` +
+        `--network ${network} (then extend it: ${extendCommand(`--wasm-hash ${hex}`)}). Nothing is lost and no key is ` +
+        `compromised. Runbook: ops/RUNBOOK_STATE_EXPIRY.md.`,
+    });
+  }
   if (!balance) {
     /* The entry exists from the first deposit on, and the RPC does not return an archived one, so on
      * an escrow that has ever held USDC its absence means it archived. Never a halt: the money is
@@ -1588,7 +1729,9 @@ async function checkWasmHash(
   const observed = running.toString("hex");
 
   const storeKey = `watchdog:wasm:${contract}`;
-  const envPin = process.env.LUMENDROP_WASM_HASH;
+  // Compared in lower case, as the announced hash below is: a pin pasted in capitals is the same hash, and a
+  // mismatch here halts the sponsor.
+  const envPin = process.env.LUMENDROP_WASM_HASH?.trim().toLowerCase() || undefined;
   let pinned = envPin ?? null;
   if (!pinned) {
     const pinRead = await kvRead(storeKey);
