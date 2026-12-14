@@ -345,6 +345,7 @@ pnpm --filter @lumenia/web test:extseam              # 175   the extension's sea
 pnpm --filter @lumenia/web test:walletkit            # 16    the Stellar Wallets Kit adapter (behind a flag, off in production)
 pnpm --filter @lumenia/web test:agentmcp             # 30    the agent-as-sender MCP server
 pnpm --filter @lumenia/web test:linkprivacy          # 74    what a link, its beacon, the send screens, the claim routes' headers and CSP may reveal
+pnpm --filter @lumenia/web test:linkcheck            # 45    the public link checker: every kind of link, look-alike addresses, the key never read
 pnpm --filter @lumenia/web test:claimmeta            # 65    private and rich chat previews, the card's amount read from the ledger, only for a live link
 pnpm --filter @lumenia/web test:claimledger          # 17    what the claim screen may say about the amount
 pnpm --filter @lumenia/web test:claimhome            # 44    a practice link's key never becomes the home account
