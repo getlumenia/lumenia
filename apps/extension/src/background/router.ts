@@ -362,6 +362,7 @@ async function handle(req: Request): Promise<ResponseMap[Request["type"]]> {
               netConfig,
               createLink: createV2Link,
               landed: (linkHex, sender, net) => v2DepositLanded(linkHex, sender, { net }),
+              homeBound: (net) => escrowSendsLinksHome(net, net.contract),
               records: allRecords,
               seal: async (id, link) => sealLink(id, link, await linksKeyForSession()),
               putRecord,

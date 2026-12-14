@@ -64,6 +64,8 @@ interface Cfg {
   landed?: boolean | "unknown" | Error;
   /** records already stored before this send (an earlier send that is not settled, say) */
   existing?: LinkRecord[];
+  /** does the escrow send unclaimed links home? absent: the send is not given the question at all */
+  homeBound?: "yes" | "no" | "unknown" | Error | "never-answers";
 }
 
 const OK_REQ: SendRequest = { amount: "2.50", from: "Ayse" };
@@ -198,6 +200,16 @@ async function main() {
         if (cfg.landed instanceof Error) throw cfg.landed;
         return cfg.landed ?? true;
       },
+      ...(cfg.homeBound === undefined
+        ? {}
+        : {
+            homeBound: async (net: NetworkConfig) => {
+              rig.log.push(`homeBound:${net.contract}`);
+              if (cfg.homeBound instanceof Error) throw cfg.homeBound;
+              if (cfg.homeBound === "never-answers") return new Promise<never>(() => {});
+              return cfg.homeBound as "yes" | "no" | "unknown";
+            },
+          }),
       records: async () => [...rig.store.values()].map((r) => structuredClone(r)),
       seal: async (linkHex, link) => {
         rig.log.push("seal");
@@ -262,6 +274,24 @@ async function main() {
   const noHash = makeRig({ create: { kind: "ok", hash: "" } });
   await send(noHash);
   ok("a deposit confirmed only by the escrow (no hash) is confirmed with no hash field at all", noHash.puts[1]!.phase === "confirmed" && !("hash" in noHash.puts[1]!));
+  /* What happens to a link nobody opens differs per escrow, and the screen that shows the link says it:
+     the escrow is asked next to the deposit, and the deposit never waits for the answer. */
+  const answeredWith = async (homeBound: Cfg["homeBound"]) => {
+    const rig = makeRig({ homeBound });
+    const res = await send(rig);
+    return { rig, rec: rig.puts.at(-1)!, out: "value" in res ? res.value : null };
+  };
+  const yes = await answeredWith("yes");
+  ok("an escrow that sends links home: the confirmed record and the outcome both say so", yes.rec.phase === "confirmed" && yes.rec.homeBound === true && yes.out?.record.homeBound === true);
+  ok("  ...asked once, of the escrow the deposit goes to, after the gates and before the link is built", yes.rig.log.filter((l) => l.startsWith("homeBound")).join() === `homeBound:${config.netConfig("testnet").contract}` && yes.rig.log.indexOf("balance") < yes.rig.log.findIndex((l) => l.startsWith("homeBound")) && yes.rig.log.findIndex((l) => l.startsWith("homeBound")) < yes.rig.log.indexOf("createLink"), yes.rig.log.join(" > "));
+  ok("  ...and the record written before the POST says nothing about it yet", yes.rig.puts[0]!.phase === "submitted" && !("homeBound" in yes.rig.puts[0]!));
+  ok("an older escrow: the record says it does not", (await answeredWith("no")).rec.homeBound === false);
+  for (const [what, how] of [["an answer nobody could read", "unknown"], ["a question that failed", new Error("rpc down")], ["a question that never comes back", "never-answers"]] as const) {
+    const r = await answeredWith(how);
+    ok(`${what}: the send goes through all the same, and the record claims nothing`, r.out !== null && r.rec.phase === "confirmed" && !("homeBound" in r.rec));
+  }
+  const refusedEarly = makeRig({ homeBound: "yes", balance: { usd: "1.00", missing: false } });
+  ok("a send refused before signing never asks the escrow", codeOf(await send(refusedEarly)) === "not-enough-money" && !refusedEarly.log.some((l) => l.startsWith("homeBound")));
   const main2 = makeRig(MAIN);
   const m2 = await send(main2, { amount: "5", from: "Ayse" });
   ok(
