@@ -145,6 +145,7 @@ import {
 import { failoverRpc } from "./failover.js";
 import { HALT_KEY, haltKey, isHalted } from "./kill-switch.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { SharedReads } from "./shared-read.js";
 import type { RelayRpc } from "./soroban-relay.js";
 import { isSubmitUnconfirmed } from "./stellar.js";
 import { storeFetch } from "./store-fetch.js";
@@ -1474,11 +1475,12 @@ export function applyOutcome(status: CctpBurnStatus, out: BaseMintOutcome, pins:
 /* ------------------------------------------ the quote ---------------------------------------- */
 
 const AVAILABILITY_CACHE_MS = 5_000;
-let availabilityCache: { at: number; key: string; value: Promise<boolean> } | null = null;
+/** Keyed on the configuration it was read under. Longer to join than the Base request's own deadline. */
+const availability = new SharedReads<boolean>(AVAILABILITY_CACHE_MS, 1, BASE_RPC_TIMEOUT_MS + 2_000);
 
 /** Tests only: forget the cached availability. */
 export function __resetBaseMintForTests(): void {
-  availabilityCache = null;
+  availability.clear();
   accountCache = null;
 }
 
@@ -1498,12 +1500,7 @@ export function workerMintsAvailable(config: SponsorConfig, deps: { cfg?: BaseMi
   if (!address) return Promise.resolve(false);
   const now = deps.now ?? Date.now();
   const key = JSON.stringify([config.network, cfg.rpcUrl, String(cfg.maxGasPriceWei), cfg.maxDayMints, String(cfg.maxDayWei), cfg.minFundedMints, address, kvConfigFromEnv()?.url ?? null]);
-  if (availabilityCache && availabilityCache.key === key && now - availabilityCache.at >= 0 && now - availabilityCache.at < AVAILABILITY_CACHE_MS) {
-    return availabilityCache.value;
-  }
-  const value = readAvailability(config, cfg, address, now).catch(() => false);
-  availabilityCache = { at: now, key, value };
-  return value;
+  return availability.get(key, () => readAvailability(config, cfg, address, now).catch(() => false), now);
 }
 
 async function readAvailability(config: SponsorConfig, cfg: BaseMintConfig, address: Hex, now: number): Promise<boolean> {
