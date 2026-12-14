@@ -335,6 +335,64 @@ function depositUndecided(status: number, ok: boolean, text: string | null): boo
 }
 
 /**
+ * Hand a signed deposit to the sponsor and come back only when it is in the escrow: with the
+ * sponsor's transaction hash, or "" when the escrow itself had to say so. For a single link and for a
+ * pot alike; which of the two it is decides which view of the escrow is asked (get_drop, get_pool).
+ *
+ * Three outcomes, and conflating them is what lost money.
+ *
+ * 200 with a transaction hash: the sponsor watched it land. Done.
+ *
+ * UNDECIDED: a dropped connection (a phone losing signal mid-flight looks identical to one that never
+ * sent, and the sponsor may have submitted before we lost the reply); the 202, "accepted by the ledger,
+ * not yet observed"; a platform 5xx or a 408, which can arrive after the sponsor submitted; a body that
+ * could not be read; a 2xx that names no transaction (depositUndecided). NOT failures. Ask the escrow
+ * directly; it is the only authority on whether this drop exists. If it does, the send succeeded and
+ * the user gets their link. An empty escrow only means "nothing moved" once the signed tx can no longer
+ * be included; until then it may still be in the queue, and a retry mints a SECOND drop under a fresh
+ * link key, with the whole amount escrowed twice. If we cannot read the escrow either, we say so, and
+ * the caller must not offer a plain "try again".
+ *
+ * A refusal (a 4xx, or the sponsor's 503) never reached the ledger, so those throw plainly with the
+ * sponsor's words: the pilot gate, the caps, the rate limiter and the anti-drain validator all answer
+ * before anything is submitted.
+ */
+async function postDeposit(d: {
+  sponsorUrl: string;
+  signedXdr: string;
+  sender: string;
+  link: string;
+  linkHex: string;
+  retrySafeAfter: number;
+  group: boolean;
+  net: NetworkConfig;
+}): Promise<string> {
+  /** No answer to go by: the escrow's word, or the uncertain error, or `nothingMoved` once that is proven. */
+  const settle = async (nothingMoved: string): Promise<void> => {
+    const landed = await v2DepositLanded(d.linkHex, d.sender, { group: d.group, net: d.net });
+    if (landed === true) return;
+    if (landed === "unknown" || Date.now() < d.retrySafeAfter) throw new DepositUncertainError(d.linkHex, d.link, d.retrySafeAfter);
+    throw new Error(nothingMoved);
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(`${d.sponsorUrl.replace(/\/$/, "")}/v2-deposit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ xdr: d.signedXdr, senderPublicKey: d.sender }),
+    });
+  } catch {
+    await settle("couldn't reach the sponsor");
+    return "";
+  }
+  const text = await answerText(res);
+  if (depositUndecided(res.status, res.ok, text)) await settle(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
+  else if (!res.ok) throw new Error(`/v2-deposit → ${res.status}: ${text}`);
+  return depositHashOf(text);
+}
+
+/**
  * Deposit `amount` USDC behind a fresh link — GASLESS. The SENDER signs the invoke (authorizes the
  * USDC transfer into the escrow) but pays no gas: the sponsor FEE-BUMPS it via /v2-deposit, so even
  * a 0-XLM sender can create a link (proven: the gasless-deposit spike, 5/5).
@@ -465,54 +523,8 @@ export async function createV2Link(opts: {
     amount: opts.amount,
   });
 
-  const base = opts.sponsorUrl.replace(/\/$/, "");
-  let res: Response;
-  try {
-    res = await fetch(`${base}/v2-deposit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ xdr: prepared.toXDR(), senderPublicKey: sender }),
-    });
-  } catch {
-    /* The connection dropped. A rejected fetch cannot tell us whether the request arrived — a phone
-     * losing signal mid-flight looks identical to one that never sent — and the sponsor may have
-     * submitted the deposit before we lost the reply. So we ask the escrow rather than assume the
-     * convenient answer. */
-    const landed = await v2DepositLanded(linkHex, sender, { net });
-    if (landed === true) return { link: url, linkHex, hash: "" };
-    if (landed === "unknown" || Date.now() < retrySafeAfter)
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    throw new Error("couldn't reach the sponsor");
-  }
-  /* Three outcomes, and conflating them is what lost money.
-   *
-   * 200 with a transaction hash: the sponsor watched it land. Done.
-   *
-   * UNDECIDED (depositUndecided): the 202, "accepted by the ledger, not yet observed"; a platform
-   *       5xx or a 408, which can arrive after the sponsor submitted; a body that could not be read;
-   *       a 2xx that names no transaction. NOT failures. Ask the escrow directly; it is the only
-   *       authority on whether this drop exists. If it does, the send succeeded and the user gets
-   *       their link. An empty escrow only means "nothing moved" once the signed tx can no longer
-   *       be included; until then it may still be in the queue, and a retry mints a SECOND drop
-   *       under a fresh link key. If we cannot read the escrow either, we say so, and the caller
-   *       must not offer a plain "try again".
-   *
-   * A refusal (a 4xx, or the sponsor's 503) never reached the ledger, so those still throw plainly
-   * with the sponsor's words: the pilot gate, the caps, the rate limiter and the anti-drain
-   * validator all answer before anything is submitted.
-   */
-  const text = await answerText(res);
-  if (depositUndecided(res.status, res.ok, text)) {
-    const landed = await v2DepositLanded(linkHex, sender, { net });
-    if (landed === "unknown" || (landed === false && Date.now() < retrySafeAfter))
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    if (landed === false) throw new Error(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
-    // landed === true → it did happen; fall through and hand back the link.
-  } else if (!res.ok) {
-    throw new Error(`/v2-deposit → ${res.status}: ${text}`);
-  }
-
-  return { link: url, linkHex, hash: depositHashOf(text) };
+  const hash = await postDeposit({ sponsorUrl: opts.sponsorUrl, signedXdr: prepared.toXDR(), sender, link: url, linkHex, retrySafeAfter, group: false, net });
+  return { link: url, linkHex, hash };
 }
 
 /**
@@ -622,35 +634,8 @@ export async function createV2GroupLink(opts: {
     total,
   });
 
-  const base = opts.sponsorUrl.replace(/\/$/, "");
-  let res: Response;
-  try {
-    res = await fetch(`${base}/v2-deposit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ xdr: prepared.toXDR(), senderPublicKey: sender }),
-    });
-  } catch {
-    /* Same three-valued answer as the single-link path, asked of get_pool. A retry that mints a
-       SECOND pot escrows the whole amount twice, so "we could not tell" must never become "try
-       again" until the signed transaction can no longer be included. */
-    const landed = await v2DepositLanded(linkHex, sender, { group: true, net });
-    if (landed === true) return { ...made, hash: "" };
-    if (landed === "unknown" || Date.now() < retrySafeAfter)
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    throw new Error("couldn't reach the sponsor");
-  }
-  // The same three outcomes as createV2Link, the undecided ones asked of get_pool.
-  const text = await answerText(res);
-  if (depositUndecided(res.status, res.ok, text)) {
-    const landed = await v2DepositLanded(linkHex, sender, { group: true, net });
-    if (landed === "unknown" || (landed === false && Date.now() < retrySafeAfter))
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    if (landed === false) throw new Error(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
-  } else if (!res.ok) {
-    throw new Error(`/v2-deposit → ${res.status}: ${text}`);
-  }
-  return { ...made, hash: depositHashOf(text) };
+  const hash = await postDeposit({ sponsorUrl: opts.sponsorUrl, signedXdr: prepared.toXDR(), sender, link: url, linkHex, retrySafeAfter, group: true, net });
+  return { ...made, hash };
 }
 
 
