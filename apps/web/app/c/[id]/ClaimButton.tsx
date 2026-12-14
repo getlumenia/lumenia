@@ -9,7 +9,8 @@ import { classifyClaimError, type ClaimErrorInfo } from "../../../lib/claim-erro
 import { activeNetwork, resolveNetwork } from "../../../lib/network";
 import { isSeededLink, sendEvent } from "../../../lib/events";
 import { getHome, removeAccount, savePhase1 } from "../../../lib/keystore";
-import { loadBalance } from "../../../lib/horizon";
+import { loadBalance, loadBalanceClaimer } from "../../../lib/horizon";
+import { goneCopy } from "../../../lib/claim-words";
 import { sweepIntoHome } from "../../../lib/sweep";
 import { localSignerFromSeed } from "../../../lib/signer";
 import { settleLinkAccount, type SettleDeps } from "../../../lib/claim-home";
@@ -69,10 +70,20 @@ export default function ClaimButton({
   claimId,
   balanceId,
   sender,
+  senderName,
+  goneBy,
+  onGone,
 }: {
   claimId: string;
   balanceId?: string;
+  /** The sender inside a sentence: the name in the link, or "the sender". */
   sender: string;
+  /** The name in the link, or null when it carries none. */
+  senderName: string | null;
+  /** The balance is gone and the ledger says this account emptied it; null when neither is known. */
+  goneBy: string | null;
+  /** A tap found it gone and the ledger named who took it: the figure above is no longer waiting. */
+  onGone: (by: string) => void;
 }) {
   const [state, setState] = useState<State>("idle");
   const [hash, setHash] = useState("");
@@ -85,6 +96,8 @@ export default function ClaimButton({
   const [reloaded, setReloaded] = useState(false);
   /** The link's key is there and is not a key: cut off or changed on its way here. No tap can help. */
   const [badKey, setBadKey] = useState(false);
+  /** The link's own account, for telling "this link was used" from "the sender took it back". */
+  const [linkAccount, setLinkAccount] = useState<string | null>(null);
   /** Why the last attempt failed. Null until one does. */
   const [failure, setFailure] = useState<ClaimErrorInfo | null>(null);
   const secretRef = useRef("");
@@ -113,6 +126,7 @@ export default function ClaimButton({
       }
       if (account) {
         secretRef.current = key;
+        setLinkAccount(account);
         try {
           sessionStorage.setItem(seenKey, "1");
         } catch {
@@ -178,7 +192,15 @@ export default function ClaimButton({
       // Bind it. The old `catch {}` discarded the cause, so every failure — already claimed, rate
       // limited, offline — rendered the same "your money is still safe, try again", which is false
       // advice for the commonest case and left us nothing to debug from a bug report.
-      const info = classifyClaimError(err);
+      let info = classifyClaimError(err);
+      /* Gone, or an account that already exists: the ledger's history says which of the three it is
+         (this link was used, the sender took it back, or nobody has taken it and the tap may simply be
+         repeated), and the screen used to answer "you already have this money" for all of them. */
+      if (info.kind === "already-claimed" && balanceId) {
+        const who = await loadBalanceClaimer(balanceId, CLAIM_NETWORK, { timeoutMs: 6_000 });
+        if (who.state === "waiting") info = { kind: "unknown", detail: "the money is still waiting on this link", retryable: true };
+        if (who.state === "claimed") onGone(who.by);
+      }
       /* Undecided (the sponsor's 202): the claim may still land in the link's account, and that
          account's key is the link's own. Keep it on this device now, as the throwaway the success
          path makes of it (lib/claim-home.ts), so /home gathers the money if it lands. Best-effort and
@@ -252,23 +274,28 @@ export default function ClaimButton({
     );
   }
 
-  /* Already claimed is not an error state — the money arrived, on an earlier tap. Telling someone
-   * their payment failed when they have in fact been paid is the worst thing this screen can do,
-   * and it is what it used to do. So this reads like the success screen, minus the celebration. */
-  if (state === "error" && failure?.kind === "already-claimed") {
+  /* Already claimed is not an error state: the money arrived, on an earlier tap, or went back. Telling
+   * someone their payment failed when they have in fact been paid is the worst thing this screen can
+   * do, and it is what it used to do. So this reads like a settled screen, with no button that could
+   * only be told the same thing again, and it says no more than the ledger does (lib/claim-words.ts). */
+  const spent = (state === "error" && failure?.kind === "already-claimed") || (state === "idle" && goneBy !== null);
+  if (spent) {
+    const said = goneCopy(goneBy, linkAccount, senderName);
     return (
       <div className="flex w-full flex-col items-center gap-4">
         <div className="flex flex-col items-center gap-1 text-center">
-          <p className="text-lg font-semibold text-money">{copy.claim.errAlreadyTitle}</p>
-          <p className="text-ink-soft">{copy.claim.errAlreadyBody}</p>
+          <p className="text-lg font-semibold text-ink">{said.title}</p>
+          <p className="text-ink-soft">{said.body}</p>
         </div>
-        <Link
-          href="/home"
-          prefetch={false}
-          className="flex h-12 w-full items-center justify-center rounded-full bg-money text-sm font-semibold text-primary-foreground"
-        >
-          See my money
-        </Link>
+        {said.home && (
+          <Link
+            href="/home"
+            prefetch={false}
+            className="flex h-12 w-full items-center justify-center rounded-full bg-money text-sm font-semibold text-primary-foreground"
+          >
+            See my money
+          </Link>
+        )}
       </div>
     );
   }

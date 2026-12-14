@@ -24,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keypair } from "@stellar/stellar-sdk";
 import { senderIn } from "../../../lib/claim-words";
 import { copy } from "../../../lib/copy";
-import { loadClaimableAmount, type ClaimableAmount } from "../../../lib/horizon";
+import { loadBalanceClaimer, loadClaimableAmount, type ClaimableAmount } from "../../../lib/horizon";
 import { parseClaimFragment, readClaimQuery } from "../../../lib/link-fragment";
 import { formatUsd, usdToTryIndicative } from "../../../lib/money";
 import { resolveNetwork } from "../../../lib/network";
@@ -74,6 +74,8 @@ export default function ClaimView({
   const [name, setName] = useState<string | null>(null);
   const [named, setNamed] = useState(false);
   const [amount, setAmount] = useState<ClaimableAmount | null>(null);
+  /** The account that emptied the balance, once the ledger says it is gone and its history says who. */
+  const [goneBy, setGoneBy] = useState<string | null>(null);
 
   /* A LAYOUT effect, because ClaimButton strips the #fragment in its passive effect, and React runs
    * every layout effect of a commit before any passive one: the name and the key are read here
@@ -101,7 +103,20 @@ export default function ClaimView({
           setAmount(read);
           return;
         }
-        if (attempt + 1 >= AMOUNT_SETTLE_AFTER) setAmount(read);
+        if (attempt + 1 >= AMOUNT_SETTLE_AFTER) {
+          setAmount(read);
+          /* Gone for good, or only not showing yet: the balance's history knows, and it names who took
+             it. Then there is nothing left to tap for, and a tap would only have our sponsor open an
+             account for a link that cannot pay (review P1-27). */
+          if (read.state === "gone") {
+            const who = await loadBalanceClaimer(balanceId, CLAIM_NETWORK);
+            if (!live) return;
+            if (who.state === "claimed") {
+              setGoneBy(who.by);
+              return;
+            }
+          }
+        }
       }
     })();
     return () => {
@@ -143,11 +158,13 @@ export default function ClaimView({
             </p>
           </>
         ) : amount.state === "gone" ? (
-          /* No amount, and no verdict either: whether THIS person already has it is the claim's to
-             say (the tap answers "You already have this money" when they do). */
-          <p className="text-base text-ink-soft">
-            This money isn&apos;t showing on the ledger right now. It may have been claimed already, or gone back to the sender.
-          </p>
+          /* No amount. Who took it is said below, where the button was, once the ledger's history has
+             named them; until then, and when it cannot, this line names both. */
+          goneBy === null && (
+            <p className="text-base text-ink-soft">
+              This money isn&apos;t showing on the ledger right now. It may have been claimed already, or gone back to the sender.
+            </p>
+          )
         ) : (
           <p className="text-base text-ink-soft">We couldn&apos;t verify the amount on the ledger.</p>
         )}
@@ -159,7 +176,17 @@ export default function ClaimView({
       <p className="mt-1 text-sm font-medium text-ink">No app. No wallet. You pay nothing.</p>
 
       <div className="mt-4 w-full">
-        <ClaimButton claimId={claimId} balanceId={balanceId} sender={senderIn(named ? name : null)} />
+        <ClaimButton
+          claimId={claimId}
+          balanceId={balanceId}
+          sender={senderIn(named ? name : null)}
+          senderName={named ? name : null}
+          goneBy={goneBy}
+          onGone={(by) => {
+            setAmount({ state: "gone" });
+            setGoneBy(by);
+          }}
+        />
       </div>
     </>
   );

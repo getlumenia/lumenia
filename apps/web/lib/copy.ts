@@ -70,8 +70,6 @@ export const copy = {
     /* Failure messages that tell the truth per case. The generic `error` above stays as the
      * fallback for a cause we could not identify — "try again" is safe advice only when we
      * genuinely do not know. See lib/claim-error.ts for why this list exists. */
-    errAlreadyTitle: "You already have this money",
-    errAlreadyBody: "This link was claimed — it's in your account already. Nothing more to do here.",
     errBusyBody: "A lot of people are claiming right now. Wait a moment and tap again.",
     /* Three waits, three sentences (lib/claim-error.ts): they used to share "a short while", which
        was false for two of them. The operator's pause is open-ended; a day limit ends at midnight

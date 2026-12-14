@@ -17,7 +17,7 @@
  * RUN: pnpm --filter @lumenia/web test:claimledger   (offline, no keys, no network)
  */
 import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, withAnswer, type LedgerRead, type PoolLook } from "./claim-ledger";
-import { senderFirst, senderIn, settledCopy, type SettledAnswer } from "./claim-words";
+import { goneCopy, senderFirst, senderIn, settledCopy, type SettledAnswer } from "./claim-words";
 import { copy } from "./copy";
 import { DepositRefusedError, depositRefusalOf, depositRefusalWords, type DepositRefusal } from "./deposit-refusal";
 
@@ -130,6 +130,23 @@ ok("an expired one-to-one link exists only on an escrow that sends links home, a
 ok("no other answer promises that anything moves by itself", ANSWERS.filter((a) => a.kind !== "expired").every((a) => !BY_ITSELF.test(body(a))));
 ok("the way home is offered only where there may be money on this phone", ANSWERS.every((a) => settledCopy(a, null).home === ((a.kind === "already-claimed" && a.link === "single") || (a.kind === "already-yours" && a.held !== false))));
 ok("bringing an account back is offered only when its key has left this phone", ANSWERS.every((a) => Boolean(settledCopy(a, null).restore) === (a.kind === "already-yours" && a.held === false)));
+
+console.log("\n[e2] the older one-to-one page, once its balance is gone");
+{
+  const LINK = "GLINK";
+  const SENDER = "GSENDER";
+  const used = goneCopy(LINK, LINK, "Ada");
+  const back = goneCopy(SENDER, LINK, "Ada");
+  const unread = goneCopy(null, LINK, "Ada");
+  const all = [used, back, unread, goneCopy(LINK, null, null), goneCopy(SENDER, LINK, null), goneCopy(null, null, null)];
+  ok("the link's own account emptied it: used, and the way home is offered", /already been used/.test(used.title) && used.home && !/took it back/.test(used.body));
+  ok("somebody else emptied it: it went back, with no way home and no claim that it is here", /went back/.test(back.title) && !back.home && !/in your account/.test(back.body) && /^Ada took it back/.test(back.body));
+  ok("who could not be read: both are named, neither is asserted", /claimed, or Ada took it back/.test(unread.body) && unread.home);
+  ok("a page that has lost the link's key cannot tell whose account it was, and names both", goneCopy(LINK, null, "Ada").body === unread.body);
+  ok("a link without a name says 'the sender', never 'Someone'", all.slice(3).every((s) => !/Someone/.test(s.body)) && /^The sender took it back/.test(all[4].body));
+  ok("none of them says the reader has the money as a fact", all.every((s) => !/You already have/.test(`${s.title} ${s.body}`) && (!/in your account/.test(s.body) || /If you claimed it on this phone/.test(s.body))));
+  ok("plain words, plain characters", all.every((s) => !CHAIN_WORDS.test(`${s.title} ${s.body}`) && /^[\x20-\x7e]*$/.test(s.body)));
+}
 
 console.log("\n[f] an escrow that would not take a deposit, in words");
 const sim = (n: number) => `HostError: Error(Contract, #${n})\n\nEvent log (newest first):\n   0: [Diagnostic Event] topics:[error, Error(Contract, #10)]`;
