@@ -76,3 +76,33 @@ export function afterPatience(prev: LedgerRead): LedgerRead {
 export function afterSettled(): LedgerRead {
   return { phase: "spent" };
 }
+
+/**
+ * A group link's record, read again after this phone took a share.
+ *
+ * The escrow is the only source of the count, and the node that answers can still be a ledger behind
+ * the claim it is asked about: its old count stood on the screen as "1 share left" under the last share
+ * somebody had just taken. So a count that has not gone down since before the claim is asked for again,
+ * a few times, before it is believed. Nothing is counted down here: a claim that had landed on an
+ * earlier visit leaves the count where it was, and then the last answer is the right one.
+ *
+ * Null when the escrow could not say.
+ */
+export async function recount<T extends { sharesLeft: number }>(
+  read: () => Promise<T | null>,
+  before: number | null,
+  wait: (ms: number) => Promise<void>,
+  looks = 5,
+): Promise<T | null> {
+  let last: T | null = null;
+  for (let look = 1; look <= looks; look++) {
+    try {
+      last = (await read()) ?? last;
+      if (last && (before === null || last.sharesLeft < before)) return last;
+    } catch {
+      /* this look failed; the next one may not */
+    }
+    if (look < looks) await wait(1500);
+  }
+  return last;
+}
