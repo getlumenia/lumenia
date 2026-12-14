@@ -775,6 +775,7 @@ async function main() {
     clearKv();
   }
 
+  await ownerMailOutcomeChecks();
   await pilotStatusChecks();
   await limiterWindowChecks();
   await signedProofChecks();
@@ -787,6 +788,53 @@ async function main() {
   console.log(fail === 0 ? ` ✅ PILOT GUARD TESTS PASS (${pass}/${pass})` : ` ❌ ${fail} FAILURES (${pass} passed)`);
   console.log("============================================================");
   if (fail > 0) process.exit(1);
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [14b] What became of the last mail to the OWNER (lib/mail-budget.ts), on /health.
+ * ------------------------------------------------------------------------------------------ */
+async function ownerMailOutcomeChecks(): Promise<void> {
+  console.log("[14b] /health says whether the mail provider took the last mail to the owner");
+  const mailer = { status: 200, throws: false };
+  installFakeKv({ mailStatus: () => mailer.status, mailThrows: () => mailer.throws });
+  mainnetEnv();
+  process.env.FEEDBACK_NOTIFY_TO = OWNER;
+  const page = async () => {
+    resetHealthCache();
+    return (await asJson(await get("/health"))).json;
+  };
+  const last = async () => (await page()).alerting?.lastOwnerMail as { accepted: boolean; at: string; status: number | null } | null | undefined;
+  const report = (contact?: string) => post("/feedback", { category: "site", message: "the button is blue", ...(contact ? { contact } : {}) });
+
+  check("before any mail it is null, beside the settings", (await last()) === null && Array.isArray((await page()).alerting?.missing), JSON.stringify((await page()).alerting));
+  mailer.status = 403;
+  const t0 = Date.now();
+  const ask = await post("/pilot-request", { pubkey: Keypair.random().publicKey(), email: "asker@example.test" });
+  const refused = await last();
+  check(
+    "a pilot ask the provider will not mail is still filed (200), and the page says refused, with the status and the time",
+    ask.status === 200 && refused?.accepted === false && refused.status === 403 && Date.parse(refused.at) >= t0,
+    JSON.stringify(refused),
+  );
+  const shown = JSON.stringify(await page());
+  check("with no address and no subject in it", Object.keys(refused ?? {}).length === 3 && !shown.includes(OWNER) && !shown.includes("asker@") && !/Pilot request/.test(shown));
+  mailer.status = 200;
+  await report();
+  check("a problem report the provider takes clears it", (await last())?.accepted === true, JSON.stringify(await last()));
+  mailer.throws = true;
+  await post("/waitlist", { list: "pilot", email: "curious@example.test" });
+  const silent = await last();
+  check("a provider that does not answer an interest mail is a refusal with no status", silent?.accepted === false && silent.status === null, JSON.stringify(silent));
+  mailer.throws = false;
+  await report();
+  mailer.status = 422;
+  await report("odd(address@example.test");
+  check("a report refused over the visitor's own Reply-To does not count: nobody outside can turn this red", (await last())?.accepted === true, JSON.stringify(await last()));
+  mailer.status = 429;
+  const code = await post("/recovery-otp", { email: "someone@example.test" });
+  check("nor does a refused mail to a user (that route answers 503 itself)", code.status === 503 && (await last())?.accepted === true, `${code.status} ${JSON.stringify(await last())}`);
+  delete process.env.FEEDBACK_NOTIFY_TO;
+  clearMainnetEnv();
 }
 
 /* ------------------------------------------------------------------------------------------

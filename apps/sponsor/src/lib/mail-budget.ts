@@ -217,12 +217,63 @@ export async function takeMailSlot(route: MailRoute, target: string): Promise<()
 }
 
 /**
+ * What became of the last mail to the OWNER: a watchdog page, a pilot ask, a problem report. A spent
+ * quota, a revoked key or an unverified sender used to be one log line while /health still called
+ * alerting configured, so pages could stop arriving and nothing said so. /health shows this to
+ * anybody, so it holds no address, no subject and nothing the provider said.
+ */
+export interface OwnerMailOutcome {
+  accepted: boolean;
+  /** When, ISO-8601 UTC. */
+  at: string;
+  /** The provider's HTTP status, or null when it did not answer. */
+  status: number | null;
+}
+
+export function ownerMailKey(network: string): string {
+  return `mail:${network}:owner:last`;
+}
+
+/** Keep the outcome of one mail to the owner: one store write, nothing without a store, never throws. */
+export async function recordOwnerMail(status: number | null, network = process.env.STELLAR_NETWORK ?? "testnet"): Promise<void> {
+  const kv = kvConfigFromEnv();
+  if (!kv) return;
+  const outcome: OwnerMailOutcome = { accepted: status !== null && status >= 200 && status < 300, at: new Date().toISOString(), status };
+  try {
+    await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify([["SET", ownerMailKey(network), JSON.stringify(outcome)]]),
+    });
+  } catch {
+    /* The mail's own log line stands, and a store that is down stops the watchdog's stamps, which both heartbeats see. */
+  }
+}
+
+/** The kept outcome, or null for no mail yet and for a value this file did not write. */
+export function parseOwnerMail(raw: string | null | undefined): OwnerMailOutcome | null {
+  try {
+    const o = JSON.parse(raw ?? "null") as Partial<OwnerMailOutcome> | null;
+    if (typeof o?.accepted !== "boolean" || typeof o.at !== "string") return null;
+    return { accepted: o.accepted, at: o.at, status: typeof o.status === "number" ? o.status : null };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * POST one mail to Resend's REST API (no SDK; the bundle stays lean). Throws MailNotSent when Resend
  * refuses (any non-2xx) or does not answer, after one log line with the status and the label; the
  * payload (an address, a code) is never logged. `quiet` leaves the log line to the caller, for a
- * caller that writes exactly one line of its own about the mail (the pilot ask does).
+ * caller that writes exactly one line of its own about the mail (the pilot ask does). `owner` marks a
+ * mail to the owner, whose outcome is kept (`recordOwnerMail`).
  */
-export async function postResend(key: string, payload: Record<string, unknown>, label: string, opts: { quiet?: boolean } = {}): Promise<void> {
+export async function postResend(
+  key: string,
+  payload: Record<string, unknown>,
+  label: string,
+  opts: { quiet?: boolean; owner?: boolean } = {},
+): Promise<void> {
   let res: Response;
   try {
     res = await fetch("https://api.resend.com/emails", {
@@ -232,8 +283,10 @@ export async function postResend(key: string, payload: Record<string, unknown>, 
     });
   } catch (e) {
     if (!opts.quiet) console.log(`[${label}] resend unreachable: ${(e as Error).message}`);
+    if (opts.owner) await recordOwnerMail(null);
     throw new MailNotSent(label, null);
   }
+  if (opts.owner) await recordOwnerMail(res.status);
   if (!res.ok) {
     if (!opts.quiet) console.log(`[${label}] resend returned ${res.status}`);
     throw new MailNotSent(label, res.status);

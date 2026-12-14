@@ -64,6 +64,7 @@ import { PROTOCOL_HEADS_UP_HOLD_MS, protocolAlerts, readProtocols } from "./prot
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { feeBudgetFromEnv, readSponsorFeeDay, stroopsToXlm } from "./caps.js";
 import { CCTP_FORWARDERS } from "./cctp-relay.js";
+import { ownerMailKey, parseOwnerMail, recordOwnerMail, type OwnerMailOutcome } from "./mail-budget.js";
 import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.js";
 import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
@@ -434,10 +435,16 @@ export async function watchdogLastRun(network: StellarNetwork): Promise<string |
   return kvGet(lastRunKey(network));
 }
 
-/** Both heartbeat stamps for /health, each null when absent (or no store). */
-export async function watchdogStamps(network: StellarNetwork): Promise<{ lastRun: string | null; lastFullRun: string | null }> {
-  const [lastRun, lastFullRun] = await Promise.all([kvGet(lastRunKey(network)), kvGet(lastFullRunKey(network))]);
-  return { lastRun, lastFullRun };
+/**
+ * What /health reads of this file's keys, in one round trip: both heartbeat stamps and what became of
+ * the last mail to the owner. Each is null when absent, and all are with no store or no answer.
+ */
+export async function watchdogStamps(
+  network: StellarNetwork,
+): Promise<{ lastRun: string | null; lastFullRun: string | null; lastOwnerMail: OwnerMailOutcome | null }> {
+  const read = await kvReadMany([lastRunKey(network), lastFullRunKey(network), ownerMailKey(network)]);
+  const [lastRun = null, lastFullRun = null, mail = null] = read.ok ? read.values : [];
+  return { lastRun, lastFullRun, lastOwnerMail: parseOwnerMail(mail) };
 }
 
 /**
@@ -473,6 +480,26 @@ async function kvRead(key: string): Promise<KvRead> {
     const body = (await res.json()) as { result?: unknown; error?: string };
     if (body.error) return { ok: false, error: body.error };
     return { ok: true, value: typeof body.result === "string" ? body.result : null };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** `kvRead` for several keys in one request; unreadable as a whole when any of them is. */
+async function kvReadMany(keys: string[]): Promise<{ ok: true; values: (string | null)[] } | { ok: false; error: string }> {
+  const kv = kvConfigFromEnv();
+  if (!kv) return { ok: true, values: keys.map(() => null) };
+  try {
+    const res = await storeFetch(`${kv.url}/pipeline`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+      body: JSON.stringify(keys.map((key) => ["GET", key])),
+    });
+    if (!res.ok) return { ok: false, error: `the store answered ${res.status}` };
+    const replies = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    const bad = keys.findIndex((_, i) => !replies[i] || replies[i]!.error);
+    if (bad >= 0) return { ok: false, error: replies[bad]?.error ?? "the store left a read unanswered" };
+    return { ok: true, values: keys.map((_, i) => (typeof replies[i]!.result === "string" ? (replies[i]!.result as string) : null)) };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -2062,7 +2089,7 @@ export async function mailEventAlerts(
  * Whether the email path is wired at all. Exported so an operator can read it from /health
  * instead of inferring it from an inbox that has been quiet for a month: a watchdog with no
  * delivery keys is silent for exactly the same reason a healthy one is, and the two have to be
- * told apart from the outside.
+ * told apart from the outside. Whether the provider TAKES the mail is `lastOwnerMail` beside it.
  */
 export function alertingStatus(): AlertingStatus {
   const missing: string[] = [];
@@ -2097,9 +2124,11 @@ async function emailAlerts(alerts: Alert[], network: string): Promise<boolean> {
       }),
     });
     if (!res.ok) console.log(`[watchdog] resend returned ${res.status}`);
+    await recordOwnerMail(res.status, network); // never throws, so the catch below is the mail's alone
     return res.ok;
   } catch (e) {
     console.log(`[watchdog] alert email failed: ${(e as Error).message}`);
+    await recordOwnerMail(null, network);
     return false;
   }
 }

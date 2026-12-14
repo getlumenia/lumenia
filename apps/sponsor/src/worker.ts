@@ -329,12 +329,13 @@ const MAX_BODY_BYTES = 16 * 1024;
 /**
  * /health's store readings (watchdog stamps, fee day, day counters), cached per isolate for a few
  * seconds. The read in flight is shared too (lib/shared-read.ts), so a burst of requests on a cold
- * or expired cache makes one refresh: at most five store requests per isolate per window (two stamp
- * GETs, two fee GETs, one counters pipeline), whatever the request rate. Before D3 /health read no
- * store at all, and an anonymous amplifier is the class of hole the /pilot-status comment warns
- * about. A rate limiter would not do this job, because the limiter itself writes to the store on
- * every request. The halt is NOT in this cache: `haltStatus` keeps its own 5 s verdict, and caching
- * that again here let /health show a halt or a resume up to about ten seconds late.
+ * or expired cache makes one refresh: at most five store requests per isolate per window (one for
+ * the stamps and the last owner mail, two fee GETs, one for the counters, one for the return index),
+ * whatever the request rate. Before D3 /health read no store at all, and an anonymous amplifier is
+ * the class of hole the /pilot-status comment warns about. A rate limiter would not do this job,
+ * because the limiter itself writes to the store on every request. The halt is NOT in this cache:
+ * `haltStatus` keeps its own 5 s verdict, and caching that again here let /health show a halt or a
+ * resume up to about ten seconds late.
  */
 const HEALTH_CACHE_MS = 5_000;
 type HealthReadings = {
@@ -592,7 +593,9 @@ const handlers = {
             lastFullRun: stamps.lastFullRun,
             fullAgeSeconds: watchdogAge(stamps.lastFullRun, now),
           },
-          alerting: alertingStatus(),
+          /* `lastOwnerMail` is what became of the last mail to the owner (lib/mail-budget.ts), null
+             until one is sent: the settings alone say nothing about a spent quota or a revoked key. */
+          alerting: { ...alertingStatus(), lastOwnerMail: stamps.lastOwnerMail },
           fees: {
             day: fees.day,
             spentXlm: fees.spentStroops === null ? null : stroopsToXlm(fees.spentStroops),

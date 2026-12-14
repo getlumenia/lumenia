@@ -103,6 +103,7 @@ import {
   storeHaltIsSet,
 } from "./lib/kill-switch.js";
 import { feeDayKey } from "./lib/caps.js";
+import { ownerMailKey } from "./lib/mail-budget.js";
 import worker from "./worker.js";
 
 let pass = 0,
@@ -193,9 +194,9 @@ interface World {
    * 500 for every store request, "kv-throw" a store that cannot be reached at all (fetch rejects).
    * Answers about the request, never busy: "horizon-404" (no such account), "rpc-answer" (a JSON-RPC
    * error object), "rpc-refused" (a 403 firewall block). "kv-set": the store reads, and refuses every
-   * plain /set/.
+   * plain /set/. "resend": the mail provider cannot be reached.
    */
-  down: Set<"horizon" | "horizon-404" | "rpc" | "rpc-answer" | "rpc-refused" | "kv" | "kv-throw" | "kv-set">;
+  down: Set<"horizon" | "horizon-404" | "rpc" | "rpc-answer" | "rpc-refused" | "kv" | "kv-throw" | "kv-set" | "resend">;
   /** The Retry-After header the RPC throttle sends, or null for none. */
   retryAfter: string | null;
   /** The fee counter the caps module keeps, in stroops. */
@@ -560,6 +561,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
   }
 
   if (u === "https://api.resend.com/emails") {
+    if (world.down.has("resend")) throw new Error("fetch failed: ECONNRESET");
     const body = JSON.parse(String(init?.body ?? "{}")) as { subject: string; text: string };
     resend.push(body);
     return world.resendStatus < 400 ? json({ id: "mail" }, world.resendStatus) : text("resend refused", world.resendStatus);
@@ -892,6 +894,35 @@ async function main() {
     check("unless it is forced through", (await withoutRepeats(one, "testnet", { force: () => true })).length === 1);
     await withoutRepeats([], "testnet"); // a run where the condition cleared
     check("a page that cleared and came back is due again", (await withoutRepeats(one, "testnet")).length === 1);
+  }
+
+  console.log("[12b] what became of the last mail to the owner is kept for /health, and read with the stamps in one request");
+  quiet();
+  process.env.LUMENDROP_WASM_HASH = WASM;
+  mailOn();
+  {
+    const kept = () => JSON.parse(kv.get(ownerMailKey("testnet")) ?? "null") as Record<string, unknown> | null;
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("a run that mails nothing keeps nothing", resend.length === 0 && kept() === null && (await watchdogStamps("testnet")).lastOwnerMail === null);
+    world.xlm = "20.0000000";
+    world.resendStatus = 403;
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("a page the provider refuses is kept as refused, with its HTTP status and the time", kept()?.accepted === false && kept()?.status === 403 && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(kept()?.at)), kv.get(ownerMailKey("testnet")));
+    check("and nothing else is: no address, no subject, nothing the provider said", Object.keys(kept() ?? {}).sort().join(",") === "accepted,at,status", kv.get(ownerMailKey("testnet")));
+    const from = trace.length;
+    const stamps = await watchdogStamps("testnet");
+    check("both stamps and the outcome come back from ONE store request", trace.length === from + 1 && stamps.lastRun !== null && stamps.lastFullRun !== null && stamps.lastOwnerMail?.status === 403, trace.slice(from).join(" | "));
+    world.down.add("resend");
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("a provider that does not answer is a refusal with no status", kept()?.accepted === false && kept()?.status === null, kv.get(ownerMailKey("testnet")));
+    world.down.delete("resend");
+    world.resendStatus = 200;
+    await runWatchdog(config, SPONSOR, WORKER);
+    check("the next run mails the page again, and the accepted mail clears it", kept()?.accepted === true && kept()?.status === 200, kv.get(ownerMailKey("testnet")));
+    kv.set(ownerMailKey("testnet"), "not json");
+    check("a value this code did not write reads as none", (await watchdogStamps("testnet")).lastOwnerMail === null);
+    await runWatchdog(config, SPONSOR, { autoHalt: false, heartbeat: false, confirmDelayMs: 5 });
+    check("a read-only run mails nothing and keeps nothing", kv.get(ownerMailKey("testnet")) === "not json");
   }
 
   console.log("[13] the heartbeat is written even when every upstream is down");
