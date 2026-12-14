@@ -135,6 +135,8 @@ Inserts the real wire boundary: WEB builds + signs the claim inner tx -> `toXDR(
 
 ## 4e. Spike #4 - CCTP off-ramp bridge: Stellar-side interface (TESTNET)
 
+> **Superseded.** This spike simulated its burn. Real burns with real mints have run since, Base to Stellar on 2026-09-19 (spike 7) and Stellar to Base from 2026-12-11 on (spikes 13 to 15): [evidence/sow3/cctp-outbound-testnet.md](evidence/sow3/cctp-outbound-testnet.md). The text below is the record of the day.
+
 **File:** [apps/sponsor/src/spike4-cctp-bridge.ts](apps/sponsor/src/spike4-cctp-bridge.ts), **Run:** `pnpm spike4`
 
 Proves the Stellar-specific half of the CCTP bridge leg (off-ramp Path 3) on live testnet. **Result: `SPIKE #4 PASS`** - `approve` (USDC SAC -> TokenMessengerMinter) ran as a **real testnet tx (SUCCESS)**, and `deposit_for_burn` **simulation reached contract logic** (host accepted all 8 args - `i128`, `u32`, `BytesN<32>`, `Address` - plus `require_auth`, then returned `Error(Contract, #10)`, a contract business-rule rejection consistent with an unfunded account - NOT an ABI/type/method error). Iris attestation sandbox endpoint is reachable. Interface verified against `circlefin/stellar-cctp` + Circle quickstart.

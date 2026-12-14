@@ -37,7 +37,7 @@ finding only shows up on mainnet, describe it and we will reproduce it ourselves
 
 - **The escrow contract** (`contracts/lumen-drop`) — mainnet
   `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4`, testnet
-  `CDVZN53VEPNE4IFGOUBHOFDYF4N5XJXI5L7LWSN72HPB6ITJCHY4ST6S`, plus the superseded testnet ids that
+  `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3`, plus the superseded testnet ids that
   still hold exit-only drops. It custodies escrowed USDC, including real USDC — the highest-value
   target here.
 - **Sponsor service** (`apps/sponsor`), both the testnet and the mainnet Worker — the anti-drain
