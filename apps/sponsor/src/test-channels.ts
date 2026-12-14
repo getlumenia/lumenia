@@ -15,7 +15,7 @@
  * RUN: pnpm --filter @lumenia/sponsor test:channels   (offline, deterministic)
  */
 import { Keypair } from "@stellar/stellar-sdk";
-import { ACQUIRE_ANY_SCRIPT, ChannelManager, MAX_LEASE_PROBES, defaultLeaseStore, memoryLeaseStore } from "./lib/channels.js";
+import { ACQUIRE_ANY_SCRIPT, ChannelManager, MAX_LEASE_PROBES, defaultLeaseStore, leaseKey, memoryLeaseStore } from "./lib/channels.js";
 import { loadConfig, parseChannelSecrets } from "./lib/config.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 
@@ -202,14 +202,14 @@ async function main() {
     };
     const big = counting(memoryLeaseStore());
     const mgr = new ChannelManager(makeSecrets(40), big.store);
-    for (let i = 0; i < 40; i++) await big.store.acquire(`chan:${mgr.publicKeys()[i]}`, 150); // every channel leased elsewhere
+    for (let i = 0; i < 40; i++) await big.store.acquire(leaseKey(mgr.publicKeys()[i]), 150); // every channel leased elsewhere
     big.seen.acquires = 0;
     const none = await mgr.lease({ delayMs: 1 });
     ok(`a full pool of 40 returns null after at most ${MAX_LEASE_PROBES} probes (it used to be 6 x 40 = 240)`, none === null && big.seen.acquires === MAX_LEASE_PROBES, `${big.seen.acquires} probes`);
     const small = counting(memoryLeaseStore());
     const mgr3 = new ChannelManager(makeSecrets(3), small.store);
-    await small.store.acquire(`chan:${mgr3.publicKeys()[0]}`, 150);
-    await small.store.acquire(`chan:${mgr3.publicKeys()[1]}`, 150);
+    await small.store.acquire(leaseKey(mgr3.publicKeys()[0]), 150);
+    await small.store.acquire(leaseKey(mgr3.publicKeys()[1]), 150);
     small.seen.acquires = 0;
     const last = await mgr3.lease({ delayMs: 1 });
     ok("a small pool's last free channel is still found within the bound", last !== null && last.publicKey === mgr3.publicKeys()[2] && small.seen.acquires <= 3, `${small.seen.acquires} probes`);
@@ -247,7 +247,7 @@ async function main() {
       return { ok: true, status: 200, json: async () => [{ result }] } as unknown as Response;
     }) as typeof fetch;
     const mgr = new ChannelManager(makeSecrets(40), defaultLeaseStore());
-    for (const pk of mgr.publicKeys().slice(0, 39)) held.set(`chan:${pk}`, "elsewhere");
+    for (const pk of mgr.publicKeys().slice(0, 39)) held.set(leaseKey(pk), "elsewhere");
     trips = 0;
     const last = await mgr.lease({ delayMs: 1 });
     ok("a 40-channel pool with ONE free channel leases it in one round trip (it used to take up to 40)", last !== null && last.publicKey === mgr.publicKeys()[39] && trips === 1, `${trips} round trips`);
@@ -255,7 +255,7 @@ async function main() {
     const none = await mgr.lease({ delayMs: 1 });
     ok("a full pool answers null after one round trip per attempt (6), not one per channel (6 x 40 = 240)", none === null && trips === 6, `${trips} round trips`);
     await last!.release();
-    ok("and the lease's release is the fenced compare-and-delete", !held.has(`chan:${mgr.publicKeys()[39]}`));
+    ok("and the lease's release is the fenced compare-and-delete", !held.has(leaseKey(mgr.publicKeys()[39])));
 
     console.log("\n[9] a shared store that accepts the lease request and never answers: the fallback lands at the store deadline");
     // Settles only when the caller's deadline aborts it (lib/store-fetch.ts), never on its own.
@@ -284,6 +284,8 @@ async function main() {
     if (saved.token === undefined) delete process.env.KV_REST_API_TOKEN;
     else process.env.KV_REST_API_TOKEN = saved.token;
   }
+
+  ok("testnet and mainnet never hold each other's lease of one channel", leaseKey("G", "testnet") !== leaseKey("G", "mainnet") && leaseKey("G", "mainnet") === "chan:mainnet:G");
 
   console.log("\n[10] one entry that is not a key is left out, and the service still stands");
   {
