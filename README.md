@@ -386,8 +386,8 @@ Sponsor env: the caps and switches are plain vars in `apps/sponsor/wrangler.toml
 
 ## Technologies
 
-- Next.js 16.3.8 with React 19.2.8, a PWA hosted on Vercel (git push to `main` deploys)
-- `@stellar/stellar-sdk` 16.3.0 in both apps: classic operations, Soroban invokes and simulation; the same copy the Wallets Kit resolves to; `packages/shared` still pins 16.1.0
+- Next.js 16.4.6 with React 19.2.8, a PWA hosted on Vercel (git push to `main` deploys)
+- `@stellar/stellar-sdk` 16.4.1 in the web app, the sponsor, the extension and `packages/shared`: classic operations, Soroban invokes and simulation; the same copy the Wallets Kit resolves to
 - `soroban-sdk` 26.1 with OpenZeppelin stellar-contracts 0.7.2 (`stellar-access`, `stellar-contract-utils`, `stellar-macros`) for LumenDrop, built with `stellar contract build` (stellar-cli 30.0.1, the release CI pins by sha256) to `wasm32v1-none`
 - Cloudflare Workers with `nodejs_compat` for the sponsor: one codebase, two deployments from the same `wrangler.toml` (`lumenia-sponsor` on testnet, `lumenia-sponsor-mainnet` on mainnet)
 - Upstash Redis over REST for counters, caps, rate limits and the ciphertext-only recovery store
