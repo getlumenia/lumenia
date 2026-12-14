@@ -44,7 +44,7 @@ import { feebumpHandler } from "./lib/feebump.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { payoutHandler } from "./lib/payout.js";
 import { approvePilot } from "./lib/pilot.js";
-import { postedOnce, rememberForSeconds } from "./lib/posted-once.js";
+import { REMEMBER_SECONDS, postedBefore, postedOnce } from "./lib/posted-once.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
@@ -70,8 +70,11 @@ const messageOf = async (run: () => unknown): Promise<string> => {
 
 const realFetch = globalThis.fetch;
 
-/** The store, in memory: every command is logged, and one named command can be made to fail. */
-function installStore(failing: () => string | null = () => null) {
+/**
+ * The store, in memory: every command is logged, and one named command can be made to fail before it
+ * runs, or to run and lose its answer.
+ */
+function installStore(failing: () => string | null = () => null, losing: () => string | null = () => null) {
   const store = new Map<string, string>();
   const log: string[][] = [];
   process.env.KV_REST_API_URL = "https://store.test";
@@ -83,6 +86,15 @@ function installStore(failing: () => string | null = () => null) {
     log.push(...commands);
     if (commands.some((c) => c[0] === failing())) return new Response("down", { status: 500 });
     const rows = commands.map(([op, key, value, ...flags]) => {
+      if (op === "EVAL") {
+        // The fenced scripts: nothing while KEYS[1] holds another value, else delete it and move the counters by ARGV[2].
+        const [held, ...counters] = flags.slice(0, Number(value));
+        const [mine, by] = flags.slice(Number(value));
+        if (store.get(held!) !== mine) return { result: 0 };
+        store.delete(held!);
+        for (const c of counters) store.set(c, String(Number(store.get(c) ?? "0") + Number(by)));
+        return { result: 1 };
+      }
       const add = (by: number) => {
         const n = Number(store.get(key!) ?? "0") + by;
         store.set(key!, String(n));
@@ -98,6 +110,7 @@ function installStore(failing: () => string | null = () => null) {
       if (op === "EXPIRE" || op === "PEXPIRE") return { result: 1 };
       throw new Error(`unexpected store command ${op}`);
     });
+    if (commands.some((c) => c[0] === losing())) return new Response("lost", { status: 500 });
     return new Response(JSON.stringify(rows), { headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   return { store, log };
@@ -412,33 +425,88 @@ async function copies(): Promise<void> {
     ledger.close();
   }
 
-  // The mark by itself, for the outcomes the routes above do not reach.
-  const { store } = installStore();
-  const tx = signed(build(merge()), wallet);
-  const markKey = `posted:testnet:${tx.hash().toString("hex")}`;
-  const run = async (work: () => Promise<unknown>) => {
-    store.clear();
-    const said = await messageOf(() => postedOnce(tx, "testnet", work));
-    return { said, kept: store.has(markKey) };
-  };
-  check("a send that ended is remembered", (await run(async () => ({ hash: "ab" }))).kept);
-  check("one the network never ruled on is remembered: it may still land", (await run(async () => ({ hash: "ab", confirmed: false }))).kept && (await run(() => Promise.reject(new SubmitUnconfirmedError("no answer")))).kept);
-  check("one the pilot refused in words is not", !(await run(async () => ({ error: "not admitted to the pilot" }))).kept);
-  const busy = await run(() => Promise.reject(new Error("busy")));
-  check("nor one that failed before the network had it, and its error is passed on", !busy.kept && busy.said === "busy");
-  let failing: string | null = "SET";
-  installStore(() => failing);
-  const noStore = { warn: console.warn };
-  console.warn = () => {};
-  check("a store that cannot be read lets the transaction through: its places refuse where they must", (await postedOnce(tx, "testnet", async () => "ran")) === "ran");
-  Object.assign(console, noStore);
-  failing = null;
-  const inThree = signed(build(merge(), { maxTime: 1_800_000_180 }), wallet);
-  const endless = signed(build(merge(), { maxTime: 0 }), wallet);
-  check(
-    "a mark outlives the transaction's own window by a minute, and two days when it has none",
-    rememberForSeconds(inThree, 1_800_000_000_000) === 240 && rememberForSeconds(inThree, 1_800_000_500_000) === 60 && rememberForSeconds(endless) === 172_800,
+}
+
+/** The mark by itself, for the outcomes the routes above do not reach. */
+async function theMark(): Promise<void> {
+  console.log("[5] the mark belongs to the post that left it");
+  let failing: string | null = null;
+  let losing: string | null = null;
+  const { store, log } = installStore(
+    () => failing,
+    () => losing,
   );
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const tx = signed(build(merge()), wallet);
+    const hash = tx.hash().toString("hex");
+    const markKey = `posted:testnet:${hash}`;
+    const run = async (work: () => Promise<unknown>) => {
+      store.clear();
+      log.length = 0;
+      const said = await messageOf(() => postedOnce(tx, "testnet", work));
+      return { said, kept: store.has(markKey) };
+    };
+    const landed = async () => ({ hash: "ab" });
+    check("a send that ended is remembered", (await run(landed)).kept);
+    check("one the network never ruled on is remembered: it may still land", (await run(async () => ({ hash: "ab", confirmed: false }))).kept && (await run(() => Promise.reject(new SubmitUnconfirmedError("no answer")))).kept);
+    check("one the pilot refused in words is not", !(await run(async () => ({ error: "not admitted to the pilot" }))).kept);
+    const busy = await run(() => Promise.reject(new Error("busy")));
+    check("nor one that failed before the network had it, and its error is passed on", !busy.kept && busy.said === "busy");
+
+    for (const maxTime of [now() + 120, now() - 5, 0]) {
+      log.length = 0;
+      await postedOnce(signed(build(merge(), { maxTime }), wallet), "testnet", landed);
+      const set = log.find((c) => c[0] === "SET");
+      check(`every mark is kept two days, whatever the transaction's end (${maxTime === 0 ? "none" : maxTime > now() ? "to come" : "past"})`, set?.at(-2) === "EX" && set.at(-1) === String(REMEMBER_SECONDS) && REMEMBER_SECONDS === 172_800, set?.join(" "));
+    }
+
+    failing = "SET";
+    check("a store that does not take the mark lets the transaction through: its places refuse where they must", (await postedOnce(tx, "testnet", async () => "ran")) === "ran");
+    failing = null;
+
+    losing = "SET";
+    check("a mark whose answer was lost is still this post's: the transaction goes on, once", (await run(landed)).kept);
+    const refused = await run(() => Promise.reject(new Error("the pilot's list could not be read")));
+    check("and a refusal takes it back, so the same bytes may be posted again", !refused.kept && refused.said === "the pilot's list could not be read");
+    store.clear();
+    store.set(markKey, "somebody else's");
+    const copied = await messageOf(() => postedOnce(tx, "testnet", landed));
+    check("with another post's mark there, the lost answer reads as what it is: a copy", /posted here before/.test(copied) && store.get(markKey) === "somebody else's", copied);
+    losing = null;
+
+    let evals = 0;
+    store.clear();
+    failing = null;
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: { body?: string }) => {
+      if (/"EVAL"/.test(String(init?.body)) && ++evals === 1) return new Response("down", { status: 500 });
+      return inner(input, init as RequestInit);
+    }) as typeof fetch;
+    await messageOf(() => postedOnce(tx, "testnet", () => Promise.reject(new Error("refused"))));
+    globalThis.fetch = inner;
+    check("a take-back the store did not answer is sent once more", evals === 2 && !store.has(markKey), `${evals} tries`);
+
+    store.clear();
+    await messageOf(() =>
+      postedOnce(tx, "testnet", async () => {
+        store.set(markKey, "a later post's"); // this one's mark lapsed and somebody posted the same bytes again
+        throw new Error("refused");
+      }),
+    );
+    check("a post never takes back a mark that is not its own", store.get(markKey) === "a later post's");
+
+    const asked = async (envelope: unknown) => postedBefore(envelope, Networks.TESTNET, "testnet");
+    log.length = 0;
+    check("asked about a posted transaction, it answers with the hash", (await asked(tx.toXDR())) === hash);
+    check("about one nobody posted, or no transaction at all, it answers nothing", (await asked(signed(build(merge(), { sequence: "77" }), wallet).toXDR())) === null && (await asked("AAAA")) === null && (await asked(undefined)) === null && (await asked({})) === null);
+    check("and it only ever reads", log.length === 2 && log.every((c) => c[0] === "GET"), log.map((c) => c[0]).join(","));
+    failing = "GET";
+    check("a store that does not say is not a yes", (await asked(tx.toXDR())) === null);
+  } finally {
+    console.warn = warn;
+  }
 }
 
 async function main(): Promise<void> {
@@ -446,6 +514,7 @@ async function main(): Promise<void> {
   await everyRelay();
   await pilotPlaces();
   await copies();
+  await theMark();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }
