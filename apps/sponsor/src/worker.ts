@@ -22,10 +22,10 @@ import { SharedReads } from "./lib/shared-read.js";
 import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge, mailEventAlerts } from "./lib/watchdog.js";
 import { createAccountHandler, refuseOwnAddress } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
-import { sendLinkHandler } from "./lib/send.js";
+import { readSend, sendLinkHandler } from "./lib/send.js";
 import { payoutHandler } from "./lib/payout.js";
 import { sweepHandler } from "./lib/sweep.js";
-import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
+import { readDeposit, relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
 import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
 import { baseMintEnabled, notePlainBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
@@ -150,7 +150,7 @@ import {
   validateHandleShape,
 } from "./lib/handles.js";
 import { isMailBudgetExceeded, isMailNotSent, MAIL_BUDGET_BODY, MAIL_UNAVAILABLE_BODY } from "./lib/mail-budget.js";
-import { StrKey } from "@stellar/stellar-sdk";
+import { StrKey, type Transaction } from "@stellar/stellar-sdk";
 
 type Env = Record<string, unknown>;
 
@@ -333,10 +333,10 @@ async function parseJson(request: Request): Promise<Record<string, unknown>> {
  * entire pilot allowance — and a genuine send that failed on a bad sequence or a Horizon blip cost
  * the user a slot too. Only a transaction that actually went through should spend one.
  *
- * The give-back is one store write, so a store that stops answering between the two keeps the slot.
- * Both routes therefore check that the wallet signed the transaction BEFORE they come here
- * (lib/client-signed.ts), and that it was not posted before (lib/posted-once.ts): only the wallet
- * itself can spend its own places, never a stranger, with a forged transaction or with a copy.
+ * Both routes come here LAST (`sentOnce`), with a transaction that is a send this service makes, that
+ * the wallet signed, that is still open and that was not posted before. A stranger holds none of the
+ * wallet's places, not even for a moment: not with a transaction the wallet never signed, not with a
+ * copy of a send, and not with something else the wallet signed once.
  */
 export async function withPilotSlot<T>(pubkey: string, run: () => Promise<T>): Promise<T | { error: string }> {
   if (!pilotEnabled()) return run();
@@ -400,6 +400,15 @@ const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/
  */
 async function signedOnce<T>(config: SponsorConfig, envelope: string, account: string, handler: () => Promise<T>): Promise<T> {
   return postedOnce(refuseUnsignedEnvelope(envelope, config.networkPassphrase, account), config.network, handler);
+}
+
+/**
+ * The same for the two routes that put money INTO a link, where the handler also needs one of the
+ * wallet's pilot places. `tx` was read by the route (`readSend`, `readDeposit`), so it is a send that
+ * the wallet signed.
+ */
+async function sentOnce<T>(config: SponsorConfig, tx: Transaction, sender: string, handler: () => Promise<T>): Promise<T | { error: string }> {
+  return postedOnce(tx, config.network, () => withPilotSlot(sender, handler));
 }
 
 /** A transaction that is, or may be, on the network and was not seen decided: its hash is what settles it. */
@@ -784,10 +793,8 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
         const send = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
-        // Whose it is, and whether it was posted before, come before a pilot place is reserved.
-        const out = await signedOnce(config, send.xdr, send.senderPublicKey, () =>
-          withPilotSlot(send.senderPublicKey, () => sendLinkHandler(server, config, signer, send)),
-        );
+        const { inner } = readSend(config, signer, send);
+        const out = await sentOnce(config, inner, send.senderPublicKey, () => sendLinkHandler(server, config, signer, send));
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         return json(200, out);
       }
@@ -1026,10 +1033,8 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
         const deposit = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
-        // Whose it is, and whether it was posted before, come before a pilot place is reserved.
-        const out = await signedOnce(config, deposit.xdr, deposit.senderPublicKey, () =>
-          withPilotSlot(deposit.senderPublicKey, () => relayDepositHandler(config, signer, deposit)),
-        );
+        const { inner } = readDeposit(config, deposit);
+        const out = await sentOnce(config, inner, deposit.senderPublicKey, () => relayDepositHandler(config, signer, deposit));
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         /* 202, not 200, when the transaction is on the network but we could not observe it land.
          * 200 asserts the deposit happened, and the client turned anything else into "your money

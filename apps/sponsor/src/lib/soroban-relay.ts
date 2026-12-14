@@ -10,7 +10,7 @@
  * can never lose value — it holds no USDC in this path.
  */
 import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
-import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc, valueInFeeBudget, type FeeBudget } from "./caps.js";
+import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc, valueInFeeBudget, type FeeBudget, type CapsConfig } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
@@ -74,9 +74,9 @@ export function depositedLink(calledFn: string, args: xdr.ScVal[]): { kind: Retu
  * sender's own `reclaim`. The link id and the expiry are read from the same XDR the ledger executes,
  * as the amount is.
  */
-async function listForReturn(config: SponsorConfig, calledFn: string, args: xdr.ScVal[]): Promise<void> {
+async function listForReturn(config: SponsorConfig, method: string, args: xdr.ScVal[]): Promise<void> {
   try {
-    const made = depositedLink(calledFn, args);
+    const made = depositedLink(method, args);
     if (!made || !config.lumendropContract) return;
     await recordLink({ network: config.network, contract: config.lumendropContract }, { kind: made.kind, linkHex: made.linkHex }, made.expiry);
   } catch (e) {
@@ -816,20 +816,26 @@ export interface RelayDepositInput {
   senderPublicKey: string;
 }
 
+/** What `readDeposit` read: the transaction, its one invoke and what that puts into escrow. */
+interface ReadDeposit {
+  inner: Transaction;
+  op: ParsedInvoke;
+  /** "deposit" for a single link, "create_drop" for a pool. */
+  method: string;
+  args: xdr.ScVal[];
+  amountStroops: bigint;
+  caps: CapsConfig;
+}
+
 /**
- * /v2-deposit — gasless v2 deposit relayer. A 0-XLM sender builds + signs a LumenDrop `deposit`
- * invoke (authorizing the USDC transfer into the escrow); the sponsor FEE-BUMPS it so the sender
- * pays no gas (proven: the gasless-deposit spike, 5/5). The sponsor can never lose value — the USDC
- * is the sender's own, and the fee-bump only pays the tx fee. Tight guard: the inner MUST be a
- * single `deposit` or `create_drop` invoke on the KNOWN LumenDrop contract, sourced by the sender,
- * under the fee cap, simulated here before anything is paid, and within the canary caps.
+ * Everything the envelope alone can say about a deposit: whose it is and that its sender signed it,
+ * that it is one `deposit` or `create_drop` on the CURRENT escrow, moving the sender's own USDC, within
+ * the fee cap and a pool's bounds. It throws on the first that is not so, and reads and reserves
+ * nothing. The Worker runs it before it takes one of the wallet's pilot places, so that another
+ * transaction the wallet once signed holds none, not even for a moment; the handler below starts with
+ * it again.
  */
-export async function relayDepositHandler(
-  config: SponsorConfig,
-  signer: SponsorSigner,
-  input: RelayDepositInput,
-  deps: RelayDeps = {},
-): Promise<RelayClaimResult> {
+export function readDeposit(config: SponsorConfig, input: RelayDepositInput): ReadDeposit {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
   const inner = signedInner(config, input.xdr);
 
@@ -905,6 +911,24 @@ export async function relayDepositHandler(
       );
     }
   }
+  return { inner, op, method: calledFn, args, amountStroops, caps };
+}
+
+/**
+ * /v2-deposit — gasless v2 deposit relayer. A 0-XLM sender builds + signs a LumenDrop `deposit`
+ * invoke (authorizing the USDC transfer into the escrow); the sponsor FEE-BUMPS it so the sender
+ * pays no gas (proven: the gasless-deposit spike, 5/5). The sponsor can never lose value — the USDC
+ * is the sender's own, and the fee-bump only pays the tx fee. Tight guard: the inner MUST be a
+ * single `deposit` or `create_drop` invoke on the KNOWN LumenDrop contract, sourced by the sender,
+ * under the fee cap, simulated here before anything is paid, and within the canary caps.
+ */
+export async function relayDepositHandler(
+  config: SponsorConfig,
+  signer: SponsorSigner,
+  input: RelayDepositInput,
+  deps: RelayDeps = {},
+): Promise<RelayClaimResult> {
+  const { inner, op, method, args, amountStroops, caps } = readDeposit(config, input);
 
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
@@ -977,7 +1001,7 @@ export async function relayDepositHandler(
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
       reserve: 4,
-      onSent: () => listForReturn(config, calledFn, args),
+      onSent: () => listForReturn(config, method, args),
       feeBudget: valueInFeeBudget(),
     });
 
