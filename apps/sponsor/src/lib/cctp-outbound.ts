@@ -797,7 +797,11 @@ export async function relayCctpBurnHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
   input: CctpBurnInput,
-  deps: RelayDeps & { now?: number } = {},
+  deps: RelayDeps & {
+    now?: number;
+    /** Told a PLAIN burn's hash as soon as it may be on the network, before the wait: nobody but this sponsor's Worker mints it. Never throws. */
+    onPlainBurnSent?: (hash: string) => Promise<void>;
+  } = {},
 ): Promise<CctpBurnResult> {
   const network = config.network;
   const pins = cctpOutPins(network);
@@ -829,6 +833,7 @@ export async function relayCctpBurnHandler(
       pollMs: CCTP_OUT_POLL_MS,
       maxPolls: CCTP_OUT_MAX_POLLS,
       reserve: 1,
+      onSent: call.kind === "burn" && !call.forwarded ? deps.onPlainBurnSent : undefined,
     });
     if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
       included = true;

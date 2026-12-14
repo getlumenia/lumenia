@@ -56,7 +56,6 @@ process.env.STELLAR_NETWORK = "testnet";
 const { USDC_ISSUERS, makeConfig } = await import("./lib/config.js");
 const { resetHaltCache, setHalt, clearHalt, isHalted, haltKey, HALT_KEY } = await import("./lib/kill-switch.js");
 const { withSubrequestMeter } = await import("./lib/subrequests.js");
-const { SubmitUnconfirmedError } = await import("./lib/stellar.js");
 const { resetServiceCache } = await import("./lib/service.js");
 const { TESTNET_SWEEP_CRON } = await import("./lib/schedule.js");
 const { CCTP_OUT_PINS, baseRpcUrlFromEnv, cctpBurnQuote, cctpOutPolicyFromEnv, rateLimitIn, readCctpBurnStatus } = await import("./lib/cctp-outbound.js");
@@ -2040,27 +2039,23 @@ section("12. the sweep (POST /cctp-burn lists, the 15-minute run mints)");
   check("halted: the sweep is skipped, nothing read", r3.skipped === "the sponsor is halted" && r3.looked === 0 && base.sends.length === 2);
 
   {
-    // A relay that ended undecided (202 with the hash): the burn may still land, so a plain one is listed too.
+    // Listed when it was sent, landed later (the relay's 202): nothing to do at first, minted once it is attested.
     world();
-    const innerOf = (o: EnvOpts = {}): string => burnEnvelope({ ...o, notFeeBump: true }).toXDR("base64");
-    const undecided = (n: number): Error => new SubmitUnconfirmedError("the RPC did not answer the send", hashOf(n));
-    const isListed = (n: number): boolean => kv.zsets.get(PENDING_KEY)?.has(hashOf(n)) === true;
-    await bm.noteUndecidedBurn(TESTNET, innerOf(), undecided(98), CLOCK0);
-    check("a plain burn whose relay ended undecided is listed for the sweep under the hash the error carries", kv.zsets.get(PENDING_KEY)?.get(hashOf(98)) === CLOCK0);
-    await bm.noteUndecidedBurn(TESTNET, innerOf({ fn: "deposit_for_burn_with_hook" }), undecided(99), CLOCK0);
-    await bm.noteUndecidedBurn(TESTNET, innerOf({ contract: T.usdcSac, fn: "approve" }), undecided(100), CLOCK0);
-    check("...a forwarded burn and an approve are not (Circle mints the one, the other is no burn)", !isListed(99) && !isListed(100));
-    await bm.noteUndecidedBurn(TESTNET, innerOf(), new Error("cctp-burn send refused: txBAD_SEQ"), CLOCK0);
-    await bm.noteUndecidedBurn(TESTNET, innerOf(), new SubmitUnconfirmedError("no hash was ever computed"), CLOCK0);
-    await bm.noteUndecidedBurn(TESTNET, "not-xdr", undecided(101), CLOCK0);
-    check("...and a refusal, an undecided error without a hash, or bytes that are no transaction list nothing (and never throw)", kv.zsets.get(PENDING_KEY)?.size === 1 && !isListed(101));
-    await withEnv({ CCTP_BASE_MINTER_KEY: undefined }, () => bm.noteUndecidedBurn(TESTNET, innerOf(), undecided(102), CLOCK0));
-    check("...nothing without the minter key", !isListed(102));
-    // It landed after all: the sweep mints it like any listed burn.
-    iris.set(hashOf(98), complete(msg({ nonce: 98 })));
+    await bm.notePlainBurn("testnet", hashOf(98), CLOCK0);
     clockNow = CLOCK0 + 60_000;
+    const early = await bm.runBaseMintSweep(TESTNET, { ...deps() });
+    check("a burn Circle does not know yet stays listed", early.looked === 1 && early.forgotten === 0 && kv.zsets.get(PENDING_KEY)?.has(hashOf(98)) === true, js(early));
+    iris.set(hashOf(98), complete(msg({ nonce: 98 })));
     const landed = await bm.runBaseMintSweep(TESTNET, { ...deps() });
-    check("the undecided burn landed after all: the sweep mints it", landed.minted === 1 && base.sends.length === 1 && !isListed(98), js(landed));
+    check("...and is minted once it landed and is attested", landed.minted === 1 && base.sends.length === 1 && !kv.zsets.get(PENDING_KEY)?.has(hashOf(98)), js(landed));
+    // Listed when it was sent, and never a burn (it failed on the ledger, or was never included).
+    await bm.notePlainBurn("testnet", hashOf(99), CLOCK0);
+    clockNow = CLOCK0 + 86_400_000 + 60_000;
+    const never = await bm.runBaseMintSweep(TESTNET, { ...deps({ stellarRpc: provRpc(undefined, "NOT_FOUND").server }) });
+    check("a hash that never became a burn is forgotten after a day, with nothing sent", never.forgotten === 1 && base.sends.length === 1 && !kv.zsets.get(PENDING_KEY)?.has(hashOf(99)), js(never));
+    // Without the minter key there is nobody to mint it, and nothing is listed.
+    await withEnv({ CCTP_BASE_MINTER_KEY: undefined }, () => bm.notePlainBurn("testnet", hashOf(102), CLOCK0));
+    check("nothing is listed without the minter key", !kv.zsets.get(PENDING_KEY)?.has(hashOf(102)));
   }
 
   {
@@ -2272,12 +2267,8 @@ section("13. the Worker routes and the cron");
 
   const src = readFileSync(fileURLToPath(new URL("./worker.ts", import.meta.url)), "utf8");
   check(
-    "worker.ts: POST /cctp-burn lists only a returned PLAIN burn for the sweep",
-    /if \(out\.burn && !out\.burn\.forwarded\) await notePlainBurn\(config\.network, out\.hash\);/.test(src),
-  );
-  check(
-    "worker.ts: a relay that ends undecided hands its transaction and its error to noteUndecidedBurn, and the error goes on",
-    /relayCctpBurnHandler\(config, signer, \{ xdr: innerXdr, sourcePublicKey: body\.sourcePublicKey \}\)\.catch\(async \(e: unknown\) => \{[^}]*await noteUndecidedBurn\(config, innerXdr, e\);\s*throw e;\s*\}\)/.test(src),
+    "worker.ts: POST /cctp-burn has a plain burn listed for the sweep as soon as it is sent (test-cctp-outbound.ts says when and which)",
+    /relayCctpBurnHandler\(config, signer, \{ xdr: body\.xdr, sourcePublicKey: body\.sourcePublicKey \}, \{\s*onPlainBurnSent: \(hash\) => notePlainBurn\(config\.network, hash\),\s*\}\)/.test(src),
   );
   check(
     "worker.ts: the status route answers through withWorkerMint and names its live signer's key, the quote answers with workerMintsAvailable",
@@ -2288,22 +2279,24 @@ section("13. the Worker routes and the cron");
     /const signerKey = await getServiceAsync\(\)\.then\(\s*\(svc\) => svc\.signer\.publicKey\(\),\s*\(\) => undefined,\s*\);[\s\S]{0,160}runBaseMintSweep\(config, signerKey \? \{ sponsorKeys: \[signerKey\] \} : \{\}\)/.test(src),
   );
   {
-    // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's.
+    // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's
+    // (test-cancelled-request.ts cuts the connection in the real runtime).
     bm.__resetBaseMintForTests();
     plainBurnOnChain(105);
     const held: Promise<unknown>[] = [];
     const sendsBefore = base.sends.length;
-    const res = await (worker.fetch as unknown as (r: Request, env: Record<string, unknown>, ctx: { waitUntil(p: Promise<unknown>): void }) => Promise<Response>)(
+    const asked = (worker.fetch as unknown as (r: Request, env: Record<string, unknown>, ctx: { waitUntil(p: Promise<unknown>): void }) => Promise<Response>)(
       new Request(`https://sponsor.test/cctp-burn/status?hash=${hashOf(105)}`),
       ENV,
       { waitUntil: (p) => void held.push(p) },
     );
+    const heldAtOnce = held.length;
+    const res = await asked;
     const body = (await res.json()) as Record<string, unknown>;
-    const handed = (await Promise.all(held)) as Array<Record<string, unknown> | undefined>;
     check(
-      "GET /cctp-burn/status hands the mint to ctx.waitUntil: the promise held there is the answer the route gives",
-      res.status === 200 && body.mintedBy === "worker" && base.sends.length === sendsBefore + 1 && handed.some((h) => h?.mintedBy === "worker" && h.mintTxHash === body.mintTxHash),
-      `held=${held.length} ${js(body).slice(0, 160)}`,
+      "GET /cctp-burn/status: the request's whole work is held by ctx.waitUntil before anything is awaited, and it is the work that mints",
+      heldAtOnce === 1 && res.status === 200 && body.mintedBy === "worker" && base.sends.length === sendsBefore + 1 && (await Promise.allSettled(held)).every((h) => h.status === "fulfilled"),
+      `held=${heldAtOnce} ${js(body).slice(0, 160)}`,
     );
   }
   {

@@ -26,7 +26,7 @@ import { sweepHandler } from "./lib/sweep.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
 import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
-import { baseMintEnabled, notePlainBurn, noteUndecidedBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
+import { baseMintEnabled, notePlainBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
 import {
   NearRelayRefusal,
   decodeForRelay,
@@ -769,15 +769,11 @@ const handlers = {
           if (!StrKey.isValidEd25519PublicKey(body.sourcePublicKey)) return json(400, { error: "sourcePublicKey must be a G... account" });
           const rl = await enforceRateLimit(clientIp(request), body.sourcePublicKey, { ipPrefix: "cctp:", accountPrefix: "cctp:" });
           if (rl.limited) return json(429, { error: rl.reason });
-          const innerXdr = body.xdr;
-          const out = await relayCctpBurnHandler(config, signer, { xdr: innerXdr, sourcePublicKey: body.sourcePublicKey }).catch(async (e: unknown) => {
-            // Undecided is not refused: a plain burn that may still land is listed for the sweep as well
-            // (lib/cctp-base-mint.ts `noteUndecidedBurn`; any other failure lists nothing). The error goes on as it was.
-            await noteUndecidedBurn(config, innerXdr, e);
-            throw e;
+          // A plain burn is the Worker's to mint on Base: listed for the sweep as soon as it is sent, so neither a
+          // claim screen that closes nor a relay that ends undecided loses it (best effort, a no-op without the minter key).
+          const out = await relayCctpBurnHandler(config, signer, { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey }, {
+            onPlainBurnSent: (hash) => notePlainBurn(config.network, hash),
           });
-          // A plain burn is the Worker's to mint on Base: listed for the sweep (best effort, a no-op without the minter key).
-          if (out.burn && !out.burn.forwarded) await notePlainBurn(config.network, out.hash);
           // 202 when the transaction is on the network but was not seen to land: accepted, undecided, here is the hash.
           return json(out.confirmed ? 200 : 202, out);
         }
@@ -791,14 +787,10 @@ const handlers = {
             baseRpcUrl: baseRpcUrlFromEnv(config.network), // with the endpoints behind it: Base's own turns a Worker away (lib/failover.ts)
           });
           // An attested plain burn is minted here by the Worker when its minter key is set (unchanged otherwise).
-          // The mint is handed to waitUntil as well as awaited: a claim screen that closes mid-request
-          // would otherwise cancel it between its locks and its send, and leave both held until they expire.
           // The live signer's key is named so the mint can check whose signature the burn's fee bump carries.
           // (While the signer cannot be built this is the stand-in's "", which names nobody: the mint
           // then rests on the burn's hash, and a relayed burn is still minted during a signer outage.)
-          const answer = withWorkerMint(config, status, { sponsorKeys: [signer.publicKey()] });
-          ctx?.waitUntil?.(answer);
-          return json(200, await answer);
+          return json(200, await withWorkerMint(config, status, { sponsorKeys: [signer.publicKey()] }));
         }
         if (method === "GET" && url === "/cctp-burn/quote") {
           const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpst:" });
@@ -1906,11 +1898,20 @@ export default {
    * Every request runs under the subrequest meter (lib/subrequests.ts): each fetch it makes is
    * counted, and a relay stops polling while it still has room for what follows the poll, five
    * under the 50 a Worker invocation may make on the Free plan.
+   *
+   * And what a request started is finished whether or not its visitor stays. Cloudflare cancels the
+   * work of a request whose connection drops. Seen on the testnet Worker on 2026-12-14: a status read
+   * cut after a quarter of a second left an attested burn unminted on Base, and a sender who left two
+   * seconds into a deposit had a funded link that was on no return list. `waitUntil` carries the work
+   * on for up to 30 seconds after the visitor has gone
+   * (developers.cloudflare.com/workers/runtime-apis/context/). What has to hold even past that is
+   * written down when a transaction is sent, not when it is seen to land (`onSent`,
+   * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    const res = await withSubrequestMeter(() => handlers.fetch(request, env, ctx));
-    flushLatencyAfter(ctx);
-    return res;
+    const work = withSubrequestMeter(() => handlers.fetch(request, env, ctx)).finally(() => flushLatencyAfter(ctx));
+    ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
+    return work;
   },
   scheduled: handlers.scheduled,
 };

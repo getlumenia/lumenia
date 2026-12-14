@@ -11,11 +11,11 @@
  *
  * WHO TRIGGERS IT. (1) GET /cctp-burn/status, which the claim screen polls: the first read that finds
  * the burn attested and not yet minted submits the mint and, within the request's subrequest budget,
- * watches it into a block. The route hands that work to ctx.waitUntil as well, so a screen that
- * closes mid-request does not cancel an attempt between its locks and its send. (2) The 15-minute
- * return-sweep invocation (worker.ts): POST /cctp-burn lists every plain burn it relays
- * (`notePlainBurn`), and one whose relay ended undecided and may still land (`noteUndecidedBurn`),
- * and `runBaseMintSweep` mints the ones a closed tab left behind, taking turns through the list so
+ * watches it into a block. The Worker finishes what a request started (worker.ts, `fetch`), so a
+ * screen that closes mid-request does not cancel an attempt between its locks and its send. (2) The
+ * 15-minute return-sweep invocation (worker.ts): POST /cctp-burn lists every plain burn as soon as it
+ * is sent (`notePlainBurn`), so one whose relay ended undecided is on the list too, and
+ * `runBaseMintSweep` mints the ones a closed tab left behind, taking turns through the list so
  * that burns it cannot finish yet never hold up the ones behind them. On top of what the status read
  * costs anyway, a read of somebody else's burn hash costs this Worker a store read and, once a
  * minute, a Stellar read; never gas (see guard 5).
@@ -131,7 +131,7 @@
  * CCTP_BASE_MAX_DAY_ETH (default 0.002 / 0.05) and CCTP_BASE_MIN_FUNDED_MINTS (default 3: the quote
  * offers a Worker mint only while the key's balance covers this many mints at the gas ceiling).
  */
-import { Address, FeeBumpTransaction, Keypair, StrKey, Transaction, TransactionBuilder, rpc, type xdr } from "@stellar/stellar-sdk";
+import { Address, FeeBumpTransaction, Keypair, StrKey, Transaction, rpc, type xdr } from "@stellar/stellar-sdk";
 import { encodeFunctionData, keccak256, toFunctionSelector, type Hex } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import type { SponsorConfig, StellarNetwork } from "./config.js";
@@ -161,7 +161,6 @@ import { HALT_KEY, haltKey, isHalted } from "./kill-switch.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { SharedReads } from "./shared-read.js";
 import type { RelayRpc } from "./soroban-relay.js";
-import { isSubmitUnconfirmed } from "./stellar.js";
 import { storeFetch } from "./store-fetch.js";
 import { subrequestsLeft } from "./subrequests.js";
 
@@ -1595,8 +1594,10 @@ const SWEEP_NOT_FOUND_MS = 86_400_000;
 const SWEEP_CURSOR_TTL_S = 7 * 86_400;
 
 /**
- * POST /cctp-burn lists each plain burn it relays, so a mint the claim screen did not stay for is
- * still made by the sweep. Best effort: a failed write leaves the status route as the trigger.
+ * POST /cctp-burn lists each plain burn the moment it is sent (lib/cctp-outbound.ts
+ * `onPlainBurnSent`), so a mint the claim screen did not stay for is still made by the sweep. A hash
+ * that never becomes a burn, one that failed on the ledger included, is forgotten after a day. Best
+ * effort, never throws: a failed write leaves the status route as the trigger.
  */
 export async function notePlainBurn(network: StellarNetwork, burnTxHash: string, now = Date.now()): Promise<void> {
   const kv = kvConfigFromEnv();
@@ -1605,25 +1606,6 @@ export async function notePlainBurn(network: StellarNetwork, burnTxHash: string,
     await kvRun(kv, [["ZADD", baseMintKeys(network, now).pending, "NX", String(now), normalizeBurnHash(burnTxHash)]]);
   } catch (e) {
     console.warn(`[base-mint] the plain burn ${burnTxHash.slice(0, 8)} was not listed for the sweep: ${(e as Error).message}`);
-  }
-}
-
-/**
- * POST /cctp-burn ended UNDECIDED (lib/stellar.ts `SubmitUnconfirmedError`: the network never ruled
- * on the transaction, and the route answers 202 with its hash). The burn may still land, and then
- * only a claim screen that stays open would mint it, so a plain burn is listed for the sweep under
- * the hash the error carries. Anything else lists nothing: a refusal, an error without a hash, an
- * approve, a forwarded burn. A listed hash that never becomes a burn is forgotten by the sweep after
- * a day. Never throws.
- */
-export async function noteUndecidedBurn(config: SponsorConfig, innerXdr: string, e: unknown, now = Date.now()): Promise<void> {
-  const hash = isSubmitUnconfirmed(e) ? (e as { hash?: unknown }).hash : undefined;
-  if (typeof hash !== "string" || !baseMintEnabled(config.network)) return;
-  try {
-    const tx = TransactionBuilder.fromXDR(innerXdr, config.networkPassphrase);
-    if (tx instanceof Transaction && isPlainBurn(tx, cctpOutPins(config.network))) await notePlainBurn(config.network, hash, now);
-  } catch {
-    // Not a transaction this route relays: nothing to list.
   }
 }
 

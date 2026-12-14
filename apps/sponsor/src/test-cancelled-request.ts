@@ -2,17 +2,25 @@
  * A VISITOR WHO LEAVES MID-REQUEST, in the real Workers runtime (workerd), offline.
  *
  * Cloudflare cancels a request when its visitor goes away, and everything that request had in flight
- * dies with it. Until 2026-12-14 that could take a whole isolate down: the kill switch shared its
- * store read between requests, the visitor who had started the read left, and every later request of
- * that isolate failed on the dead promise (lib/shared-read.ts tells the story). The other suites run
- * in Node, which has no such rule, so this one runs the Worker itself:
+ * dies with it. Two things went wrong that way, both found on the testnet Worker on 2026-12-14:
  *
- *   world   a server on this machine that plays every other machine: the store, AWS KMS, anything
- *           else the Worker calls (`globalOutbound`), so nothing leaves here. It can HOLD an answer,
- *           which is how a request is caught in the middle of a read, without a timer or a guess.
+ *   - the kill switch shared its store read between requests, so the visitor who had started the read
+ *     and left took the whole isolate down: every later request failed on the dead promise
+ *     (lib/shared-read.ts tells the story);
+ *   - the work itself stopped half way: a deposit that had reached the network left its link off the
+ *     return list, an attested burn was not minted on Base. worker.ts now hands each request's work
+ *     to `waitUntil`, and a deposit's link is listed when the deposit is sent.
+ *
+ * The other suites run in Node, which has no such rule, so this one runs the Worker itself:
+ *
+ *   world   a server on this machine that plays every other machine: the store, AWS KMS, the Soroban
+ *           RPC, anything else the Worker calls (`globalOutbound`), so nothing leaves here. It can
+ *           HOLD an answer, which is how a request is caught in the middle, without a timer or a guess.
  *   front   a Worker that stands where Cloudflare's edge stands: it passes a request on, and cancels
  *           it when the world says so.
  *   sponsor src/worker.ts, bundled with the project's own esbuild the way a deploy bundles it.
+ *   shared  a Worker that shares a read through lib/shared-read.ts and does NOT outlive its visitor:
+ *           the sponsor now does for 30 seconds, and what lies beyond them still has to be survived.
  *   naive   a Worker that shares a read the old way. If the old way ever stops failing here, this
  *           suite has lost its teeth and says so.
  *
@@ -29,7 +37,7 @@ import { createServer as createSocketServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Account, Address, Contract, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { build, type Plugin } from "esbuild";
 
 /** The runtime `wrangler` 4.173.1 ships; newer ones keep the rule this suite is about. */
@@ -46,17 +54,80 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 /* ------------------------------------------ the world ---------------------------------------- */
 
-type Kind = "store" | "kms" | "other";
+type Kind = "store" | "kms" | "simulate" | "send" | "look" | "other";
 interface Held {
   kind: Kind;
   answer: () => void;
 }
 const kmsKey = Keypair.random();
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+const RPC_KINDS: Record<string, Kind> = { simulateTransaction: "simulate", sendTransaction: "send", getTransaction: "look" };
+
+/** The store's answers as far as these scenarios need them: counters count, everything else is absent or accepted. */
+function storeAnswer(counters: Map<string, number>, [op, key = "", by]: string[]): unknown {
+  const verb = (op ?? "").toUpperCase();
+  if (verb === "INCR" || verb === "INCRBY" || verb === "DECRBY") {
+    const n = (counters.get(key) ?? 0) + (verb === "INCR" ? 1 : Number(by) * (verb === "DECRBY" ? -1 : 1));
+    counters.set(key, n);
+    return n;
+  }
+  if (verb === "SET") return "OK";
+  return verb === "GET" || verb === "EVAL" ? null : 1;
+}
+
+/** What a Soroban RPC says to the three calls a relayed deposit makes. */
+function rpcAnswer(method: string, params: { transaction?: string; hash?: string }): unknown {
+  const ledger = { latestLedger: 100, latestLedgerCloseTime: "1", oldestLedger: 1, oldestLedgerCloseTime: "0" };
+  if (method === "simulateTransaction") {
+    return {
+      latestLedger: 100,
+      events: [],
+      minResourceFee: "500000",
+      transactionData: new SorobanDataBuilder().setResourceFee(500_000).build().toXDR("base64"),
+      results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXDR("base64") }],
+    };
+  }
+  if (method === "sendTransaction") {
+    return { status: "PENDING", hash: TransactionBuilder.fromXDR(params.transaction!, Networks.TESTNET).hash().toString("hex"), latestLedger: 100, latestLedgerCloseTime: "1" };
+  }
+  return {
+    ...ledger,
+    status: "SUCCESS",
+    txHash: params.hash,
+    ledger: 100,
+    createdAt: "1",
+    applicationOrder: 1,
+    feeBump: true,
+    envelopeXdr: deposit.toEnvelope().toXDR("base64"),
+    resultXdr: new xdr.TransactionResult({ feeCharged: xdr.Int64.fromString("31000"), result: xdr.TransactionResultResult.txSuccess([]), ext: new xdr.TransactionResultExt(0) }).toXDR("base64"),
+    resultMetaXdr: new xdr.TransactionMeta(0, []).toXDR("base64"),
+  };
+}
+
+/** A sender's deposit of 1 USDC into the escrow, signed, as the web app posts it to /v2-deposit. */
+const ESCROW = StrKey.encodeContract(Keypair.random().rawPublicKey());
+const sender = Keypair.random();
+const linkHex = Keypair.random().rawPublicKey().toString("hex");
+const deposit = new TransactionBuilder(new Account(sender.publicKey(), "1"), { fee: "1000000", networkPassphrase: Networks.TESTNET })
+  .addOperation(
+    new Contract(ESCROW).call(
+      "deposit",
+      Address.fromString(sender.publicKey()).toScVal(),
+      xdr.ScVal.scvBytes(Buffer.from(linkHex, "hex")),
+      nativeToScVal(10_000_000n, { type: "i128" }),
+      nativeToScVal(BigInt(Math.floor(Date.now() / 1000) + 86_400), { type: "u64" }),
+    ),
+  )
+  .setTimeout(180)
+  .build();
+deposit.sign(sender);
 
 class World {
   /** Every request the Worker made, by kind. */
   readonly seen: Kind[] = [];
+  /** Every command the store was given, in order. */
+  readonly commands: string[][] = [];
+  private readonly counters = new Map<string, number>();
   private holding = new Set<Kind>();
   private held: Held[] = [];
   private leavers = new Map<string, () => void>();
@@ -79,15 +150,23 @@ class World {
       return;
     }
     const target = String(req.headers["x-amz-target"] ?? "");
-    const kind: Kind = target ? "kms" : req.url === "/pipeline" || /^\/(get|set|del|incr)\//.test(req.url ?? "") ? "store" : "other";
+    const call = body.startsWith('{"jsonrpc"') ? (JSON.parse(body) as { id: unknown; method: string; params?: { transaction?: string; hash?: string } }) : null;
+    const kind: Kind = target
+      ? "kms"
+      : req.url === "/pipeline" || /^\/(get|set|del|incr)\//.test(req.url ?? "")
+        ? "store"
+        : ((call && RPC_KINDS[call.method]) ?? "other");
     const answer = () => {
       res.setHeader("content-type", "application/json");
-      if (kind === "kms") {
+      if (call && kind !== "other") {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: call.id, result: rpcAnswer(call.method, call.params ?? {}) }));
+      } else if (kind === "kms") {
         const spki = Buffer.concat([ED25519_SPKI_PREFIX, kmsKey.rawPublicKey()]).toString("base64");
         res.end(JSON.stringify(target.endsWith("GetPublicKey") ? { PublicKey: spki, KeySpec: "ECC_NIST_EDWARDS25519", KeyUsage: "SIGN_VERIFY" } : {}));
       } else if (kind === "store") {
-        const commands: unknown = JSON.parse(body || "[]");
-        res.end(JSON.stringify(Array.isArray(commands) && Array.isArray(commands[0]) ? commands.map(() => ({ result: null })) : { result: null }));
+        const commands = JSON.parse(body || "[]") as string[][];
+        this.commands.push(...commands);
+        res.end(JSON.stringify(req.url === "/pipeline" ? commands.map((c) => ({ result: storeAnswer(this.counters, c) })) : { result: null }));
       } else {
         res.statusCode = 503;
         res.end("{}");
@@ -111,6 +190,14 @@ class World {
   }
   count(kind: Kind): number {
     return this.seen.filter((k) => k === kind).length;
+  }
+  /** The links the Worker listed for their return: the members of every ZADD on the escrow's due set. */
+  listed(): string[] {
+    return this.commands.filter((c) => c[0] === "ZADD" && c[1] === `v2ret:testnet:${ESCROW}:due`).map((c) => c[4] ?? "");
+  }
+  /** True once the day's fee count was settled: the one negative step the relay takes after the ledger's answer. */
+  feeSettled(): boolean {
+    return this.commands.some((c) => c[0] === "INCRBY" && Number(c[2]) < 0);
   }
   /** Waits until `done()` holds, looking again at every request that arrives. */
   async until(what: string, done: () => boolean): Promise<void> {
@@ -152,10 +239,19 @@ export default { async fetch(req, env) {
   } catch (e) { return new Response(String(e && e.message), { status: 500 }); }
 } };`;
 
+const SHARED = `import { SharedRead } from "./lib/shared-read.ts";
+const shared = new SharedRead(0);
+export default { async fetch(_req: Request, env: { STORE: string }) {
+  try {
+    await shared.get(() => fetch(env.STORE + "/get/shared").then((r) => r.text()));
+    return new Response("answered");
+  } catch (e) { return new Response(String((e as Error).message), { status: 500 }); }
+} };`;
+
 const FRONT = `export default { async fetch(req, env) {
   const url = new URL(req.url);
   if (url.pathname === "/__ready") return new Response("ready");
-  const to = req.headers.get("x-to") === "naive" ? env.NAIVE : env.SPONSOR;
+  const to = { naive: env.NAIVE, shared: env.SHARED }[req.headers.get("x-to")] ?? env.SPONSOR;
   const id = req.headers.get("x-leaves");
   if (!id) return to.fetch(req);
   const c = new AbortController();
@@ -185,7 +281,7 @@ interface Answer {
 interface Isolate {
   world: World;
   get(path: string, headers?: Record<string, string>): Promise<Answer>;
-  post(path: string, headers?: Record<string, string>): Promise<Answer>;
+  post(path: string, headers?: Record<string, string>, body?: unknown): Promise<Answer>;
   stop(): Promise<void>;
 }
 
@@ -203,6 +299,7 @@ async function freshIsolate(dir: string, binary: string, extra: Record<string, s
     KV_REST_API_URL: "http://store.invalid",
     KV_REST_API_TOKEN: "local",
     SPONSOR_SECRET: SPONSOR_KEY.secret(),
+    LUMENDROP_CONTRACT: ESCROW,
     ...extra,
   };
   const bindings = Object.entries(vars)
@@ -214,17 +311,20 @@ async function freshIsolate(dir: string, binary: string, extra: Record<string, s
     `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
-    (name = "front", worker = .front), (name = "sponsor", worker = .sponsor), (name = "naive", worker = .naive),
+    (name = "front", worker = .front), (name = "sponsor", worker = .sponsor), (name = "naive", worker = .naive), (name = "shared", worker = .shared),
     (name = "world", external = (address = "127.0.0.1:${world.port}", http = ()))
   ],
   sockets = [ (name = "http", address = "127.0.0.1:${port}", http = (), service = "front") ]
 );
 const front :Workerd.Worker = (
   modules = [ (name = "front.js", esModule = embed "front.js") ], ${COMPAT}, globalOutbound = "world",
-  bindings = [ (name = "SPONSOR", service = "sponsor"), (name = "NAIVE", service = "naive"), (name = "WORLD", service = "world") ]
+  bindings = [ (name = "SPONSOR", service = "sponsor"), (name = "NAIVE", service = "naive"), (name = "SHARED", service = "shared"), (name = "WORLD", service = "world") ]
 );
 const naive :Workerd.Worker = (
   modules = [ (name = "naive.js", esModule = embed "naive.js") ], ${COMPAT}, globalOutbound = "world", bindings = [ (name = "STORE", text = "http://store.invalid") ]
+);
+const shared :Workerd.Worker = (
+  modules = [ (name = "shared.js", esModule = embed "shared.js") ], ${COMPAT}, globalOutbound = "world", bindings = [ (name = "STORE", text = "http://store.invalid") ]
 );
 const sponsor :Workerd.Worker = (
   modules = [ (name = "worker.js", esModule = embed "worker.js") ], ${COMPAT}, globalOutbound = "world", bindings = [ ${bindings} ]
@@ -256,7 +356,7 @@ const sponsor :Workerd.Worker = (
   return {
     world,
     get: (path, headers = {}) => ask(path, { headers }),
-    post: (path, headers = {}) => ask(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" }),
+    post: (path, headers = {}, body = {}) => ask(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }),
     async stop() {
       world.release();
       child.kill("SIGTERM");
@@ -294,6 +394,7 @@ try {
     legalComments: "none",
     logLevel: "error",
   });
+  await build({ stdin: { contents: SHARED, resolveDir: here, loader: "ts" }, outfile: join(dir, "shared.js"), bundle: true, format: "esm", target: "es2024", logLevel: "error" });
   writeFileSync(join(dir, "front.js"), FRONT);
   writeFileSync(join(dir, "naive.js"), NAIVE);
   console.log(`workerd ${WORKERD_VERSION}${process.env.WORKERD_BIN ? " (WORKERD_BIN)" : ""}, the Worker is ${Math.round(readFileSync(join(dir, "worker.js")).length / 1024)} KB`);
@@ -312,7 +413,29 @@ try {
     await i.stop();
   }
 
-  console.log("\n[1] /health: the visitor who started the store reads leaves");
+  console.log("\n[1] lib/shared-read.ts: the request whose read others are waiting for is gone");
+  {
+    const i = await freshIsolate(dir, binary);
+    i.world.hold("store");
+    const leaver = i.get("/", { "x-to": "shared", "x-leaves": "s1" });
+    await i.world.until("the shared read", () => i.world.count("store") === 1);
+    const waiting = Array.from({ length: 12 }, () => i.get("/", { "x-to": "shared" }));
+    await wait(400);
+    check("twelve more wait for the same read", i.world.count("store") === 1, `${i.world.count("store")} store requests`);
+    await i.world.leave("s1");
+    check("the visitor left", (await leaver).status === 499);
+    await i.world.until("a read to replace it", () => i.world.count("store") > 1);
+    await wait(400);
+    check("exactly one of them reads again", i.world.count("store") === 2, `${i.world.count("store")} store requests`);
+    i.world.release();
+    const answers = await Promise.all(waiting);
+    check("and all twelve are answered", answers.every((a) => a.status === 200), answers.map(brief).join(" | ").slice(0, 200));
+    const next = await i.get("/", { "x-to": "shared" });
+    check("the next visitor too", next.status === 200, brief(next));
+    await i.stop();
+  }
+
+  console.log("\n[2] /health: the visitor who started the store reads leaves");
   let readsOfOneHealth = 0;
   {
     const i = await freshIsolate(dir, binary);
@@ -338,22 +461,7 @@ try {
     await i.stop();
   }
 
-  console.log("\n[2] a claim: the visitor leaves while the kill switch is being read");
-  {
-    const i = await freshIsolate(dir, binary);
-    i.world.hold("store");
-    const leaver = i.post("/v2-claim", { "x-leaves": "b" });
-    await i.world.until("the halt read", () => i.world.count("store") === 1);
-    await i.world.leave("b");
-    check("the visitor left", (await leaver).status === 499);
-    i.world.release();
-    const claims = await Promise.all([i.post("/v2-claim"), i.post("/v2-claim"), i.post("/feebump")]);
-    check("the next claims are judged on their own", claims.every(judged), claims.map(brief).join(" | "));
-    check("/health too", healthy(await i.get("/health")));
-    await i.stop();
-  }
-
-  console.log("\n[3] others are already waiting for that read when its visitor leaves");
+  console.log("\n[3] a claim: the visitor leaves while the kill switch is being read, and others wait for that read");
   {
     const i = await freshIsolate(dir, binary);
     i.world.hold("store");
@@ -361,16 +469,16 @@ try {
     await i.world.until("the halt read", () => i.world.count("store") === 1);
     const waiting = Array.from({ length: 12 }, () => i.post("/v2-claim"));
     await wait(400);
-    check("twelve more claims wait for the same read", i.world.count("store") === 1, `${i.world.count("store")} store requests`);
     await i.world.leave("c");
     check("the visitor left", (await leaver).status === 499);
-    await i.world.until("a read to replace it", () => i.world.count("store") > 1);
     await wait(400);
-    check("exactly one of them reads again", i.world.count("store") === 2, `${i.world.count("store")} store requests`);
-    const t0 = Date.now();
+    check("their read is carried on: nobody has to read again", i.world.count("store") === 1, `${i.world.count("store")} store requests`);
     i.world.release();
     const answers = await Promise.all(waiting);
-    check("and all twelve are answered", answers.every(judged), `${answers.filter(judged).length} of 12, ${Date.now() - t0} ms after the store answered`);
+    check("and all twelve are answered by it", answers.every(judged) && i.world.count("store") === 1, `${answers.filter(judged).length} of 12, ${i.world.count("store")} store requests`);
+    const claims = await Promise.all([i.post("/v2-claim"), i.post("/v2-claim"), i.post("/feebump")]);
+    check("the next claims are judged on their own", claims.every(judged), claims.map(brief).join(" | "));
+    check("/health too", healthy(await i.get("/health")));
     await i.stop();
   }
 
@@ -399,13 +507,49 @@ try {
     check("others wait for the same GetPublicKey", i.world.count("kms") === 1, `${i.world.count("kms")} KMS requests`);
     await i.world.leave("d");
     check("the visitor left", (await leaver).status === 499);
-    await i.world.until("a GetPublicKey to replace it", () => i.world.count("kms") > 1);
+    await wait(400);
     i.world.release();
     const [health, ...claims] = await Promise.all(waiting);
     const signer = health!.json.signer as { kind?: string; publicKey?: string; available?: boolean } | undefined;
     check("the isolate starts all the same, with the KMS key", healthy(health!) && signer?.kind === "kms" && signer.publicKey === kmsKey.publicKey() && signer.available === true, JSON.stringify(signer));
     check("and the claims that waited are judged", claims.every(judged), claims.map(brief).join(" | "));
-    check("on two GetPublicKey calls in all", i.world.count("kms") === 2, `${i.world.count("kms")}`);
+    check("on the one GetPublicKey call the visitor started", i.world.count("kms") === 1, `${i.world.count("kms")}`);
+    await i.stop();
+  }
+
+  console.log("\n[6] a deposit: the sender closes the app before the answer comes");
+  const body = { xdr: deposit.toXDR(), senderPublicKey: sender.publicKey() };
+  {
+    const i = await freshIsolate(dir, binary);
+    const stayed = await i.post("/v2-deposit", {}, body);
+    check("a sender who stays: confirmed, the link listed for its return, the fee settled", stayed.status === 200 && stayed.json.confirmed === true && i.world.listed().join() === `d:${linkHex}` && i.world.feeSettled(), `${brief(stayed)} ${i.world.listed().join()}`);
+    await i.stop();
+  }
+  {
+    const i = await freshIsolate(dir, binary);
+    i.world.hold("send");
+    const leaver = i.post("/v2-deposit", { "x-leaves": "e" }, body);
+    await i.world.until("the deposit to be sent", () => i.world.count("send") === 1);
+    await i.world.leave("e");
+    check("one who leaves while the deposit is being sent", (await leaver).status === 499 && i.world.listed().length === 0);
+    i.world.release();
+    await i.world.until("the link to be listed", () => i.world.listed().length > 0).catch(() => undefined);
+    check("...has the link listed for its return all the same", i.world.listed().join() === `d:${linkHex}`, i.world.listed().join());
+    await i.world.until("the fee to be settled", () => i.world.feeSettled()).catch(() => undefined);
+    check("...and the rest of the work done", i.world.count("look") === 1 && i.world.feeSettled(), `${i.world.count("look")} looks`);
+    await i.stop();
+  }
+  {
+    const i = await freshIsolate(dir, binary);
+    i.world.hold("look");
+    const leaver = i.post("/v2-deposit", { "x-leaves": "f" }, body);
+    await i.world.until("the first look at the ledger", () => i.world.count("look") === 1);
+    check("the link is on the list before the first look at the ledger", i.world.listed().join() === `d:${linkHex}`);
+    await i.world.leave("f");
+    check("one who leaves while the ledger is awaited", (await leaver).status === 499);
+    i.world.release();
+    await i.world.until("the fee to be settled", () => i.world.feeSettled()).catch(() => undefined);
+    check("...has the fee settled with what the ledger charged", i.world.feeSettled() && i.world.listed().length === 1);
     await i.stop();
   }
 } catch (e) {

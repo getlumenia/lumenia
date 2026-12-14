@@ -723,6 +723,37 @@ section("10. rule 8: the day budget, and what goes back when");
     check("an RPC that stopped answering mid-watch: undecided, everything stays reserved", isSubmitUnconfirmed(e) && counts() === "1/1/5000000", counts());
   }
 
+  /* A PLAIN burn is this sponsor's to mint on Base and nobody else's, so its hash is told (the Worker
+     lists it for its sweep) as soon as it may be on the network: not after the wait, which a closed tab
+     or a slow ledger can cut short. */
+  {
+    const told = async (tx: Transaction, plan: Plan) => {
+      reset();
+      const f = fakeRpc(plan);
+      const said: Array<{ hash: string; looks: number }> = [];
+      await relayCctpBurnHandler(
+        TESTNET,
+        realSigner,
+        { xdr: tx.toXDR(), sourcePublicKey: tx.source },
+        { rpc: f.factory, pollMs: 1, maxPolls: 2, onPlainBurnSent: async (hash) => void said.push({ hash, looks: f.calls.get }) },
+      ).catch(() => undefined);
+      return { said, sent: f.calls.sent[0]?.hash().toString("hex"), sends: f.calls.send };
+    };
+    const onceAndFirst = (t: Awaited<ReturnType<typeof told>>) => t.said.length === 1 && t.said[0]!.hash === t.sent && t.said[0]!.looks === 0;
+    const landed = await told(burnTx(), { get: ["SUCCESS"] });
+    check("a plain burn: its hash is told once, before the first look at the ledger", onceAndFirst(landed), JSON.stringify(landed));
+    const mayLand: Array<[string, Plan]> = [["not seen within the window", { get: ["NOT_FOUND"] }], ["an RPC that stopped answering", { get: ["THROW"] }], ["a send that went unanswered", { send: "THROW_UNANSWERED" }], ["FAILED on the ledger", { get: ["FAILED"] }]];
+    for (const [how, plan] of mayLand) {
+      const t = await told(burnTx(), plan);
+      check(`...told the same way when it ends in: ${how}`, onceAndFirst(t), JSON.stringify(t));
+    }
+    const neverOut: Plan[] = [{ send: "ERROR" }, { send: "TRY_AGAIN_LATER" }, { send: "THROW_REFUSED" }];
+    const refusedOnes = await Promise.all(neverOut.map((p) => told(burnTx(), p)));
+    check("a burn that never reached the network is not told", refusedOnes.every((t) => t.sends === 1 && t.said.length === 0), JSON.stringify(refusedOnes));
+    const others = [await told(burnTx({ hook: HOOK }), { get: ["SUCCESS"] }), await told(approveTx(), { get: ["SUCCESS"] })];
+    check("nor is a forwarded burn (Circle mints that one) or an allowance", others.every((t) => t.sends === 1 && t.said.length === 0), JSON.stringify(others));
+  }
+
   reset();
   await withEnv({ CCTP_BURN_MAX_DAY_TXS_PER_ACCOUNT: "2" }, async () => {
     const a = await run(approveTx(), { get: ["SUCCESS"] });
