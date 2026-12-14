@@ -30,6 +30,7 @@ import { checkHandle, claimHandle, handleOf, federationAddress } from "../../../
 import { suggestAvailable } from "../../../lib/handle-suggest";
 import { hasBackup } from "../../../lib/recovery-api";
 import { markWelcomeSeen } from "../../../lib/welcome";
+import { openAccountFailure } from "../../../lib/open-account-failure";
 import { MAINNET_CONFIGURED } from "../../../lib/network";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { JoinPilotDialog } from "../../../components/brand/JoinPilotDialog";
@@ -183,7 +184,7 @@ export default function WelcomePage() {
       await createAccount();
       setStep("name"); // an account with no name is exactly what the next beat is for
     } catch (e) {
-      setError((e as Error).message);
+      setError(openAccountFailure(e));
     } finally {
       setBusy(false);
     }

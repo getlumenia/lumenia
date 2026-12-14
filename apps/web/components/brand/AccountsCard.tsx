@@ -32,6 +32,7 @@ import { backupRecord, backupRecords } from "../../lib/backup-record";
 import { disconnectTier } from "../../lib/leave-device";
 import { accountLine, shortAddress } from "../../lib/account-label";
 import { loadTotalUsd } from "../../lib/on-demand";
+import { openAccountFailure } from "../../lib/open-account-failure";
 import { formatUsd } from "../../lib/money";
 import { MoneyCard } from "./MoneyCard";
 import { RecoveryFlow } from "./RecoveryFlow";
@@ -80,13 +81,17 @@ export function AccountsCard() {
    */
   const canCreate = network !== "public" || mainnetApproved;
 
-  async function run(key: string, fn: () => Promise<unknown>): Promise<void> {
+  async function run(
+    key: string,
+    fn: () => Promise<unknown>,
+    words: (e: unknown) => string = (e) => (e as Error).message,
+  ): Promise<void> {
     setBusy(key);
     setError(null);
     try {
       await fn();
     } catch (e) {
-      setError((e as Error).message);
+      setError(words(e));
     } finally {
       setBusy(null);
     }
@@ -213,7 +218,7 @@ export function AccountsCard() {
                 // A brand-new account has no name and no history — the same first minute a claimer
                 // gets, offered in the same place rather than left for them to find.
                 router.push("/welcome");
-              })
+              }, openAccountFailure)
             }
             className="rounded-full border border-line px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-40"
           >

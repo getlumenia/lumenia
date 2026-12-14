@@ -172,6 +172,19 @@ export const copy = {
       "It's safe on this phone. Too many new accounts were opened from this connection today, so yours isn't set up yet. Switch to another connection, such as mobile data, and try again.",
     retry: "Try again",
   },
+  /** Opening an account that did not work out. lib/open-account-failure.ts picks the sentence. */
+  openAccount: {
+    connectionLimit:
+      "Too many new accounts were opened from this connection today. Switch to another connection, such as mobile data, and try again, or come back tomorrow.",
+    dayLimit:
+      "We've reached today's limit on new accounts. Please come back tomorrow: the limit resets at midnight UTC.",
+    busy: "A lot of people are starting right now. Wait a moment and try again.",
+    networkBusy: "The network is busy right now. Wait a moment and try again.",
+    paused: "New accounts are paused right now. Please come back later.",
+    refused: "We stopped before signing anything: what came back didn't match what this app asked for. Please try again later.",
+    offline: "We couldn't reach Lumenia. Check your connection and try again.",
+    unknown: "We couldn't open your account just now. Wait a moment and try again.",
+  },
   /** /home — money waiting to be collected (a paid request, or any direct transfer). */
   waiting: {
     title: "Money waiting for you",

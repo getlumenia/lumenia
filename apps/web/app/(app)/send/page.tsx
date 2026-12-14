@@ -38,6 +38,7 @@ import type { Signer } from "../../../lib/signer";
 import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
+import { openAccountFailure } from "../../../lib/open-account-failure";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -378,7 +379,7 @@ export default function SendPage() {
     // The param has done its job; leaving it would re-arm this on a reload after a failure.
     window.history.replaceState({}, "", "/send");
     void createAccount()
-      .catch((e) => setError((e as Error).message))
+      .catch((e) => setError(openAccountFailure(e)))
       .finally(() => setStarting(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, account]);
