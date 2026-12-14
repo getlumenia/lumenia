@@ -26,6 +26,7 @@
     "test:agentmcp": "tsx lib/agent-mcp.selftest.ts",
     "test:extseam": "tsx lib/ext-seam.selftest.ts",
     "test:linkprivacy": "tsx lib/link-privacy.selftest.ts",
+    "test:linkcheck": "tsx lib/link-check.selftest.ts",
     "test:claimmeta": "tsx lib/claim-metadata.selftest.ts",
     "test:claimledger": "tsx lib/claim-ledger.selftest.ts",
     "test:claimhome": "tsx lib/claim-home.selftest.ts",

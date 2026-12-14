@@ -1,39 +1,56 @@
 "use client";
 
 /**
- * Paste a money link → is it still waiting, claimed, or returned? CLIENT-SIDE ONLY, and it NEVER
- * transmits the link's #fragment (the bearer key = cash): it reads only the public balance id from
- * the query and checks the ledger. The disclosure below says so explicitly.
+ * Paste a money link: is it still waiting, claimed, or back with its sender? CLIENT-SIDE ONLY, and
+ * the link's key (everything after the '#', which is cash) is neither read nor sent anywhere. The
+ * disclosure below says so. What a link is and what the answer says are lib/link-check.ts.
  *
  * The code that reads the ledger is fetched when somebody reaches for the box, not with the page
  * (lib/on-demand.ts): most visitors read this page and leave.
  */
 import { useState } from "react";
-import { loadLinkStatus, warmLedger } from "../../../../lib/on-demand";
+import { answerWords, checkLink, notCheckedWords, readPastedLink, type LinkAnswer } from "../../../../lib/link-check";
+import { mainnetConfig, testnetConfig } from "../../../../lib/network";
+import { escrowSendsLinksHome, loadDrop, loadLinkStatus, loadPool, warmLedger } from "../../../../lib/on-demand";
+
+type View =
+  | { step: "idle" | "loading" }
+  | { step: "refused"; words: string }
+  | { step: "answered"; answer: LinkAnswer; mainnet: boolean };
+
+/** A date in this phone's own words. Only ever rendered after a press, so it never reaches the server. */
+function whenLabel(unixSec: number): string {
+  return new Date(unixSec * 1000).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const MARK: Record<LinkAnswer["state"], string> = { waiting: "⏳ ", late: "⏳ ", done: "✓ ", full: "✓ ", nothing: "", unread: "" };
 
 export function LinkCheckForm() {
   const [link, setLink] = useState("");
-  const [state, setState] = useState<"idle" | "loading" | "pending" | "settled" | "error" | "unknown">("idle");
+  const [view, setView] = useState<View>({ step: "idle" });
 
   async function check(e: React.FormEvent) {
     e.preventDefault();
-    let balanceId = "";
-    try {
-      const u = new URL(link.trim());
-      balanceId = u.searchParams.get("b") ?? ""; // ONLY the public id — never the #fragment
-    } catch {
-      /* not a URL */
-    }
-    if (!/^[a-f0-9]{72}$/i.test(balanceId)) {
-      setState("error");
+    const pasted = readPastedLink(link, window.location.host);
+    if (pasted.kind !== "practice" && pasted.kind !== "escrow") {
+      setView({ step: "refused", words: notCheckedWords(pasted.kind) });
       return;
     }
-    setState("loading");
-    try {
-      setState(await loadLinkStatus(balanceId));
-    } catch {
-      setState("unknown"); // the link is well formed; it is the check that did not happen
-    }
+    setView({ step: "loading" });
+    const mainnet = pasted.kind === "escrow" && pasted.mainnet;
+    const answer = await checkLink(
+      pasted,
+      mainnet ? mainnetConfig() : testnetConfig(),
+      { balance: loadLinkStatus, drop: loadDrop, pool: loadPool, sendsHome: escrowSendsLinksHome },
+      Math.floor(Date.now() / 1000),
+    );
+    setView({ step: "answered", answer, mainnet });
   }
 
   return (
@@ -42,6 +59,7 @@ export function LinkCheckForm() {
         This check happens entirely in your browser. We only look at the public part of the link. The
         secret key part is never sent anywhere. Still, treat a money link like cash: keep it private.
       </div>
+
       <form onSubmit={check} className="tool-form" style={{ marginTop: "18px" }}>
         <input
           value={link}
@@ -54,25 +72,25 @@ export function LinkCheckForm() {
         <button className="pg-btn pg-btn-primary tool-submit">Check</button>
       </form>
 
-      {state === "loading" && <p className="tool-status">Checking…</p>}
-      {state === "error" && <p className="tool-error">That doesn&apos;t look like a valid money link.</p>}
-      {state === "unknown" && (
-        <p className="tool-error">We couldn&apos;t check this link just now. Try again in a moment.</p>
-      )}
-      {state === "pending" && (
-        <div className="tool-card">
-          <p className="tool-note">
-            ⏳ Still waiting to be claimed. If nobody claims it in 7 days, the sender can take it back. It does not happen by itself: until they do, whoever holds the link can still claim it.
-          </p>
-        </div>
-      )}
-      {state === "settled" && (
-        <div className="tool-card">
-          <p className="tool-note">
-            ✓ This link is done. The money has been claimed, or the sender took it back.
-          </p>
-        </div>
-      )}
+      <div role="status">
+        {view.step === "loading" && <p className="tool-status">Checking…</p>}
+        {view.step === "refused" && <p className="tool-error">{view.words}</p>}
+        {view.step === "answered" &&
+          (view.answer.state === "unread" ? (
+            <p className="tool-error">{answerWords(view.answer, whenLabel)}</p>
+          ) : (
+            <div className="tool-card">
+              <p className="tool-note">
+                {MARK[view.answer.state]}
+                {answerWords(view.answer, whenLabel)}
+              </p>
+              {/* Somebody can hand over a practice link as if it were money. */}
+              {!view.mainnet && view.answer.state !== "nothing" && (
+                <p className="tool-fine">This is a practice link. Practice money has no value.</p>
+              )}
+            </div>
+          ))}
+      </div>
     </>
   );
 }

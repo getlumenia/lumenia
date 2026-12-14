@@ -29,7 +29,7 @@ const MODIFIED: Record<string, string> = {
   "/ledger": "2026-11-12", // the public ledger of practice links, moved here from /near/ledger
   "/tools": "2026-07-16",
   "/tools/verify": "2026-07-16",
-  "/tools/link-check": "2026-10-09", // the take-back line
+  "/tools/link-check": "2026-12-14", // reads every kind of money link, not only the first practice ones
   "/tools/usd-try": "2026-07-18", // live ECB reference rate replaced the stale constant
   "/tools/cost": "2026-07-18", // World Bank citation + copy soften
   "/cash-out": "2026-07-16",

@@ -10,7 +10,7 @@ name: CI
 # build-attestation / expiry-keeper / halt-drill / protocol-tripwire / watchdog-offline /
 # shared-read, and cancelled-request, which runs the Worker in a pinned workerd),
 # the web self-tests (recovery / claimpw / receive / horizon / claimerr / suggest / txguard /
-# money / cctp-web / group / swap / extseam / walletkit / agentmcp / linkprivacy / claimmeta /
+# money / cctp-web / group / swap / extseam / walletkit / agentmcp / linkprivacy / linkcheck / claimmeta /
 # claimledger / claimhome / pilotaccess), a production web build, and the browser extension (typecheck, its
 # offline self-tests, the Chrome + Firefox build and the Firefox lint, with both zips kept as a
 # build artifact). The `near` job at the end checks the NEAR rail (packages/near, the NEAR suites of
@@ -121,7 +121,7 @@ jobs:
       # release once; the Worker itself reaches nothing but a server on the runner.
       - name: Sponsor in the Workers runtime (cancelled requests)
         run: node ops/counted.mjs apps/sponsor test:cancelled-request
-      - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + claimmeta + claimledger + claimhome + pilotaccess + linkreturn)
+      - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + linkcheck + claimmeta + claimledger + claimhome + pilotaccess + linkreturn)
         run: |
           node ops/counted.mjs apps/web test:recovery
           node ops/counted.mjs apps/web test:claimpw
@@ -142,6 +142,7 @@ jobs:
           node ops/counted.mjs apps/web test:agentmcp
           # SOW 2 D2: what a claim link, its beacon and the claim routes' headers may reveal (the leak audit's offline half).
           node ops/counted.mjs apps/web test:linkprivacy
+          node ops/counted.mjs apps/web test:linkcheck
           node ops/counted.mjs apps/web test:claimmeta
           node ops/counted.mjs apps/web test:claimledger
           node ops/counted.mjs apps/web test:claimhome

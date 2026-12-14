@@ -54,6 +54,7 @@ export const createV2GroupLink = later(async () => (await import("./lumendrop"))
 export const v2DepositLanded = later(async () => (await import("./lumendrop")).v2DepositLanded);
 export const reclaimV2 = later(async () => (await import("./lumendrop")).reclaimV2);
 export const loadPool = later(async () => (await import("./lumendrop")).loadPool);
+export const loadDrop = later(async () => (await import("./lumendrop")).loadDrop);
 export const loadV2LinkState = later(async () => (await import("./lumendrop")).loadV2LinkState);
 export const escrowSendsLinksHome = later(async () => (await import("./lumendrop")).escrowSendsLinksHome);
 export const loadReclaimableV2 = later(async () => (await import("./lumendrop")).loadReclaimableV2);
