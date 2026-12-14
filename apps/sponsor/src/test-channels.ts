@@ -10,11 +10,13 @@
  *   C  release → reuse         — releasing a channel returns it to the pool
  *   F  disabled when empty     — no CHANNEL_SECRETS ⇒ lease() returns null (fallback path)
  *   G  mainnet needs the store — a pool with only per-isolate leasing disables itself
+ *   10 one bad entry           — is left out and named by its position; the others still serve
  *
  * RUN: pnpm --filter @lumenia/sponsor test:channels   (offline, deterministic)
  */
 import { Keypair } from "@stellar/stellar-sdk";
 import { ACQUIRE_ANY_SCRIPT, ChannelManager, MAX_LEASE_PROBES, defaultLeaseStore, memoryLeaseStore } from "./lib/channels.js";
+import { loadConfig, parseChannelSecrets } from "./lib/config.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 
 let passed = 0;
@@ -281,6 +283,34 @@ async function main() {
     else process.env.KV_REST_API_URL = saved.url;
     if (saved.token === undefined) delete process.env.KV_REST_API_TOKEN;
     else process.env.KV_REST_API_TOKEN = saved.token;
+  }
+
+  console.log("\n[10] one entry that is not a key is left out, and the service still stands");
+  {
+    const [a, b] = makeSecrets(2) as [string, string];
+    const said: string[] = [];
+    const log = console.error;
+    console.error = (m: unknown) => void said.push(String(m));
+    let kept: string[] = [];
+    let again: string[] = [];
+    try {
+      kept = parseChannelSecrets(`${a}, not-a-key ,${b}\n${b.slice(0, -1)}`);
+      again = parseChannelSecrets(`${a}, not-a-key ,${b}\n${b.slice(0, -1)}`);
+    } finally {
+      console.error = log;
+    }
+    ok("the two good keys stay, in order", kept.join() === [a, b].join() && again.length === 2);
+    ok("the log names the positions of the two bad ones, once", said.length === 1 && said[0]!.endsWith("2, 4"), said.join(" | "));
+    ok("and never a secret, nor the text that was pasted", !said.join().includes(a) && !said.join().includes(b.slice(0, -1)) && !said.join().includes("not-a-key"));
+    ok("a pool built from the list serves", (await new ChannelManager(kept, memoryLeaseStore()).lease()) !== null);
+    ok("no list at all is an empty pool, not an error", parseChannelSecrets(undefined).length === 0 && parseChannelSecrets(" , ").length === 0);
+    const saved = { ...process.env };
+    Object.assign(process.env, { STELLAR_NETWORK: "testnet", SPONSOR_SECRET: Keypair.random().secret(), USDC_ISSUER: Keypair.random().publicKey(), CHANNEL_SECRETS: `oops,${a}` });
+    console.error = () => {};
+    const config = loadConfig();
+    console.error = log;
+    process.env = saved;
+    ok("the service's own config reads the list the same way", config.channelSecrets.join() === a);
   }
 
   console.log("\n============================================================");
