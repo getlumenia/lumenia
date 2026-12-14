@@ -74,5 +74,5 @@
   "apps/agent-market test": 70,
   "contracts/lumen-drop-near/contract test": 97,
   "apps/web test:linkcheck": 102,
-  "apps/sponsor test:reservation": 21
+  "apps/sponsor test:reservation": 23
 }

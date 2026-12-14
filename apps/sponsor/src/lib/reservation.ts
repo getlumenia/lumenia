@@ -19,6 +19,7 @@
  * longer than the store's deadline) still stays, on the safe side: it counts too much, never too little.
  */
 import { storeCommands, takeBackInStore, type StoreConn } from "./store-command.js";
+import { StoreTimeoutError } from "./store-fetch.js";
 
 export interface Reservation {
   /** Each counter's total with this reservation in it, in the order asked. */
@@ -60,15 +61,16 @@ export async function reserve(
 ): Promise<Reservation> {
   const receipt = `receipt:${crypto.randomUUID()}`;
   const script = counters.length === 1 ? GIVE_BACK_ONE : GIVE_BACK_TWO;
-  const giveBack = () => takeBackInStore(kv, ["EVAL", script, 1 + counters.length, receipt, ...counters, HELD, String(-amount)], opts.store);
+  const giveBack = (again?: boolean) => takeBackInStore(kv, ["EVAL", script, 1 + counters.length, receipt, ...counters, HELD, String(-amount)], opts.store, again);
 
   const expire = (key: string) => (opts.keepSeconds === undefined ? [] : [["EXPIRE", key, opts.keepSeconds]]);
   const moves = counters.map((key) => [["INCRBY", key, String(amount)], ...expire(key)]);
   try {
     const answers = await storeCommands(kv, [...moves.flat(), ["SET", receipt, HELD, "EX", RECEIPT_SECONDS]], opts.store);
-    return { totals: counters.map((_, i) => totalIn(answers[i * moves[0]!.length], opts.store)), giveBack };
+    return { totals: counters.map((_, i) => totalIn(answers[i * moves[0]!.length], opts.store)), giveBack: () => giveBack() };
   } catch (e) {
-    await giveBack();
+    // The caller is waiting to refuse: a store that already let its whole deadline pass is given one more, not two.
+    await giveBack(!(e instanceof StoreTimeoutError));
     throw e;
   }
 }

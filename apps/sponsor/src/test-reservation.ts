@@ -6,6 +6,7 @@
  */
 import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { reserve } from "./lib/reservation.js";
+import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 
 let pass = 0,
   fail = 0;
@@ -14,7 +15,7 @@ const check = (n: string, ok: boolean, d = "") => {
   ok ? pass++ : fail++;
 };
 
-type Fate = "answered" | "never arrives" | "answer lost";
+type Fate = "answered" | "never arrives" | "answer lost" | "stalls";
 
 /** The store in memory. `fates` says what becomes of each request, in order; the rest are answered. */
 function installStore(...fates: Fate[]) {
@@ -46,12 +47,14 @@ function installStore(...fates: Fate[]) {
     }
     return { error: `UNSUPPORTED ${op}` };
   };
-  globalThis.fetch = (async (_url: string | URL, init?: { body?: string }) => {
+  globalThis.fetch = (async (_url: string | URL, init?: { body?: string; signal?: AbortSignal }) => {
     const commands = JSON.parse(String(init?.body)) as string[][];
     requests.push(commands);
     const fate = fates.shift() ?? "answered";
     if (fate === "never arrives") return new Response("down", { status: 500 });
     const rows = commands.map(run);
+    // Carried out, and then nothing until the caller's own deadline.
+    if (fate === "stalls") return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
     return fate === "answer lost" ? new Response("lost", { status: 500 }) : new Response(JSON.stringify(rows));
   }) as typeof fetch;
   return {
@@ -121,6 +124,16 @@ async function main(): Promise<void> {
     const s = installStore("answer lost", "never arrives", "never arrives");
     const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
     check("with a store that is gone for good, the count stays and the caller is still refused", why !== "" && s.requests.length === 3 && s.values.get("places") === "1");
+  }
+  {
+    const s = installStore("stalls", "stalls", "stalls");
+    const keepAlive = setTimeout(() => {}, 10_000); // Node's deadline timer does not hold the event loop open
+    const t0 = Date.now();
+    const why = await thrown(() => reserve(kv, ["places"], 1n, { store: "test store" }));
+    const took = Date.now() - t0;
+    clearTimeout(keepAlive);
+    check("a store that stalls is given two deadlines in all, not three", /did not answer within/.test(why) && s.requests.length === 2 && took < 2 * STORE_TIMEOUT_MS + 1_000, `${s.requests.length} requests, ${took} ms`);
+    check("and what it carried out without answering is given back", s.values.get("places") === "0" && s.receipts().length === 0, `${s.values.get("places")} held`);
   }
   {
     const s = installStore("answered", "answer lost");

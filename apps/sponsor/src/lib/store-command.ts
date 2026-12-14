@@ -41,12 +41,12 @@ export async function storeCommand(kv: StoreConn, command: StoreCommand, store: 
 /**
  * A command that takes something back and may run twice without harm: a script that acts only while
  * a key still holds this caller's token finds nothing left to do the second time. So it is sent again
- * once when the store does not answer. It never throws: its caller has decided its own answer already.
+ * once when the store does not answer, unless the caller has no time for that (`again`). It never
+ * throws: its caller has decided its own answer already.
  */
-export async function takeBackInStore(kv: StoreConn, command: StoreCommand, store: string): Promise<void> {
-  try {
-    await storeCommand(kv, command, store);
-  } catch {
-    await storeCommand(kv, command, store).catch((e: Error) => console.warn(`[store] not taken back: ${e.message}`));
-  }
+export async function takeBackInStore(kv: StoreConn, command: StoreCommand, store: string, again = true): Promise<void> {
+  const failed = () => storeCommand(kv, command, store).then(() => null, (e: Error) => e);
+  let why = await failed();
+  if (why && again) why = await failed();
+  if (why) console.warn(`[store] not taken back: ${why.message}`);
 }
