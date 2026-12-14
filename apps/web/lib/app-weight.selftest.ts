@@ -184,7 +184,7 @@ async function main(): Promise<void> {
     ok("each one is a function its module exports (the compiler holds that it answers with a promise)", missing.length === 0, missing.map((m) => m[1]).join(" "));
   }
 
-  console.log(`\n${failed === 0 ? "✅" : "❌"} app weight: ${passed} passed, ${failed} failed\n`);
+  console.log(`\n${failed === 0 ? "✅" : "❌"} APP WEIGHT SELF-TEST ${passed}/${passed + failed}\n`);
   if (failed > 0) process.exit(1);
 }
 
