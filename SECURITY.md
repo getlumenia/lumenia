@@ -14,7 +14,7 @@ finding.
 |---|---|---|
 | **Testnet**: `lumenia-sponsor.avakit.workers.dev` + the escrow at `CAMCI5VP...3HP3` (repointed to Circle testnet USDC on 2026-09-06; `CDVZN53V...ST6S` is exit-only) | Free-minted test USDC, no value | Anyone. This is where you should reproduce things. |
 | **Mainnet pilot**: `lumenia-sponsor-mainnet.avakit.workers.dev` + the escrow at `CAC5JYQ2...WGR4` | **Real Circle USDC** | An **owner-approved allowlist only**. Every wallet is admitted by hand; $5 per transfer, up to $25 a day from one sender and $50 a day across the whole pilot, a per-wallet budget of 5 value operations, escrow caps that fail **closed**. As of 2026-08-28: 74 approved wallets, 69 accounts opened, 53 of them funded, 109 real-money transfers. Re-counted from Horizon on 2026-09-06: 76 accounts opened by the sponsor (72 still open, 51 holding real USDC today), 92 USDC-moving operations attributable to the sponsor between 2026-08-24 and 2026-08-30, about **$4.4 moved in total**, of which $2.76 was 69 person-to-person payments with a **median of $0.002** and a maximum of $1.00; 65 of those 69 landed on 2026-08-24 in a scripted coverage run. The counts are real and small: this is a mechanism proven with real money, not volume. |
-| **Open public mainnet** | - | **Not open.** Dropping the allowlist waits only for a written legal opinion; since 2026-10-08 it is one configuration change (`PILOT_MODE`), rehearsed on the deployed testnet Worker on 2026-10-09. Raising the caps materially, and renouncing the escrow's upgrade key, wait for a professional security review and a timelock (see *Current security posture*). |
+| **Open public mainnet** | - | **Not open.** Dropping the allowlist waits only for a written legal opinion; since 2026-10-08 it is one configuration change (`PILOT_MODE`), rehearsed on the deployed testnet Worker on 2026-10-09. Raising the caps materially, and renouncing the escrow's upgrade key, wait for a professional security review (see *Current security posture*). |
 
 ## Reporting a vulnerability
 
@@ -91,9 +91,9 @@ these levels describe **real dollars**, bounded by the caps above.
   audit** by shipping a final wasm with the upgrade entrypoint removed. The honest residual: an
   owner who shipped a malicious wasm would be the one way around that, so the mainnet owner has
   been a **2-of-3 multisig** since 2026-09-18, separate from the always-online sponsor key since
-  2026-08-08. What that does not mean, stated plainly: one person holds all three keys today, and
-  there is **no timelock**, so an owner upgrade is instant. A timelock in front of the multisig is
-  the next governance step.
+  2026-08-08. Every upgrade is **proposed on the ledger and waits seven days** before it can be
+  installed (LumenDrop 0.3.0 and later). What that does not mean, stated plainly: one person holds
+  all three keys today, and the notice only helps somebody who reads it.
 - The sponsor key is still an **environment hot key**. An AWS-KMS Ed25519 signer is code-complete
   behind the same interface (153/153 offline tests on the merged tree of 2026-10-09), and since
   2026-10-08 the sponsor account is configured apart from its signer, so the cutover adds the KMS key
@@ -105,16 +105,16 @@ these levels describe **real dollars**, bounded by the caps above.
 - The link secret that authorizes a claim lives only in the URL fragment and is never sent to
   any server.
 
-### New on testnet since December 2026, not on mainnet until its next release
+### New since December 2026, on both networks
 
 Row by row, with the evidence, in [`evidence/sow3/README.md`](evidence/sow3/README.md). Which version
 runs where right now is read live on the risk page, <https://getlumenia.com/safety>.
 
 - **A seven-day notice in front of every change of the escrow's code** (LumenDrop 0.3.0). An upgrade is
-  proposed on the ledger with the hash of the new code, waits seven days and can be withdrawn. Mainnet
-  gets this with its first install of 0.3.0; until then the "no timelock" above is the truth there.
-- **An expired link goes home with nobody signing, and limits are kept in the contract** (0.4.0,
-  proposed on testnet). Raising a limit needs the same seven days; lowering one is instant.
+  proposed on the ledger with the hash of the new code, waits seven days and can be withdrawn. One that
+  nobody installs within 14 days after that lapses.
+- **An expired link goes home with nobody signing, and limits are kept in the contract** (0.4.0).
+  Raising a limit needs the same seven days; lowering one is instant.
 - **More that the watchdog reads:** the escrow's owner account and its signers against a pinned line,
   the issuer's freeze and clawback flags, the escrow's balance against its own events and every link's
   payments against what was paid into it, expired links that did not go home, and the accounts that
