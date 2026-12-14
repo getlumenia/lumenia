@@ -135,7 +135,8 @@ export async function sweepReturns(
       const outcome = await relayReturn(config, signer, link, channels, deps);
       const move = await applyOutcome(scope, link, outcome, nowSeconds);
       result.looked += 1;
-      if (SUBMITTED.has(outcome.status)) submits += 1;
+      // A return an earlier run sent and this one saw on the ledger cost this run nothing.
+      if (SUBMITTED.has(outcome.status) && !("earlier" in outcome)) submits += 1;
       if (outcome.status === "returned") result.returned += 1;
       if (outcome.status === "unconfirmed") result.unconfirmed += 1;
       if (move === "settled" && outcome.status !== "returned") result.settled += 1;

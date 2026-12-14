@@ -62,6 +62,8 @@ import {
   parseReceipt,
   receiptKey,
   RECEIPT_TTL_SECONDS,
+  sentKey,
+  SENT_TTL_SECONDS,
   type IndexScope,
   type IndexedLink,
 } from "./lib/return-index.js";
@@ -237,6 +239,8 @@ function installStore() {
       }
       case "GET":
         return { result: strings.get(key) ?? null };
+      case "MGET":
+        return { result: [key, ...a].map((k) => strings.get(k) ?? null) };
       case "DEL":
         return { result: strings.delete(key) ? 1 : 0 };
       case "INCR":
@@ -718,6 +722,24 @@ async function main() {
     const done = await relayReturn(TESTNET, recordingSigner().signer, link, undefined, esc.deps());
     check("a settled link: nothing to return", done.status === "nothing" && (done as { why: string }).why === "settled" && esc.calls.send === before.send);
 
+    // The escrow keeps ONE flag for claimed, taken back and returned: only the transaction says which.
+    const lateHash = "5e".repeat(32);
+    const lateLook = { send: esc.calls.send, simulate: esc.calls.simulate };
+    esc.plan.closedAt = T0 - 120;
+    const landedLate = await relayReturn(TESTNET, recordingSigner().signer, { ...link, sent: lateHash }, undefined, esc.deps());
+    esc.plan.closedAt = undefined;
+    check(
+      "a settled link whose earlier return had not been seen to land: that transaction is on the ledger, so it was returned, by it, then",
+      landedLate.status === "returned" && landedLate.hash === lateHash && landedLate.at === T0 - 120 && landedLate.earlier === true && esc.calls.send === lateLook.send && esc.calls.simulate === lateLook.simulate,
+      JSON.stringify(landedLate),
+    );
+    esc.plan.get = () => "FAILED";
+    const lateFailed = await relayReturn(TESTNET, recordingSigner().signer, { ...link, sent: lateHash }, undefined, esc.deps());
+    esc.plan.get = () => "NOT_FOUND";
+    const lateNever = await relayReturn(TESTNET, recordingSigner().signer, { ...link, sent: lateHash }, undefined, esc.deps());
+    esc.plan.get = () => "SUCCESS";
+    check("and when that transaction failed, or never landed, somebody else settled the link: nothing, with no claim about a return", lateFailed.status === "nothing" && lateNever.status === "nothing");
+
     const fresh = esc.add(drop(), { expiry: T0 + 3_600 });
     const early = await relayReturn(TESTNET, recordingSigner().signer, fresh, undefined, esc.deps());
     check("before its expiry (plus the grace): not due, with the second it becomes due", early.status === "not-due" && (early as { dueAt: number }).dueAt === T0 + 3_600 + RETURN_GRACE_SECONDS);
@@ -869,7 +891,24 @@ async function main() {
     check("nothing to return keeps a receipt that says so, with no hash", (await lookupLink(SCOPE, gone)).receipt?.status === "nothing");
     const waiting = await fresh();
     await applyOutcome(SCOPE, waiting, { status: "unconfirmed", hash: "cd".repeat(32) }, T0);
-    check("an undecided return keeps no receipt: only the ledger can say it landed", (await lookupLink(SCOPE, waiting)).receipt === null);
+    const undecided = await lookupLink(SCOPE, waiting);
+    check("an undecided return keeps no receipt: only the ledger can say it landed", undecided.receipt === null);
+    check(
+      "its hash is kept beside the row for the next look, for as long as the RPC remembers transactions",
+      undecided.indexed && undecided.sent === "cd".repeat(32) && kv.ttl(sentKey(SCOPE, waiting)) === SENT_TTL_SECONDS && (await dueLinks(SCOPE, T0 + RETURN_UNDECIDED_WAIT_SECONDS, 10)).find((d) => d.linkHex === waiting.linkHex)?.sent === "cd".repeat(32),
+      JSON.stringify(undecided),
+    );
+    await applyOutcome(SCOPE, waiting, { status: "unconfirmed", hash: "ef".repeat(32) }, T0);
+    check("a later undecided return replaces it (the earlier one is past its time bound by then)", (await lookupLink(SCOPE, waiting)).sent === "ef".repeat(32));
+    await applyOutcome(SCOPE, waiting, { status: "failed", hash: "aa".repeat(32) }, T0);
+    check("a return that was included and refused leaves no hash behind as if it might have landed", (await lookupLink(SCOPE, waiting)).sent === "ef".repeat(32));
+    await applyOutcome(SCOPE, waiting, { status: "returned", hash: "ef".repeat(32), at: T0 + 9, earlier: true }, T0 + 400);
+    const closedLook = await lookupLink(SCOPE, waiting);
+    check(
+      "settled: the hash beside the row is gone, and the receipt keeps the ledger's second, not the look's",
+      !closedLook.indexed && closedLook.sent === null && !kv.strings.has(sentKey(SCOPE, waiting)) && closedLook.receipt?.status === "returned" && closedLook.receipt.at === T0 + 9,
+      JSON.stringify(closedLook),
+    );
     check(
       "a stored receipt is read strictly: a bad hash, a missing second or a stranger's shape is no receipt",
       parseReceipt(JSON.stringify({ status: "returned", hash: "AB".repeat(32), at: 1 })) === null &&
@@ -932,6 +971,27 @@ async function main() {
     const unseen = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { noStamp: true, log: () => undefined }, esc.deps());
     esc.plan.get = () => "SUCCESS";
     check("a return not seen to land ends the run (the next one would share its sequence), its row deferred", unseen.looked === 1 && unseen.unconfirmed === 1 && /not seen to land/.test(unseen.stopped ?? "") && kv.score(dueKey(SCOPE), memberOf(x)) === T0 + RETURN_UNDECIDED_WAIT_SECONDS);
+
+    // The ledger took that return a moment after the window closed. The run that looks again says so,
+    // with the hash, and still has its own two returns to send.
+    esc.links.get(x.linkHex)!.settled = true;
+    const firstHash = (await lookupLink(SCOPE, x)).sent;
+    // Two more links that can go home stand behind it, so a run that counted it would send only one.
+    const z = esc.add(drop(), { expiry: T0 - 400 });
+    await deferLink(SCOPE, y, T0 + RETURN_UNDECIDED_WAIT_SECONDS + 10);
+    await recordLink(SCOPE, z, T0 + RETURN_UNDECIDED_WAIT_SECONDS + 20);
+    nowSeconds = T0 + RETURN_UNDECIDED_WAIT_SECONDS + 60;
+    esc.plan.closedAt = T0 + 21;
+    const lateLines: string[] = [];
+    const looksAgain = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { noStamp: true, log: (l) => lateLines.push(`${l.link} ${l.status} ${l.hash ?? ""}`) }, esc.deps());
+    esc.plan.closedAt = undefined;
+    nowSeconds = T0;
+    const kept = (await lookupLink(SCOPE, x)).receipt;
+    check(
+      "the next run finds it settled by that very transaction: returned, with its hash and the ledger's second, and it costs the run none of its returns",
+      looksAgain.looked === 3 && looksAgain.returned === 3 && looksAgain.stopped === undefined && kept?.status === "returned" && kept.hash === firstHash && kept.at === T0 + 21 && lateLines.some((l) => l === `${x.linkHex.slice(0, 8)} returned ${firstHash}`),
+      JSON.stringify({ looksAgain, kept, lateLines }),
+    );
 
     kv.state.down = "throw";
     const storeDown = await sweepReturns(TESTNET, recordingSigner().signer, undefined, { log: () => undefined }, esc.deps());
@@ -1008,6 +1068,19 @@ async function main() {
     const again = await call({ linkHex: slow.linkHex, kind: "drop" });
     check("sent and not seen to land: 202 with the hash", first.http === 202 && first.body.status === "unconfirmed" && !!first.body.hash);
     check("asked again at once: 200 waiting, and NO second transaction (one link is never paid for twice)", again.http === 200 && again.body.status === "waiting" && esc.calls.send === sends && again.body.dueAt === T0 + RETURN_UNDECIDED_WAIT_SECONDS);
+    esc.links.get(slow.linkHex)!.settled = true; // the ledger took it a moment after the window closed
+    nowSeconds = T0 + RETURN_UNDECIDED_WAIT_SECONDS;
+    esc.plan.closedAt = T0 + 22;
+    const cameHome = await call({ linkHex: slow.linkHex, kind: "drop" });
+    const fromReceipt = await call({ linkHex: slow.linkHex, kind: "drop" });
+    esc.plan.closedAt = undefined;
+    nowSeconds = T0;
+    check(
+      "asked once the wait is over: 200 returned, with the hash the first answer named and the ledger's second, and still no second transaction",
+      cameHome.http === 200 && cameHome.body.status === "returned" && cameHome.body.hash === first.body.hash && cameHome.body.at === T0 + 22 && esc.calls.send === sends,
+      JSON.stringify(cameHome.body),
+    );
+    check("and the receipt says the same from then on", JSON.stringify(fromReceipt) === JSON.stringify(cameHome));
 
     const twice = esc.add(drop(), { expiry: T0 - 600 });
     await recordLink(SCOPE, twice, T0 - 600);

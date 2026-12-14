@@ -21,13 +21,17 @@
  * (lib/soroban-relay.ts, lib/caps.ts). Without that boundary anybody could fund ten thousand
  * one-stroop links with their own XLM and have the sponsor pay the fee of sending each one back.
  *
- * SHAPE (one Upstash sorted set per network and escrow, plus two small companions):
+ * SHAPE (one Upstash sorted set per network and escrow, plus small companions):
  *   v2ret:<net>:<contract>:due      member "<d|p>:<link hex>", score = the unix second it is next
  *                                   looked at: its expiry at first, later the end of a wait
  *   v2ret:<net>:<contract>:tries    the same member, score = how many times it could not be returned
  *   v2ret:<net>:<contract>:parked   members that used up their tries; nothing reads them on a
  *                                   schedule, `/health` counts them so an operator sees them
- * A row leaves all three the moment the ledger shows nothing left to return.
+ *   v2ret:<net>:<contract>:sent:<member>  the hash of a return that was sent and not seen to land,
+ *                                   so the next look can tell that it did (`SENT_TTL_SECONDS`)
+ *   v2ret:<net>:<contract>:done:<member>  what became of a settled link (`RECEIPT_TTL_SECONDS`)
+ * A row leaves the three sets, and its `sent` key goes, the moment the ledger shows nothing left to
+ * return.
  *
  * Every function is ONE store round trip (a pipeline), through `storeFetch` and its deadline, and
  * throws on a store error: each caller documents what it does then (the deposit relay ignores it,
@@ -90,8 +94,13 @@ export const sweepStampKey = (scope: IndexScope): string => `${base(scope)}:last
 /** What became of a link this index settled: one key per link, kept for `RECEIPT_TTL_SECONDS`. */
 export const receiptKey = (scope: IndexScope, link: IndexedLink): string => `${base(scope)}:done:${memberOf(link)}`;
 
+/** The return of a link that was sent and not seen to land: its transaction hash, kept until the link is settled. */
+export const sentKey = (scope: IndexScope, link: IndexedLink): string => `${base(scope)}:sent:${memberOf(link)}`;
+
 /** Ninety days: long past any link's seven-day life, so the sender's app can still show the return. */
 export const RECEIPT_TTL_SECONDS = 90 * 86_400;
+/** Seven days: the RPC keeps about a week of transactions, and the next look comes five minutes after the send. */
+export const SENT_TTL_SECONDS = 7 * 86_400;
 
 /**
  * What the index learned when it settled a link. `returned` carries the transaction that sent the
@@ -105,6 +114,9 @@ export type ReturnReceipt =
   | { status: "nothing"; why: "not-found" | "settled"; at: number };
 
 const HASH_HEX = /^[0-9a-f]{64}$/;
+
+/** A stored transaction hash, read back strictly, or null. */
+const hashOf = (raw: unknown): string | null => (typeof raw === "string" && HASH_HEX.test(raw) ? raw : null);
 
 /** A stored receipt, read back strictly: anything that is not one is no receipt at all. */
 export function parseReceipt(raw: unknown): ReturnReceipt | null {
@@ -177,9 +189,15 @@ export async function recordLink(scope: IndexScope, link: IndexedLink, expirySec
 export interface DueLink extends IndexedLink {
   /** The second this row asked to be looked at. */
   dueAt: number;
+  /** An earlier return of it that was sent and not seen to land: its hash, or null. */
+  sent: string | null;
 }
 
-/** The rows whose time has come, oldest first, at most `limit`. Rows this module did not write are skipped. */
+/**
+ * The rows whose time has come, oldest first, at most `limit`. Rows this module did not write are
+ * skipped. A second round trip, made only when something is due, reads which of them already have a
+ * return on the network.
+ */
 export async function dueLinks(scope: IndexScope, nowSeconds: number, limit: number): Promise<DueLink[]> {
   const [rows] = await pipeline([["ZRANGEBYSCORE", dueKey(scope), "-inf", seconds(nowSeconds, "now"), "WITHSCORES", "LIMIT", 0, limit]]);
   const flat = Array.isArray(rows) ? rows : [];
@@ -188,13 +206,19 @@ export async function dueLinks(scope: IndexScope, nowSeconds: number, limit: num
   for (let i = 0; i + 1 < flat.length; i += 2) {
     const link = linkOfMember(flat[i]);
     const dueAt = numberOf(flat[i + 1]);
-    if (link && dueAt !== null) out.push({ ...link, dueAt });
+    if (link && dueAt !== null) out.push({ ...link, dueAt, sent: null });
     else if (!link && typeof flat[i] === "string") foreign.push(flat[i] as string);
   }
   // Only this module writes the set, so a member it cannot read is damage. Left in place it would sit
   // at the head of every read and take one of every run's `limit` places for ever, so it goes here.
   // Best effort: a failed removal only means the next read tries again.
   if (foreign.length > 0) await pipeline([["ZREM", dueKey(scope), ...foreign]]).catch(() => undefined);
+  if (out.length > 0) {
+    const [hashes] = await pipeline([["MGET", ...out.map((link) => sentKey(scope, link))]]);
+    out.forEach((link, i) => {
+      link.sent = hashOf(Array.isArray(hashes) ? hashes[i] : null);
+    });
+  }
   return out;
 }
 
@@ -207,19 +231,22 @@ export interface LinkLookup {
   dueAt: number | null;
   /** What became of it, when the index already settled it (then it is no longer listed). */
   receipt: ReturnReceipt | null;
+  /** A return of it that was sent and not seen to land: its hash, or null. */
+  sent: string | null;
 }
 
 /** Whether a link is listed, for the route's policy check. */
 export async function lookupLink(scope: IndexScope, link: IndexedLink): Promise<LinkLookup> {
   const member = memberOf(link);
-  const [due, parked, done] = await pipeline([
+  const [due, parked, done, sent] = await pipeline([
     ["ZSCORE", dueKey(scope), member],
     ["ZSCORE", parkedKey(scope), member],
     ["GET", receiptKey(scope, link)],
+    ["GET", sentKey(scope, link)],
   ]);
   const dueAt = numberOf(due);
   const isParked = numberOf(parked) !== null;
-  return { indexed: dueAt !== null || isParked, parked: isParked, dueAt, receipt: parseReceipt(done) };
+  return { indexed: dueAt !== null || isParked, parked: isParked, dueAt, receipt: parseReceipt(done), sent: hashOf(sent) };
 }
 
 /**
@@ -232,6 +259,7 @@ export async function settleLink(scope: IndexScope, link: IndexedLink, receipt?:
     ["ZREM", dueKey(scope), member],
     ["ZREM", triesKey(scope), member],
     ["ZREM", parkedKey(scope), member],
+    ["DEL", sentKey(scope, link)],
   ];
   if (receipt) cmds.push(["SET", receiptKey(scope, link), JSON.stringify(receipt), "EX", RECEIPT_TTL_SECONDS]);
   await pipeline(cmds);
@@ -241,9 +269,16 @@ export async function settleLink(scope: IndexScope, link: IndexedLink, receipt?:
  * Look at a waiting row again at `untilSeconds`, with no try counted: the link is fine and simply
  * not ready (not expired by the ledger's clock, or a return of it is still undecided). `XX`: a row
  * that was settled or parked in the meantime is not brought back.
+ *
+ * `sentHash` is the return that is still undecided. The escrow keeps one flag for claimed, taken back
+ * and returned, so without the hash the next look finds a settled link and cannot say that this very
+ * transaction settled it, and the sender never sees "came back to you". A later undecided return
+ * replaces it: by then the earlier one is past its time bound and can no longer land.
  */
-export async function deferLink(scope: IndexScope, link: IndexedLink, untilSeconds: number): Promise<void> {
-  await pipeline([["ZADD", dueKey(scope), "XX", seconds(untilSeconds, "the wait"), memberOf(link)]]);
+export async function deferLink(scope: IndexScope, link: IndexedLink, untilSeconds: number, sentHash?: string): Promise<void> {
+  const cmds: Array<Array<string | number>> = [["ZADD", dueKey(scope), "XX", seconds(untilSeconds, "the wait"), memberOf(link)]];
+  if (hashOf(sentHash)) cmds.push(["SET", sentKey(scope, link), sentHash!, "EX", SENT_TTL_SECONDS]);
+  await pipeline(cmds);
 }
 
 /**

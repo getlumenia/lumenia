@@ -105,9 +105,10 @@ export type LinkState =
 export type ReturnOutcome =
   /**
    * The money is back with the sender; `hash` is the transaction that carried it and `at` the second
-   * its ledger closed, when the RPC named one.
+   * its ledger closed, when the RPC named one. `earlier`: a return sent by an earlier look, seen to
+   * have landed by this one, which sent nothing itself.
    */
-  | { status: "returned"; hash: string; at?: number }
+  | { status: "returned"; hash: string; at?: number; earlier?: true }
   /** Accepted by the network and not seen to land inside the window. It may still land. */
   | { status: "unconfirmed"; hash: string }
   /** Included and failed on the ledger (somebody else settled the link first). The fee was paid. */
@@ -318,11 +319,15 @@ const NOT_EXPIRED = /Error\(Contract, #4\)/;
  * bounds, charges, signs and sends one `return_*` call, sourced by a leased channel when the pool
  * is on (fee-bumped by the sponsor) and by the sponsor itself otherwise, exactly as the claim relay
  * sources its call. Throws only for a fault of the run (RPC, signer, configuration).
+ *
+ * `link.sent` is an earlier return of the link that was sent and not seen to land. When the escrow
+ * reads as settled, that transaction is looked up: if the ledger holds it, it is what settled the
+ * link, and the answer is `returned` with its hash instead of `nothing`.
  */
 export async function relayReturn(
   config: SponsorConfig,
   signer: SponsorSigner,
-  link: IndexedLink,
+  link: IndexedLink & { sent?: string | null },
   channels?: ChannelManager,
   deps: ReturnDeps = {},
 ): Promise<ReturnOutcome> {
@@ -341,7 +346,13 @@ export async function relayReturn(
     throw e;
   }
   if (state.state === "missing") return { status: "nothing", why: "not-found" };
-  if (state.state === "settled") return { status: "nothing", why: "settled" };
+  if (state.state === "settled") {
+    if (link.sent) {
+      const got = await server.getTransaction(link.sent);
+      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { ...returnedBy(link.sent, got), earlier: true };
+    }
+    return { status: "nothing", why: "settled" };
+  }
   const dueAt = state.expiry + RETURN_GRACE_SECONDS;
   if (Math.floor(now / 1000) < dueAt) return { status: "not-due", dueAt };
 
@@ -453,8 +464,12 @@ export async function applyOutcome(scope: IndexScope, link: IndexedLink, outcome
       await settleLink(scope, link, { status: "nothing", why: outcome.why, at: nowSeconds });
       return "settled";
     case "unconfirmed":
+      // The next look reads the record: settled if the return landed (or somebody else's did), due again
+      // if not. The hash stays beside the row, so a settled record can be told to be this return's work.
+      await deferLink(scope, link, nowSeconds + RETURN_UNDECIDED_WAIT_SECONDS, outcome.hash);
+      return "deferred";
     case "failed":
-      // The next look reads the record: settled if the return landed (or somebody else's did), due again if not.
+      // Included and refused: somebody else settled the link first, or the next look finds it open again.
       await deferLink(scope, link, nowSeconds + RETURN_UNDECIDED_WAIT_SECONDS);
       return "deferred";
     case "not-due":
@@ -583,7 +598,7 @@ export async function returnRouteHandler(
   if (!giveBack) return { http: 503, body: { status: "busy", error: "this link is being sent back right now; try again shortly" } };
   let outcome: ReturnOutcome;
   try {
-    outcome = await relayReturn(config, signer, link, channels, deps);
+    outcome = await relayReturn(config, signer, { ...link, sent: listed.sent }, channels, deps);
     try {
       /* A parked link somebody asked for by name gets one more scheduled life when the try shows it
        * is still open and still blocked; any other outcome is applied as the scheduled run applies it. */
