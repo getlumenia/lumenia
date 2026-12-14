@@ -172,11 +172,11 @@ export const REDACTED = "request failed";
 /**
  * A 400 that is one of the sponsor's stated refusals, all raised before the submit: on mainnet any
  * words but the redaction; on testnet, where every reason is shown, only the deposit refusals we
- * know (apps/sponsor/src/lib/soroban-relay.ts, PublicRefusal).
+ * know (apps/sponsor/src/lib/soroban-relay.ts and client-signed.ts, PublicRefusal).
  */
 function isStatedRefusal(reason: string, mainnet: boolean): boolean {
   if (!reason || reason === REDACTED) return false;
-  return mainnet || /^(canary cap:|a group link|each share is below|today's sponsor fee budget is spent)/i.test(reason);
+  return mainnet || /^(canary cap:|a group link|each share is below|today's sponsor fee budget is spent|that transaction (is not signed|has expired))/i.test(reason);
 }
 
 /**
@@ -196,6 +196,7 @@ function statedRefusal(reason: string): { code: ErrorCode; message: string } {
   const wait = sponsorWait(why);
   if (wait) return wait;
   if (/fail-closed/i.test(why)) return { code: "halted", message: MESSAGES.halted };
+  if (/has expired; build and sign/i.test(why)) return { code: "sponsor-refused", message: copy.sendRefusals.tooLate };
   if (/per-drop cap/i.test(why)) return { code: "over-cap", message: MESSAGES["over-cap"] };
   // One sender's share of the day (MAX_DAY_USDC_PER_SENDER): a smaller amount may still fit today.
   if (/per-sender limit/i.test(why)) return { code: "over-cap", message: senderDayRefusal(why) };

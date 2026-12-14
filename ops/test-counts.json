@@ -63,7 +63,7 @@
   "contracts/lumen-drop-commit test": 22,
   "apps/extension test:url": 359,
   "apps/extension test:links": 259,
-  "apps/extension test:send": 292,
+  "apps/extension test:send": 296,
   "apps/extension test:session": 54,
   "apps/extension test:restore": 105,
   "apps/extension test:security": 34,
