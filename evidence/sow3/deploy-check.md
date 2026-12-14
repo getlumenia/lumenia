@@ -29,3 +29,17 @@ Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and 
 | alerting is configured | pass | configured |
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-14T05:00:21.327Z, deploy 2026-12-14T04:54:35Z |
+
+## testnet, version e708fcd5-5af9-43b8-b899-a32c22a79a74, checked 2026-12-14 06:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=e708fcd5-5af9-43b8-b899-a32c22a79a74 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-14T06:00:21.317Z, deploy 2026-12-14T05:47:20Z |
