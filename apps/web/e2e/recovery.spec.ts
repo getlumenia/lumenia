@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext } from "@playwright/test";
 import { expectMoneyLanded } from "./landed";
 import { mintClaimLink, usd } from "./mintLink";
+import { rewriteSponsor } from "./sponsorRewrite";
 
 /**
  * Recovery live-flow regression (Stage 3) — the funds-permanence promise end to end in a real
@@ -44,7 +45,7 @@ async function stubRecovery(context: BrowserContext, sponsorOrigin: string): Pro
   );
 }
 
-/** The short address the /account page prints (G6chars…6chars) — our "same account" fingerprint. */
+/** The short address the /account page prints (six characters, three dots, six), our "same account" fingerprint. */
 async function readAccountShort(page: import("@playwright/test").Page): Promise<string> {
   await page.goto(`${WEB}/account`, { waitUntil: "domcontentloaded" });
   const mono = page.locator("p.font-mono").first();
@@ -65,6 +66,8 @@ test("recovery: back up with a password → restore on a fresh device → same a
 
   // ---- Context A: a real device that claims money + backs it up ----
   const ctxA = await browser.newContext();
+  // The stub is registered after the rewrite on purpose: Playwright asks the newest route first.
+  await rewriteSponsor(ctxA);
   await stubRecovery(ctxA, SPONSOR);
   const a = await ctxA.newPage();
   a.on("pageerror", (e) => console.log("[A pageerror]", e.message));
@@ -78,7 +81,7 @@ test("recovery: back up with a password → restore on a fresh device → same a
   await expectMoneyLanded(a);
 
   const shortA = await readAccountShort(a);
-  expect(shortA).toMatch(/^G.{5}….{6}$/);
+  expect(shortA).toMatch(/^G.{5}\.{3}.{6}$/);
 
   // Back up: email → code → password. (The "Send me a code" step, then the code+password step.)
   /* The "Back up your money" line is a HEADING, not a button — /account was restructured and this
@@ -100,12 +103,15 @@ test("recovery: back up with a password → restore on a fresh device → same a
   // Name the real cause in seconds if this form ever grows another required field.
   await expect(backUp).toBeEnabled({ timeout: 10_000 });
   await backUp.click();
-  await expect(a.getByText(/backed up/i)).toBeVisible({ timeout: 30_000 });
+  /* The whole success sentence. "backed up" alone is also part of the line that says the account is
+     NOT backed up yet, so the step used to pass before anything had been stored. */
+  await expect(a.getByText(/your money is backed up/i)).toBeVisible({ timeout: 30_000 });
   expect(storedBox, "the sealed box reached the (stubbed) server").toBeTruthy();
   await ctxA.close();
 
   // ---- Context B: a FRESH device (no keystore) that restores ----
   const ctxB = await browser.newContext();
+  await rewriteSponsor(ctxB);
   await stubRecovery(ctxB, SPONSOR);
   const b = await ctxB.newPage();
   b.on("pageerror", (e) => console.log("[B pageerror]", e.message));
