@@ -1288,7 +1288,7 @@ await provenanceRefused("a fee bump that names the sponsor, signed by somebody e
   await provenanceAccepted("KMS mode, the route names its live signer: a fee bump signed by that key is accepted", byKms, { config: KMS_MODE, sponsorKeys: [kmsKey.publicKey()] });
   await provenanceAccepted("...and one the account's own key signed before the cutover still is", burnEnvelope(), { config: KMS_MODE, sponsorKeys: [kmsKey.publicKey()] });
   await provenanceRefused("...one signed by a key that is neither: declined", burnEnvelope({ signedBy: mallory }), "declined", NOT_RELAYED, { config: KMS_MODE, sponsorKeys: [kmsKey.publicKey()] });
-  await provenanceAccepted("KMS mode with no signer named (the sweep): the hash alone binds the envelope to the burn", byKms, { config: KMS_MODE });
+  await provenanceAccepted("KMS mode with no signer named (a signer outage): the hash alone binds the envelope to the burn", byKms, { config: KMS_MODE });
   await provenanceRefused("...where an envelope with no signature at all is still declined", burnEnvelope({ signedBy: null }), "declined", NOT_RELAYED, { config: KMS_MODE });
   await provenanceRefused("...and so is another burn's envelope under the hash asked", byKms, "declined", NOT_RELAYED, { config: KMS_MODE, asked: hashOf(60) });
   await provenanceRefused("outside KMS mode a key the caller did not name and the config does not hold signs for nobody: declined", byKms, "declined", NOT_RELAYED);
@@ -2000,6 +2000,25 @@ section("12. the sweep (POST /cctp-burn lists, the 15-minute run mints)");
     check("the undecided burn landed after all: the sweep mints it", landed.minted === 1 && base.sends.length === 1 && !isListed(98), js(landed));
   }
 
+  {
+    // KMS mode: the sweep names its live signer (worker.ts), so a listed burn is held to that key's
+    // signature, as on the status route. It used to rest on the burn's hash alone.
+    const kmsKey = Keypair.random();
+    const KMS_MODE = { ...TESTNET, sponsorSecret: "" };
+    const sweepOf = async (signedBy: Keypair): Promise<{ report: Awaited<ReturnType<typeof bm.runBaseMintSweep>>; listed: number }> => {
+      world();
+      const env = burnEnvelope({ signedBy, seq: 103 });
+      iris.set(envHash(env), complete(msg({ nonce: 103 })));
+      await bm.notePlainBurn("testnet", envHash(env), CLOCK0);
+      const report = await bm.runBaseMintSweep(KMS_MODE, { ...deps({ stellarRpc: provRpc(env).server }), sponsorKeys: [kmsKey.publicKey()] });
+      return { report, listed: kv.zsets.get(PENDING_KEY)?.size ?? 0 };
+    };
+    const ours = await sweepOf(kmsKey);
+    check("KMS mode: a listed burn that the named signer's key relayed is minted by the sweep", ours.report.minted === 1 && base.sends.length === 1 && ours.listed === 0, js(ours));
+    const strange = await sweepOf(mallory);
+    check("...and one signed by another key is not: nothing sent, forgotten", strange.report.minted === 0 && base.sends.length === 0 && strange.listed === 0, js(strange));
+  }
+
   world();
   const st97 = await bm.withWorkerMint(TESTNET, await attested(97), deps());
   await bm.notePlainBurn("testnet", hashOf(97), CLOCK0);
@@ -2200,6 +2219,10 @@ section("13. the Worker routes and the cron");
   check(
     "worker.ts: the status route answers through withWorkerMint and names its live signer's key, the quote answers with workerMintsAvailable",
     /withWorkerMint\(config, status, \{ sponsorKeys: \[signer\.publicKey\(\)\] \}\)/.test(src) && /workerMints: \(\) => workerMintsAvailable\(config\)/.test(src),
+  );
+  check(
+    "worker.ts: the sweep names its live signer's key as well, and nobody while the signer cannot be built",
+    /const signerKey = await getServiceAsync\(\)\.then\(\s*\(svc\) => svc\.signer\.publicKey\(\),\s*\(\) => undefined,\s*\);[\s\S]{0,160}runBaseMintSweep\(config, signerKey \? \{ sponsorKeys: \[signerKey\] \} : \{\}\)/.test(src),
   );
   {
     // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's.

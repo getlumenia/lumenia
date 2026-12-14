@@ -111,9 +111,8 @@
  *     endpoint whose pending count does not include it, lets the next mint sign the same EVM nonce.
  *     Only one of the two can land; the other is given back as dead two minutes after its send;
  *   - a sponsor signing key replaced between a burn's relay and its mint: guard 5 declines that burn.
- *     And under a KMS signer the sweep cannot name the signing key (it reads only burns this Worker
- *     listed itself), nor can the status route while that signer cannot be built: there guard 5
- *     rests on the hash alone.
+ *     And while a KMS signer cannot be built, neither the status route nor the sweep can name the
+ *     signing key: there guard 5 rests on the hash alone.
  *
  * Env: CCTP_BASE_MINTER_KEY (secret), CCTP_BASE_RPC_URL (the status reader's own, default the
  * pinned public endpoint), CCTP_BASE_MAX_GAS_PRICE_GWEI (default 0.1 on mainnet, 1 on testnet),
@@ -671,8 +670,8 @@ function isPlainBurn(tx: Transaction, pins: CctpOutPins): boolean {
 
 /**
  * The public keys known to sign for the sponsor account: the account's own, the env signer's, and
- * any the caller names (the status route names its live signer). Null when this isolate cannot name
- * the signer at all: KMS mode (the config carries no secret) with no key named, the sweep's case.
+ * any the caller names (the status route and the sweep name their live signer). Null when this isolate
+ * cannot name the signer at all: KMS mode (the config carries no secret) while that signer cannot be built.
  * A name that is not a public key names nobody: the stand-in service of a signer outage answers ""
  * for its key, and counting that as a name would decline every burn the KMS key relayed.
  */
@@ -711,8 +710,7 @@ function signedByOneOf(fb: FeeBumpTransaction, publicKeys: string[]): boolean {
  * a fee bump's hash commits to its fee source and to the whole inner transaction, so no endpoint can
  * answer with another burn's envelope, or with one that merely names the sponsor. And it must carry
  * a signature of a key that signs for the sponsor, wherever this isolate can name those keys
- * (`sponsorSigners`; in KMS mode the sweep cannot, and reads only hashes this Worker listed itself,
- * nor can the status route while the signer cannot be built).
+ * (`sponsorSigners`; in KMS mode it cannot while the signer cannot be built).
  * A key rotated out since the burn was relayed is not known here: such a burn is declined, and
  * anyone can still submit its mint with the message and attestation the status answer carries.
  */

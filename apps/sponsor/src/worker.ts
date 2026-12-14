@@ -1829,8 +1829,15 @@ async function runBaseMintSweepJob(): Promise<void> {
   try {
     const { config } = serviceConfigFromEnv();
     if (!cctpBurnEnabled(config.network)) return;
+    // The live signer's key, so the mint can check whose signature a listed burn's fee bump carries, as
+    // the status route does. The return sweep just before this has built the service already; while the
+    // signer cannot be built nobody is named and the burn's hash decides.
+    const signerKey = await getServiceAsync().then(
+      (svc) => svc.signer.publicKey(),
+      () => undefined,
+    );
     // Iris at its pinned URL, as GET /cctp-burn/status reads it.
-    const run = await runBaseMintSweep(config);
+    const run = await runBaseMintSweep(config, signerKey ? { sponsorKeys: [signerKey] } : {});
     console.log(
       `[base-mint-sweep] looked at ${run.looked}: ${run.minted} minted, ${run.submitted} submitted, ${run.forgotten} forgotten` +
         `${run.skipped ? `; skipped: ${run.skipped}` : ""}${run.stopped ? `; stopped: ${run.stopped}` : ""}`,
