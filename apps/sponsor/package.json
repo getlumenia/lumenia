@@ -93,7 +93,8 @@
     "page": "tsx src/cli/page.ts",
     "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts",
     "spike8:cctp-base-mint": "tsx src/spike8-cctp-base-mint.ts",
-    "spike13": "tsx src/spike13-base-endpoint.ts"
+    "spike13": "tsx src/spike13-base-endpoint.ts",
+    "spike14": "tsx src/spike14-closed-tab-mint.ts"
   },
   "dependencies": {
     "@lumenia/near": "workspace:*",
