@@ -1,6 +1,6 @@
 # Mainnet Worker: what the new code would do on its first run
 
-Read-only, 2026-12-14, commit `7356845`. Nothing was deployed, signed or written. The mainnet Worker
+Read-only, 2026-12-14, the tree of commit `400525c`. Nothing was deployed, signed or written. The mainnet Worker
 still runs the 2026-10-10 build (`dd9408b4`).
 
 The new watchdog can halt the sponsor by itself, so the question before the deploy is whether
