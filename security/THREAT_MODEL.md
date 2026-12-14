@@ -206,7 +206,7 @@ Trust boundaries:
 | A4 | The sponsor key, the channel-account keys and the sponsor's XLM float. |
 | A5 | The owner keys: code, pause, limits and ownership. |
 | A6 | Worker secrets: the store token, the mail key, the sponsor secret and the approval-link key. Where it is set, the Base minter key and the ETH it holds for gas; it never holds a user's USDC. |
-| A7 | Personal data: email addresses (one-time codes, pilot requests, waitlist) and names linked to addresses. |
+| A7 | Personal data: email addresses (one-time codes, pilot requests, waitlist), the contact somebody may leave with a problem report, and names linked to addresses. |
 | A8 | The availability of claims and returns, and the integrity of monitoring. |
 
 ### 1.5 Assumptions and scope
@@ -753,6 +753,8 @@ remains.
     end at 5,000 each from the next release on (P1-17) and take at most 100 new addresses a day from
     one connection (PK-40).
   - It also holds names linked to addresses.
+  - A problem report keeps the contact its writer typed, if any. The newest 2,000 reports are kept,
+    with no end date, and one the store cannot take is written into the Worker's log instead.
   - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string until the next
     release, which sends it after the `#` (P1-19). Neither network offers a provider sign-in today.
   - A pending pilot status has no expiry (P1-13).
@@ -829,8 +831,8 @@ remains.
   - Metered routes write to the store even when they answer 429. An unauthenticated flood can
     therefore spend the store's command quota and fail mainnet's pilot and caps closed. This needs
     a rate rule at the edge (S5, owner action).
-  - Some store calls still have no deadline: names, identity links, backups, feedback, the waitlist
-    and the demo pool.
+  - In the Workers that run today some store calls have no deadline: names, identity links, backups,
+    feedback, the waitlist and the stock of demo links. The next release gives each the same 2 seconds.
   - P0-15, S2 and S3 are not deployed on mainnet.
 
 **DoS.5, provider outage or protocol change (Medium)**
