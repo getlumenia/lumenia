@@ -267,14 +267,14 @@ const httpServer = createServer(async (req, res) => {
 
     if (method === "POST" && url === "/demo-link") {
       if (!faucet) return send(res, 503, { error: "demo not configured" });
-      const rl = await enforceRateLimit(clientIp(req));
+      const rl = await enforceRateLimit(clientIp(req), undefined, { ipPrefix: "demo:" });
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const result = await demoLinkHandler(server, config, faucet);
       return send(res, 200, result);
     }
 
     if (method === "POST" && url === "/waitlist") {
-      const rl = await enforceRateLimit(clientIp(req));
+      const rl = await enforceRateLimit(clientIp(req), undefined, { ipPrefix: "wl:" });
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const body = (await readJson(req)) as { list?: string; email?: string };
       if (!body.list || !body.email) return send(res, 400, { error: "list and email are required" });
@@ -311,7 +311,7 @@ const httpServer = createServer(async (req, res) => {
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const body = (await readJson(req)) as { email?: unknown; purpose?: unknown };
       try {
-        await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery");
+        await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery", clientIp(req));
       } catch (e) {
         if (isOtpBudgetExceeded(e)) return send(res, 429, OTP_BUDGET_BODY);
         throw e;
@@ -334,7 +334,7 @@ const httpServer = createServer(async (req, res) => {
       if (present(body.ticket)) {
         if (!(await consumeRecoveryTicket(body.ticket, body.id))) return send(res, 401, { error: "invalid or expired code" });
       } else {
-        const verdict = await verifyOtpDetailed(body.id, body.code);
+        const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(req));
         if (verdict === "budget") return send(res, 429, OTP_BUDGET_BODY);
         if (verdict !== "ok") return send(res, 401, { error: "invalid or expired code" });
       }
@@ -377,7 +377,7 @@ const httpServer = createServer(async (req, res) => {
       const rl = await enforceRateLimit(clientIp(req), undefined, { ipPrefix: "rec:" });
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const body = (await readJson(req)) as { id?: unknown; code?: unknown };
-      const verdict = await verifyOtpDetailed(body.id, body.code);
+      const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(req));
       if (verdict === "budget") return send(res, 429, OTP_BUDGET_BODY);
       if (verdict !== "ok") return send(res, 401, { error: "invalid or expired code" });
       const found = await getBoxState(body.id);

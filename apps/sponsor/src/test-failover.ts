@@ -860,8 +860,8 @@ async function main(): Promise<void> {
   const wd = src("./lib/watchdog.ts");
   check("the watchdog's Horizon and RPC reads use failoverFetch", /await failoverFetch\(url\);/.test(wd) && /await failoverFetch\(url, \{\s*method: "POST"/.test(wd));
   check(
-    "the watchdog's scan of the sponsor's operations is a history list, so it is the primary's alone (a second provider's shorter list can never hide an operation)",
-    /const opsUrl = `\$\{base\}\/accounts\/\$\{sponsorPublicKey\}\/operations`;/.test(wd) &&
+    "the watchdog's scan of the sponsor's and the channels' operations is a history list, so it is the primary's alone (a second provider's shorter list can never hide an operation)",
+    /const opsUrl = `\$\{base\}\/accounts\/\$\{account\}\/operations`;/.test(wd) &&
       isHistoryList(`/accounts/${known}/operations?order=desc&limit=200`) &&
       isHistoryList(`/accounts/${known}/operations?order=asc&limit=200&cursor=1`),
   );

@@ -136,10 +136,13 @@ async function main(): Promise<void> {
   console.log("============================================================\n");
 
   const health = (await (await fetch(`${SPONSOR}/health`)).json()) as {
+    network?: string;
     sponsorPublicKey: string;
     usdcCode: string;
     usdcIssuer: string;
   };
+  // Everything below is built for testnet, so on a mainnet Worker it could only spend an onboarding slot and then fail.
+  if (health.network !== "testnet") throw new Error(`${SPONSOR} serves ${String(health.network)}, and this check builds for testnet only; nothing was sent`);
   const USDC = new Asset(health.usdcCode, health.usdcIssuer);
   console.log(`  sponsor ${health.sponsorPublicKey}\n  usdc    ${USDC.getCode()}:${health.usdcIssuer.slice(0, 8)}…\n`);
 

@@ -329,12 +329,13 @@ const MAX_BODY_BYTES = 16 * 1024;
 /**
  * /health's store readings (watchdog stamps, fee day, day counters), cached per isolate for a few
  * seconds. The read in flight is shared too (lib/shared-read.ts), so a burst of requests on a cold
- * or expired cache makes one refresh: at most five store requests per isolate per window (two stamp
- * GETs, two fee GETs, one counters pipeline), whatever the request rate. Before D3 /health read no
- * store at all, and an anonymous amplifier is the class of hole the /pilot-status comment warns
- * about. A rate limiter would not do this job, because the limiter itself writes to the store on
- * every request. The halt is NOT in this cache: `haltStatus` keeps its own 5 s verdict, and caching
- * that again here let /health show a halt or a resume up to about ten seconds late.
+ * or expired cache makes one refresh: at most five store requests per isolate per window (one for
+ * the stamps and the last owner mail, two fee GETs, one for the counters, one for the return index),
+ * whatever the request rate. Before D3 /health read no store at all, and an anonymous amplifier is
+ * the class of hole the /pilot-status comment warns about. A rate limiter would not do this job,
+ * because the limiter itself writes to the store on every request. The halt is NOT in this cache:
+ * `haltStatus` keeps its own 5 s verdict, and caching that again here let /health show a halt or a
+ * resume up to about ten seconds late.
  */
 const HEALTH_CACHE_MS = 5_000;
 type HealthReadings = {
@@ -592,7 +593,9 @@ const handlers = {
             lastFullRun: stamps.lastFullRun,
             fullAgeSeconds: watchdogAge(stamps.lastFullRun, now),
           },
-          alerting: alertingStatus(),
+          /* `lastOwnerMail` is what became of the last mail to the owner (lib/mail-budget.ts), null
+             until one is sent: the settings alone say nothing about a spent quota or a revoked key. */
+          alerting: { ...alertingStatus(), lastOwnerMail: stamps.lastOwnerMail },
           fees: {
             day: fees.day,
             spentXlm: fees.spentStroops === null ? null : stroopsToXlm(fees.spentStroops),
@@ -729,7 +732,8 @@ const handlers = {
         if (!body.burnTxHash || !/^0x[0-9a-fA-F]{64}$/.test(body.burnTxHash)) {
           return json(400, { error: "burnTxHash (0x + 64 hex) is required" });
         }
-        const rl = await enforceRateLimit(clientIp(request));
+        // Its own bucket ("cctpin:"): a client polling for Circle's attestation must not spend its claim's window.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpin:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const r = await relayCctpHandler(config, signer, { burnTxHash: body.burnTxHash, sourceDomain: body.sourceDomain }, {
           forwarder: process.env.CCTP_FORWARDER,
@@ -853,7 +857,7 @@ const handlers = {
             if (e instanceof NearRelayRefusal) return nearRefusal(e);
             throw e;
           }
-          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:" });
+          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:", accountWide: true });
           if (rl.limited) return json(429, { error: rl.reason, reason: rl.reason, code: "rate_limited" });
           try {
             return json(200, await relayNearHandler(decoded, nearDeps(near, near.secret)));
@@ -954,7 +958,7 @@ const handlers = {
       if (method === "POST" && url === "/v2-return") {
         const body = (await readJson(request)) as { linkHex?: unknown; kind?: unknown };
         const link = typeof body.linkHex === "string" && /^[0-9a-fA-F]{64}$/.test(body.linkHex) ? body.linkHex.toLowerCase() : undefined;
-        const rl = await enforceRateLimit(clientIp(request), link, { ipPrefix: "ret:", accountPrefix: "ret:" });
+        const rl = await enforceRateLimit(clientIp(request), link, { ipPrefix: "ret:", accountPrefix: "ret:", accountWide: true });
         if (rl.limited) return json(429, { error: rl.reason });
         const answer = await returnRouteHandler(config, signer, body, channels);
         return json(answer.http, answer.body);
@@ -991,7 +995,8 @@ const handlers = {
         // was a path straight to a real Claimable Balance funded from a real faucet.
         if (config.network !== "testnet") return json(403, { error: "the demo link is testnet-only" });
         if (!faucet) return json(503, { error: "demo not configured" });
-        const rl = await enforceRateLimit(clientIp(request));
+        // Its own bucket ("demo:"): the demo link is claimed next, through the money routes.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "demo:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const mint = () => demoLinkHandler(server, config, faucet);
         const ready = await takeDemoLink(config.network);
@@ -1004,7 +1009,7 @@ const handlers = {
       }
 
       if (method === "POST" && url === "/waitlist") {
-        const rl = await enforceRateLimit(clientIp(request));
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "wl:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
@@ -1209,7 +1214,7 @@ const handlers = {
           let inboxProof: "code" | "backup";
           const hasCode = body.code !== undefined && body.code !== null && body.code !== "";
           if (hasCode) {
-            const verdict = await verifyOtpDetailed(id, body.code);
+            const verdict = await verifyOtpDetailed(id, body.code, clientIp(request));
             if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
             if (verdict !== "ok") return json(401, { error: "That code is wrong or has expired.", code: "bad-code" });
             inboxProof = "code";
@@ -1270,7 +1275,8 @@ const handlers = {
       if (method === "GET" && url === "/events/summary") {
         // Metered like every other read route: one anonymous GET costs a pipeline that SMEMBERS
         // and SINTERs the funnel sets, and those grow with the funnel rather than staying still.
-        const rl = await enforceRateLimit(clientIp(request));
+        // Not in the beacons' bucket ("ev:") either, or a busy page would lock the reader out.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "evsum:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const summary = await eventsSummary();
         if (!summary) return json(503, { error: "no event store configured" });
@@ -1283,7 +1289,7 @@ const handlers = {
         const body = (await readJson(request)) as { email?: unknown; purpose?: unknown };
         try {
           // "pilot" changes the words of the mail only: the code that confirms an email for /pilot-request.
-          await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery");
+          await requestOtp(body.email, body.purpose === "pilot" ? "pilot" : "recovery", clientIp(request));
         } catch (e) {
           if (isOtpBudgetExceeded(e)) return json(429, OTP_BUDGET_BODY);
           throw e;
@@ -1307,7 +1313,7 @@ const handlers = {
         if (present(body.ticket)) {
           if (!(await consumeRecoveryTicket(body.ticket, body.id))) return json(401, { error: "invalid or expired code" });
         } else {
-          const verdict = await verifyOtpDetailed(body.id, body.code);
+          const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(request));
           if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
           if (verdict !== "ok") return json(401, { error: "invalid or expired code" });
         }
@@ -1371,7 +1377,7 @@ const handlers = {
         const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "rec:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { id?: unknown; code?: unknown };
-        const verdict = await verifyOtpDetailed(body.id, body.code);
+        const verdict = await verifyOtpDetailed(body.id, body.code, clientIp(request));
         if (verdict === "budget") return json(429, OTP_BUDGET_BODY);
         if (verdict !== "ok") return json(401, { error: "invalid or expired code" });
         const found = await getBoxState(body.id);
@@ -1581,7 +1587,7 @@ const handlers = {
           return json(400, { error: "proof is required" });
         }
         const resolved = await resolveProof(proof, {
-          verifyEmailOtp: async (email, code) => verifyOtp(await idForEmail(email), code),
+          verifyEmailOtp: async (email, code) => verifyOtp(await idForEmail(email), code, clientIp(request)),
         });
         if (!resolved) return json(401, { error: "we could not confirm that is yours" });
 
@@ -1775,9 +1781,10 @@ const handlers = {
        KMS call, so a KMS outage cannot stop the one stop that needs no store (lib/service.ts). This
        is the Worker's own scheduled run, the only caller that may halt and write the heartbeat:
        `runWatchdog` is read-only without both flags (lib/watchdog.ts, contract 5). The run is both
-       handed to waitUntil and awaited, so it is covered by the cron's own duration either way. */
+       handed to waitUntil and awaited, so it is covered by the cron's own duration either way.
+       Under the meter, like the sweeps: the channel scan takes only the requests the run has left. */
     const { config } = serviceConfigFromEnv();
-    const run = runWatchdog(config, config.sponsorAccountId, { autoHalt: true, heartbeat: true }).then((r) => {
+    const run = withSubrequestMeter(() => runWatchdog(config, config.sponsorAccountId, { autoHalt: true, heartbeat: true })).then((r) => {
       console.log(`[watchdog] checked ${r.checked.join(", ")}: ${r.alerts.length} alert(s); heartbeat ${r.lastRun}; full run ${r.lastFullRun}`);
       if (r.autoHalted) console.error("[watchdog] AUTO-HALT written: every value route answers 503 until an operator clears it");
     });
