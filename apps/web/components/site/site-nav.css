@@ -20,6 +20,18 @@
   .sn[data-shown="false"]:has(:focus-visible) .sn-late { opacity: 1; transform: none; pointer-events: auto }
 }
 
+/* The opening centres a 96px wordmark on the same row. Beside it the full-size button fits from 400px
+   up: on a 360px phone it covered the last letter. Below 350px not even the small one fits, so there
+   it waits for the bar like the rest. */
+@media (max-width: 399.98px) {
+  .sn-cta { padding-inline: 10px; font-size: 12px }
+}
+@media (max-width: 349.98px) {
+  .sn-cta { transition: opacity .5s cubic-bezier(.2, .7, .2, 1) }
+  .sn[data-shown="false"] .sn-cta { opacity: 0; pointer-events: none }
+  .sn[data-shown="false"]:has(:focus-visible) .sn-cta { opacity: 1; pointer-events: auto }
+}
+
 /* One piece of glass. Phones and tablets get a nearly solid pill instead of the blur: blurring what
    passes under a fixed bar is redone on every frame of a scroll, and a phone pays for that most. */
 .sn-glass {

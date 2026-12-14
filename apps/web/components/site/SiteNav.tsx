@@ -40,7 +40,7 @@ const LINKS = [
 const FONT = { as: "font", type: "font/woff2", crossOrigin: "" } as const;
 
 const CTA =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-transparent bg-primary bg-clip-padding px-4 text-sm font-medium whitespace-nowrap text-primary-foreground outline-none select-none transition-transform duration-200 hover:-translate-y-0.5 hover:bg-primary/80 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px";
+  "sn-cta inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-transparent bg-primary bg-clip-padding px-4 text-sm font-medium whitespace-nowrap text-primary-foreground outline-none select-none transition-transform duration-200 hover:-translate-y-0.5 hover:bg-primary/80 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px";
 
 function NavLink({ href, label }: { href: string; label: string }) {
   return (
