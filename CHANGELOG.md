@@ -14,7 +14,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Everything since 0.2.1; nothing has been tagged since. The Instawards follow-on (SOW 2,
+Everything since 0.2.1. The product has no tag since; the escrow contract has its own, and on 2026-12-14
+`lumen-drop-v0.3.0` and `lumen-drop-v0.4.0` were tagged and released. The Instawards follow-on (SOW 2,
 2026-09-17 to 2026-10-16) is grouped by deliverable and dated, newest first. Its evidence,
 metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 2026-12-30) is
 grouped the same way; what is proven and what is still owed, row by row, is in
@@ -22,10 +23,11 @@ grouped the same way; what is proven and what is still owed, row by row, is in
 
 ### SOW 3: where it runs (2026-12-14)
 
-The engineering was committed on 2026-12-13. The testnet Worker has run its sponsor code since
-2026-12-11, and since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The
-testnet escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC).
-**None of it is on mainnet yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
+The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73); the
+website runs it since that evening. The testnet Worker has run its sponsor code since 2026-12-11, and
+since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The testnet escrow runs
+LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **Neither mainnet's
+Worker nor its escrow has any of it yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
 escrow still runs LumenDrop 0.2.0. Every mainnet step
 (the Worker deploy, the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00 transfer to Base) is the
 owner's and is listed in the evidence index. On real money the new screens stay quiet until then:
@@ -35,7 +37,7 @@ itself only when the escrow answers that it can.
 ### SOW 3: what the reviews had left open (2026-12-14)
 
 The rows of [security/REMEDIATION_LOG.md](security/REMEDIATION_LOG.md) that were still open when the
-engineering was committed: 25 then, 4 now. This part merges last, and the web goes live before the
+engineering was committed: 25 then, 3 now. This part merges last, and the web goes live before the
 Workers, because a sign-in now comes back with its ticket after the `#`, which only the new pages read.
 Until that deploy the sponsor's lines below are true of the code and of a local run against testnet
 ([evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md)), not of either Worker.
@@ -62,6 +64,9 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
   post somebody else's with an unsigned transaction and hold its pilot place, its share of the day and a
   bid from the fee budget. It also never opens an account for one of its own channel accounts, which would
   have locked a reserve of ours.
+- **A copy of somebody's transaction costs them nothing.** A transaction on the ledger is public, and the
+  network answers a copy of it with the first one's success, so each copy took another of its sender's
+  places. The day's ways out are now counted by transaction, and a send is remembered until it runs out.
 - **Sign-in and backups.** A sign-in ticket is spent once and stays out of addresses and logs. Two first
   backups of one email never overwrite each other, a connected passkey is always bound to its own proof, a
   name is saved only when the store says so, and an approval link opens nothing on the other network.
@@ -72,9 +77,11 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
   switch to.
 - **A refusal says what happened and what helps.** One connection's share of the day's new accounts is not
   everybody's, a spent day limit no longer says to try again, an opening whose answer was lost is no longer
-  called a failure, and no screen prints the service's raw reply.
+  called a failure, and no screen prints the service's raw reply. A halt no longer says that links keep
+  working, and a group link says when an invited account has used its real-money sends.
 - **The link checker knows the links we make today.** It called every link from Send, Group and the
-  extension invalid. It now asks the escrow, names a look-alike address, and never reads the key.
+  extension invalid. It now asks the escrow, names a look-alike address, and never reads the key. A pasted
+  message with two different links gets no answer about either, and is told when one of them is not ours.
 - **A conversion is settled by its own transaction,** not by any rise in the balance.
 - **The extension.** Forget asks when the backup was never confirmed, a ready link shows under its own money
   only, real money asks for a link password on its own, a take-back needs the transaction it names, and a
@@ -89,7 +96,8 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 #### Changed
 
 - A browser keeps the CORS answer for two hours, which saves nearly every POST of the web app a round trip.
-- The notify-me lists stop at 5,000 addresses each.
+- The notify-me lists stop at 5,000 addresses each, with at most 100 new ones a day from one connection,
+  and the owner gets a mail when one is full.
 
 #### Removed
 
@@ -218,8 +226,8 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 - **A tagged release workflow for the contract** (`.github/workflows/contract-release.yml`). A
   `lumen-drop-v<version>` tag builds the wasm with a pinned compiler and CLI, refuses a build
   whose sha256 differs from `contracts/lumen-drop/release-pins.txt`, attests it (SEP-55) and
-  publishes it. CI's `contract-pin` job rebuilds the pinned hash on every push. No tag has been
-  pushed yet, so the workflow has not run.
+  publishes it. CI's `contract-pin` job rebuilds the pinned hash on every push. It ran for 0.3.0 and
+  0.4.0 on 2026-12-14: both files are on the releases page, with their attestations.
 - **Owner tooling.** `ops/mainnet-owner.sh` downloads a released wasm and refuses it unless its
   hash is the pin and its attestation verifies; the governance proof was rewritten for propose,
   wait, upgrade.
@@ -260,7 +268,7 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 ### SOW 3: the money screens, after our own reviews (2026-12-14)
 
 The web client's open rows of `security/REMEDIATION_LOG.md`, and one fault the browser tests found.
-They reach getlumenia.com with the merge of this branch.
+On getlumenia.com since 2026-12-14.
 
 #### Fixed
 
