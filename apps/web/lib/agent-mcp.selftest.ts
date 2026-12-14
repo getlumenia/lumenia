@@ -143,7 +143,9 @@ async function main() {
     const nearPay = tools.find((t) => t.name === "near_pay_link");
     ok("near_pay_link says the fragment is the bearer key, names the /claim path, NEAR testnet and near_reclaim", /bearer key/.test(nearPay?.description ?? "") && (nearPay?.description ?? "").includes(`${NEAR_CLAIM_PATH}#`) && /NEAR testnet/.test(nearPay?.description ?? "") && /near_reclaim/.test(nearPay?.description ?? ""));
     ok("  ...and states the per-link cap and the daily budget from the configured rail", /20\.00 USDC per link/.test(nearPay?.description ?? "") && /50\.00 USDC per rolling 24 hours/.test(nearPay?.description ?? ""));
-    ok("create_payment_link says what may be sent in a day", /1000\.00 in any 24 hours/.test(create?.description ?? ""));
+    const asks = tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort();
+    ok("the tools that pay, and only those, tell the host to ask its person first", asks.join(",") === "create_payment_link,near_pay_link,near_pay_many", asks.join(","));
+    ok("  ...and create_payment_link says when to ask, and what may be sent in a day", /ask them first/.test(create?.description ?? "") && /1000\.00 in any 24 hours/.test(create?.description ?? ""));
     const { resources } = await client.listResources();
     const uris = resources.map((r) => r.uri).sort().join(",");
     ok("resources are lumenia://near/links and lumenia://near/receipts.csv", uris === "lumenia://near/links,lumenia://near/receipts.csv", uris);
