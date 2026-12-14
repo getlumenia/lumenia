@@ -7,7 +7,8 @@ name: CI
 # offline: typecheck, the contract security gate (clippy strict + tests + audit/deny + coverage),
 # the anti-drain validator, the other offline sponsor suites (kms / caps / channels / events /
 # cctp / pilot / recovery-store / identity / identity-routes / soroban-relay / v2-return /
-# build-attestation / expiry-keeper / halt-drill / protocol-tripwire / watchdog-offline),
+# build-attestation / expiry-keeper / halt-drill / protocol-tripwire / watchdog-offline /
+# shared-read, and cancelled-request, which runs the Worker in a pinned workerd),
 # the web self-tests (recovery / claimpw / receive / horizon / claimerr / suggest / txguard /
 # money / cctp-web / group / swap / extseam / walletkit / agentmcp / linkprivacy / claimmeta /
 # claimledger / claimhome / pilotaccess), a production web build, and the browser extension (typecheck, its
@@ -107,6 +108,11 @@ jobs:
           pnpm --filter @lumenia/sponsor test:watchdog-offline
           # No promise is kept between two requests outside lib/shared-read.ts (2026-12-14).
           pnpm --filter @lumenia/sponsor test:shared-read
+      # The one suite that runs the Worker in Cloudflare's own runtime instead of Node: a visitor who
+      # leaves mid-request must not take the isolate down with them. Downloads the pinned workerd
+      # release once; the Worker itself reaches nothing but a server on the runner.
+      - name: Sponsor in the Workers runtime (cancelled requests)
+        run: pnpm --filter @lumenia/sponsor test:cancelled-request
       - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + claimmeta + claimledger + claimhome + pilotaccess + linkreturn)
         run: |
           pnpm --filter @lumenia/web test:recovery
