@@ -107,7 +107,10 @@
  * Not built:
  *   - replacing a mint stuck under a base fee that rose past its maxFeePerGas (twice the base fee it
  *     was signed at plus the tip, capped at the ceiling): it waits for the fee to fall, and every
- *     later mint that an endpoint queues behind it waits with it;
+ *     later mint that an endpoint queues behind it waits with it. Base's fee can rise at most 0.4
+ *     percent a block (1.4 on Base Sepolia; read 2026-12-14), so doubling takes 174 completely full
+ *     blocks, almost six minutes, before one mint is included. Anybody can submit the mint, and a
+ *     transfer not minted after an hour pages;
  *   - a second look at the chain for a "minted" or "reverted" record: it is final for the week it is
  *     kept, so a mint a reorg dropped, or a receipt the endpoint made up, is not noticed here (anyone
  *     can still submit the mint with the message and attestation the status answer carries);
