@@ -10,6 +10,7 @@
  * on/off flag does not bring the SDK with it.
  */
 import { FeeBumpTransaction, Keypair, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
+import { WrongWalletAccountError } from "./signer-error";
 
 export function readSignedEnvelope(signedTxXdr: string, passphrase: string, expectedHash: string, address: string): Transaction {
   const signed = TransactionBuilder.fromXDR(signedTxXdr, passphrase);
@@ -18,7 +19,7 @@ export function readSignedEnvelope(signedTxXdr: string, passphrase: string, expe
   if (signed.signatures.length === 0) throw new Error("the wallet returned the transaction unsigned");
   const owner = Keypair.fromPublicKey(address);
   if (!signed.signatures.some((s) => owner.verify(signed.hash(), s.signature()))) {
-    throw new Error(`That wallet signed with another account. Switch it to ${address.slice(0, 6)}...${address.slice(-6)} and try again.`);
+    throw new WrongWalletAccountError(address);
   }
   return signed;
 }

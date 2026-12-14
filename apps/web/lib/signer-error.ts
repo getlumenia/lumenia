@@ -71,3 +71,29 @@ export function isNeedsBackup(e: unknown): e is NeedsBackupError {
     return false;
   }
 }
+
+/**
+ * An outside wallet signed with another of its accounts (lib/wallets-kit-envelope.ts). The message is
+ * written for the person and names the account to switch to: trying again without switching fails the
+ * same way, so a screen that says only "try again" keeps them there.
+ */
+export class WrongWalletAccountError extends Error {
+  /** The brand isWrongWalletAccount reads, for the same reason as `needsPassword` above. */
+  readonly wrongWalletAccount = true;
+
+  constructor(address: string) {
+    super(`That wallet signed with another account. Your money hasn't moved. Switch it to ${address.slice(0, 6)}...${address.slice(-6)}, then try again.`);
+    this.name = "WrongWalletAccountError";
+  }
+}
+
+/** Brand-and-name check, like isNeedsPassword, and like it never throws. */
+export function isWrongWalletAccount(e: unknown): e is WrongWalletAccountError {
+  if (e instanceof WrongWalletAccountError) return true;
+  try {
+    const candidate = e as { name?: unknown; wrongWalletAccount?: unknown } | null | undefined;
+    return candidate?.wrongWalletAccount === true || candidate?.name === "WrongWalletAccountError";
+  } catch {
+    return false;
+  }
+}

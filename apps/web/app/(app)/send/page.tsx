@@ -23,7 +23,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
-import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
+import { isNeedsBackup, isNeedsPassword, isWrongWalletAccount } from "../../../lib/signer-error";
 import {
   createV2Link,
   loadBalance,
@@ -700,6 +700,12 @@ export default function SendPage() {
           hashes: submitHashes(e),
           signed: e.signed,
         });
+        return;
+      }
+
+      // An outside wallet signed as somebody else: only its message says what to change.
+      if (isWrongWalletAccount(e)) {
+        setError(e.message);
         return;
       }
 
