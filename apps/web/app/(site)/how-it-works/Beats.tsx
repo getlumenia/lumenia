@@ -33,8 +33,9 @@ const BEATS = [
         Lumenia runs on fast, low-cost public ledgers, <strong>Stellar</strong> and, since November 2026,{" "}
         <strong>NEAR</strong>, and the money is{" "}
         <strong>USDC</strong>, a dollar-denominated asset. Lumenia never takes custody. There is no
-        Lumenia account holding your money on your behalf; it sits on the ledger, in a balance we
-        have no power to move.
+        Lumenia account holding your money on your behalf. Once it is claimed it sits in the
+        recipient&apos;s own account, where no key of ours is a signer; until then it waits as the next
+        step says.
       </>
     ),
     chips: [
@@ -44,17 +45,22 @@ const BEATS = [
   },
   {
     icon: "/brand-kit-assets/icon-key.webp",
-    h: "It waits in a Claimable Balance.",
+    h: "It waits in an escrow contract.",
     body: (
       <>
-        When you send, the amount is locked into a <strong>Claimable Balance</strong> with exactly
-        two claimants: your recipient, who can claim it at any time, and you, who can reclaim it
-        after 7 days if they never do. Nobody else is on that list, Lumenia included.
+        A link&apos;s money is locked into <strong>LumenDrop</strong>, our escrow contract, behind a key
+        made for that one link. The contract pays two people: whoever holds the link, whose signature
+        also fixes the address the money goes to, and you, after 7 days if nobody claimed it. None of
+        its functions moves held money anywhere else, the ones its owner may call included. The owner
+        can install new code, though, so who holds that key matters: the{" "}
+        <Link href="/safety">safety page</Link> reads it from the ledger, along with the notice a change
+        needs. Money sent straight to somebody&apos;s address waits in a Stellar{" "}
+        <strong>Claimable Balance</strong> instead, with the same two people on its list.
       </>
     ),
     chips: [
-      ["claimants", "2"],
-      ["recipient", "unconditional"],
+      ["can take it out", "2"],
+      ["recipient", "any time"],
       ["sender", "after 7 days"],
     ],
   },
