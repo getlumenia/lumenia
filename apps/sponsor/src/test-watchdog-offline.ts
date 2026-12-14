@@ -3097,7 +3097,7 @@ async function main() {
 
     /* Through the Worker's own handler, with the settings each network really has: its wasm and owner
        pins, the mail keys and, on testnet, the NEAR rail and the protocol tripwire. */
-    const scheduled = async (network: "testnet" | "mainnet", channels: Keypair[]) => {
+    const scheduled = async (network: "testnet" | "mainnet", channels: Keypair[], at = T0) => {
       const env: Record<string, string> = {
         STELLAR_NETWORK: network,
         SPONSOR_SECRET: sponsor.secret(),
@@ -3111,8 +3111,17 @@ async function main() {
       };
       Object.assign(process.env, env);
       const pending: Array<Promise<unknown>> = [];
-      await worker.scheduled({}, env, { waitUntil: (p) => void pending.push(p) });
-      await Promise.all(pending);
+      // The handler takes the time itself, and the time decides which channel a run reads first. A run
+      // short of requests stops before its last one, so the clock is held: left to the wall clock, the
+      // theft below sat on the one channel such a run leaves out in one quarter of an hour out of ten.
+      const realNow = Date.now;
+      Date.now = () => at;
+      try {
+        await worker.scheduled({}, env, { waitUntil: (p) => void pending.push(p) });
+        await Promise.all(pending);
+      } finally {
+        Date.now = realNow;
+      }
     };
     const NEAR_ENV = { NEAR_NETWORK: "testnet", NEAR_RPC_URL: "https://near.fake", NEAR_ESCROW_ID: "escrow.testnet", NEAR_USDC_ID: "usdc.testnet", NEAR_RELAYER_ACCOUNT_ID: "relayer.testnet" };
     for (const network of ["testnet", "mainnet"] as const) {
@@ -3146,6 +3155,21 @@ async function main() {
         "a theft by a channel on a day with three other pages: halted, mailed and stamped inside the same budget",
         halted() && resend.length === 1 && /^CRITICAL: /.test(resend[0]!.subject) && !!kv.get(lastRunKey("testnet")) && requests <= SUBREQUEST_BUDGET,
         `${requests} requests, ${asked(channels).length} channels read; ${resend[0]?.subject}`,
+      );
+    }
+    {
+      const { channels } = startPool(10);
+      const last = channels[9]!.publicKey();
+      world.opsOf.get(last)!.push(op("payment", last, 8));
+      world.xlm = "20.0000000";
+      world.instanceUntil = world.latest + 17_280;
+      await scheduled("testnet", channels);
+      const first = { halted: halted(), read: asked(channels) };
+      await scheduled("testnet", channels, T0 + TURN);
+      check(
+        "...and a theft by the one channel such a day's run leaves out halts on the next run, a quarter of an hour later",
+        !first.halted && first.read.length === 9 && !first.read.includes(9) && halted() && asked(channels).includes(9),
+        `first run read ${first.read.join()}, halted ${first.halted}; then halted ${halted()}`,
       );
     }
     for (const name of [...Object.keys(NEAR_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
