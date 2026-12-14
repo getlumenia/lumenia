@@ -51,12 +51,11 @@ test("fresh makelink → claim in a real browser → USDC lands (tx hash)", asyn
   // 3. claim — one decision, one button.
   await page.getByRole("button", { name: /claim my money|^take \$/i }).click();
 
-  // 4. success: the money landed. Anchored to the start of the line, because the
-  // already-claimed screen says the same words mid-sentence ("This link was claimed — it's
-  // in your account already.") and a substring match would pass on a claim this run never
-  // made. Vocabulary-law clean UI (no visible crypto), so the on-chain tx hash is surfaced
-  // via the "public record" link href + a data-tx-hash attribute — assert on both, not on
-  // visible hash text.
+  // 4. success: the money landed. Anchored to the start of the line, because the screen of a
+  // used link says the same words mid-sentence ("If you claimed it on this phone, it's in your
+  // account.") and a substring match would pass on a claim this run never made. Vocabulary-law
+  // clean UI (no visible crypto), so the on-chain tx hash is surfaced via the "public record"
+  // link href + a data-tx-hash attribute: assert on both, not on visible hash text.
   await expect(page.getByText(/^\s*it['’]s in your account\b/i)).toBeVisible({ timeout: 120_000 });
   const receipt = page.getByRole("link", { name: /public record/i });
   await expect(receipt).toBeVisible();
