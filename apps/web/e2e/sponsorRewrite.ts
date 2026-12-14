@@ -29,6 +29,10 @@ export async function rewriteSponsor(
   target: string | undefined = process.env.SPONSOR_URL,
   reissue: boolean = process.env.SPONSOR_REISSUE === "1",
 ): Promise<void> {
+  // Asked to re-issue and told no target: the deployed sponsor is what the build bakes. Without this
+  // a spec that leaves the target to SPONSOR_URL ran with no route at all, and its claim failed as
+  // "could not reach the service".
+  if (!target && reissue) target = BAKED_SPONSORS[0];
   if (!target) return;
   for (const baked of BAKED_SPONSORS) {
     if (target === baked && !reissue) continue; // already pointing there: nothing to rewrite
