@@ -853,7 +853,7 @@ const handlers = {
             if (e instanceof NearRelayRefusal) return nearRefusal(e);
             throw e;
           }
-          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:" });
+          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:", accountWide: true });
           if (rl.limited) return json(429, { error: rl.reason, reason: rl.reason, code: "rate_limited" });
           try {
             return json(200, await relayNearHandler(decoded, nearDeps(near, near.secret)));
@@ -954,7 +954,7 @@ const handlers = {
       if (method === "POST" && url === "/v2-return") {
         const body = (await readJson(request)) as { linkHex?: unknown; kind?: unknown };
         const link = typeof body.linkHex === "string" && /^[0-9a-fA-F]{64}$/.test(body.linkHex) ? body.linkHex.toLowerCase() : undefined;
-        const rl = await enforceRateLimit(clientIp(request), link, { ipPrefix: "ret:", accountPrefix: "ret:" });
+        const rl = await enforceRateLimit(clientIp(request), link, { ipPrefix: "ret:", accountPrefix: "ret:", accountWide: true });
         if (rl.limited) return json(429, { error: rl.reason });
         const answer = await returnRouteHandler(config, signer, body, channels);
         return json(answer.http, answer.body);

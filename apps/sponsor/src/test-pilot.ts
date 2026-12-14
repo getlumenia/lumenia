@@ -547,8 +547,16 @@ async function main() {
     rateLimitKeys("2a02:db8:1234:5678::1", undefined, { ipPrefix: "rec:" }).ip,
   );
   check(
-    "and the account side gets its own prefix: acct:<prefix><account>",
-    rateLimitKeys("203.0.113.9", "GABC", { ipPrefix: "ps:", accountPrefix: "ps:" }).account === "acct:ps:GABC",
+    "and the account side gets its own prefix, then the caller: acct:<prefix><caller>:<account>",
+    rateLimitKeys("203.0.113.9", "GABC", { ipPrefix: "ps:", accountPrefix: "ps:" }).account === "acct:ps:203.0.113.9:GABC",
+  );
+  check(
+    "the caller there is the /64 too, so one client cannot mint itself fresh pairs",
+    rateLimitKeys("2a02:db8:1234:5678::1", "GABC").account === rateLimitKeys("2a02:db8:1234:5678:ffff::9", "GABC").account,
+  );
+  check(
+    "only a route that asks for it counts the account from every address together",
+    rateLimitKeys("203.0.113.9", "GABC", { accountPrefix: "near:", accountWide: true }).account === "acct:near:GABC",
   );
   {
     const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 5, accountWindowMs: 60_000 };
@@ -803,8 +811,8 @@ async function pilotStatusChecks(): Promise<void> {
   const Wx = Keypair.random().publicKey();
   const IP2 = "203.0.113.61";
   for (let i = 0; i < 5; i++) await status(Wx, IP2);
-  const counted = [...store.entries()].filter(([k]) => k.startsWith(`rl:mainnet:acct:ps:${Wx}:`)).reduce((n, [, v]) => n + Number(v), 0);
-  check("5 status asks for one wallet are counted under acct:ps:<wallet>", counted === 5, `counted ${counted}`);
+  const counted = [...store.entries()].filter(([k]) => k.startsWith(`rl:mainnet:acct:ps:${IP2}:${Wx}:`)).reduce((n, [, v]) => n + Number(v), 0);
+  check("5 status asks for one wallet are counted under acct:ps:<caller>:<wallet>", counted === 5, `counted ${counted}`);
   const deposit = await post("/v2-deposit", { xdr: "AAAA", senderPublicKey: Wx }, IP2);
   check("so /v2-deposit naming that wallet does not get the per-account 429", deposit.status !== 429, `${deposit.status} ${JSON.stringify(deposit.json)}`);
   clearMainnetEnv();
@@ -819,6 +827,27 @@ async function limiterWindowChecks(): Promise<void> {
   mainnetEnv();
   delete process.env.RATE_CAP; // the defaults the mainnet Worker runs: 30 per IP, 5 per account
   delete process.env.ACCOUNT_RATE_CAP;
+
+  // The account is a body field nobody has signed for: naming somebody's key must not spend their window.
+  const victim = Keypair.random().publicKey();
+  const deposit = (ip: string) => post("/v2-deposit", { xdr: "AAAA", senderPublicKey: victim }, ip);
+  const loop: Answer[] = [];
+  for (let i = 0; i < 8; i++) loop.push(await deposit("203.0.113.70"));
+  const refused = loop.filter((a) => a.status === 429);
+  check(
+    "one client looping on one account is refused after five, in the words the clients read",
+    loop.slice(0, 5).every((a) => a.status !== 429) && refused.length === 3 && refused.every((a) => a.json.error === "per-account rate limit exceeded"),
+    loop.map((a) => a.status).join(" "),
+  );
+  const owner = await deposit("203.0.113.71");
+  check("and the account's owner, at another address, is not", owner.status !== 429, `${owner.status} ${JSON.stringify(owner.json)}`);
+  {
+    // The same without a store, where the buckets live in this process.
+    const cfg = { ipCap: 30, ipWindowMs: 60_000, accountCap: 1, accountWindowMs: 60_000 };
+    const t = Date.now();
+    const ask = (ip: string) => checkRateLimit(ip, victim, cfg, t).limited;
+    check("the in-memory fallback counts the pair as well", !ask("203.0.113.72") && ask("203.0.113.72") && !ask("203.0.113.73"));
+  }
 
   // Two Workers on one store.
   const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 30, accountWindowMs: 60_000 };
