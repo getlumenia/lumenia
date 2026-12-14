@@ -57,6 +57,12 @@ itself only when the escrow answers that it can.
   do not return, a tripwire for a protocol version the code was not verified on, and one page per
   event. The GitHub heartbeat now fails, and opens an issue, for a halted Worker or one that
   cannot sign.
+- **The escrow's books (2026-12-14).** On every run the watchdog checks that the USDC in the escrow
+  moved by exactly what the escrow's own events say, and that no link was paid more than was paid into
+  it. Either pages CRITICAL; neither halts anything. `escrow-books` checks the same from a terminal,
+  movement by movement, against the USDC contract's own events.
+- **The Worker's key on Base is watched (2026-12-14):** a balance too low for three mints, a key that
+  cannot sign, and a transfer that left Stellar more than an hour ago and has not been minted.
 - **A second-watcher kit** for a separate host (`ops/monitor/second-watcher/`), OpenZeppelin
   Monitor rules (`ops/monitor/`) and the logic of a mainnet canary. Installing them on a host,
   and the canary's accounts, are the owner's steps.
