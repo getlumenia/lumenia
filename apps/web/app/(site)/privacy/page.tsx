@@ -82,7 +82,7 @@ export default function Privacy() {
             and keep.
           </p>
           <p>
-            Last updated: <time dateTime="2026-12-14">14 December 2026</time>.
+            Last updated: <time dateTime="2026-12-15">15 December 2026</time>.
           </p>
 
           <h2 id="link">What a link carries</h2>
@@ -228,9 +228,14 @@ export default function Privacy() {
               what your account sent that day, filed under your account&apos;s address and deleted two
               days after your last send that day. These are running totals, not a list of transfers.
               Paying an account directly, or sending money out to an exchange, works the same way: the
-              sponsor sees what that transaction names. For a link or a direct payment it also keeps
-              the transaction&apos;s id until that transaction runs out (a few minutes, or two days for
-              one that names no end), so that nobody can hand in a copy of it and use up your limits.
+              sponsor sees what that transaction names.
+            </li>
+            <li>
+              <strong>So that a copy is never paid for:</strong> the id of every transaction you sign
+              and your app hands to the sponsor, whether it makes a link, pays an account, takes a link
+              back, collects a payment, moves money home or sends it out. It is kept for two days at
+              the most, with nothing beside it, so that nobody can hand in a copy of it and use up your
+              limits. The ledger shows the same id, next to your account.
             </li>
             <li>
               <strong>So that unclaimed money can go back:</strong> the id of a link you sent and the date
@@ -256,8 +261,8 @@ export default function Privacy() {
               that account&apos;s address for two days as a marker that the account was already opened,
               so a retry costs nothing. While a claim is on its way, for 90 seconds at the most, it
               also holds the link&apos;s id, the account and the transaction&apos;s id, so that one link
-              is not claimed twice at once. Beyond that, those markers and the hashed counters below,
-              it keeps no record of claims.
+              is not claimed twice at once. Beyond that, those markers, the transaction ids above and
+              the hashed counters below, it keeps no record of claims.
             </li>
             <li>
               <strong>When your app moves money home</strong> (see Fresh accounts below): the claim

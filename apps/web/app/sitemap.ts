@@ -35,7 +35,7 @@ const MODIFIED: Record<string, string> = {
   "/cash-out": "2026-07-16",
   "/waitlist": "2026-07-16",
   "/brand": "2026-12-14", // the whole brand book on one page
-  "/privacy": "2026-12-14", // the return list, transfers to Base and the daily counts
+  "/privacy": "2026-12-15", // the ids of signed transactions, the return list and the daily counts
   "/terms": "2026-10-04", // privacy cross-link
   "/safety": "2026-12-11", // SOW 3 D3: the public risk page, read live from the ledger and /health
 };
