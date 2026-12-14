@@ -68,7 +68,11 @@ const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url));
 /* ------------------------------------ [a] the references ------------------------------------
  * Written out by hand from SPEC section 1 / the v2LinkUrl doc comment. If this test and v2LinkUrl
  * disagree, v2LinkUrl is the one that is wrong; do not edit these to follow it.
+ *
+ * One change to a name since, decided 2026-12-15: the apostrophe and the round brackets are written
+ * in percent form too, in both shapes, because an app may end a link at one of them.
  */
+const nameRef = (name: string): string => encodeURIComponent(name).replace(/'/g, "%27").replace(/\(/g, "%28").replace(/\)/g, "%29");
 interface Shape {
   webOrigin: string;
   linkHex: string;
@@ -93,7 +97,7 @@ function privateRef(o: Shape): string {
     .filter(Boolean)
     .join("&");
   const name = o.from.trim();
-  const fragment = `${o.key}${name ? `&s=${encodeURIComponent(name)}` : ""}${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}`;
+  const fragment = `${o.key}${name ? `&s=${nameRef(name)}` : ""}${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}`;
   return `${o.webOrigin.replace(/\/$/, "")}/v2/c/${o.linkHex}${q ? `?${q}` : ""}#${fragment}`;
 }
 
@@ -104,7 +108,7 @@ function privateRef(o: Shape): string {
  */
 function richRef(o: Shape): string {
   const q =
-    `a=${encodeURIComponent(o.amount)}${o.from.trim() ? `&s=${encodeURIComponent(o.from)}` : ""}` +
+    `a=${encodeURIComponent(o.amount)}${o.from.trim() ? `&s=${nameRef(o.from)}` : ""}` +
     `${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}${o.mainnet ? "&n=public" : ""}${o.seeded ? "&seeded=1" : ""}` +
     `&preview=rich${o.src !== undefined ? `&src=${o.src}` : ""}`;
   const fragment = o.slots !== undefined ? `${o.key}&g=${o.slots}` : o.key;
@@ -119,6 +123,7 @@ function richRef(o: Shape): string {
 const NAMES: { from: string; shown: string | null; why: string }[] = [
   { from: "Ayse", shown: "Ayse", why: "a plain name" },
   { from: "Ayse's", shown: "Ayse's", why: "an apostrophe" },
+  { from: "Ali (M.Can)", shown: "Ali (M.Can)", why: "round brackets, and a dot" },
   { from: "Ay&p=1#S", shown: "Ay&p=1#S", why: "a lock marker and a second fragment" },
   { from: "x&g=6", shown: "x&g=6", why: "a share count" },
   { from: "100% #1 & a=5", shown: "100% #1 & a=5", why: "an amount, and a percent sign" },
@@ -215,12 +220,12 @@ function sectionA() {
   const richWrong = rich.filter((b) => b.url !== b.reference);
   ok(`rich: ${rich.length} links are the pre-D2 link plus preview=rich before src, byte for byte`, richWrong.length === 0, richWrong[0] ? `${richWrong[0].url}  vs  ${richWrong[0].reference}` : "");
   // The fragment is what the claim page splits, so a parser that re-escaped any of it would move the
-  // name or the key. (A rich query is the pre-D2 one, where a URL parser escapes an apostrophe to
-  // %27; URLSearchParams reads it back the same, and the round trip below holds it.)
+  // name or the key.
   ok(
-    "a URL parser keeps every private link exactly as built, so a browser's location.hash is these bytes",
-    priv.every((b) => new URL(b.url).href === b.url && new URL(b.url).hash === `#${afterHash(b.url)}`),
+    "a URL parser keeps every link exactly as built, so a browser's location.hash is these bytes",
+    built.every((b) => new URL(b.url).href === b.url && new URL(b.url).hash === `#${afterHash(b.url)}`),
   );
+  ok("no link holds a sign an app may end it at, whatever the name", built.every((b) => !/['"()<>,;\s]/.test(b.url)));
 
   // --- what a private link may not carry ---
   ok(

@@ -95,7 +95,12 @@ const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
  *
  * Both are the spec. If this test and v2LinkUrl ever disagree, v2LinkUrl is the one that is wrong; do
  * not edit these to follow it.
+ *
+ * One change to a name since, decided 2026-12-15: the apostrophe and the round brackets are written
+ * in percent form too, in both shapes, because an app may end a link at one of them and cut the key
+ * off a rich one. The old templates stay as they were, and `richUrl` applies it to what they made.
  */
+const signsEncoded = (s: string): string => s.replace(/'/g, "%27").replace(/\(/g, "%28").replace(/\)/g, "%29");
 type RefNet = { isMainnet: boolean };
 
 function oldSingleUrl(
@@ -129,7 +134,7 @@ function oldGroupUrl(
 /** The rich link: the old one with the flag at the end of its query, then `src` if there is one. */
 function richUrl(oldUrl: string, src?: string): string {
   const [query, fragment] = oldUrl.split("#");
-  return `${query}&preview=rich${src !== undefined ? `&src=${src}` : ""}#${fragment}`;
+  return `${signsEncoded(query)}&preview=rich${src !== undefined ? `&src=${src}` : ""}#${fragment}`;
 }
 
 /** The private link, as the D2 contract spells it. */
@@ -153,7 +158,7 @@ function privateUrl(o: {
     .filter(Boolean)
     .join("&");
   const name = o.from.trim();
-  const fragment = `${o.key}${name ? `&s=${encodeURIComponent(name)}` : ""}${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}`;
+  const fragment = `${o.key}${name ? `&s=${signsEncoded(encodeURIComponent(name))}` : ""}${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}`;
   return `${o.webOrigin.replace(/\/$/, "")}/v2/c/${o.linkHex}${q ? `?${q}` : ""}#${fragment}`;
 }
 
@@ -502,7 +507,7 @@ async function main() {
         !b.url.includes("a=") &&
         !b.url.includes("preview=") &&
         !b.url.slice(0, at).includes("s=") &&
-        b.url.indexOf(`&s=${encodeURIComponent(b.flavor.from.trim())}`) > at
+        b.url.indexOf(`&s=${signsEncoded(encodeURIComponent(b.flavor.from.trim()))}`) > at
       );
     }),
   );

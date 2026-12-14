@@ -49,7 +49,7 @@
   "apps/web test:extseam": 265,
   "apps/web test:walletkit": 23,
   "apps/web test:agentmcp": 165,
-  "apps/web test:linkprivacy": 82,
+  "apps/web test:linkprivacy": 83,
   "apps/web test:claimmeta": 65,
   "apps/web test:claimledger": 142,
   "apps/web test:claimhome": 206,
@@ -73,6 +73,6 @@
   "packages/near test": 128,
   "apps/agent-market test": 70,
   "contracts/lumen-drop-near/contract test": 97,
-  "apps/web test:linkcheck": 123,
+  "apps/web test:linkcheck": 127,
   "apps/sponsor test:reservation": 32
 }

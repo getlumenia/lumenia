@@ -8,7 +8,7 @@
  *
  * The private fragment, in this order, each part only when it applies:
  *
- *   #<key>[&s=<encodeURIComponent(name)>][&g=<slots>][&p=1]
+ *   #<key>[&s=<the name, through encodeName>][&g=<slots>][&p=1]
  *
  * The key is ALWAYS first. Base32 secrets and base64url seeds never contain '&' or '=', so splitting
  * on '&' is safe, and a name is percent-encoded, so a hostile one like `Ay&p=1#S` comes back as that
@@ -115,6 +115,15 @@ export function parseClaimFragment(fragment: string): ClaimFragment {
   };
 }
 
+/**
+ * A sender's name as a link carries it: percent-encoded, the apostrophe and the two round brackets
+ * included. encodeURIComponent leaves those three as they are, and an app that ends an address at
+ * one of them cuts the link there: "O'Brien" would take the key off a link that shows its sender.
+ */
+export function encodeName(name: string): string {
+  return encodeURIComponent(name).replace(/['()]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`);
+}
+
 /* What a key is made of: base32 (an S... secret) or `p1.` and base64url (a password link's seed).
    Anything else could be read back as something else, or not read back at all. */
 const FRAGMENT_KEY = /^[A-Za-z0-9._-]+$/;
@@ -133,7 +142,7 @@ export function claimFragment(p: { key: string; from?: string; slots?: number; p
   const name = (p.from ?? "").trim();
   return (
     p.key +
-    (name ? `&s=${encodeURIComponent(name)}` : "") +
+    (name ? `&s=${encodeName(name)}` : "") +
     (p.slots !== undefined ? `&g=${p.slots}` : "") +
     (p.passwordLocked ? "&p=1" : "")
   );

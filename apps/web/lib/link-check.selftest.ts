@@ -138,6 +138,11 @@ async function main() {
     const got = beside(other);
     ok(`a real link beside ${other} gets none either, and it is named`, got.kind === "unclear" && got.word === word, JSON.stringify(got));
   }
+  // The name a sender typed is part of the link, whatever is in it.
+  for (const from of ["O'J.Simpson", "(A.Kaya)", "Ali (M.Can)", "Bob (bob.me)"]) {
+    const links = [made({ from }), made({ from, preview: "rich" })];
+    ok(`a link from ${from} is read, by itself and in a message`, links.every((l) => read(l).kind === "escrow" && read(`I sent you money. Tap: ${l}`).kind === "escrow"));
+  }
   const tap = read(`Here is your money.Tap it: ${made()}`);
   ok("a full stop with no space after it is named, not called a link", tap.kind === "unclear" && tap.word === "money.Tap", JSON.stringify(tap));
   const request = read(`Hi, it's J.Doe. Your share is $20.00. Pay it here: https://${HOST}/r/abc`);

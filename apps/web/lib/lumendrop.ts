@@ -50,6 +50,7 @@ import {
   RICH_PREVIEW_PARAM,
   RICH_PREVIEW_VALUE,
   claimFragment,
+  encodeName,
   parseClaimFragment,
 } from "./link-fragment";
 export { MIN_POOL_SLOTS, MAX_POOL_SLOTS, parseSlots } from "./link-fragment";
@@ -247,9 +248,10 @@ function assertLinkSrc(src: unknown): void {
  * RICH, only when the sender explicitly chose it (`preview: "rich"`): the pre-D2 link byte for byte
  * (`a=`, `s=`, then `g`, `p`, `n`, `seeded` in the query, and `<key>[&g=N]` after the '#'), with
  * `preview=rich` inserted before `src`. That flag is what licenses a preview card to name the sender,
- * and the amount on that card is still read from the ledger, never from `a=`. The one difference
- * from the pre-D2 link: a sender with no name gets no `s=` (the old one wrote `s=` empty, or a
- * placeholder the claim page prints anyway).
+ * and the amount on that card is still read from the ledger, never from `a=`. Two differences from
+ * the pre-D2 link: a sender with no name gets no `s=` (the old one wrote `s=` empty, or a placeholder
+ * the claim page prints anyway), and an apostrophe or a round bracket in a name is percent-encoded
+ * too (lib/link-fragment.ts encodeName), so no app ends the link there and takes its key off.
  *
  * What stays where it was, and why:
  *   - `g=` (group only) is the share count, and it rides in the fragment as well as the query: chat
@@ -272,10 +274,10 @@ export function v2LinkUrl(p: V2LinkParts): string {
   const origin = p.webOrigin.replace(/\/$/, "");
   const group = p.slots !== undefined;
   if (p.preview === "rich") {
-    // A name is written as given (the pre-D2 bytes), and only when there is one to write.
+    // A name is written as given, and only when there is one to write.
     const named = (p.from ?? "").trim() !== "";
     const q =
-      `a=${encodeURIComponent(p.amount)}${named ? `&s=${encodeURIComponent(p.from)}` : ""}` +
+      `a=${encodeURIComponent(p.amount)}${named ? `&s=${encodeName(p.from)}` : ""}` +
       `${group ? `&g=${p.slots}` : ""}${p.passwordLocked ? "&p=1" : ""}${p.mainnet ? "&n=public" : ""}` +
       `${p.seeded ? "&seeded=1" : ""}&${RICH_PREVIEW_PARAM}=${RICH_PREVIEW_VALUE}` +
       `${p.src !== undefined ? `&src=${p.src}` : ""}`;
