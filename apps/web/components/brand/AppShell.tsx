@@ -96,7 +96,8 @@ function KeepAccountReceivable() {
  *
  * `returnExpiredOnOpen` (lib/link-return.ts) decides everything else: only on an escrow that says it
  * sends links home, at most every ten minutes per device, a few links per opening, and never a throw.
- * Renders nothing, ever. /sent shows the outcome, with the transaction that did it.
+ * Renders nothing, ever. Home, Activity and Notifications read again when it learns of a return
+ * (lib/use-returns-learned.ts), and /sent shows the transaction that did it.
  */
 function SendLinksHome() {
   const { account, network } = useWallet();

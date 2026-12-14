@@ -8,6 +8,7 @@
  *   [e] what /sent says about a link's way home, and its one ask per page load
  *   [f] the links that ended while the app was closed: which are still asked about, and which never
  *   [g] which money in was a link coming back: named only where nothing else can explain the row
+ *   [h] opening the app asks about both, held links first, and tells the open screens once
  *
  * RUN: pnpm --filter @lumenia/web test:linkreturn   (offline, no keys, no network)
  */
@@ -317,6 +318,47 @@ async function main() {
   store.set(netKey("lumenia.sent"), JSON.stringify(book(rec(1))));
   rememberReturn(id(1), { hash: H, at: T });
   ok("from what this device keeps: the row is named", withReturns([row(1)], [ME])[0]!.cameBack === id(1));
+
+  console.log("\n[h] opening the app: held links first, then the ones that ended unseen");
+  const openWith = async (o: { held?: ReclaimableV2[]; records?: Record<string, SentRecord>; answers?: Record<string, ReturnAnswer>; keep?: boolean }) => {
+    if (!o.keep) store.clear();
+    if (o.records) store.set(netKey("lumenia.sent"), JSON.stringify(o.records));
+    store.delete(netKey("lumenia.returns.asked"));
+    const seen: { linkHex: string; group?: boolean }[] = [];
+    let told = 0;
+    const result = await returnExpiredOnOpen(ME, {
+      now: () => NOW * 1000,
+      net: NET,
+      support: async () => "yes",
+      list: async () => o.held ?? [],
+      ask: (async (q: { linkHex: string; group?: boolean }) => {
+        seen.push({ linkHex: q.linkHex, group: q.group });
+        return o.answers?.[q.linkHex] ?? { status: "nothing" };
+      }) as unknown as typeof askForReturn,
+      announce: () => {
+        told += 1;
+      },
+    });
+    return { result, seen, told };
+  };
+  const heldRow = (n: number): ReclaimableV2 => ({ linkHex: id(n), usd: "5", expiry: EXP });
+  const swept = await openWith({ records: book(rec(1)), answers: { [id(1)]: { status: "returned", hash: H, at: T } } });
+  ok("a link the sweep sent home while the app was closed is learned of on opening", swept.result.returned === 1 && same(returnReceiptOf(id(1)), { hash: H, at: T }) && swept.told === 1);
+  ok("  ...so the money-in row it left reads as that link from then on", withReturns([row(1)], [ME])[0]!.cameBack === id(1));
+  const twice = await openWith({ keep: true });
+  ok("  ...and the next opening has nothing left to ask", twice.seen.length === 0 && twice.told === 0);
+  const claimed = await openWith({ records: book(rec(1), rec(2)), answers: { [id(1)]: { status: "nothing" }, [id(2)]: { status: "refused", why: "not-listed" } } });
+  ok("a link that was claimed, or that the sponsor never listed: noted, and nobody is told of a return", claimed.told === 0 && same([...readNothingNotes()].sort(), [id(1), id(2)]));
+  ok("  ...and never asked about again", (await openWith({ keep: true })).seen.length === 0);
+  const heldOnly = await openWith({ records: book(rec(1)), held: [heldRow(1)], answers: { [id(1)]: { status: "refused", why: "not-listed" } } });
+  ok("a link with money still on it is never written off: it is asked about again next time", heldOnly.seen.length === 1 && readNothingNotes().length === 0 && (await openWith({ keep: true, held: [heldRow(1)], answers: { [id(1)]: { status: "nothing" } } })).seen.length === 1 && readNothingNotes().length === 0);
+  const order = await openWith({ records: book(rec(1), rec(2), rec(3), rec(4), rec(5), rec(6), rec(7)), held: [heldRow(6), heldRow(7)] });
+  ok(`money still on a link goes first, the rest newest first, ${MAX_RETURNS_PER_OPEN} in all`, order.seen.length === MAX_RETURNS_PER_OPEN && same(order.seen.slice(0, 2).map((s) => s.linkHex), [id(6), id(7)]) && order.seen.slice(2).every((s) => ![id(6), id(7)].includes(s.linkHex)));
+  const unsureAnswer = await openWith({ records: book(rec(1)), answers: { [id(1)]: { status: "unconfirmed", hash: H } } });
+  ok("a return on its way is neither a receipt nor a note: the next opening asks again", unsureAnswer.told === 0 && returnReceiptOf(id(1)) === null && readNothingNotes().length === 0 && (await openWith({ keep: true })).seen.length === 1);
+  const potAsk = await openWith({ records: book(rec(3, { slots: 3 })) });
+  ok("a group link is asked about as a pool", same(potAsk.seen, [{ linkHex: id(3), group: true }]));
+
   console.log("\n============================================================");
   if (failed === 0) console.log(` LINK RETURN SELF-TEST PASS (${passed}/${passed})`);
   else console.log(` LINK RETURN SELF-TEST FAIL: ${failed} of ${passed + failed}`);

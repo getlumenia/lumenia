@@ -18,7 +18,8 @@
  *     return reaches this device only as money in, and only the sponsor can say that it was a return.
  *   - the receipts (`rememberReturn`, `returnReceiptOf`) keep, on this device, the transaction that
  *     sent a link home, so /sent can show it. The escrow keeps one flag for claimed, taken back and
- *     returned, so a receipt is the only thing that licenses "came back to you".
+ *     returned, so a receipt is the only thing that licenses "came back to you". Learning of one
+ *     fires `RETURNS_EVENT`, which the money screens listen to (lib/use-returns-learned.ts).
  *   - `markCameBack` pairs the receipts with the money-in rows they explain, so the activity list
  *     and the notifications say "came back" instead of "received" (lib/horizon.ts `cameBack`).
  *   - `homeView` decides what /sent says about a link's way home, and `askOnceAboutSent` lets /sent
@@ -308,6 +309,13 @@ export function withReturns(items: ActivityItem[], addresses?: readonly string[]
 
 /* ------------------------------- when the app opens ------------------------------- */
 
+/** Fired on `window` when this device has learned that a link came back. */
+export const RETURNS_EVENT = "lumenia:returns";
+
+function announceReturns(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(RETURNS_EVENT));
+}
+
 /** How often one device asks on open: the sweep runs every fifteen minutes anyway. */
 export const RETURN_ASK_INTERVAL_MS = 10 * 60_000;
 /** How many links one opening asks about: each ask may wait for a transaction. */
@@ -330,6 +338,8 @@ export interface OnOpenDeps {
   /** The sender's own expired, unclaimed links (lumendrop.ts `loadReclaimableV2`). */
   list?: (address: string) => Promise<ReclaimableV2[]>;
   ask?: typeof askForReturn;
+  /** Tells the open screens that a link came back. */
+  announce?: () => void;
 }
 
 /**
@@ -383,6 +393,7 @@ export async function returnExpiredOnOpen(address: string, deps: OnOpenDeps = {}
   } catch (e) {
     result.why = `stopped: ${(e as Error).message}`.slice(0, 200);
   }
+  if (result.returned > 0) (deps.announce ?? announceReturns)();
   return result;
 }
 
