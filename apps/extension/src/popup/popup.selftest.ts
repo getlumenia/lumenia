@@ -33,7 +33,7 @@ import { MESSAGES, UNCONFIRMED_LOSS, lossOnLeaving } from "../lib/errors";
 import { maskEmail as maskEmailLib, shortAddress as shortLib } from "../lib/identity";
 import { CHECKING, pilotStanding, standingCopy, standingRefusal, type Standing } from "../lib/standing";
 import type { ErrorCode, LinkRecord, PilotInfo } from "../lib/types";
-import { EMPTY_DRAFT, draftAfterLink, draftName, openRecord, recentReady } from "./flow";
+import { EMPTY_DRAFT, draftAfterLink, draftName, linkPasswordOn, openRecord, recentReady } from "./flow";
 import { accountLine, askResultCopy, centsOf, dayWords, maskEmail, plainSentence, realMoneyTitle, restoredLine, shortAddress } from "./format";
 import { ifNobodyClaims, noteFor } from "./notes";
 import { describeProblem } from "./problems";
@@ -413,9 +413,12 @@ for (const net of ["testnet", "public"] as const) {
 /* ------------------------------ the From field of a new link ------------------------------ */
 
 check("a new form's From field is empty (nothing fills it in)", EMPTY_DRAFT.from === null && draftName(EMPTY_DRAFT) === "");
-const sentOne = draftAfterLink({ amount: "5", from: "Ayse", lock: true, password: "a long link password" });
+const sentOne = draftAfterLink({ amount: "5", from: "Ayse", lock: { testnet: true }, password: "a long link password" });
 check("once a link is made, the next one starts with an empty From, no amount and no password", draftName(sentOne) === "" && sentOne.from === null && sentOne.amount === "" && sentOne.password === "");
-check("  ...and the link-password switch stays as the person left it", sentOne.lock === true && draftAfterLink({ ...EMPTY_DRAFT, lock: false }).lock === false);
+check("  ...and the link-password switch stays as the person left it", linkPasswordOn(sentOne, "testnet") && !linkPasswordOn(draftAfterLink({ ...EMPTY_DRAFT, lock: { public: false } }), "public"));
+check("untouched, a link asks for a password on real money and not on practice money", linkPasswordOn(EMPTY_DRAFT, "public") && !linkPasswordOn(EMPTY_DRAFT, "testnet"));
+check("switching it off on practice money leaves it on for real money", linkPasswordOn({ ...EMPTY_DRAFT, lock: { testnet: false } }, "public"));
+check("  ...and each money keeps its own choice", !linkPasswordOn({ ...EMPTY_DRAFT, lock: { testnet: true, public: false } }, "public") && linkPasswordOn({ ...EMPTY_DRAFT, lock: { testnet: true, public: false } }, "testnet"));
 check("a name the sender typed is the From field's text, as typed", draftName({ ...EMPTY_DRAFT, from: "  Ayse " }) === "  Ayse ");
 
 /* --------------------------------- the screens' own words --------------------------------- */

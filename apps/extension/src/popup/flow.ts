@@ -6,15 +6,24 @@ import { unconfirmedSend } from "../lib/links";
 import type { LinkRecord, NetId } from "../lib/types";
 import type { Problem } from "./problems";
 
-/** What is in the form. `null` means "not touched: use the default for the money in use". */
+/** What is in the form. A name that is `null` was not touched. */
 export interface Draft {
   amount: string;
   from: string | null;
-  lock: boolean | null;
+  /** the link-password switch as the person set it, kept apart for each money (linkPasswordOn) */
+  lock: Partial<Record<NetId, boolean>>;
   password: string;
 }
 
-export const EMPTY_DRAFT: Draft = { amount: "", from: null, lock: null, password: "" };
+export const EMPTY_DRAFT: Draft = { amount: "", from: null, lock: {}, password: "" };
+
+/**
+ * Does the next link ask for a password? On real money it does until the person switches it off
+ * there; what they chose on practice money says nothing about real money, and the other way round.
+ */
+export function linkPasswordOn(d: Draft, net: NetId): boolean {
+  return d.lock[net] ?? net === "public";
+}
 
 /**
  * The From field's text. Untouched, it is empty: a link carries a name only when the sender types

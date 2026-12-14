@@ -20,7 +20,7 @@ import type { NetId } from "../../lib/types";
 import { ask } from "../api";
 import { useApp } from "../context";
 import { type BalanceView, type StandingView, useBalance, useStanding } from "../data";
-import { draftName, openRecord, type Draft, type FormError } from "../flow";
+import { draftName, linkPasswordOn, openRecord, type Draft, type FormError } from "../flow";
 import { centsOf, plainSentence, shortAddress } from "../format";
 import { useAlive } from "../hooks";
 import { Bubble, Button, Mascot, Switch, TextField } from "../ui";
@@ -50,7 +50,7 @@ export function SendForm({ draft, patch, formError, setFormError, onSend, onCanc
   const standing = useStanding(ws);
   const balance = useBalance(net);
 
-  const lock = draft.lock ?? real;
+  const lock = linkPasswordOn(draft, net);
   const from = draftName(draft);
   const named = from.trim() !== "";
   const amountRef = useRef<HTMLInputElement>(null);
@@ -262,7 +262,7 @@ export function SendForm({ draft, patch, formError, setFormError, onSend, onCanc
         ) : null}
 
         <div class="lockbox">
-          <Switch id="lock" checked={lock} onChange={(v) => patch({ lock: v })}>
+          <Switch id="lock" checked={lock} onChange={(v) => patch({ lock: { ...draft.lock, [net]: v } })}>
             Make them enter a password
           </Switch>
           {lock ? (
