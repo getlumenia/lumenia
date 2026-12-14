@@ -1087,6 +1087,15 @@ console.log("\n--- the sponsored-balance day budget ---");
     false,
     "fail-closed",
   );
+  // A store that answers, but not with a count: a budget that fails closed refuses.
+  process.env.KV_REST_API_URL = "https://fake-kv.test";
+  process.env.KV_REST_API_TOKEN = "t";
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json([{}, {}, {}, {}])) as typeof fetch;
+  check("SEND-B10 a store whose answer is not a count refuses on mainnet, it never reads as under the limit", await checkSendBudget(mainnet, recipient.publicKey()), false, "fail-closed");
+  globalThis.fetch = realFetch;
+  delete process.env.KV_REST_API_URL;
+  delete process.env.KV_REST_API_TOKEN;
   const defaults = { testnet: sendBudgetFromEnv("testnet"), mainnet };
   check(
     "SEND-B9 the defaults: 200 a day on testnet (a fifth per sender, floor 10), 40 a day on mainnet (an eighth per sender), per-sender never above the day",

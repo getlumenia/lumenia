@@ -66,8 +66,10 @@ async function addToDays(kv: KvConn, keys: string[], delta: 1 | -1, counter: str
   const replies = (await res.json()) as KvReply[];
   return keys.map((_, i) => {
     const moved = replies[i * 2];
-    if (!moved || moved.error) throw new Error(`${counter}: the store answered ${moved?.error}`);
-    return Number(moved.result);
+    const total = Number(moved?.result ?? Number.NaN);
+    // An answer that is not a count must never read as "under the limit".
+    if (!moved || moved.error || !Number.isFinite(total)) throw new Error(`${counter}: the store answered ${moved?.error ?? "no count"}`);
+    return total;
   });
 }
 
