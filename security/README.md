@@ -65,7 +65,9 @@ Two later commits on the branch touch what this package covers without touching 
 `Cargo.lock`: `fa31f24` adds a JSON copy of the risk page's reads, and the commit after it adds one
 contract test (`src/test.rs`), the runs repeated with it, and corrections to this package
 (REMEDIATION_LOG.md, P1-55 and PK-20). A test file is not an input to the wasm, so the build and
-its pin are the same; TOOL_OUTPUTS.md, row 21, measures that on macOS.
+its pin are the same; TOOL_OUTPUTS.md, row 21, measures that on macOS. The commits of 2026-12-14 are
+about the sponsor, the web client, the extension and this package's words; none touches the contract.
+REMEDIATION_LOG.md names the ones that closed a finding.
 
 When the tag is pushed, `.github/workflows/contract-release.yml` does the following:
 
@@ -116,7 +118,7 @@ which file.
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `e708fcd5` (tag `7356845`), deployed 2026-12-14 05:47:20 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
+| Sponsor Worker | version `bf59be91` (tag `a1e0a6d`), deployed 2026-12-14 09:51:54 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
 | Sponsor signer | environment hot key | environment hot key |
 
 **Mainnet lags this package.** Mainnet runs 0.2.0, and its Worker runs the 2026-10-10 build without
@@ -193,9 +195,11 @@ All commands run in `contracts/lumen-drop`:
   those suites, the type checks, the contract tests and the web build) was then run on the working
   tree on 2026-12-11 at 23:56 UTC, before the testnet Worker was redeployed; none failed. The
   threat model names the suite behind each off-chain control.
-- **Nearly every off-chain suite runs in Node, not in Cloudflare's runtime.** One fault could not show
-  there and reached both Workers (PK-21, fixed on testnet). Since 2026-12-14 one suite,
-  `test:cancelled-request`, runs the Worker in a pinned `workerd`.
+- **Nearly every off-chain suite runs in Node, not in Cloudflare's runtime.** Two faults could not show
+  there and reached the deployed Workers: what a cancelled request did to the ones after it (PK-21) and
+  what it left undone itself (PK-27), both fixed on testnet. Since 2026-12-14 one suite,
+  `test:cancelled-request`, runs the Worker in a pinned `workerd`. A third could show only from
+  Cloudflare's own network (BM-22), and no suite can hold that.
 - **Static analysis of LumenDrop 0.4.0 rests on one scanner.** The fuzzer and OpenZeppelin's
   `soroban-scanner` ran on it on 2026-12-13; Scout has not run on any version since 2026-07-27,
   because its detectors do not build (REMEDIATION_LOG.md, PK-3 and P1-52).
@@ -206,7 +210,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
   publicly or goes to reviewers on request. Until then it is not in the repository.
-- **Open findings are open.** REMEDIATION_LOG.md has 162 rows; 55 are open and 16 partly fixed.
+- **Open findings are open.** REMEDIATION_LOG.md has 167 rows; 28 are open and 20 partly fixed.
 
 ## Reporting a vulnerability
 

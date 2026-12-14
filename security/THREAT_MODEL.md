@@ -97,7 +97,7 @@ Each value below was read from the network or from the Workers' public `/health`
 | Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker | version `e708fcd5` (commit `7356845`), deployed 2026-12-14 05:47:20 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
+| Sponsor Worker | version `bf59be91` (commit `a1e0a6d`), deployed 2026-12-14 09:51:54 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
@@ -297,7 +297,7 @@ Severity uses the scale of the Stellar monitoring template:
 | DoS.9 | **Kill switch misuse or failure:** someone with store access halts every value route, or a store error lets the halt read fail open. | F9 | High |
 | DoS.10 | **Silent monitoring failure:** the watchdog stops, or its pages are not delivered, so every other threat goes unseen. | F10, F11 | High |
 | DoS.11 | A user loses the only copy of a key on a device: eviction, in-app browser storage, a failed save, a removed account. | F5, F13 | High |
-| DoS.12 | **One visitor who leaves stops the Worker for those after them.** On Cloudflare Workers a promise dies with the request that made it; a read shared between requests that way refuses every later request of the same isolate. | F1, F5, F9 | High |
+| DoS.12 | **One visitor who leaves stops the Worker for those after them.** On Cloudflare Workers a promise dies with the request that made it; a read shared between requests that way refuses every later request of the same isolate. The platform also stops that visitor's own work, however far it had got. | F1, F5, F9 | High |
 
 ### Elevation of privilege
 
@@ -391,8 +391,13 @@ remains.
   origin (`linkOrigin` in `apps/web/lib/lumendrop.ts`, W6).
 - **Spoof.4.R.3** (web): the app cannot be framed (`frame-ancestors 'none'`,
   `X-Frame-Options: DENY`).
+- **Spoof.4.R.4** (web, in this branch): a money request says what it is. A request link is a name and
+  an amount in an address, and nobody signs it, so the screen says that anyone can put a name on one
+  and to check with that person first, and the title a chat shows names the request, not a person
+  (P1-37).
 - **Residual:**
   - A copy of the claim page on another domain needs nothing but the link.
+  - A request link in somebody else's name can still be made, and it looks like any other.
   - No lookalike-domain watch is configured in the repository, and no www-to-apex redirect (W6).
   - The mainnet Worker still runs the name rules from before P0-17.
 
@@ -424,12 +429,12 @@ remains.
   `apps/web/lib/tx-guard.ts` checks it (W1):
   - its source, with muxed forms reduced to the account;
   - its operation types, assets and parameters;
-  - a trust limit equal to the SDK's maximum.
+  - a trust limit equal to the SDK's maximum;
+  - and, before all of these, that it is a plain transaction: an envelope around one is refused
+    (P2-6, in this branch).
 - **Tamper.1.R.2**: the sponsor is never a signer on a user account. Every value operation is
   sourced by the user's own account.
 - **Residual:**
-  - A fee-bump envelope as the answer throws a TypeError that is filed as retryable (P2-6). That
-    is a refusal, not a bypass.
   - Contract calls are built in the browser, not by the sponsor.
 
 **Tamper.2, a crafted inner transaction makes the sponsor pay for value moves (High)**
@@ -475,8 +480,8 @@ remains.
 - **Residual:**
   - Every value route depends on the one validator module, so a logic slip there is the main
     sponsor-side risk. Its tests are the only second check.
-  - A liquidity-pool trustline makes it throw, which is a refusal, and the sponsor-signer check is
-    skipped when it is not configured (P2-32).
+  - The sponsor-signer check is skipped when a caller does not name the signer; every caller does
+    (P2-32).
 
 **Tamper.3, a flaw in the escrow's logic (Critical)**
 
@@ -577,9 +582,9 @@ remains.
   - No Dependabot pull request has been merged since 2026-09-27, and `dependabot.yml` has no
     cargo entry (P1-51).
   - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
-  - The weekly contract-security workflow cannot fail, and its scanner and nightly toolchain are
-    unpinned (P1-52).
-  - The gitleaks binary is fetched without a checksum (P2-44).
+  - In the weekly contract-security workflow Scout still cannot build, and the fuzzer's nightly
+    toolchain is unpinned. Since 2026-12-14 its mutation and scanner jobs fail when they find
+    something (P1-52).
   - `heapless 0.8.0`, with nine unsound advisories, is in the wasm dependency graph. Assessed on
     2026-12-12: none of its code is in the contract's wasm (TOOL_OUTPUTS.md, row 16), and both
     advisory configs carry a dated note. What stays open is the reading itself, which has to be
@@ -697,7 +702,9 @@ remains.
     (`apps/web/lib/link-privacy.selftest.ts` and the claim-metadata self-tests).
   - Errors are logged as their class and a record id, never the URL (W5).
 - **Info.1.R.2** (web, extension): sent links are stored encrypted on the sender's device
-  (`apps/web/lib/sent-links.ts`), and the extension keeps sealed copies.
+  (`apps/web/lib/sent-links.ts`), and the extension keeps sealed copies. In the web client they leave
+  the device together with the account (P1-5, in this branch): until then the next person to use that
+  browser could open every one of them.
 - **Residual:**
   - A user can paste a full link anywhere that logs it.
   - Browser history and in-app browsers keep it (W3).
@@ -831,9 +838,16 @@ remains.
   - Proven by tests that take the primary away, on local servers
     (`apps/web/lib/failover.selftest.ts`, `apps/sponsor/src/test-failover.ts`) and live against
     both networks with reads only (`evidence/sow3/failover-live.md`).
+  - Base is asked the same way, through two further endpoints behind its public one, which turns a
+    Worker away on and off because its limit is per address and a Worker's addresses are shared (BM-22,
+    testnet since version `259f5190`).
 - **DoS.5.R.2**: pages for blind checks and protocol changes.
   - **Blind check** (both Workers): the watchdog pages when a check has been unable to read for 45
     minutes.
+  - **After an outage** (testnet Worker): the scan of the escrow's governance events goes on from the
+    ledger it stopped in, up to 30,000 ledgers a run. It pages while it is behind, and it names any
+    ledgers the RPC no longer keeps (seven days). Until 2026-12-14, and on mainnet until its deploy,
+    events more than about fourteen hours old were skipped without a word (P2-34).
   - **Protocol tripwire** (testnet Worker): it pages when testnet
     runs a newer protocol than mainnet, or when a network runs a protocol this build was not
     verified against (`apps/sponsor/src/lib/protocol-tripwire.ts`, `VERIFIED_PROTOCOL = 30`).
@@ -854,7 +868,8 @@ remains.
 - **DoS.6.R.2**: state expiry (`apps/sponsor/src/lib/watchdog.ts`, `apps/sponsor/src/lib/expiry-keeper.ts`,
   `ops/RUNBOOK_STATE_EXPIRY.md`).
   - **Watched entries:** the time-to-live of the escrow's instance, its running code, a pending
-    upgrade's code and the escrow's USDC balance entry. The watchdog pages under 21 days.
+    upgrade's code and the escrow's USDC balance entry. The watchdog pages under 21 days, and when
+    the ledger holds no live entry for the running code or the balance, with the restore command.
   - **The keeper** extends any of them that has under 28 days to 120 days, within a monthly
     budget: 250 XLM on testnet, and 0 on mainnet, where it only pages.
   - **Mainnet was extended by hand:** the instance to ledger 67,352,276, the code to 66,952,291,
@@ -959,11 +974,18 @@ remains.
   - A link and its record are saved before the funding request (P0-1, P0-4).
   - An in-app browser gets a warning and a backup nudge (`apps/web/lib/webview.ts`, W3).
   - Backups are kept as boxes (Info.3).
+- **DoS.11.R.2** (web, in this branch): what a device holds is kept and shown.
+  - Every save of an account asks the browser to keep the site's storage (P1-21).
+  - A new account's record is written when its opening is sent, and dropped when the account never
+    opened (P1-42).
+  - Claimed money for which no account could be opened yet is shown on `/home` and gathered later
+    (PK-28).
+  - **Checked by:** `test:claimhome`, `e2e/claim-without-home.spec.ts` and `e2e/recovery.spec.ts`, which
+    backs an account up and restores it on a second device.
 - **Residual (open):**
-  - `navigator.storage.persist()` is never requested, so a key not yet backed up sits in storage
-    the browser may evict (P1-21).
-  - A new account's key is saved before the account is opened, with no cleanup, and an undecided
-    open can strand a reserve (P1-42).
+  - A browser may refuse to keep the storage, and a person can clear it. Only a backup protects the key
+    then.
+  - An opening whose outcome is unknown can leave a sponsored reserve on an account nobody uses.
   - The in-app browser path has not been checked on a real phone (W3).
 
 **DoS.12, one cancelled request stops an isolate (High)**
@@ -981,8 +1003,18 @@ and risks no money.
   - **Checked by:** `test:cancelled-request`, which cancels requests inside Cloudflare's own runtime (the
     old code fails it), and `test:shared-read`, whose last section reads the source for any other promise
     kept between requests.
+- **DoS.12.R.2** (testnet since version `bf59be91`; not on mainnet): what the visitor had asked for is
+  finished after they leave (PK-27).
+  - Every request's whole work is handed to `ctx.waitUntil`, which carries it on for up to 30 seconds.
+  - What has to hold even past that is written down when a transaction is sent: a new link on the return
+    list, a plain burn on the mint list. Before this, a sender who closed the app two seconds into making
+    a link had a funded link that nothing would have sent home.
+  - **Checked by:** `test:cancelled-request`, `test:soroban-relay`, and on the live testnet Worker by
+    `spike14` and `spike15`.
 - **Residual:**
-  - **The mainnet Worker carries the fault until its next deploy** (PK-10).
+  - **The mainnet Worker carries both faults until its next deploy** (PK-10).
+  - The platform may still stop work 30 seconds after a visitor has gone. What is on a list by then is
+    finished by the 15-minute runs.
   - The outside checks ask from one place. A fault of one isolate shows only to the visitors Cloudflare
     routes to it, so a green heartbeat does not prove that every visitor is served.
 
@@ -1092,9 +1124,9 @@ and risks no money.
     `apps/web/components/claim/BaseLanding.tsx`).
 - **Elevation.5.R.2**: off for real money unless switched on, in the Worker (`CCTP_BURN_ENABLED`)
   and in the web (`NEXT_PUBLIC_BASE_LANDING`).
-- **Elevation.5.R.3** (code only; the minter key is set on no deployed Worker): the Worker's own
-  mint of a plain burn (`apps/sponsor/src/lib/cctp-base-mint.ts`), reviewed on 2026-12-11
-  (REMEDIATION_LOG.md, section 7).
+- **Elevation.5.R.3** (on testnet since 2026-12-14, with a key made for it; no mainnet Worker has
+  one): the Worker's own mint of a plain burn (`apps/sponsor/src/lib/cctp-base-mint.ts`), reviewed on
+  2026-12-11 (REMEDIATION_LOG.md, section 7).
   - It can pay only the recipient the attested burn names: the mint is Circle's `receiveMessage`
     with Circle's message and attestation, and the Base key holds ETH for gas, never a user's
     USDC. A stolen minter key costs its ETH balance.
@@ -1104,17 +1136,20 @@ and risks no money.
     it (BM-9).
   - Its spend is bounded: a gas price ceiling, a ceiling per mint, mints and wei per day, and one
     fenced record per burn, so two requests cannot both send (BM-4, BM-15).
-  - **Checked by:** `test:cctp-base-mint` in `apps/sponsor`, and one real mint through a local
-    Worker on testnet before the review (`evidence/sow3/cctp-outbound-testnet.md`, run 3).
+  - **Checked by:** `test:cctp-base-mint` in `apps/sponsor`, one real mint through a local Worker
+    before the review, and five by the deployed testnet Worker after it, with the recipient gone
+    (`evidence/sow3/cctp-outbound-testnet.md`, runs 3 and 6).
 - **Residual:**
   - Trust in Circle's contracts, attestation and Forwarding Service, which takes about 0.05 USDC
     per forwarded burn (quoted 2026-12-11).
   - Forwarding from Stellar mainnet is unverified until a $1.00 proof.
   - A mistyped Base address cannot be recovered.
   - The Worker's mint: a final record is never re-opened (BM-11), nothing pages for a low minter
-    balance or an unmined transaction (BM-13), a stuck transaction is not replaced (BM-18), and
-    its assumptions about a live Base endpoint are unverified (BM-21). When it does not mint,
-    anyone can submit the mint with the message and attestation the status answer carries.
+    balance or an unmined transaction (BM-13), and a stuck transaction is not replaced (BM-18).
+    When it does not mint, anyone can submit the mint with the message and attestation the status
+    answer carries.
+  - Base's public endpoints are rate limited per address and promise nothing. For real money the owner
+    sets an endpoint of their own (BM-22).
   - The browser's half is in pull request #72, and nothing of this runs on mainnet.
 
 ## 4. Did we do a good job?
@@ -1163,11 +1198,12 @@ Yes. Writing the monitoring plan and the package index turned up three more, all
   hashes; testnet still runs the macOS builds (Tamper.6, PK-19).
 
 Two reviews made after this model was written logged more: the failover layer (FO-1 to FO-5) and
-the Worker's own mint on Base (BM-1 to BM-21, Elevation.5.R.3).
+the Worker's own mint on Base (BM-1 to BM-22, Elevation.5.R.3).
 
 On 2026-12-14 the model was found to miss a whole class: what a cancelled request does to the requests
-after it (DoS.12, PK-21). No suite could show it, because every suite ran in Node; one now runs in the
-Workers runtime.
+after it (DoS.12, PK-21), and, found hours later with the mint on Base, what it leaves undone itself
+(PK-27). No suite could show either, because every suite ran in Node; one now runs in the Workers
+runtime, and two scripts close the connection on the live testnet Worker.
 
 New findings go to REMEDIATION_LOG.md, with the threat they belong to.
 
