@@ -31,17 +31,19 @@ export function signedBy(tx: Transaction, account: string): boolean {
 export function refuseUnsigned(tx: Transaction, account: string, now = Date.now()): void {
   if (!signedBy(tx, account)) throw new PublicRefusal(NOT_SIGNED);
   // A signed transaction is public once it has landed. Its time window is what keeps an old one from
-  // being posted again in its account's name: the ledger would refuse it, after the reservations.
+  // being posted again in its account's name. Inside the window a copy is still accepted here, so
+  // what it could spend is counted once per transaction (lib/posted-once.ts, lib/exit-budget.ts).
   const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
   if (maxTime !== 0 && maxTime * 1000 < now) throw new PublicRefusal(TOO_LATE);
 }
 
 /**
  * The same check on the envelope itself, for a route that reserves a place before its handler has
- * read the transaction (worker.ts, the two pilot-gated deposits).
+ * read the transaction (worker.ts, the two pilot-gated deposits). Returns the transaction it read.
  */
-export function refuseUnsignedEnvelope(envelope: string, networkPassphrase: string, account: string): void {
+export function refuseUnsignedEnvelope(envelope: string, networkPassphrase: string, account: string): Transaction {
   const tx = TransactionBuilder.fromXDR(envelope, networkPassphrase);
   if (!(tx instanceof Transaction)) throw new PublicRefusal("send the signed transaction itself, not a fee bump");
   refuseUnsigned(tx, account);
+  return tx;
 }
