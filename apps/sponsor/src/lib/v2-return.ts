@@ -57,6 +57,7 @@ import { feeBumpBase, isRelayBusy, payAndSubmit, simErrorHead, type RelayDeps, t
 import { isSubmitUnconfirmed } from "./stellar.js";
 import { failoverRpc } from "./failover.js";
 import { storeFetch } from "./store-fetch.js";
+import { closeSecondOf } from "./tx-time.js";
 
 /** The one call this relay makes, per kind of link. */
 export const RETURN_METHODS: Readonly<Record<ReturnKind, string>> = { drop: "return_drop", pool: "return_pool" };
@@ -102,8 +103,12 @@ export type LinkState =
   | { state: "open"; sender: string; amountStroops: bigint; expiry: number };
 
 export type ReturnOutcome =
-  /** The money is back with the sender; `hash` is the transaction that carried it. */
-  | { status: "returned"; hash: string }
+  /**
+   * The money is back with the sender; `hash` is the transaction that carried it and `at` the second
+   * its ledger closed, when the RPC named one. `earlier`: a return sent by an earlier look, seen to
+   * have landed by this one, which sent nothing itself.
+   */
+  | { status: "returned"; hash: string; at?: number; earlier?: true }
   /** Accepted by the network and not seen to land inside the window. It may still land. */
   | { status: "unconfirmed"; hash: string }
   /** Included and failed on the ledger (somebody else settled the link first). The fee was paid. */
@@ -298,6 +303,12 @@ export async function checkReturnBudget(budget: ReturnBudget, now = Date.now()):
 
 /* ------------------------------------- one return ------------------------------------- */
 
+/** A decided return, with the ledger's second when there is one. */
+const returnedBy = (hash: string, got: rpc.Api.GetTransactionResponse): { status: "returned"; hash: string; at?: number } => {
+  const at = closeSecondOf(got);
+  return at === undefined ? { status: "returned", hash } : { status: "returned", hash, at };
+};
+
 /** The escrow has no such function: the wasm installed there is older than 0.4.0. */
 const MISSING_FUNCTION = /Error\(WasmVm, MissingValue\)/;
 /** The escrow's own "not expired yet" (Error::NotExpired = 4): the ledger's clock is behind ours. */
@@ -308,11 +319,15 @@ const NOT_EXPIRED = /Error\(Contract, #4\)/;
  * bounds, charges, signs and sends one `return_*` call, sourced by a leased channel when the pool
  * is on (fee-bumped by the sponsor) and by the sponsor itself otherwise, exactly as the claim relay
  * sources its call. Throws only for a fault of the run (RPC, signer, configuration).
+ *
+ * `link.sent` is an earlier return of the link that was sent and not seen to land. When the escrow
+ * reads as settled, that transaction is looked up: if the ledger holds it, it is what settled the
+ * link, and the answer is `returned` with its hash instead of `nothing`.
  */
 export async function relayReturn(
   config: SponsorConfig,
   signer: SponsorSigner,
-  link: IndexedLink,
+  link: IndexedLink & { sent?: string | null },
   channels?: ChannelManager,
   deps: ReturnDeps = {},
 ): Promise<ReturnOutcome> {
@@ -331,7 +346,13 @@ export async function relayReturn(
     throw e;
   }
   if (state.state === "missing") return { status: "nothing", why: "not-found" };
-  if (state.state === "settled") return { status: "nothing", why: "settled" };
+  if (state.state === "settled") {
+    if (link.sent) {
+      const got = await server.getTransaction(link.sent);
+      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { ...returnedBy(link.sent, got), earlier: true };
+    }
+    return { status: "nothing", why: "settled" };
+  }
   const dueAt = state.expiry + RETURN_GRACE_SECONDS;
   if (Math.floor(now / 1000) < dueAt) return { status: "not-due", dueAt };
 
@@ -401,7 +422,7 @@ export async function relayReturn(
         maxPolls: V2_RETURN_MAX_POLLS,
         reserve: 3,
       });
-      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { status: "returned", hash };
+      if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return returnedBy(hash, got);
       if (got.status === rpc.Api.GetTransactionStatus.FAILED) return { status: "failed", hash };
       // Still unseen. Whether the clock or the subrequest budget closed the window, it may land.
       if (lease) keepLease = true;
@@ -437,14 +458,18 @@ export type IndexMove = "settled" | "deferred" | "retry" | "parked" | "kept";
 export async function applyOutcome(scope: IndexScope, link: IndexedLink, outcome: ReturnOutcome, nowSeconds: number): Promise<IndexMove> {
   switch (outcome.status) {
     case "returned":
-      await settleLink(scope, link, { status: "returned", hash: outcome.hash, at: nowSeconds });
+      await settleLink(scope, link, { status: "returned", hash: outcome.hash, at: outcome.at ?? nowSeconds });
       return "settled";
     case "nothing":
       await settleLink(scope, link, { status: "nothing", why: outcome.why, at: nowSeconds });
       return "settled";
     case "unconfirmed":
+      // The next look reads the record: settled if the return landed (or somebody else's did), due again
+      // if not. The hash stays beside the row, so a settled record can be told to be this return's work.
+      await deferLink(scope, link, nowSeconds + RETURN_UNDECIDED_WAIT_SECONDS, outcome.hash);
+      return "deferred";
     case "failed":
-      // The next look reads the record: settled if the return landed (or somebody else's did), due again if not.
+      // Included and refused: somebody else settled the link first, or the next look finds it open again.
       await deferLink(scope, link, nowSeconds + RETURN_UNDECIDED_WAIT_SECONDS);
       return "deferred";
     case "not-due":
@@ -519,11 +544,12 @@ export function scopeOf(config: SponsorConfig): IndexScope {
  * POST /v2-return {linkHex, kind}: the sender's app asks for an expired link of its own to come
  * home, with no signature (there is nothing to sign: the escrow pays the stored sender and nobody
  * else). Answers what happened in `status`, never a guess:
- *   200 returned | nothing | waiting      decided, with the hash when a transaction carried it;
- *                                         `waiting` carries `dueAt`, the second from which the
- *                                         scheduled sweep sends it by itself. A link the index
- *                                         already settled is answered from its receipt (with `at`),
- *                                         whichever of the sweep or this route settled it
+ *   200 returned | nothing | waiting      decided, with the hash when a transaction carried it and
+ *                                         `at`, the second its ledger closed (the time the sender's
+ *                                         history shows for the money); `waiting` carries `dueAt`,
+ *                                         the second from which the scheduled sweep sends it by
+ *                                         itself. A link the index already settled is answered from
+ *                                         its receipt, whichever of the sweep or this route settled it
  *   202 unconfirmed                       sent, not seen to land; the hash settles it on the ledger
  *   404 not-listed                        this service did not relay that link
  *   409 blocked | failed | unsupported    it cannot be returned through here right now
@@ -572,7 +598,7 @@ export async function returnRouteHandler(
   if (!giveBack) return { http: 503, body: { status: "busy", error: "this link is being sent back right now; try again shortly" } };
   let outcome: ReturnOutcome;
   try {
-    outcome = await relayReturn(config, signer, link, channels, deps);
+    outcome = await relayReturn(config, signer, { ...link, sent: listed.sent }, channels, deps);
     try {
       /* A parked link somebody asked for by name gets one more scheduled life when the try shows it
        * is still open and still blocked; any other outcome is applied as the scheduled run applies it. */
@@ -589,7 +615,7 @@ export async function returnRouteHandler(
 
   switch (outcome.status) {
     case "returned":
-      return { http: 200, body: { status: "returned", hash: outcome.hash } };
+      return { http: 200, body: { status: "returned", hash: outcome.hash, at: outcome.at ?? nowSeconds } };
     case "nothing":
       return { http: 200, body: { status: "nothing", why: outcome.why } };
     case "not-due":

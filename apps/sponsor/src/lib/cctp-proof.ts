@@ -29,6 +29,7 @@ import {
   cctpOutPins,
   evmAddressToBytes32,
 } from "./cctp-outbound.js";
+import { closeSecondOf } from "./tx-time.js";
 
 const INCLUSION_FEE = "2000000";
 const APPROVE_LEDGERS = 200;
@@ -164,8 +165,11 @@ async function relay(d: ProofDeps, tx: Transaction, kind: "approve" | "burn"): P
 async function landed(d: ProofDeps, hash: string, step: string, timeoutMs: number): Promise<number | null> {
   const until = d.now() + timeoutMs;
   while (d.now() < until) {
-    const got = (await d.rpc.getTransaction(hash).catch(() => null)) as { status?: string; createdAt?: number } | null;
-    if (got?.status === "SUCCESS") return typeof got.createdAt === "number" ? got.createdAt * 1000 : null;
+    const got = (await d.rpc.getTransaction(hash).catch(() => null)) as { status?: string } | null;
+    if (got?.status === "SUCCESS") {
+      const closed = closeSecondOf(got);
+      return closed === undefined ? null : closed * 1000;
+    }
     if (got?.status === "FAILED") throw new ProofError(`the ledger turned it down (${hash})`, step);
     await d.sleep(1500);
   }
