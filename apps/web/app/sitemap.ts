@@ -7,7 +7,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getlumenia.com";
  * sitemap.xml (Next native) — the public surface only.
  *
  * Deliberately excludes everything robots.ts disallows: the claim route (bearer links), the (app)
- * group (someone's own money), and the internal /brand-kit, /dev and /spike routes. The guides are
+ * group (someone's own money), and the internal /dev and /spike routes. The guides are
  * enumerated from GUIDES, the same source /learn/[slug] builds its static params from, so a new
  * guide cannot ship without appearing here.
  *
@@ -34,7 +34,7 @@ const MODIFIED: Record<string, string> = {
   "/tools/cost": "2026-07-18", // World Bank citation + copy soften
   "/cash-out": "2026-07-16",
   "/waitlist": "2026-07-16",
-  "/brand": "2026-07-16",
+  "/brand": "2026-12-14", // the whole brand book on one page
   "/privacy": "2026-10-09", // T-D2-07 rewrite, then the D3 records and no name by default
   "/terms": "2026-10-04", // privacy cross-link
 };

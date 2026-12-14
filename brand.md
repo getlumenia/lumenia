@@ -6,7 +6,8 @@
 > surface. Two things stay distinct: the `(app)` money group (Periwinkle via a scoped token
 > override) and the v1 claim route `/c/[id]` (the route the SOW 1 claim used; no longer frozen since D2, but kept lean; it
 > was recolored to Periwinkle via a `.claim-pw` scope and is never restructured from here).
-> Live workspace: `/brand-kit` (13 explored directions) · `/brand-kit/system` (this kit rendered).
+> Live page: `/brand` (this kit rendered, one route). The old `/brand-kit` studies were removed on
+> 2026-12-14; they are in git history up to `02ca480`.
 > Repo language policy: this doc is English.
 
 ---
@@ -36,8 +37,7 @@ impossible on their phone. The landing kills four fears, in order:
 - **Against crypto:** never look or sound like crypto. No tickers, charts, partner-logo walls,
   “the blockchain for X” headline, no dark neon.
 - **Against banks:** warmer, clearer, free to receive, instant.
-- **Stellar (the funder):** sold **quietly, never in the hero.** Two placements only —
-  (a) a small **“Backed by the Stellar Community Fund”** trust seal, and (b) one **how-it-works /
+- **Stellar (the chain):** sold **quietly, never in the hero.** One placement: the **how-it-works /
   proof** strip where the chain is named with pride (this strip may use the Stellar-dark palette,
   §4.4). Outcome leads; Stellar is the credibility footnote.
 
@@ -90,7 +90,7 @@ second accent lavender `#B7ACE8`. This is where the funder shows through — now
 ### 4.5 Rules
 Accent marks **action + arrival** moments only. No green as a brand/accent colour. No crypto
 blue/purple gradient, no neon. Derived surfaces come from `color-mix` off these base tokens so
-the system stays lean (see `/brand-kit/system`).
+the system stays lean.
 
 ### 4.6 Contrast
 `--on-accent` on `--accent` ≈ 4.9:1 (AA). `--accent` as text on `--paper` ≈ 4.3:1 — **use bold**
@@ -104,18 +104,19 @@ A warm modern serif display + a clean humanist sans body — the fastest non-cry
   uppercase `0.06em`. `font-variant-numeric: tabular-nums` on all figures.
 - **Scale:** display / h1 `clamp(34,4.6vw,60)` / h2 `clamp(26,3vw,40)` / h3 22 / lead 19 / body 16 / small 14 / caption 12.5.
 - **Radii:** 10–16px, never pill-sized.
-- **Funder echo (optional):** Stellar's own pairing is **Lora + Inter**. Available on `/brand-kit`
-  as a 4th specimen — instant Stellar alignment, but Inter is the generic default we avoid. Not our pick.
 - Fonts load across the product (the `(site)` and `(app)` groups); the v1 claim route stays webfont-free.
 
 ## 6. Logo / wordmark
-- **Wordmark:** “Lumenia” set in **Sentient** (600). Lowercase-friendly, warm.
-- **Mark:** the wordmark **is** the primary identity. Any symbol must be **hand-drawn vector, never
-  AI-generated** — image models reproduce existing crypto logos (a periwinkle geometric mark returns
-  **Polygon**). Avoid abstract loops / chain-links / hexagons. If a glyph is needed, design a
-  distinctive, warm, original one by hand.
-- **Trust seal:** “Backed by the Stellar Community Fund” — small pill, `--accent-soft` bg, used in
-  footer + the proof strip. This is the only place the Stellar name appears above the fold-of-trust.
+- **Wordmark:** drawn, not typed. The L runs on under the u, and the dot of the i is a small light.
+  Files: `apps/web/public/brand-kit-assets/wordmark-on-light.svg`, `-on-dark.svg`, `-on-periwinkle.svg`.
+  Never set the name in a font where the logo belongs.
+- **Clear space:** as tall as the L, on every side. **Smallest size:** 72 px wide; below that, the small mark.
+- **Small mark:** two ends joined by one arc (`mark-link.webp`), for a chat bubble or the footer. The
+  app icon is the messenger.
+- **Mark:** the wordmark **is** the primary identity. Any further symbol must be **hand-drawn vector,
+  never AI-generated** — image models reproduce existing crypto logos (a periwinkle geometric mark
+  returns **Polygon**). Avoid abstract loops / chain-links / hexagons.
+- **No funder seal.** A seal names an award only once it has been received, and never sells one.
 
 ## 7. Voice & tone
 Calm, plain, confident, warm. We **remove fear**, we don't hype.
@@ -134,8 +135,9 @@ a symmetric grid, no bento overuse · ❌ no crypto purple/blue gradient, dark-n
 font look (Inter/Geist/Space Grotesk as-is) · ❌ no mock data — every number/proof is real.
 
 ## 9. Motion
-- **Stack:** **Motion** (`motion/react`, installed) for reveals/layout · **GSAP + ScrollTrigger**
-  for the signature type reveal + scroll narrative (add when we build) · **Lenis** for smooth scroll.
+- **Stack:** CSS for every entrance (`components/site/reveal.css`, switched on by one shared observer)
+  and one small scroll helper for the pinned scenes (`components/site/scroll-frame.ts`). **Lenis** for
+  smooth scroll with a mouse, fetched after the page has settled. No animation library in the first load.
 - **Signature moment:** the hero “subtraction” — “No ~~wallet~~. No ~~seed phrase~~. No ~~app~~.”
   the struck words dissolve on load, leaving **“Just a link.”** Do it once; don't scatter effects.
 - Always honour `prefers-reduced-motion` (render the settled final state).
@@ -146,7 +148,9 @@ font look (Inter/Geist/Space Grotesk as-is) · ❌ no mock data — every number
 - **2D atmosphere:** warm grain + a soft periwinkle glow. **Human presence: treated real photography**
   (periwinkle-tinted duotone/grain/crop), not raw AI faces.
 - **Asset discipline:** lock **one** style reference first, generate the whole set from it.
-- **Icons:** **Phosphor** (warmer than Lucide), 1.5–2px stroke, accent used sparingly.
+- **Icons:** soft clay tiles for the places in the product (`icons-16.webp`, one object on a tile, about
+  three quarters of it) · **Lucide** lines for buttons and menus, 2 px on a grid of 24, in the colour of
+  the words beside them.
 
 ## 11. Production prompts (copy-paste)
 
@@ -217,5 +221,5 @@ Imagen** (invisible SynthID only). Lock ONE style reference first.
 
 ## 13. Production discipline (don't burn tokens)
 The site is built out (landing + `(site)` + the `(app)` money surfaces); the v1 claim route stays lean and webfont-free.
-Iterate in `/brand-kit`. Direction is locked (Periwinkle + Sentient). Keep to two or three signature
+Iterate on a branch, against `/brand`. Direction is locked (Periwinkle + Sentient). Keep to two or three signature
 components, not a whole new library.

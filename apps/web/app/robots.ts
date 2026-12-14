@@ -25,6 +25,10 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getlumenia.com";
  * time. robots wins that argument, so the page was asking to be indexed and being refused, and
  * nothing surfaced it: Lighthouse only reports it as SEO 69 on that one route. `$` ends the match,
  * so this now blocks exactly /dev and nothing that merely starts with it.
+ *
+ * A "/brand-kit" line used to stand here for the old design workspace. It had the same fault: it
+ * also kept crawlers away from /brand-kit-assets/, which is where every picture on the public pages
+ * lives. The workspace is gone (/brand-kit redirects to /brand), and so is the line.
  */
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -32,7 +36,7 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: "*",
       allow: "/",
       // `/r/` keeps its trailing slash: a bare `/r` prefix would also block /roadmap.
-      disallow: ["/c/", "/v2/c/", "/r/", "/request", "/claimed", "/home", "/account", "/activity", "/contacts", "/notifications", "/split", "/send", "/sent/", "/unlock", "/add-money", "/pilot", "/settings", "/start", "/activate", "/welcome", "/try/send", "/claim", "/brand-kit", "/dev$", "/spike"],
+      disallow: ["/c/", "/v2/c/", "/r/", "/request", "/claimed", "/home", "/account", "/activity", "/contacts", "/notifications", "/split", "/send", "/sent/", "/unlock", "/add-money", "/pilot", "/settings", "/start", "/activate", "/welcome", "/try/send", "/claim", "/dev$", "/spike"],
     },
     sitemap: `${SITE_URL}/sitemap.xml`,
     host: SITE_URL,

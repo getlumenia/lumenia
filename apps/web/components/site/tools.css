@@ -39,7 +39,7 @@
   border: 1px solid var(--pw-line); background: var(--pw-surface);
 }
 .tool-card-head {
-  font-family: "Sentient", Georgia, serif; font-weight: 600; font-size: 20px; line-height: 1.2;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; font-size: 20px; line-height: 1.2;
   color: var(--pw-ink);
 }
 .tool-card-head[data-tone="accent"] { color: var(--pw-accent) }
@@ -78,7 +78,7 @@
 .tool-figure { margin-top: 22px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px }
 .tool-figure-label { color: var(--pw-muted) }
 .tool-figure-value {
-  font-family: "Sentient", Georgia, serif; font-weight: 600;
+  font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600;
   font-size: clamp(28px, 4.5vw, 40px); color: var(--pw-ink); font-variant-numeric: tabular-nums;
 }
 .tool-fine { margin-top: 16px; font-size: 13px; line-height: 1.55; color: var(--pw-muted) }
@@ -124,23 +124,3 @@
 @media (min-width: 560px) { .cap-form { flex-direction: row; justify-content: center } }
 .cap-input { max-width: 340px }
 .cap-done { font-weight: 600; color: var(--pw-accent) }
-
-/* ---- Brand press kit (/brand) ------------------------------------------------------------- */
-.brand-h2 {
-  margin-top: clamp(40px, 6vh, 56px); font-family: "Sentient", Georgia, serif; font-weight: 600;
-  font-size: clamp(20px, 2.2vw, 25px); letter-spacing: -.015em; color: var(--pw-ink);
-}
-.brand-p { margin-top: 10px; font-size: clamp(15.5px, 1.6vw, 17px); line-height: 1.65; color: var(--pw-muted) }
-.brand-p strong { color: var(--pw-ink); font-weight: 600 }
-.brand-swatches { margin-top: 16px; display: grid; gap: 12px; grid-template-columns: 1fr }
-@media (min-width: 560px) { .brand-swatches { grid-template-columns: 1fr 1fr } }
-.brand-swatch { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--pw-line); background: var(--pw-surface) }
-.brand-chip { width: 40px; height: 40px; flex: none; border-radius: 10px; border: 1px solid var(--pw-line) }
-.brand-swatch-name { font-weight: 600; color: var(--pw-ink) }
-.brand-hex { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: var(--pw-muted) }
-.brand-swatch-use { font-size: 13.5px; color: var(--pw-muted) }
-.brand-box {
-  margin-top: 14px; padding: 18px 20px; border-radius: 16px;
-  border: 1px solid var(--pw-line); background: var(--pw-surface);
-  font-size: 15px; line-height: 1.65; color: var(--pw-muted);
-}
