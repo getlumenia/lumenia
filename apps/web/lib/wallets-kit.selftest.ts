@@ -116,6 +116,13 @@ async function main() {
       "unsigned",
     );
     await throws(
+      "a wallet that signs with another of its accounts is refused, and told which one to use",
+      () => signer(async (xdr, opts) => { const t = parseTx(xdr, opts.networkPassphrase); t.sign(stranger); return { signedTxXdr: t.toXDR() }; }).sign(unsignedTx()),
+      `Switch it to ${wallet.publicKey().slice(0, 6)}...${wallet.publicKey().slice(-6)}`,
+    );
+    const both = await signer(async (xdr, opts) => { const t = parseTx(xdr, opts.networkPassphrase); t.sign(stranger); t.sign(wallet); return { signedTxXdr: t.toXDR() }; }).sign(unsignedTx());
+    ok("a second signature beside the right one is no objection", both.signatures.length === 2);
+    await throws(
       "a wallet that returns a fee-bump envelope is refused",
       () =>
         signer(async (xdr, opts) => {
