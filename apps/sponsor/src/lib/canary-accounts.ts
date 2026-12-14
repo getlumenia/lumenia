@@ -13,6 +13,7 @@
  *     so a beacon carrying one of them is dropped before any counter is touched, and the summary's
  *     `excludedAccounts` counts them. The canary itself never sends a beacon; this is the
  *     belt-and-braces half for anyone who opens the web app with a canary key.
+ *   - lib/pilot.ts `budgetOf` counts these accounts' value operations per UTC day instead of for life.
  *   - /stats (apps/web/lib/stats.ts) counts only sponsor-sourced `create_account` and
  *     `create_claimable_balance` operations. The canary creates no account and no claimable
  *     balance (a v2 deposit and claim are contract calls), so it is outside that number by

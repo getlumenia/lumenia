@@ -51,8 +51,8 @@ const check = (n: string, ok: boolean, d = "") => {
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
  * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL) and the single-command
  * paths (`/get/<key>`, `/set/<key>?EX=` with the value as the body, `/del/<key>`, `/sadd/<key>/<m>`).
- * `ttls` records the `EX` seconds of a SET so a test can prove a key was written with an expiry —
- * an unbounded write and a bounded one are otherwise indistinguishable from the outside.
+ * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
+ * written with an expiry: an unbounded write and a bounded one look the same from the outside.
  *
  * It also stands in for the MAILER: every POST to api.resend.com lands in `mails`, answered with
  * `mailStatus()` (default 200), or thrown when `mailThrows()` says so.
@@ -150,6 +150,8 @@ function installFakeKv(
           return { result: n };
         }
         case "EXPIRE":
+          if (store.has(k!)) ttls.set(k!, Number(arg));
+          return { result: store.has(k!) ? 1 : 0 };
         case "PEXPIRE":
           // The windows of the limiter and the code budgets. Time does not pass in this fake.
           return { result: store.has(k!) ? 1 : 0 };
@@ -377,6 +379,53 @@ async function main() {
   delete process.env.STELLAR_NETWORK;
   delete process.env.PILOT_MODE;
   clearKv();
+
+  console.log("[8b] the canary's accounts (CANARY_ACCOUNTS) are counted per UTC day, and nothing else is relaxed for them");
+  {
+    let answers = Infinity; // how many more requests the store answers before it starts failing
+    const { store, ttls } = installFakeKv({ failGets: () => answers-- <= 0 });
+    process.env.CANARY_ACCOUNTS = W;
+    // Pinned days in the past, so none of them can be the day this suite runs on.
+    const noon = (day: number) => Date.UTC(2020, 11, day, 12);
+    const dayKey = (day: number) => `pilot:testnet:canary:2020-12-${String(day).padStart(2, "0")}:${W}`;
+    const unapproved = await enforcePilot(W, noon(1));
+    check("listed but not approved: refused like any other wallet", !unapproved.ok && /allowlist/.test(unapproved.reason ?? ""), unapproved.reason);
+    await approvePilot(W);
+    await approvePilot(W2);
+    let canaryDays = 0;
+    let otherDays = 0;
+    for (let d = 1; d <= 10; d++) {
+      if ((await enforcePilot(W, noon(d))).ok) canaryDays++;
+      if ((await enforcePilot(W2, noon(d))).ok) otherDays++;
+    }
+    check("one deposit a day is admitted on each of ten days, past the lifetime budget of 5", canaryDays === 10, `${canaryDays}/10`);
+    check("a wallet that is not listed still gets 5 for life, whatever the day", otherDays === 5, `${otherDays}/10`);
+    let inOneDay = 0;
+    for (let i = 0; i < 6; i++) if ((await enforcePilot(W, noon(20))).ok) inOneDay++;
+    const seventh = await enforcePilot(W, noon(20));
+    check("six in one UTC day and no seventh", inOneDay === 6 && !seventh.ok, `${inOneDay}/6`);
+    // The word "pilot" is what the canary's own page keys its hint on (lib/canary.ts).
+    check("the refusal names the pilot limit and the day", seventh.reason === "pilot limit reached: 6 transactions used today", seventh.reason);
+    check("the refused one took no slot, and the day's counter expires", store.get(dayKey(20)) === "6" && ttls.get(dayKey(20)) === 172_800, `${store.get(dayKey(20))}, ${ttls.get(dayKey(20))}`);
+    const late = await enforcePilot(W, Date.UTC(2020, 11, 21, 23, 59, 59));
+    await enforcePilot(W, Date.UTC(2020, 11, 22, 0, 0, 1));
+    await late.release?.(); // the transaction failed after midnight
+    check("a failed op hands its slot back to the day it came from", store.get(dayKey(21)) === "0" && store.get(dayKey(22)) === "1", `${store.get(dayKey(21))}, ${store.get(dayKey(22))}`);
+    process.env.PILOT_CANARY_TX_PER_DAY = "2";
+    const two = [(await enforcePilot(W, noon(24))).ok, (await enforcePilot(W, noon(24))).ok, (await enforcePilot(W, noon(24))).ok];
+    process.env.PILOT_CANARY_TX_PER_DAY = "lots";
+    const junk = await enforcePilot(W, noon(24));
+    check("PILOT_CANARY_TX_PER_DAY overrides the six, and a junk value leaves it", two.join() === "true,true,false" && junk.ok, `${two.join()}; ${junk.ok}`);
+    delete process.env.PILOT_CANARY_TX_PER_DAY;
+    await enforcePilot(W);
+    const today = await pilotStatus(W);
+    check("the status shows the count the gate uses: today's", today.approved && today.used === 1 && today.limit === 6, JSON.stringify(today));
+    answers = 1; // the allowlist read is answered, the counter is not
+    const blind = await enforcePilot(W, noon(25));
+    check("a day's counter that cannot be written refuses (fail-closed)", !blind.ok && /fail-closed/.test(blind.reason ?? ""), blind.reason);
+    delete process.env.CANARY_ACCOUNTS;
+    clearKv();
+  }
 
   console.log("[9] the one email↔wallet join is bounded, and it is the only one");
   {

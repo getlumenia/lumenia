@@ -170,13 +170,17 @@ the unit skips every run until `LUMENIA_CANARY_MAINNET=enabled` is in `~/etc/wat
 4. Send at least 0.01 USDC to account A (a few cents leaves room).
 5. Approve both public keys on the mainnet pilot allowlist (`PILOT_MODE=1` admits only approved
    wallets to `/v2-deposit`; both accounts deposit, in turn).
-6. **Decide the pilot budget first.** Each approved wallet has `PILOT_MAX_TX` (default 5)
-   ledger-confirmed value operations for its lifetime (`apps/sponsor/src/lib/pilot.ts`). The canary
-   deposits from each account once a day, so the budget runs out in about five days and every run
-   after that fails with "pilot limit reached". Exempting the accounts listed in `CANARY_ACCOUNTS`
-   from that budget is a change to the mainnet Worker that this kit does not make.
-7. Add both public keys, comma-separated, to the mainnet Worker's `CANARY_ACCOUNTS` variable, so
-   their transfers never count as usage (`apps/sponsor/src/lib/canary-accounts.ts`).
+6. **Know which budget applies.** An approved wallet has `PILOT_MAX_TX` (default 5)
+   ledger-confirmed value operations for its lifetime. An account listed in `CANARY_ACCOUNTS`
+   (step 7) has six per UTC day instead (`PILOT_CANARY_TX_PER_DAY` changes the number), so the
+   canary's one deposit a day from each account does not use it up (`budgetOf` in
+   `apps/sponsor/src/lib/pilot.ts`). Nothing else is relaxed: both accounts still need the approval
+   of step 5 and stay under every cap. This holds only on a mainnet Worker that runs a version with
+   that function and after step 7. Before then the lifetime budget applies, and from about the sixth
+   day every run fails with "pilot limit reached: 5 transactions used".
+7. Add both public keys, comma-separated, to the mainnet Worker's `CANARY_ACCOUNTS` variable and
+   deploy it, so the budget of step 6 applies and their transfers never count as usage
+   (`apps/sponsor/src/lib/canary-accounts.ts`). `/health` then lists both under `canary.accounts`.
 8. One run by hand, without paging:
    `run.sh canary --network mainnet --key-a ~/keys/canary-mainnet-a.secret --key-b ~/keys/canary-mainnet-b.secret --state ~/state/canary-mainnet-state.json --log ~/state/canary-mainnet.jsonl --no-page`
 9. Set `LUMENIA_CANARY_MAINNET=enabled` in `~/etc/watcher.env`, then
