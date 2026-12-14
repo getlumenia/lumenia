@@ -729,7 +729,8 @@ const handlers = {
         if (!body.burnTxHash || !/^0x[0-9a-fA-F]{64}$/.test(body.burnTxHash)) {
           return json(400, { error: "burnTxHash (0x + 64 hex) is required" });
         }
-        const rl = await enforceRateLimit(clientIp(request));
+        // Its own bucket ("cctpin:"): a client polling for Circle's attestation must not spend its claim's window.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "cctpin:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const r = await relayCctpHandler(config, signer, { burnTxHash: body.burnTxHash, sourceDomain: body.sourceDomain }, {
           forwarder: process.env.CCTP_FORWARDER,
@@ -991,7 +992,8 @@ const handlers = {
         // was a path straight to a real Claimable Balance funded from a real faucet.
         if (config.network !== "testnet") return json(403, { error: "the demo link is testnet-only" });
         if (!faucet) return json(503, { error: "demo not configured" });
-        const rl = await enforceRateLimit(clientIp(request));
+        // Its own bucket ("demo:"): the demo link is claimed next, through the money routes.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "demo:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const mint = () => demoLinkHandler(server, config, faucet);
         const ready = await takeDemoLink(config.network);
@@ -1004,7 +1006,7 @@ const handlers = {
       }
 
       if (method === "POST" && url === "/waitlist") {
-        const rl = await enforceRateLimit(clientIp(request));
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "wl:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
@@ -1270,7 +1272,8 @@ const handlers = {
       if (method === "GET" && url === "/events/summary") {
         // Metered like every other read route: one anonymous GET costs a pipeline that SMEMBERS
         // and SINTERs the funnel sets, and those grow with the funnel rather than staying still.
-        const rl = await enforceRateLimit(clientIp(request));
+        // Not in the beacons' bucket ("ev:") either, or a busy page would lock the reader out.
+        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "evsum:" });
         if (rl.limited) return json(429, { error: rl.reason });
         const summary = await eventsSummary();
         if (!summary) return json(503, { error: "no event store configured" });

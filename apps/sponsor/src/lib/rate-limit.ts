@@ -72,7 +72,8 @@ export interface RateLimitVerdict {
  * Which buckets a request is counted in. A route that must never spend (or be spent by) the
  * value routes' windows names its own prefixes: `/pilot-status` is `ps:`, `/pilot-request` is `pr:`,
  * the signed recovery reads are `rc:`, and the older routes keep theirs (`rec:`, `recpk:`, `handle:`,
- * `idlink:`, `pilot:`, `fb:`, `ev:`) on the IP side only.
+ * `idlink:`, `pilot:`, `fb:`, `ev:`) on the IP side only, as do `/waitlist` (`wl:`), `/demo-link`
+ * (`demo:`), `/cctp-relay` (`cctpin:`) and `GET /events/summary` (`evsum:`).
  *
  * The prefix goes AFTER `ipBucket`, never into the address it is given. Prepended to the address,
  * `rec:2a02:db8:1234:5678::1` parsed as nine groups with `rec` as the first, so the "/64" it kept

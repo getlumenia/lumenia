@@ -859,6 +859,27 @@ async function limiterWindowChecks(): Promise<void> {
   const spent = [await askOn("testnet"), await askOn("testnet"), await askOn("testnet")];
   check("a window spent on testnet is not spent on mainnet", spent.join() === "false,false,true" && !(await askOn("mainnet")), spent.join());
 
+  // Four routes that used to spend the money routes' window. On testnet, which serves all four.
+  process.env.STELLAR_NETWORK = "testnet";
+  delete process.env.PILOT_MODE;
+  process.env.FAUCET_SECRET = Keypair.random().secret();
+  process.env.CCTP_FORWARDER = "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ";
+  resetServiceCache();
+  const asks: Array<[string, string, (ip: string) => Promise<Answer>]> = [
+    ["/waitlist", "203.0.113.75", (ip) => post("/waitlist", { list: "pilot", email: "someone@example.test" }, ip)],
+    ["/demo-link", "203.0.113.76", (ip) => post("/demo-link", {}, ip)],
+    ["/cctp-relay", "203.0.113.77", (ip) => post("/cctp-relay", { burnTxHash: `0x${"ab".repeat(32)}` }, ip)],
+    ["GET /events/summary", "203.0.113.78", async (ip) => asJson(await get("/events/summary", ip))],
+  ];
+  for (const [route, ip, ask] of asks) {
+    process.env.RATE_CAP = "0"; // refused at the limiter, so the route itself never runs
+    const first = await ask(ip);
+    process.env.RATE_CAP = "1"; // room for one request in the money routes' window
+    const claim = await post("/v2-claim", { method: "nope", linkHex: "00", payout: Keypair.random().publicKey(), sigHex: "00" }, ip);
+    check(`${route} is metered, and leaves the address's claim window alone`, first.status === 429 && claim.status !== 429, `${first.status}, then /v2-claim ${claim.status}`);
+  }
+  delete process.env.FAUCET_SECRET;
+  delete process.env.CCTP_FORWARDER;
   clearMainnetEnv();
 }
 

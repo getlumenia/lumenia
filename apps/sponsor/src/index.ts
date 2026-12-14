@@ -267,14 +267,14 @@ const httpServer = createServer(async (req, res) => {
 
     if (method === "POST" && url === "/demo-link") {
       if (!faucet) return send(res, 503, { error: "demo not configured" });
-      const rl = await enforceRateLimit(clientIp(req));
+      const rl = await enforceRateLimit(clientIp(req), undefined, { ipPrefix: "demo:" });
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const result = await demoLinkHandler(server, config, faucet);
       return send(res, 200, result);
     }
 
     if (method === "POST" && url === "/waitlist") {
-      const rl = await enforceRateLimit(clientIp(req));
+      const rl = await enforceRateLimit(clientIp(req), undefined, { ipPrefix: "wl:" });
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const body = (await readJson(req)) as { list?: string; email?: string };
       if (!body.list || !body.email) return send(res, 400, { error: "list and email are required" });
