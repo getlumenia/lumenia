@@ -130,6 +130,8 @@ export default function SendOutPage() {
   const [check, setCheck] = useState<DestinationCheck | null>(null);
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** One payment at a time, whatever React has rendered: two taps in one frame both see `busy` false. */
+  const sending = useRef(false);
   const [error, setError] = useState("");
   /** The account has no password yet — a different errand from a locked one, and /unlock can't do it. */
   const [needsPassword, setNeedsPassword] = useState(false);
@@ -395,7 +397,8 @@ export default function SendOutPage() {
   }
 
   async function confirm() {
-    if (!destination) return;
+    if (!destination || sending.current) return;
+    sending.current = true;
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
@@ -526,6 +529,7 @@ export default function SendOutPage() {
       }
       setError(copy.errors.moneySafe);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }

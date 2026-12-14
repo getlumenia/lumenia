@@ -28,7 +28,7 @@
  *
  * It moves no money. The owner approves each account by hand with the pilot CLI or the owner email.
  */
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
@@ -292,6 +292,8 @@ function AskForm({
   /** The server asked for a code, and one was mailed to this exact email. */
   const [codeFor, setCodeFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** One ask at a time: a second submit in the same frame would mail a second code. */
+  const asking = useRef(false);
   const [error, setError] = useState("");
   if (!account) return null;
 
@@ -304,7 +306,8 @@ function AskForm({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!ready || !account) return;
+    if (!ready || !account || asking.current) return;
+    asking.current = true;
     setBusy(true);
     setError("");
     try {
@@ -336,6 +339,7 @@ function AskForm({
     } catch (err) {
       setError((err as Error).message || "Please try again.");
     } finally {
+      asking.current = false;
       setBusy(false);
     }
   }
