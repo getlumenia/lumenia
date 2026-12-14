@@ -12,12 +12,14 @@
  */
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { postResend, reserveMail } from "./mail-budget.js";
+import { storeCommand } from "./store-command.js";
 
 /** Where in the product the report came from — an allowlist, not a free string. */
 const CATEGORIES = new Set<string>(["claim", "send", "request", "money", "site", "other"]);
 
 const MAX_MESSAGE = 500;
 const MAX_CONTACT = 200;
+const STORE = "feedback store";
 const STORE_KEY = "lumenia:feedback:v1";
 /** Newest entries kept; the list is capped so an abuse burst can never grow the
  *  shared KV store unbounded (it also backs the rate limiter + waitlist). */
@@ -163,24 +165,19 @@ export async function saveFeedback(input: FeedbackInput): Promise<{ ok: true }> 
   // Push notification to the owner's inbox (no-op until the Resend envs exist).
   await notifyByEmail(category, message, contact, at);
 
+  // What the list did not take is kept in the log (isolated: never a pubkey, never money data).
   const kv = kvConfigFromEnv();
   if (!kv) {
-    // No store configured — log it (isolated: never a pubkey, never money data).
     console.log(`[feedback:${category}] ${entry}`);
     return { ok: true };
   }
-  const res = await fetch(`${kv.url}/rpush/${STORE_KEY}/${encodeURIComponent(entry)}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) {
-    console.log(`[feedback:${category}] ${entry} (store returned ${res.status})`);
-  } else {
-    // Cap the list at the newest MAX_ENTRIES so growth stays bounded.
-    await fetch(`${kv.url}/ltrim/${STORE_KEY}/-${MAX_ENTRIES}/-1`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${kv.token}` },
-    }).catch(() => {});
+  try {
+    await storeCommand(kv, ["RPUSH", STORE_KEY, entry], STORE);
+  } catch (e) {
+    console.log(`[feedback:${category}] ${entry} (${(e as Error).message})`);
+    return { ok: true };
   }
+  // Cap the list at the newest MAX_ENTRIES so growth stays bounded.
+  await storeCommand(kv, ["LTRIM", STORE_KEY, -MAX_ENTRIES, -1], STORE).catch(() => {});
   return { ok: true };
 }

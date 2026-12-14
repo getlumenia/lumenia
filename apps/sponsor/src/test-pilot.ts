@@ -51,8 +51,8 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/INCRBY/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL, and EVAL
- * of the service's fenced scripts, read by cli/fenced-script.ts) and the single-command paths (`/get/<key>`,
+ * the pipeline (GET/SET/DEL/INCR/INCRBY/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL/RPUSH/LTRIM,
+ * and EVAL of the service's fenced scripts, read by cli/fenced-script.ts) and the single-command paths (`/get/<key>`,
  * `/set/<key>?EX=` with the value as the body, `/del/<key>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
@@ -72,6 +72,8 @@ function installFakeKv(
     hang?: () => boolean;
     /** One request that fails: "refused" before it was carried out, "lost" after. */
     fault?: (cmds: string[][]) => "refused" | "lost" | undefined;
+    /** The error a command is answered with, in a row of a request that is itself 200. */
+    commandError?: (cmd: string[]) => string | undefined;
     /** How a counter's answer is written. Unset: the number, as Upstash writes it. */
     counter?: () => "no field" | "null" | "digits" | undefined;
     mailStatus?: () => number;
@@ -81,6 +83,7 @@ function installFakeKv(
   const store = new Map<string, string>();
   const ttls = new Map<string, number>();
   const sets = new Map<string, Set<string>>();
+  const lists = new Map<string, string[]>();
   const mails: SentMail[] = [];
   const commands: string[][] = [];
   process.env.KV_REST_API_URL = "https://fake-kv.test";
@@ -130,11 +133,13 @@ function installFakeKv(
     if (fault === "lost") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
     return ok(results);
   }) as typeof fetch;
-  return { store, ttls, sets, mails, commands };
+  return { store, ttls, sets, lists, mails, commands };
 
   /** One command, as Upstash answers it. */
   function run(c: string[]): Reply {
     const [op, k, arg] = c;
+    const error = opts.commandError?.(c);
+    if (error) return { error };
     const add = (amount: number): Reply => {
       const form = opts.counter?.();
       if (form === "no field") return {} as Reply;
@@ -191,6 +196,13 @@ function installFakeKv(
         return { result: sets.get(k!)?.has(arg!) ? 1 : 0 };
       case "SMEMBERS":
         return { result: [...(sets.get(k!) ?? new Set<string>())] };
+      case "RPUSH":
+        lists.set(k!, [...(lists.get(k!) ?? []), arg!]);
+        return { result: lists.get(k!)!.length };
+      case "LTRIM":
+        // LTRIM <key> -<n> -1: the newest n stay.
+        lists.set(k!, (lists.get(k!) ?? []).slice(Number(arg)));
+        return { result: "OK" };
       case "SCAN": {
         // SCAN <cursor> MATCH <glob> COUNT <n>: one page holds everything, the cursor comes back "0".
         const at = c.indexOf("MATCH");
@@ -861,6 +873,7 @@ async function main() {
   }
 
   await ownerMailOutcomeChecks();
+  await reportStoreChecks();
   await pilotStatusChecks();
   await limiterWindowChecks();
   await signedProofChecks();
@@ -920,6 +933,54 @@ async function ownerMailOutcomeChecks(): Promise<void> {
   const code = await post("/recovery-otp", { email: "someone@example.test" });
   check("nor does a refused mail to a user (that route answers 503 itself)", code.status === 503 && (await last())?.accepted === true, `${code.status} ${JSON.stringify(await last())}`);
   delete process.env.FEEDBACK_NOTIFY_TO;
+  clearMainnetEnv();
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [14c] A problem report is kept whatever the store does (lib/feedback.ts).
+ * ------------------------------------------------------------------------------------------ */
+async function reportStoreChecks(): Promise<void> {
+  console.log("[14c] a problem report is on the list, or in the log, and never nowhere");
+  let error: string | undefined;
+  let unreachable: string | undefined;
+  const { lists } = installFakeKv({
+    commandError: ([op]) => (op === "RPUSH" ? error : undefined),
+    fault: (cmds) => {
+      if (cmds[0]![0] === unreachable) throw new Error("connection refused");
+      return undefined;
+    },
+  });
+  mainnetEnv();
+  const LIST = "lumenia:feedback:v1";
+  const said = () => (lists.get(LIST) ?? []).map((row) => (JSON.parse(row) as { message: string }).message);
+  const report = async (message: string) => {
+    const lines: string[] = [];
+    const real = console.log;
+    console.log = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+    try {
+      const { status } = await post("/feedback", { category: "site", message });
+      return { status, logged: lines.filter((l) => l.startsWith("[feedback:site] ") && l.includes(message)) };
+    } finally {
+      console.log = real;
+    }
+  };
+
+  const first = await report("the button is blue / 100% of the time?");
+  check("the list has it, word for word, and the log does not", first.status === 200 && said().join() === "the button is blue / 100% of the time?" && first.logged.length === 0, said().join(" | "));
+  error = "ERR max daily request limit exceeded";
+  const full = await report("told to a store over its limit");
+  check("a store that refuses inside an HTTP 200: the log has it, with the reason", full.status === 200 && said().length === 1 && full.logged.length === 1 && /feedback store error: ERR max daily request limit exceeded/.test(full.logged[0]!), full.logged.join(" | "));
+  error = undefined;
+  unreachable = "RPUSH";
+  const gone = await report("told to a store nobody reaches");
+  check("a store that cannot be reached: the log has it, and the visitor is still thanked", gone.status === 200 && gone.logged.length === 1 && /connection refused/.test(gone.logged[0]!), `${gone.status} ${gone.logged.join(" | ")}`);
+  unreachable = "LTRIM";
+  const kept = await report("stored, and then not trimmed");
+  check("one the list took is not put in the log as well when the trim fails", kept.status === 200 && said().at(-1) === "stored, and then not trimmed" && kept.logged.length === 0, kept.logged.join(" | "));
+  unreachable = undefined;
+  lists.set(LIST, Array.from({ length: 2_000 }, (_, i) => JSON.stringify({ message: `report ${i}` })));
+  await report("the newest one");
+  check("the list keeps the newest two thousand", said().length === 2_000 && said()[0] === "report 1" && said().at(-1) === "the newest one", `${said().length}, from ${said()[0]}`);
   clearMainnetEnv();
 }
 
