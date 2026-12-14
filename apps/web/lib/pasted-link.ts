@@ -52,11 +52,13 @@ const UNSEEN = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
 const ROUND_STOP = /\u3002/g;
 /** Our own address to the last plain sign behind it. */
 const OUR_LINKS = /(?:www\.)?getlumenia\.com[!-~]*/gi;
+/** A sign outside English that is no letter, digit or space, with the marks that hang on it: an emoji, an arrow, a bullet. */
+const SYMBOLS = /((?:[^\p{ASCII}\p{L}\p{N}\p{M}\p{Cf}\s]\p{M}*)+)/u;
 /** Everything an address is not written with. A "%" belongs to one only in front of two hex digits. */
-const BETWEEN_WORDS = /(?:[^\p{L}\p{N}\p{M}._~%&=/?#:+!*@$-]|%(?![0-9a-fA-F]{2}))+/u;
+const BETWEEN_WORDS = /(?:[\s\p{Cc}\p{Cf}"'(),;<>[\\\]^`{|}]|%(?![0-9a-fA-F]{2}))+/u;
 /** What gives an address away: "https://", another kind's "://", or the dot of a host typed without (a name in front of it and two letters behind, or four numbers). */
-const SIGN_OF_ONE = /(?:https?)?:\/\/|[\p{L}\p{N}]\.(?:\p{L}{2}|xn--|\d{1,3}\.\d{1,3}\.\d{1,3}(?!\d))/giu;
-const HOST_SIGN = /[\p{L}\p{N}\p{M}._-]/u;
+const SIGN_OF_ONE = /(?:https?)?:\/\/|(?:[^\p{ASCII}]|[a-z0-9])\.(?:\p{L}[\p{L}\p{M}]|xn--|\d{1,3}\.\d{1,3}\.\d{1,3}(?!\d))/giu;
+const HOST_SIGN = /[^\p{ASCII}]|[A-Za-z0-9._-]/u;
 /** What an address can end with. The full stop, the colon or the "!" behind it belongs to the sentence. */
 const LAST_SIGN = /[\p{L}\p{N}\p{M}/=&%#_-]/u;
 
@@ -82,9 +84,16 @@ function asABrowser(text: string): string {
   return text.normalize("NFKC").replace(UNSEEN, "").replace(ROUND_STOP, ".").replace(/%2e/gi, ".");
 }
 
-/** A host that is a number in brackets ("http://[::1]/") stays in one piece with its "http://". */
+/**
+ * The pieces of a text an address can be in. An emoji stands between two words, or it is the whole
+ * name of a site (under .ws, .to and others), so it is kept where a name would be: behind "://" and
+ * in front of a dot. A host that is a number in brackets ("http://[::1]/") stays in one piece with
+ * its "http://".
+ */
 function wordsOf(text: string): string[] {
-  return text.replace(/:\/\/\[/g, "://%5B").split(BETWEEN_WORDS).filter(Boolean);
+  const parts = text.split(SYMBOLS); // every second one is a run of symbols
+  const kept = parts.map((part, i) => (i % 2 === 0 || parts[i - 1].endsWith("://") || parts[i + 1].startsWith(".") ? part : " "));
+  return kept.join("").replace(/:\/\/\[/g, "://%5B").split(BETWEEN_WORDS).filter(Boolean);
 }
 
 /** One address, if it is one, and where in the word it ends. */
@@ -109,12 +118,12 @@ function addressesIn(word: string, pageHost: string): Found[] {
   return found;
 }
 
-/** The address around a dot, typed without its "https://". */
-function hostAt(word: string, dot: number, read: number, pageHost: string): Read {
-  let from = dot;
+/** The address around a dot, typed without its "https://". `at` is the sign in front of the dot. */
+function hostAt(word: string, at: number, read: number, pageHost: string): Read {
+  let from = at;
   while (from > read && HOST_SIGN.test(word[from - 1])) from--;
   while (/[._-]/.test(word[from])) from++;
-  let to = dot + 1;
+  let to = at + 1;
   while (to < word.length && HOST_SIGN.test(word[to])) to++;
   while (/[._-]/.test(word[to - 1])) to--;
 

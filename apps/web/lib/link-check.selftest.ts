@@ -116,6 +116,15 @@ async function main() {
   ok("  ...and with a path behind it or www in front of it, it is a link", [`${HOST}.tr/claim`, `www.${HOST}.tr`].every((t) => beside(t).kind === "several"));
   ok("  ...and by itself, it is not ours", [`${HOST}.tr`, `${HOST}-claim.me`].every((t) => read(t).kind === "elsewhere"));
   ok("  ...nor on a page opened with www", read(`${made()} or www.${HOST}.tr`, `www.${HOST}`).kind === "several");
+  // An emoji can be a whole site's name (under .ws, .to and others), and it can stand between two words.
+  const [purse, heart, root, hindi, hindiEnding] = ["1f4b8", "2764 fe0f", "221a", "939 93f 928 94d 926 940", "915 949 92e"].map((hex) => String.fromCodePoint(...hex.split(" ").map((h) => parseInt(h, 16))));
+  for (const other of [`https://${purse}.ws/claim`, `${purse}.ws/claim`, `${purse}${purse}.to/x`, `pay${purse}.ws/claim`, `http://${heart}.ws`, `${heart}.ws/x`, `${root}.com/x`, `https://${root}${purse}`, `${hindi}.com/claim`, `claim.${hindiEnding}/x`]) {
+    const got = beside(other);
+    ok(`a real link beside ${other} gets no answer`, got.kind === "several" && got.foreign, JSON.stringify(got));
+  }
+  const bare = beside(`${purse}.ws`);
+  ok(`  ...and ${purse}.ws is named as it was typed`, bare.kind === "unclear" && bare.word === `${purse}.ws`, JSON.stringify(bare));
+  ok("an emoji around our link is no address", [`${purse}${made()}${purse}`, `${heart}${made()} ${purse}.`, `${purse}${made().replace("https://", "")}`, `Here ${purse}. Tap: ${made()}`].every((t) => read(t).kind === "escrow"));
   // Without a path it may be an address and may be none: no answer, and the sentence names it.
   for (const [other, word] of [
     ["getlumenia-claim.com", "getlumenia-claim.com"],
@@ -142,7 +151,7 @@ async function main() {
   ok("  ...nor with the full stop of its sentence", read(`I sent it with https://${HOST}. Or with ${HOST}. Tap: ${made()}.`).kind === "escrow");
   ok("a price, a sum, a time and our own mail address are no links", read(`Ayse sent you $5.00, 12.50 left, e.g. at 3.30pm. Ask hello@${HOST}: ${made()}`).kind === "escrow");
   ok("a link in brackets, in quotes, in stars, behind a label", [`(${made()})`, `"${made()}"`, `*${made()}*`, `Claim:${made()}`, `<${made()}>`, `${made()}!`].every((t) => read(t).kind === "escrow"));
-  const pieces = ["a", ".", "a.b@", "a-", "a.bb&", "a.bb.", "://", "https://", "https://a.bb", `${HOST}/\u00e9`, `${HOST}@`, `https://${HOST}/!`, "%2e", "\u200b", "\u3002"];
+  const pieces = ["a", ".", "a.b@", "a-", "a.bb&", "a.bb.", "://", "https://", "https://a.bb", `${HOST}/\u00e9`, `${HOST}@`, `https://${HOST}/!`, "%2e", "\u200b", "\u3002", purse, `${purse}.`, `${purse}a`, `https://${purse}`, heart];
   const slowest = Math.max(...pieces.map((piece) => {
     const from = performance.now();
     read(piece.repeat(Math.ceil(200_000 / piece.length)) + "a");
