@@ -763,8 +763,8 @@ export default function GroupPage() {
             />
             <p className="text-xs text-ink-soft">
               Tell them the word some other way: out loud, or a call. In the same chat as the link it
-              protects nothing. Forget it and the money isn&apos;t stuck: whatever nobody takes is
-              yours to take back after the link closes.
+              protects nothing. Forget it and the money isn&apos;t stuck.{" "}
+              {comesHome ? copy.link.groupComesBack : copy.link.groupTakeBack}
             </p>
           </>
         )}
