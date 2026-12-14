@@ -92,7 +92,10 @@
     "canary-setup": "tsx src/cli/canary-setup.ts",
     "page": "tsx src/cli/page.ts",
     "test:cctp-base-mint": "tsx src/test-cctp-base-mint.ts",
-    "spike8:cctp-base-mint": "tsx src/spike8-cctp-base-mint.ts"
+    "spike8:cctp-base-mint": "tsx src/spike8-cctp-base-mint.ts",
+    "spike13": "tsx src/spike13-base-endpoint.ts",
+    "spike14": "tsx src/spike14-closed-tab-mint.ts",
+    "store-scripts": "tsx src/cli/store-scripts.ts"
   },
   "dependencies": {
     "@lumenia/near": "workspace:*",

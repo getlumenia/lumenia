@@ -1288,7 +1288,7 @@ await provenanceRefused("a fee bump that names the sponsor, signed by somebody e
   await provenanceAccepted("KMS mode, the route names its live signer: a fee bump signed by that key is accepted", byKms, { config: KMS_MODE, sponsorKeys: [kmsKey.publicKey()] });
   await provenanceAccepted("...and one the account's own key signed before the cutover still is", burnEnvelope(), { config: KMS_MODE, sponsorKeys: [kmsKey.publicKey()] });
   await provenanceRefused("...one signed by a key that is neither: declined", burnEnvelope({ signedBy: mallory }), "declined", NOT_RELAYED, { config: KMS_MODE, sponsorKeys: [kmsKey.publicKey()] });
-  await provenanceAccepted("KMS mode with no signer named (the sweep): the hash alone binds the envelope to the burn", byKms, { config: KMS_MODE });
+  await provenanceAccepted("KMS mode with no signer named (a signer outage): the hash alone binds the envelope to the burn", byKms, { config: KMS_MODE });
   await provenanceRefused("...where an envelope with no signature at all is still declined", burnEnvelope({ signedBy: null }), "declined", NOT_RELAYED, { config: KMS_MODE });
   await provenanceRefused("...and so is another burn's envelope under the hash asked", byKms, "declined", NOT_RELAYED, { config: KMS_MODE, asked: hashOf(60) });
   await provenanceRefused("outside KMS mode a key the caller did not name and the config does not hold signs for nobody: declined", byKms, "declined", NOT_RELAYED);
@@ -1558,6 +1558,39 @@ section("10. the send, and what a later read does");
   const n173 = nonceOf(msg({ nonce: 173 }));
   const gatewayDown = await bm.mintOnBase(TESTNET, burn(173), deps());
   check("the send answered HTTP 503: that says nothing about the node, so it stays sent with its reservation", gatewayDown.kind === "submitted" && rec(n173)?.s === "sent" && kv.strings.get(DAY_MINTS) === "1", js(gatewayDown));
+
+  {
+    // What https://sepolia.base.org really answered on 2026-12-14 (reth/v2.5.2, base/v1.5.6), one
+    // transaction per refusal (spike13-base-endpoint.ts). Every other text in this file is ours.
+    const said = (error: Record<string, unknown>): string => JSON.stringify({ jsonrpc: "2.0", id: 1, error });
+    const node = (message: string): string => said({ code: -32000, message });
+    const recorded: Array<[what: string, status: number, body: string, verdict: string, heard: boolean]> = [
+      ["a used EVM nonce", 200, node("nonce too low: next nonce 15, tx nonce 14"), "taken", true],
+      ["a key with no ETH", 200, node("insufficient funds for gas * price + value: have 0 want 311230836000"), "rejected", true],
+      ["a gas limit under 21,000", 200, node("intrinsic gas too low"), "rejected", true],
+      ["a gas limit above a block's", 200, node("exceeds block gas limit"), "rejected", true],
+      ["another chain's id", 200, node("invalid chain ID"), "rejected", true],
+      ["130 KB of data", 200, node("oversized data: transaction size 131316, limit 131072"), "rejected", true],
+      ["the same bytes again", 200, node("already known"), "accepted", true],
+      ["another transaction for a waiting nonce at the same price", 200, node("replacement transaction underpriced"), "rejected", true],
+      ["a price under the base fee", 200, node("transaction underpriced"), "rejected", true],
+      ["the rate limit, whose body is not shaped like a JSON-RPC answer", 429, JSON.stringify({ code: -32007, message: "25/second request limit reached" }), "rejected", false],
+      ["a method the endpoint does not serve", 401, said({ code: -32611, message: "rejected due to request filter settings" }), "rejected", false],
+      ["a body it cannot read", 400, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32601, message: "failed to parse request" } }), "rejected", false],
+    ];
+    const through = globalThis.fetch;
+    const wrong: string[] = [];
+    try {
+      for (const [what, status, body, verdict, heard] of recorded) {
+        globalThis.fetch = (async () => new Response(body, { status, headers: { "content-type": "application/json" } })) as typeof fetch;
+        const got = await bm.broadcast("https://base.invalid", "0x02");
+        if (got.verdict !== verdict || got.heard !== heard) wrong.push(`${what}: ${got.verdict}/${got.heard}`);
+      }
+    } finally {
+      globalThis.fetch = through;
+    }
+    check(`the ${recorded.length} refusals a real Base Sepolia endpoint gave are read as what they were`, wrong.length === 0, wrong.join("; "));
+  }
 
   world();
   base.stringIds = true;
@@ -2000,6 +2033,25 @@ section("12. the sweep (POST /cctp-burn lists, the 15-minute run mints)");
     check("the undecided burn landed after all: the sweep mints it", landed.minted === 1 && base.sends.length === 1 && !isListed(98), js(landed));
   }
 
+  {
+    // KMS mode: the sweep names its live signer (worker.ts), so a listed burn is held to that key's
+    // signature, as on the status route. It used to rest on the burn's hash alone.
+    const kmsKey = Keypair.random();
+    const KMS_MODE = { ...TESTNET, sponsorSecret: "" };
+    const sweepOf = async (signedBy: Keypair): Promise<{ report: Awaited<ReturnType<typeof bm.runBaseMintSweep>>; listed: number }> => {
+      world();
+      const env = burnEnvelope({ signedBy, seq: 103 });
+      iris.set(envHash(env), complete(msg({ nonce: 103 })));
+      await bm.notePlainBurn("testnet", envHash(env), CLOCK0);
+      const report = await bm.runBaseMintSweep(KMS_MODE, { ...deps({ stellarRpc: provRpc(env).server }), sponsorKeys: [kmsKey.publicKey()] });
+      return { report, listed: kv.zsets.get(PENDING_KEY)?.size ?? 0 };
+    };
+    const ours = await sweepOf(kmsKey);
+    check("KMS mode: a listed burn that the named signer's key relayed is minted by the sweep", ours.report.minted === 1 && base.sends.length === 1 && ours.listed === 0, js(ours));
+    const strange = await sweepOf(mallory);
+    check("...and one signed by another key is not: nothing sent, forgotten", strange.report.minted === 0 && base.sends.length === 0 && strange.listed === 0, js(strange));
+  }
+
   world();
   const st97 = await bm.withWorkerMint(TESTNET, await attested(97), deps());
   await bm.notePlainBurn("testnet", hashOf(97), CLOCK0);
@@ -2200,6 +2252,10 @@ section("13. the Worker routes and the cron");
   check(
     "worker.ts: the status route answers through withWorkerMint and names its live signer's key, the quote answers with workerMintsAvailable",
     /withWorkerMint\(config, status, \{ sponsorKeys: \[signer\.publicKey\(\)\] \}\)/.test(src) && /workerMints: \(\) => workerMintsAvailable\(config\)/.test(src),
+  );
+  check(
+    "worker.ts: the sweep names its live signer's key as well, and nobody while the signer cannot be built",
+    /const signerKey = await getServiceAsync\(\)\.then\(\s*\(svc\) => svc\.signer\.publicKey\(\),\s*\(\) => undefined,\s*\);[\s\S]{0,160}runBaseMintSweep\(config, signerKey \? \{ sponsorKeys: \[signerKey\] \} : \{\}\)/.test(src),
   );
   {
     // A claim screen that closes mid-request: the mint is the platform's to finish (ctx.waitUntil), not the connection's.
