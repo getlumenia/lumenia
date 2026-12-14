@@ -8,6 +8,20 @@ import type { StoreAccess } from "../lib/sign-latency.js";
 
 const STORE_NAMES = /^(KV_REST_API_URL|KV_REST_API_TOKEN|UPSTASH_REDIS_REST_URL|UPSTASH_REDIS_REST_TOKEN)$/;
 
+/**
+ * The env file named on the command line: `--store FILE`. The older name `--env-file` is still taken,
+ * but Node reads that flag itself, wherever it stands: it looks the file up from the directory the
+ * command was typed in (so `pnpm -C apps/sponsor ... --env-file .dev.vars` stops with "not found"
+ * from the repository root) and it loads every variable in the file, the signing key included.
+ */
+export function storeFileArg(argv: readonly string[] = process.argv): string | undefined {
+  for (const name of ["--store", "--env-file"]) {
+    const i = argv.indexOf(name);
+    if (i >= 0) return argv[i + 1];
+  }
+  return undefined;
+}
+
 /** Load the store variables from `file` (when given) into process.env. */
 export function loadStoreEnv(file: string | undefined): void {
   if (!file) return;

@@ -171,7 +171,7 @@ Steps 2 to 4 run in `apps/sponsor`.
 10. **The 48-hour latency record (before mainnet):** every sponsor signature is timed
    (`lib/sign-latency.ts`) and counted per UTC day and hour in the store
    (`sponsor:signlat:<network>:<env|kms>:<day>`). After 48 hours on KMS,
-   `pnpm -C apps/sponsor sign-latency --network testnet --env-file .dev.vars --days 3 --write`
+   `pnpm -C apps/sponsor sign-latency --network testnet --store .dev.vars --days 3 --write`
    appends the table (signatures, failures, mean, median and 95th-percentile buckets, the hourly
    series) to `evidence/sow3/kms-latency.md`, next to the hot key's baseline days. The hot key reads
    0 ms because the Workers clock moves only across I/O; a KMS signature is one HTTPS call and is
@@ -235,7 +235,7 @@ each rotation's `SetOptions`, and the drain in step 3.
    /v2-return /faucet /demo-link /cctp-relay /near/relay /near/practice-link`) returns 503
    `{"error":"sponsor temporarily halted"}` and both grant routes (`/pilot-approve
    /pilot-reject`) answer a page saying approvals are paused, within ~5 s (the per-isolate cache).
-   **Rehearse it, timed:** `pnpm -C apps/sponsor halt-drill --network testnet --env-file .dev.vars`
+   **Rehearse it, timed:** `pnpm -C apps/sponsor halt-drill --network testnet --store .dev.vars`
    writes the halt, polls every route in parallel until each answers the halt, resumes, polls
    until each answers normally again, and appends the timings to `evidence/sow3/halt-drill.md`. It
    refuses to start on a Worker that is already halted, always resumes (even when the write's
