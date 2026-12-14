@@ -104,6 +104,28 @@ async function kvDel(key: string): Promise<void> {
   if (!res.ok) throw new Error(`identity store returned ${res.status}`);
 }
 
+/**
+ * Read a one-time value and delete it in the same step (GETDEL), so two requests that arrive
+ * together cannot both have it. A read followed by a delete let them.
+ */
+async function kvTake(key: string): Promise<string | null> {
+  const kv = kvConfigFromEnv();
+  if (!kv) {
+    const value = memGet(key);
+    mem.delete(key);
+    return value;
+  }
+  const res = await fetch(`${kv.url}/pipeline`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
+    body: JSON.stringify([["GETDEL", key]]),
+  });
+  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
+  const [first] = (await res.json()) as Array<{ result?: string | null; error?: string }>;
+  if (first?.error) throw new Error(`identity store error: ${first.error}`);
+  return first?.result ?? null;
+}
+
 /** Test seam: drop the in-memory fallback between cases. No effect when KV is configured. */
 export function __resetIdentityStore(): void {
   mem.clear();
@@ -218,9 +240,8 @@ export interface OAuthTicket {
 /** Consume a one-time OAuth ticket. Single-use: reading it deletes it. */
 async function consumeTicket(ticket: string): Promise<OAuthTicket | null> {
   if (!/^[0-9a-f]{32,64}$/.test(ticket)) return null;
-  const raw = await kvGet(KEY_TICKET + ticket);
+  const raw = await kvTake(KEY_TICKET + ticket);
   if (!raw) return null;
-  await kvDel(KEY_TICKET + ticket);
   try {
     return JSON.parse(raw) as OAuthTicket;
   } catch {
@@ -616,9 +637,8 @@ export async function finishOAuth(
   if (!cfg) return { ok: false, reason: `${p} is not available yet.` };
   if (!code || !state) return { ok: false, reason: "that connection did not complete" };
 
-  const rawState = await kvGet(KEY_STATE + state);
+  const rawState = await kvTake(KEY_STATE + state);
   if (!rawState) return { ok: false, reason: "that connection expired — start again" };
-  await kvDel(KEY_STATE + state);
   const parsed = JSON.parse(rawState) as { provider: OAuthProvider; verifier: string; address?: string; network: NetworkId };
   if (parsed.provider !== p) return { ok: false, reason: "that connection did not match" };
 

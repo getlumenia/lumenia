@@ -334,8 +334,18 @@ async function main(): Promise<void> {
     ok("the browser lands on the app's settings page", back.origin + back.pathname === "https://app.test/settings");
     ok("the ticket is in no part of the address a server sees", back.search === "" && !back.pathname.includes(ticket) && /^[0-9a-f]{48}$/.test(ticket));
     ok("and the provider's name comes with it", answer.get("provider") === "github");
-    const who = await resolveProof({ kind: "ticket", ticket }, { verifyEmailOtp: async () => false });
+    const spend = () => resolveProof({ kind: "ticket", ticket }, { verifyEmailOtp: async () => false });
+    const [first, second] = await Promise.all([spend(), spend()]);
+    const who = first ?? second;
     ok("the ticket proves the account that signed in there", who?.provider === "github" && who.id === (await identityId("github", "4242")));
+    ok("two requests racing with one ticket: only one of them has it", (first === null) !== (second === null));
+    ok("and a third, later, has nothing", (await spend()) === null);
+  });
+  await withGithub(async () => {
+    const started = await startOAuth("github", undefined, NET);
+    const state = started.ok ? new URL(started.authUrl).searchParams.get("state") : null;
+    const landed = await Promise.all([finishOAuth("github", "a-code", state), finishOAuth("github", "a-code", state)]);
+    ok("one start comes back once, even when the browser is sent twice", landed.filter((r) => r.ok).length === 1);
   });
 
   /* The account asking to join real money signs `pilot` over the hash of its email (worker.ts
