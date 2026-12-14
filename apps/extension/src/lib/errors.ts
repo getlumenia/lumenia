@@ -14,7 +14,7 @@
  * is settled by reading the escrow, never by sending again.
  */
 import { SENDER_DAY_CAP_USD } from "../config";
-import { DepositUncertainError, formatUsd } from "../core";
+import { DepositUncertainError, copy, depositRefusalOf, formatUsd } from "../core";
 import { CAPS_SENTENCE } from "./copy";
 import type { ErrorCode } from "./types";
 
@@ -49,6 +49,9 @@ export const MESSAGES: Record<ErrorCode, string> = {
   "backup-not-mine": "That email doesn't back up this account.",
   "slots-used": "You've used all your real-money sends in the pilot.",
   "over-cap": CAPS_SENTENCE,
+  // The escrow's own limits, in the sentences the website uses for them.
+  "link-limit": copy.errors.linkLimit,
+  "escrow-limit": copy.errors.escrowLimit,
   "rate-limited": "Too many tries in a minute. Wait a moment, then try again.",
   halted: "Sending is paused right now. Your money hasn't moved. Try again later.",
   "network-busy": "The network is busy right now. Your money hasn't moved. Try again in a moment.",
@@ -234,6 +237,11 @@ export function judgePreSubmitError(e: unknown): { code: ErrorCode; message: str
   if (e instanceof ExtError) return { code: e.code, message: e.message };
   const msg = e instanceof Error ? e.message : String(e);
   if (/deposit simulation failed/i.test(msg)) {
+    // The escrow's own refusals first (LumenDrop 0.4.0: two limits kept in the contract, and its
+    // pause). None is a fault, so none may read as "check your balance and try again".
+    const refusal = depositRefusalOf(msg);
+    if (refusal === "link-limit" || refusal === "escrow-limit") return { code: refusal, message: MESSAGES[refusal] };
+    if (refusal === "paused") return { code: "halted", message: MESSAGES.halted };
     // The Stellar Asset Contract's own codes: #10 = not enough balance, #13 = no trustline for it.
     if (/Error\(Contract, #10\)/.test(msg) || /insufficient|balance is not sufficient/i.test(msg)) {
       return { code: "not-enough-money", message: MESSAGES["not-enough-money"] };

@@ -39,6 +39,8 @@ export { savePhase2, unlockPhase2, getActive, clearKeystore } from "../../../web
 export { DEFAULT_ARGON } from "../../../web/lib/argon";
 export { formatUsd, sanitizeAmountInput } from "../../../web/lib/money";
 export { claimPasswordProblem } from "../../../web/lib/claim-password";
+// Which refusal of the escrow a failed simulation names (its limits, its pause), read the same way as on the web.
+export { depositRefusalOf, DepositRefusedError, type DepositRefusal } from "../../../web/lib/deposit-refusal";
 export { sendEvent } from "../../../web/lib/events";
 export { copy } from "../../../web/lib/copy";
 export { getTestMoney } from "../../../web/lib/receive";

@@ -169,6 +169,10 @@ export type ErrorCode =
   | "backup-not-mine"
   | "slots-used"
   | "over-cap"
+  /** the escrow itself will not hold that much on one link (LumenDrop 0.4.0): nothing was signed */
+  | "link-limit"
+  /** all open links together would go over what the escrow holds: nothing was signed */
+  | "escrow-limit"
   | "rate-limited"
   | "halted"
   /** the network declined to queue it: nothing moved, try again shortly */

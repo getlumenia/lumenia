@@ -16,6 +16,7 @@
  *   pnpm --filter @lumenia/extension exec tsx src/popup/popup.selftest.ts
  */
 import { readFileSync, readdirSync } from "node:fs";
+import { copy } from "../core";
 import {
   CAPS,
   CAPS_SENTENCE,
@@ -63,6 +64,8 @@ const ALL_CODES = {
   "backup-not-mine": true,
   "slots-used": true,
   "over-cap": true,
+  "link-limit": true,
+  "escrow-limit": true,
   "rate-limited": true,
   halted: true,
   "network-busy": true,
@@ -154,6 +157,16 @@ const dayP = describeProblem("day-limit", "Something technical: HTTP 400", "publ
 check("a busy network is not told as Lumenia pausing", !/paused/i.test(`${busyP.title} ${busyP.body}`) && /network is busy/i.test(busyP.body));
 check("a spent day limit says tomorrow, not 'later'", /tomorrow/.test(dayP.body) && !/later/.test(dayP.body));
 check("the halt, the busy network and the day limit are three different titles", new Set([haltedP.title, busyP.title, dayP.title]).size === 3);
+// LumenDrop 0.4.0 keeps two limits in the contract. They read as limits, in the website's own sentences.
+for (const net of ["testnet", "public"] as const) {
+  const one = describeProblem("link-limit", "deposit simulation failed: Error(Contract, #17)", net);
+  const all = describeProblem("escrow-limit", "deposit simulation failed: Error(Contract, #18)", net);
+  check(`${net}: the escrow's limit on one link is said in the website's words, with a way to change the amount`, one.body === copy.errors.linkLimit && one.action === "back" && one.label === "Change the amount", one.body);
+  check(`${net}: the limit on all open links is told apart from it`, all.body === copy.errors.escrowLimit && all.title !== one.title && all.label === "Change the amount", `${all.title} | ${all.body}`);
+  check(`${net}: both say the money has not moved, and neither blames the balance`, [one, all].every((p) => /hasn't moved/.test(p.body) && !/balance|more than you have/i.test(p.body)));
+}
+check("the worker's sentences for the two limits are the website's too", MESSAGES["link-limit"] === copy.errors.linkLimit && MESSAGES["escrow-limit"] === copy.errors.escrowLimit);
+
 
 /* ------------------------------ the header's real-money title ------------------------------ */
 const pilotAnswer = (o: Partial<PilotInfo>): PilotInfo => ({ pilot: true, approved: false, state: "none", used: 0, limit: 5, revoked: false, at: 0, ...o });

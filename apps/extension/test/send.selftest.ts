@@ -390,6 +390,11 @@ async function main() {
   /* ---------------------------------------- [c] ---------------------------------------- */
   section("c", "failures BEFORE the link was kept: nothing can have moved, so nothing is written");
   const pre: [string, unknown, string][] = [
+    ["the escrow's limit on one link (#17, LumenDrop 0.4.0)", new Error("deposit simulation failed: HostError: Error(Contract, #17)"), "link-limit"],
+    ["the escrow's limit on all open links (#18)", new Error("deposit simulation failed: HostError: Error(Contract, #18)"), "escrow-limit"],
+    ["the escrow is paused (#1000)", new Error("deposit simulation failed: HostError: Error(Contract, #1000)"), "halted"],
+    // The host prints the event log after the error, and the log repeats other contracts' errors.
+    ["the limit, with another contract error further down the log", new Error("deposit simulation failed: HostError: Error(Contract, #17)\nEvent log:\n0: Error(Contract, #10)"), "link-limit"],
     ["a simulation that ran out of balance (#10)", new Error("deposit simulation failed: HostError: Error(Contract, #10)"), "not-enough-money"],
     ["a simulation with no trustline (#13)", new Error("deposit simulation failed: HostError: Error(Contract, #13)"), "account-not-found"],
     ["a simulation that says insufficient", new Error("deposit simulation failed: insufficient balance for transfer"), "not-enough-money"],
@@ -410,6 +415,8 @@ async function main() {
   const sim = makeRig({ create: { kind: "before-hook", error: new Error("deposit simulation failed: HostError: Error(Contract, #10)") } });
   const simRes = await send(sim);
   ok("the pre-submit refusal says the money has not moved", /hasn't moved|not enough|more than you have/i.test(messageOf(simRes)), messageOf(simRes));
+  const overLimit = await send(makeRig({ create: { kind: "before-hook", error: new core.DepositRefusedError("deposit", "HostError: Error(Contract, #17)") } }));
+  ok("the limit error the web library really throws reads as the limit, in the website's sentence", codeOf(overLimit) === "link-limit" && messageOf(overLimit) === core.copy.errors.linkLimit, messageOf(overLimit));
   ok("  ...and no 'created' beacon was sent", !sim.beacons.some((b) => b.event === "send_link_created"));
 
   /* ---------------------------------------- [d] ---------------------------------------- */
