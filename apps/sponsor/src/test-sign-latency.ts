@@ -1,5 +1,9 @@
 /** Signing latency (lib/sign-latency.ts), offline: the wrapper, the recorder, the store commands, the read-back. */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Account, Keypair, Networks, Operation, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
+import { loadStoreEnv, storeFileArg, storeFromEnv } from "./cli/store-env.js";
 import type { SponsorSigner } from "./lib/signer.js";
 import { EnvKeypairSigner } from "./lib/signer.js";
 import {
@@ -196,6 +200,23 @@ async function main(): Promise<void> {
   const read = await readSignLatency({ url: "https://kv", token: "t" }, "testnet", "kms", "2026-12-11", hget);
   check("a day reads back as a summary", read !== null && read.n === 2 && read.p50LeMs === 50 && read.meanMs === 30);
   check("a store outage reads as null", (await readSignLatency({ url: "https://kv", token: "t" }, "testnet", "kms", "2026-12-11", down)) === null);
+
+  console.log("\n[7] the store file an operator names (cli/store-env.ts)");
+  check("--store names the file, wherever it stands", storeFileArg(["node", "x.ts", "--network", "testnet", "--store", "a.env"]) === "a.env");
+  check("the older --env-file still does, and --store wins over it", storeFileArg(["x", "--env-file", "b.env"]) === "b.env" && storeFileArg(["x", "--env-file", "b.env", "--store", "a.env"]) === "a.env");
+  check("no file named, none loaded", storeFileArg(["x", "--network", "testnet"]) === undefined);
+  const dir = mkdtempSync(join(tmpdir(), "lumenia-store-"));
+  const file = join(dir, "store.env");
+  const names = ["KV_REST_API_URL", "KV_REST_API_TOKEN", "SPONSOR_SECRET_FOR_THIS_TEST"] as const;
+  const before = names.map((n) => process.env[n]);
+  for (const n of names) delete process.env[n];
+  writeFileSync(file, 'KV_REST_API_URL="https://kv.example/"\nKV_REST_API_TOKEN=t0ken\nSPONSOR_SECRET_FOR_THIS_TEST=never\n');
+  loadStoreEnv(file);
+  const loaded = storeFromEnv();
+  check("its address and token are taken", loaded?.url === "https://kv.example" && loaded.token === "t0ken");
+  check("and nothing else in it, a signing key least of all", process.env.SPONSOR_SECRET_FOR_THIS_TEST === undefined);
+  names.forEach((n, i) => (before[i] === undefined ? delete process.env[n] : (process.env[n] = before[i])));
+  rmSync(file);
 
   console.log(fail === 0 ? `\n SIGN LATENCY TESTS PASS (${pass}/${pass})` : `\n SIGN LATENCY TESTS: ${fail} FAILED (${pass} passed)`);
   if (fail > 0) process.exit(1);

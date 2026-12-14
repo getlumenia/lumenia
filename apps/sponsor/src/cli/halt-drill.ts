@@ -2,10 +2,10 @@
  * Run the halt drill (lib/halt-drill.ts) against a live sponsor Worker and append the timings to
  * evidence/sow3/halt-drill.md.
  *
- *   pnpm -C apps/sponsor halt-drill --network testnet --env-file .dev.vars
- *   pnpm -C apps/sponsor halt-drill --network mainnet --env-file .dev.vars.mainnet --yes-halt-mainnet
+ *   pnpm -C apps/sponsor halt-drill --network testnet --store .dev.vars
+ *   pnpm -C apps/sponsor halt-drill --network mainnet --store .dev.vars.mainnet --yes-halt-mainnet
  *
- * The env file supplies KV_REST_API_URL and KV_REST_API_TOKEN (or the UPSTASH_ names): the store
+ * The store file supplies KV_REST_API_URL and KV_REST_API_TOKEN (or the UPSTASH_ names): the store
  * the Worker reads its halt from. Its values are loaded into this process only and never printed.
  * Mainnet needs the explicit flag: the drill stops every value route there for the few seconds it
  * runs, which is the point, and has to be a decision.
@@ -15,17 +15,17 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clearHalt, setHalt } from "../lib/kill-switch.js";
 import { formatDrill, runHaltDrill, type HealthHalt } from "../lib/halt-drill.js";
-import { SPONSOR_URL, argFail, argValue, networkArg } from "./deployment.js";
-import { loadStoreEnv, storeFromEnv } from "./store-env.js";
+import { SPONSOR_URL, argFail, networkArg } from "./deployment.js";
+import { loadStoreEnv, storeFileArg, storeFromEnv } from "./store-env.js";
 
 const CLI = "halt-drill";
 const network = networkArg(CLI);
-const envFile = argValue("--env-file");
+const envFile = storeFileArg();
 if (network === "mainnet" && !process.argv.includes("--yes-halt-mainnet")) {
   argFail(CLI, "mainnet stops every value route while the drill runs: add --yes-halt-mainnet to mean it");
 }
 loadStoreEnv(envFile);
-if (!storeFromEnv()) argFail(CLI, "no store configured: pass --env-file with KV_REST_API_URL and KV_REST_API_TOKEN");
+if (!storeFromEnv()) argFail(CLI, "no store configured: pass --store FILE with KV_REST_API_URL and KV_REST_API_TOKEN");
 
 const base = SPONSOR_URL[network];
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");

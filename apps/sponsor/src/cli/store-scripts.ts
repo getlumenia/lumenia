@@ -15,26 +15,21 @@
  * It writes only keys under `scratch:scripts:<random>:`, each with a two-minute expiry, and deletes
  * them at the end. The store's address and token are never printed.
  *
- *   pnpm -C apps/sponsor store-scripts --env-file .dev.vars
+ *   pnpm -C apps/sponsor store-scripts --store .dev.vars
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
-import { loadStoreEnv, storeFromEnv } from "./store-env.js";
+import { loadStoreEnv, storeFileArg, storeFromEnv } from "./store-env.js";
 
 const TTL = "120";
 const AT_ONCE = 10;
 type Reply = { result?: unknown; error?: string };
 
-const arg = (name: string): string | undefined => {
-  const i = process.argv.indexOf(name);
-  return i > 0 ? process.argv[i + 1] : undefined;
-};
-
 async function main(): Promise<void> {
-  loadStoreEnv(arg("--env-file"));
+  loadStoreEnv(storeFileArg());
   const store = storeFromEnv();
-  if (!store) throw new Error("no store: pass --env-file with the file that names it");
+  if (!store) throw new Error("no store: pass --store with the file that names it");
   const root = `scratch:scripts:${randomBytes(6).toString("hex")}`;
   const used = new Set<string>();
   const k = (name: string): string => {

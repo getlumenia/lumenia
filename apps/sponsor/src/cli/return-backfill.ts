@@ -10,9 +10,11 @@
  *
  *   DRY RUN (the default; read-only, no keys; reads the index too when the store env is set):
  *     pnpm --filter @lumenia/sponsor return-backfill -- --network testnet
- *   APPLY (writes the index; needs that deployment's UPSTASH_REDIS_REST_URL / _TOKEN in the env):
- *     pnpm --filter @lumenia/sponsor return-backfill -- --network mainnet --apply
+ *   APPLY (writes the index; needs that deployment's store, from a file or from the env):
+ *     pnpm -C apps/sponsor return-backfill --network mainnet --store .dev.vars.mainnet --apply
  *
+ *   --store FILE         the store's address and token (KV_REST_API_URL / _TOKEN or the UPSTASH_ pair);
+ *                        nothing else in the file is read, and nothing in it is printed
  *   --since YYYY-MM-DD   stop paging at transactions older than this (default: the whole history)
  *   --max-pages N        Horizon pages of 200, newest first (default 250, so 50,000 transactions)
  *   --fee-account G...   the account whose history is read (default: the sponsor account /health names)
@@ -29,15 +31,17 @@ import { backfill, type BackfillAction } from "../lib/return-backfill.js";
 import { lookupLink, recordLink } from "../lib/return-index.js";
 import { readLinkState } from "../lib/v2-return.js";
 import { argFail, argValue, feePaidTransactions, historyArgs, networkArg, readDeployment } from "./deployment.js";
+import { loadStoreEnv, storeFileArg } from "./store-env.js";
 
 const CLI = "return-backfill";
 
 async function main(): Promise<void> {
   const network = networkArg(CLI);
   const apply = process.argv.includes("--apply");
+  loadStoreEnv(storeFileArg());
   const { sinceMs, since, maxPages } = historyArgs(CLI);
   const dep = await readDeployment(CLI, network, { sponsorUrl: argValue("--sponsor-url"), contract: argValue("--contract"), feeAccount: argValue("--fee-account") });
-  if (apply && !kvConfigFromEnv()) argFail(CLI, "--apply needs UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN for this deployment");
+  if (apply && !kvConfigFromEnv()) argFail(CLI, "--apply needs this deployment's store: --store FILE, or KV_REST_API_URL and KV_REST_API_TOKEN in the env");
 
   const config = makeConfig({
     network,

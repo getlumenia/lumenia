@@ -3,8 +3,8 @@
  * --write append it to evidence/sow3/kms-latency.md: the record SOW 3 D1 asks for before the KMS
  * signer moves from testnet to mainnet.
  *
- *   pnpm -C apps/sponsor sign-latency --network testnet --env-file .dev.vars
- *   pnpm -C apps/sponsor sign-latency --network testnet --env-file .dev.vars --kind kms --days 3 --write
+ *   pnpm -C apps/sponsor sign-latency --network testnet --store .dev.vars
+ *   pnpm -C apps/sponsor sign-latency --network testnet --store .dev.vars --kind kms --days 3 --write
  *
  * --kind defaults to both kinds (the hot-key baseline and KMS); --days to 3 (today and the two
  * days before it, UTC).
@@ -14,13 +14,13 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatBound, readSignLatency, utcDay, type LatencySummary, type SignerKind } from "../lib/sign-latency.js";
 import { argFail, argValue, networkArg } from "./deployment.js";
-import { loadStoreEnv, storeFromEnv } from "./store-env.js";
+import { loadStoreEnv, storeFileArg, storeFromEnv } from "./store-env.js";
 
 const CLI = "sign-latency";
 const network = networkArg(CLI);
-loadStoreEnv(argValue("--env-file"));
+loadStoreEnv(storeFileArg());
 const store = storeFromEnv();
-if (!store) argFail(CLI, "no store configured: pass --env-file with KV_REST_API_URL and KV_REST_API_TOKEN");
+if (!store) argFail(CLI, "no store configured: pass --store FILE with KV_REST_API_URL and KV_REST_API_TOKEN");
 const kindArg = argValue("--kind");
 if (kindArg && kindArg !== "env" && kindArg !== "kms") argFail(CLI, "--kind is env or kms");
 const kinds: SignerKind[] = kindArg ? [kindArg as SignerKind] : ["env", "kms"];
