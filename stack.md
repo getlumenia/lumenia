@@ -62,7 +62,7 @@ The sponsor backend is a **separate service** (not a Next API route): the hot si
 | `next` | `16.2.9` (exact) | App Router, native manifest, `next/og` dynamic claim cards |
 | `react` / `react-dom` | `19.x` (pinned by Next) | — |
 | `typescript` | `^5.6` | — |
-| `@serwist/turbopack` + `serwist` | `9.5.11` | Service worker (Turbopack default). **next-pwa is DEAD.** Fallback: `@serwist/next` + `--webpack` |
+| `@serwist/turbopack` + `serwist` | `9.5.11` | Service worker (Turbopack default). **next-pwa is DEAD.** Fallback: `@serwist/next` + `--webpack`. Never wired: the app ships no service worker, and the packages left `apps/web` on 2026-12-14. |
 | `@stellar/stellar-sdk` | `16.0.0` (exact, NOT `^16` — don't jump to the `p27` preview) | rpc namespace, sponsored-reserve ops, `buildFeeBumpTransaction` |
 | `@simplewebauthn/browser` | `13.3.0` | Passkey + PRF (low-level; `getClientExtensionResults().prf.results.first` by hand) |
 | `@stellar/typescript-wallet-sdk` | `3.0.1` | SEP-24 (interactive) + SEP-10 (auth) + SEP-12 (KYC), + SEP-38 quotes; SEP-30 recovery — once an anchor is wired up; deferrable for v1 testnet. **SEP-6 interactive is deprecated → we commit to SEP-24.** |
