@@ -25,6 +25,8 @@
  *   - the sponsor's channel accounts are held to the same allowlist, ten a run, inside the run's subrequests;
  *   - the escrow's balance moves by exactly what its events say (less is CRITICAL once a second reading agrees),
  *     and no link is paid more than was paid into it;
+ *   - the Worker's own key on Base is watched where it is set: short of ETH pages, and so does a transfer that
+ *     left Stellar an hour ago and has not been minted, while Base is down or the sponsor halted included;
  *   - the kill switch honours the env flag, the namespaced key and the legacy key, clears cleanly,
  *     and fails OPEN on a store error (decided and disclosed, not an accident);
  *   - the Worker's scheduled handler scans the sponsor ACCOUNT, not the signer, and stamps the heartbeat.
@@ -41,6 +43,10 @@ import {
   BLIND_GRACE_MS,
   AUTO_HALT_SKIPPED_TITLE,
   AUTO_HALT_TITLE,
+  BASE_MINTER_INFO_TITLE,
+  BASE_MINTER_KEY_TITLE,
+  BASE_MINTER_LOW_TITLE,
+  BASE_MINTS_OWED_TITLE,
   BOOKS_INFO_TITLE,
   BOOKS_OVERPAID_TITLE,
   BOOKS_SHORT_TITLE,
@@ -105,7 +111,9 @@ import {
   type Alert,
   type WatchdogOptions,
 } from "./lib/watchdog.js";
+import { baseMintKeys } from "./lib/cctp-base-mint.js";
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
+import { __resetFailoverForTests } from "./lib/failover.js";
 import { MONEY_EVENTS, keepBooks, linkOf, moneyMoved, parseBooks, unaccounted, writeBooks, type Books } from "./lib/escrow-books.js";
 import { SWEEP_STOPPED_UNSUPPORTED, dueKey, parkedKey, sweepStampKey } from "./lib/return-index.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
@@ -158,6 +166,11 @@ const mainnetConfig = makeConfig({
 });
 const SPONSOR = sponsor.publicKey();
 const OPS_CURSOR = `watchdog:ops:${SPONSOR}`;
+
+/** A key for the Worker's own mints on Base, the address it has there, and three endpoints that know it. */
+const BASE_KEY = `0x${"11".repeat(32)}`;
+const BASE_ADDRESS = "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A";
+const BASE_ENV = { CCTP_BASE_MINTER_KEY: BASE_KEY, CCTP_BASE_RPC_URL: "https://base.fake", CCTP_BASE_RPC_FALLBACK_URL: "https://base2.fake,https://base3.fake" };
 
 /** What the Worker's scheduled handler passes, with the wasm confirmation pause shortened (its default is pinned in [25]). */
 const WORKER: WatchdogOptions = { autoHalt: true, heartbeat: true, confirmDelayMs: 5 };
@@ -230,9 +243,14 @@ interface World {
    * 500 for every store request, "kv-throw" a store that cannot be reached at all (fetch rejects).
    * Answers about the request, never busy: "horizon-404" (no such account), "rpc-answer" (a JSON-RPC
    * error object), "rpc-refused" (a 403 firewall block). "kv-set": the store reads, and refuses every
-   * plain /set/. "resend": the mail provider cannot be reached.
+   * plain /set/. "resend": the mail provider cannot be reached. "base": every Base endpoint turns the
+   * Worker away as the public ones did on 2026-12-14 (429, "25/second request limit reached").
    */
-  down: Set<"horizon" | "horizon-404" | "rpc" | "rpc-answer" | "rpc-refused" | "kv" | "kv-throw" | "kv-set" | "resend">;
+  down: Set<"horizon" | "horizon-404" | "rpc" | "rpc-answer" | "rpc-refused" | "kv" | "kv-throw" | "kv-set" | "resend" | "base">;
+  /** Base as the minter's reading sees it: what the key holds (wei), the chain the endpoint is on, the base fee. */
+  baseWei: bigint;
+  baseChain: number;
+  baseFee: bigint;
   /** The Retry-After header the RPC throttle sends, or null for none. */
   retryAfter: string | null;
   /** The fee counter the caps module keeps, in stroops. */
@@ -298,6 +316,9 @@ const world: World = {
   balanceSince: 400_000,
   entriesLag: 0,
   down: new Set(),
+  baseWei: 4_900_000_000_000_000n,
+  baseChain: 84532,
+  baseFee: 5_000_000n,
   retryAfter: null,
   feeSpent: 0n,
   pipelineSetFails: false,
@@ -339,6 +360,9 @@ let rpcRequests = 0;
 const eventsAsked: Array<number | string> = [];
 /** Every request of any kind, answered or not: what a run spends of the Worker's subrequests. */
 let requests = 0;
+/** The addresses whose balance Base was asked for, one per batch, and the endpoints asked, served or not. */
+const baseBalanceOf: string[] = [];
+const baseAsked: string[] = [];
 
 function instanceEntryXdr(hashHex: string): string {
   return xdr.LedgerEntryData.contractData(
@@ -594,6 +618,7 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
             return { result: "OK" };
           }
           if (op === "DEL") return { result: kv.delete(key!) ? 1 : 0 };
+          if (op === "MGET") return { result: cmds.find((c) => c[0] === "MGET" && c[1] === key)!.slice(1).map((k) => kv.get(k) ?? null) };
           if (op === "INCRBY") {
             const next = BigInt(kv.get(key!) ?? "0") + BigInt(value!);
             kv.set(key!, next.toString());
@@ -642,6 +667,28 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
       return json({ result: "OK" });
     }
     throw new Error(`fake kv: unexpected path ${path}`);
+  }
+
+  if (u.startsWith("https://base.fake") || u.startsWith("https://base2.fake") || u.startsWith("https://base3.fake")) {
+    trace.push("base");
+    baseAsked.push(new URL(u).host);
+    // Real Responses: the reader takes the body's bytes to see whether calls were refused inside a 200.
+    const say = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (world.down.has("base")) return say({ code: -32007, message: "25/second request limit reached" }, 429);
+    const hex = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
+    const calls = JSON.parse(String(init?.body ?? "[]")) as Array<{ id: number; method: string; params: unknown[] }>;
+    return say(
+      calls.map(({ id, method, params }) => {
+        if (method === "eth_getBalance") baseBalanceOf.push(String(params[0]));
+        const result =
+          method === "eth_chainId" ? hex(world.baseChain)
+          : method === "eth_getBalance" ? hex(world.baseWei)
+          : method === "eth_getBlockByNumber" ? { number: "0x10", baseFeePerGas: hex(world.baseFee) }
+          : method === "eth_maxPriorityFeePerGas" ? hex(1_000_000n)
+          : hex(6_200_000_000n); // the L1 fee oracle
+        return { jsonrpc: "2.0", id, result };
+      }),
+    );
   }
 
   if (u.startsWith("https://near.fake")) return json({ jsonrpc: "2.0", id: 1, result: { amount: "10000000000000000000000000" } });
@@ -696,6 +743,12 @@ function quiet(): void {
   world.balanceSince = 400_000;
   world.entriesLag = 0;
   world.down.clear();
+  world.baseWei = 4_900_000_000_000_000n;
+  world.baseChain = 84532;
+  world.baseFee = 5_000_000n;
+  baseBalanceOf.length = 0;
+  baseAsked.length = 0;
+  __resetFailoverForTests(); // no endpoint is being skipped
   world.retryAfter = null;
   world.feeSpent = 0n;
   world.pipelineSetFails = false;
@@ -728,6 +781,7 @@ function quiet(): void {
   delete process.env.LUMENDROP_WASM_HASH;
   delete process.env.LUMENDROP_OWNER_PIN;
   delete process.env.MAX_DAY_FEE_XLM;
+  for (const name of ["CCTP_BASE_MINTER_KEY", "CCTP_BASE_RPC_URL", "CCTP_BASE_RPC_FALLBACK_URL", "CCTP_BASE_MIN_FUNDED_MINTS", "CCTP_BASE_MAX_GAS_PRICE_GWEI", "CCTP_BASE_MAX_DAY_MINTS", "CCTP_BASE_MAX_DAY_ETH"]) delete process.env[name];
   // The store's fallback names, in case the shell running this exports a real store under them.
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -3365,7 +3419,7 @@ async function main() {
     }
 
     /* Through the Worker's own handler, with the settings each network really has: its wasm and owner
-       pins, the mail keys and, on testnet, the NEAR rail and the protocol tripwire. */
+       pins, the mail keys and, on testnet, the Base minter, the NEAR rail and the protocol tripwire. */
     const scheduled = async (network: "testnet" | "mainnet", channels: Keypair[], at = T0) => {
       const env: Record<string, string> = {
         STELLAR_NETWORK: network,
@@ -3376,13 +3430,13 @@ async function main() {
         SOROBAN_RPC_URL: "https://rpc.fake",
         LUMENDROP_CONTRACT: CONTRACT,
         CHANNEL_SECRETS: channels.map((c) => c.secret()).join(","),
-        ...(network === "testnet" ? NEAR_ENV : {}),
+        ...(network === "testnet" ? { ...NEAR_ENV, ...BASE_ENV } : {}),
       };
       Object.assign(process.env, env);
       const pending: Array<Promise<unknown>> = [];
       // The handler takes the time itself, and the time decides which channel a run reads first. A run
-      // short of requests stops before its last one, so the clock is held: left to the wall clock, the
-      // theft below sat on the one channel such a run leaves out in one quarter of an hour out of ten.
+      // short of requests stops before its last ones, so the clock is held: left to the wall clock, the
+      // theft below would sit on a channel such a run leaves out in some quarters of an hour.
       const realNow = Date.now;
       Date.now = () => at;
       try {
@@ -3436,12 +3490,12 @@ async function main() {
       const first = { halted: halted(), read: asked(channels) };
       await scheduled("testnet", channels, T0 + TURN);
       check(
-        "...and a theft by the one channel such a day's run leaves out halts on the next run, a quarter of an hour later",
-        !first.halted && first.read.length === 9 && !first.read.includes(9) && halted() && asked(channels).includes(9),
+        "...and a theft by a channel such a day's run leaves out halts on the next run, a quarter of an hour later",
+        !first.halted && first.read.length === 7 && !first.read.includes(9) && halted() && asked(channels).includes(9),
         `first run read ${first.read.join()}, halted ${first.halted}; then halted ${halted()}`,
       );
     }
-    for (const name of [...Object.keys(NEAR_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
+    for (const name of [...Object.keys(NEAR_ENV), ...Object.keys(BASE_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
   }
 
   console.log("[39] the escrow's books: its USDC balance moves by exactly what its events say, and no link is paid more than it held; either is CRITICAL, and never a halt");
@@ -3924,6 +3978,158 @@ async function main() {
       const first = keepBooks(null, { start: 100, complete: 200 }, [{ ledger: 90, amount: 1n, link: "d:x" }], { amount: 5n, since: 50, at: 98 });
       check("the books do not open on a balance from before the first ledger the scan read", first.kind === "waiting" && first.books === null, first.kind);
     }
+  }
+
+  console.log("[40] the Worker's own key on Base: short of ETH pages, a transfer left without its mint for an hour pages whatever the reason, and neither ever halts");
+  {
+    const ETH = 10n ** 18n;
+    const NEEDED = (3n * 37n * ETH) / 100_000n; // three mints at testnet's ceiling: 360,000 gas at 1 gwei and 0.00001 ETH each
+    const OWED = baseMintKeys("testnet", Date.now()).owed;
+    const burnHash = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
+    const T0 = Date.now();
+    const start = async (env: Record<string, string> = BASE_ENV) => {
+      quiet();
+      process.env.LUMENDROP_WASM_HASH = WASM;
+      process.env.LUMENDROP_OWNER_PIN = OWNER_LINE;
+      mailOn();
+      Object.assign(process.env, env);
+    };
+    const pass = (at = T0, cfg = config) => runWatchdog(cfg, SPONSOR, { ...WORKER, now: at });
+    /** A transfer the sweep found on the ledger, listed `ago` ms before T0. */
+    const owe = (n: number, ago: number) => {
+      const set = zsets.get(OWED) ?? new Map<string, number>();
+      set.set(burnHash(n), T0 - ago);
+      zsets.set(OWED, set);
+    };
+    const loud = (alerts: Alert[]) => titles(alerts.filter((a) => a.severity !== "info"));
+    const BLIND = "Watchdog check failed: Base minter";
+
+    await start({});
+    {
+      const r = await pass();
+      check("no key on this Worker: Base is not asked, nothing is said of it, and the run is a full run", baseAsked.length === 0 && !r.alerts.some((a) => /base/i.test(a.title)) && r.checked.includes("base-minter") && r.lastFullRun !== null, titles(r.alerts).join(" | "));
+    }
+    const without = requests;
+
+    await start();
+    {
+      const r = await pass();
+      const line = detail(r.alerts, BASE_MINTER_INFO_TITLE);
+      check("a funded key with nothing waiting: one line, no page, a full run", loud(r.alerts).length === 0 && r.lastFullRun !== null && titles(r.alerts, "info").includes(BASE_MINTER_INFO_TITLE), titles(r.alerts).join(" | "));
+      check("the line names the account, what it holds and what it needs", line === `${BASE_ADDRESS} holds 0.004900 ETH on Base Sepolia (chain 84532); 3 mints can cost 0.001110 ETH at the gas ceiling (CCTP_BASE_MIN_FUNDED_MINTS). No transfer waits for its mint.`, line);
+      check("it is the minter's own balance that was read", baseBalanceOf.join() === BASE_ADDRESS, baseBalanceOf.join());
+      check("and it costs the run two requests: one to the store, one to Base", requests === without + 2, `${without} without, ${requests} with`);
+    }
+
+    await start();
+    {
+      world.baseWei = NEEDED;
+      check("exactly what three mints can cost is enough", loud((await pass()).alerts).length === 0);
+      world.baseWei = NEEDED - 1n;
+      const r = await pass(T0 + 15 * 60_000);
+      const page = detail(r.alerts, BASE_MINTER_LOW_TITLE);
+      check("one wei less pages, and halts nothing", loud(r.alerts).join() === BASE_MINTER_LOW_TITLE && !r.autoHalted && !halted() && r.checked.includes("base-minter"), titles(r.alerts).join(" | "));
+      check("the page says where to send ETH, and shows the balance cut, never rounded up", page.startsWith(`${BASE_ADDRESS} holds 0.001109 ETH on Base Sepolia (chain 84532), and 3 mints can cost 0.001110 ETH`) && page.endsWith("Send ETH to that address on Base Sepolia (chain 84532)."), page);
+      await pass(T0 + 30 * 60_000);
+      check("mailed once, not on every run", resend.length === 1 && resend[0]!.text.includes(BASE_ADDRESS), `${resend.length} mails`);
+    }
+
+    await start({ ...BASE_ENV, CCTP_BASE_MIN_FUNDED_MINTS: "1" });
+    check("the floor is the one the quote uses (CCTP_BASE_MIN_FUNDED_MINTS)", /; one mint can cost 0\.000370 ETH at the gas ceiling/.test(detail((await pass()).alerts, BASE_MINTER_INFO_TITLE)), detail((await pass()).alerts, BASE_MINTER_INFO_TITLE));
+
+    await start();
+    {
+      owe(1, 59 * 60_000);
+      check("a transfer that left 59 minutes ago is not stuck yet", loud((await pass()).alerts).length === 0);
+      const r = await pass(T0 + 60_000);
+      const page = detail(r.alerts, BASE_MINTS_OWED_TITLE);
+      check("after an hour without its mint it pages, halts nothing, and no line says that nothing waits", loud(r.alerts).join() === BASE_MINTS_OWED_TITLE && !r.autoHalted && !halted() && !has(r.alerts, BASE_MINTER_INFO_TITLE), titles(r.alerts).join(" | "));
+      check("the page names the burn, how long ago, and that nothing is lost", page.startsWith(`A transfer to Base Sepolia (chain 84532) left Stellar 1.0 hours ago and has not been minted there. Its burn on Stellar: ${burnHash(1)}. `) && page.includes("Nothing is lost: once Circle has attested a burn anybody can finish it."), page);
+      check("how to finish it by hand, on the right contract, and how to take it off the list", page.includes("GET /cctp-burn/status?hash=<burn>") && page.includes("MessageTransmitterV2 (0xe737e5cebeeba77efe34d4aa090756590b1ce275)") && page.endsWith(`ZREM ${OWED} <burn>.`), page);
+      check("with nothing in the way of a mint it points at the Worker's log", page.includes("Nothing this check reads stands in the way of a mint now") && page.includes("[base-mint-sweep]"), page);
+      zsets.get(OWED)!.clear();
+      const after = await pass(T0 + 15 * 60_000);
+      check("minted: the page is gone with it", loud(after.alerts).length === 0 && titles(after.alerts, "info").includes(BASE_MINTER_INFO_TITLE), titles(after.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      for (let n = 5; n >= 1; n--) owe(n, n * HOUR + 60_000);
+      const page = detail((await pass()).alerts, BASE_MINTS_OWED_TITLE);
+      check("five of them: the three oldest are named, in order, and the others counted", page.startsWith(`5 transfers to Base Sepolia (chain 84532) left Stellar more than an hour ago and have not been minted there; the oldest 5.0 hours ago. Their burns on Stellar, oldest first: ${burnHash(5)}, ${burnHash(4)}, ${burnHash(3)} and 2 more. `), page);
+      for (let n = 6; n <= 30; n++) owe(n, n * HOUR);
+      check("more than the reading takes: at least that many", detail((await pass()).alerts, BASE_MINTS_OWED_TITLE).startsWith("At least 20 transfers to "), detail((await pass()).alerts, BASE_MINTS_OWED_TITLE).slice(0, 80));
+    }
+
+    for (const [name, why, setup] of [
+      ["gas over the Worker's ceiling", /This Worker offers no mint right now: gas on Base \(base fee 2000000000, tip 1000000\) is above the ceiling/, () => void (world.baseFee = 2_000_000_000n)],
+      ["the day's limit spent", /This Worker offers no mint right now: today's limit is spent \(200 mints, 0 wei\)/, () => void kv.set(baseMintKeys("testnet", T0).mints, "200")],
+      ["the sponsor halted", /This Worker offers no mint right now: the sponsor is halted/, () => void kv.set(haltKey("testnet"), "1")],
+      ["Base turning the Worker away", /This Worker offers no mint right now: Base answered HTTP 429/, () => void world.down.add("base")],
+    ] as Array<[string, RegExp, () => void]>) {
+      await start();
+      owe(7, 2 * HOUR);
+      setup();
+      const r = await pass();
+      const page = detail(r.alerts, BASE_MINTS_OWED_TITLE);
+      check(`a transfer waits with ${name}: paged, with that reason`, why.test(page) && titles(r.alerts, "page").includes(BASE_MINTS_OWED_TITLE), page);
+    }
+    await start();
+    {
+      world.baseWei = 0n;
+      owe(8, 2 * HOUR);
+      check("an empty key with a transfer waiting: both pages, in one mail", loud((await pass()).alerts).join() === `${BASE_MINTS_OWED_TITLE},${BASE_MINTER_LOW_TITLE}` && resend.length === 1, resend.map((m) => m.subject).join());
+    }
+    await start();
+    {
+      world.baseFee = 2_000_000_000n;
+      const r = await pass();
+      check("gas over the ceiling and nothing waiting: the line says so, and nobody is mailed", loud(r.alerts).length === 0 && / No transfer waits for its mint\. None would be offered right now: gas on Base /.test(detail(r.alerts, BASE_MINTER_INFO_TITLE)), detail(r.alerts, BASE_MINTER_INFO_TITLE));
+    }
+
+    await start();
+    {
+      world.down.add("base");
+      const first = await pass();
+      check("Base turns the Worker away: the balance is unobserved, said as a line, and the run is not a full run", titles(first.alerts, "info").includes(BLIND) && loud(first.alerts).length === 0 && !first.checked.includes("base-minter") && first.lastFullRun === null, titles(first.alerts).join(" | "));
+      check("after asking each endpoint once", baseAsked.join() === "base.fake,base2.fake,base3.fake", baseAsked.join());
+      for (let m = 15; m < 45; m += 15) await pass(T0 + m * 60_000);
+      check("nothing is mailed inside the grace", resend.length === 0);
+      const later = await pass(T0 + BLIND_GRACE_MS);
+      check("and pages once that has lasted 45 minutes", titles(later.alerts, "page").join() === BLIND && resend.length === 1, titles(later.alerts).join(" | "));
+    }
+
+    await start();
+    {
+      world.baseChain = 8453;
+      const r = await pass();
+      const page = detail(r.alerts, BLIND);
+      check("an endpoint on another chain pages at once: waiting does not mend a setting, and its balance is not the minter's", titles(r.alerts, "page").join() === BLIND && page.includes("the Base endpoint is on chain 8453, not 84532") && !has(r.alerts, BASE_MINTER_INFO_TITLE), titles(r.alerts).join(" | "));
+    }
+    await start();
+    {
+      world.returnIndexFails = true;
+      const r = await pass();
+      check("a store that refuses the list is the store's one line, never 'nothing waits'", /Base minter \(the transfers waiting for their mint on Base could not be read/.test(detail(r.alerts, STORE_UNAVAILABLE_TITLE)) && !has(r.alerts, BASE_MINTER_INFO_TITLE) && !r.checked.includes("base-minter"), detail(r.alerts, STORE_UNAVAILABLE_TITLE));
+    }
+
+    for (const bad of ["not-a-key-9f3a", `0x${"0".repeat(64)}`, `${"f".repeat(64)}`]) {
+      await start({ ...BASE_ENV, CCTP_BASE_MINTER_KEY: bad });
+      const r = await pass();
+      const page = detail(r.alerts, BASE_MINTER_KEY_TITLE);
+      check(`a key that is no key (${bad.slice(0, 6)}...) pages, asks Base nothing, and is never quoted`, loud(r.alerts).join() === BASE_MINTER_KEY_TITLE && baseAsked.length === 0 && !page.includes(bad) && !resend[0]!.text.includes(bad), page);
+    }
+
+    await start();
+    {
+      process.env.STELLAR_NETWORK = "mainnet";
+      world.baseChain = 8453;
+      world.baseWei = ETH / 1000n;
+      zsets.set(OWED, new Map([[burnHash(9), T0 - 3 * HOUR]])); // the testnet list is not mainnet's
+      const r = await pass(T0, mainnetConfig);
+      check("a mainnet Worker with a key reads Base itself, its own floor and its own list", detail(r.alerts, BASE_MINTER_INFO_TITLE) === `${BASE_ADDRESS} holds 0.001000 ETH on Base (chain 8453); 3 mints can cost 0.000138 ETH at the gas ceiling (CCTP_BASE_MIN_FUNDED_MINTS). No transfer waits for its mint.`, detail(r.alerts, BASE_MINTER_INFO_TITLE));
+    }
+    quiet();
   }
 
   console.log("\n============================================================");

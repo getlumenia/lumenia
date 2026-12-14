@@ -36,7 +36,9 @@
  *   7. **The day's fee spend** against the sponsor's fee budget.
  *   8. **The return sweep's backlog** (lib/return-index.ts): links parked after twenty tries, and
  *      links overdue for their automatic return.
- *   9. **The NEAR relayer's balance**, where one is configured (testnet only).
+ *   9. **The Worker's own key on Base** (lib/cctp-base-mint.ts), where it is set (testnet only): what
+ *      it holds, and transfers that left Stellar over an hour ago and that nobody has minted on Base.
+ *  10. **The NEAR relayer's balance**, where one is configured (testnet only).
  *
  * Beside those: a protocol tripwire (testnet ahead of mainnet, or a protocol newer than the one
  * verified), and a line when the store or a source could not be read. A check that could not read
@@ -62,10 +64,12 @@
  * stop a live sponsor nor move its scan past an operation the Worker has not seen yet.
  */
 import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { formatEther } from "viem";
 import type { SponsorConfig, StellarNetwork } from "./config.js";
 import { PROTOCOL_HEADS_UP_HOLD_MS, protocolAlerts, readProtocols } from "./protocol-tripwire.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { feeBudgetFromEnv, readSponsorFeeDay, stroopsToXlm } from "./caps.js";
+import { OWED_READ_MAX, baseMintConfigFromEnv, baseMintKeys, minterAddress, readMinter, type MinterReading } from "./cctp-base-mint.js";
 import { CCTP_FORWARDERS } from "./cctp-relay.js";
 import { ownerMailKey, parseOwnerMail, recordOwnerMail, type OwnerMailOutcome } from "./mail-budget.js";
 import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.js";
@@ -473,17 +477,19 @@ const ON_TIME_LEDGERS = RUN_INTERVAL_MS / 1000 / SECONDS_PER_LEDGER;
 /**
  * Subrequests the governance scan leaves, beyond `channelScanReserve`, for what follows it: the books'
  * second reading, the instance's confirming read, the code, the owner's baseline, the fee meter, the
- * return index, the NEAR relayer and the two protocol reads. (The instance and the balance with the
- * owner's account are read before the scan.)
+ * return index, the Base minter's two (its store read and its Base request), the NEAR relayer and the
+ * two protocol reads. (The instance and the balance with the owner's account are read before the scan.
+ * A Base endpoint that turns the Worker away costs one or two requests more, out of the channel scan's
+ * share: that scan runs last and takes what is left.)
  */
-const GOVERNANCE_SCAN_RESERVE = 9;
+const GOVERNANCE_SCAN_RESERVE = 11;
 
 /**
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
- * `near-relayer` completes trivially on a Worker whose environment names no NEAR rail (mainnet), and
- * `channel-accounts` on one without a channel pool.
+ * `base-minter` and `near-relayer` complete trivially on a Worker whose environment names neither key
+ * (mainnet), and `channel-accounts` on one without a channel pool.
  */
-const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "near-relayer", "channel-accounts"] as const;
+const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "base-minter", "near-relayer", "channel-accounts"] as const;
 
 function networkOf(config: SponsorConfig): StellarNetwork {
   return config.networkPassphrase.includes("Public") ? "mainnet" : "testnet";
@@ -2357,6 +2363,109 @@ async function checkReturns(config: SponsorConfig, alerts: Alert[], run: Run): P
   return true;
 }
 
+/** The Worker's own key on Base holds less than the mints it has to be good for. */
+export const BASE_MINTER_LOW_TITLE = "Base minter balance LOW";
+/** Transfers that left Stellar over an hour ago and that nobody has minted on Base. */
+export const BASE_MINTS_OWED_TITLE = "Transfers to Base are waiting for their mint";
+/** CCTP_BASE_MINTER_KEY holds something no account derives from: the Worker mints nothing with it. */
+export const BASE_MINTER_KEY_TITLE = "Base minter key is set and unusable";
+export const BASE_MINTER_INFO_TITLE = "Base minter";
+
+/** Wei as ETH with six decimals, cut and never rounded up: a balance is not shown as more than it is. */
+function eth(wei: bigint): string {
+  const [whole, frac = ""] = formatEther(wei).split(".");
+  return `${whole}.${frac.slice(0, 6).padEnd(6, "0")}`;
+}
+
+/**
+ * The Worker's own key on Base (lib/cctp-base-mint.ts): the account that pays for the second half of a
+ * transfer to Base when Circle's forwarding does not. Two things about it are nobody's to see otherwise:
+ *
+ *   - LOW. Under what CCTP_BASE_MIN_FUNDED_MINTS mints can cost, the quote stops offering such a
+ *     transfer. Nobody sees an error, so nobody tells the operator.
+ *   - OWED. A transfer that left Stellar (the USDC is burned there) and has not arrived on Base. Circle
+ *     attests one in seconds and the sweep mints it within a quarter of an hour, so an hour is far
+ *     outside the ordinary: Base turns the Worker away, gas is over its ceiling, the day's limit is
+ *     spent, the sponsor is halted, or the Worker declined the burn or had its mint revert and will not
+ *     try again. Raised until somebody mints it, by hand if need be: nothing else can be lost here.
+ *
+ * Only a Worker that holds the key has anything to check: the mainnet Worker has none. A page, never a
+ * halt: stopping the sponsor would stop the very mint the recipient waits for. Burns that Circle
+ * forwards are not in the list (lib/cctp-base-mint.ts `owed`).
+ */
+async function checkBaseMinter(config: SponsorConfig, alerts: Alert[], run: Run): Promise<boolean> {
+  const cfg = baseMintConfigFromEnv(run.network);
+  const address = minterAddress(cfg);
+  if (cfg.keyMalformed || (cfg.key && !address)) {
+    alerts.push({
+      severity: "page",
+      title: BASE_MINTER_KEY_TITLE,
+      detail:
+        `CCTP_BASE_MINTER_KEY is set and is not a private key any account has (64 hex characters, with or without 0x), so this ` +
+        `Worker mints nothing on Base and the claim screen offers a transfer there only where Circle forwards it. Set the ` +
+        `secret again (wrangler secret put CCTP_BASE_MINTER_KEY), or delete it to switch the feature off.`,
+    });
+    return true;
+  }
+  if (!address || !kvConfigFromEnv()) return true; // off: no key, or no store to keep its records in
+
+  let minter: MinterReading;
+  try {
+    minter = await readMinter(config, cfg, address, run.now);
+  } catch (e) {
+    throw new StoreUnavailableError(`the transfers waiting for their mint on Base could not be read (${(e as Error).message})`);
+  }
+  const base = `${cfg.pins.base.name} (chain ${cfg.pins.base.chainId})`;
+
+  const owed = minter.owed;
+  if (owed.length > 0) {
+    const hours = ((run.now - owed[0]!.at) / 3_600_000).toFixed(1);
+    const named = owed.slice(0, 3).map((o) => o.hash);
+    const more = owed.length - named.length;
+    const full = owed.length === OWED_READ_MAX; // the reading stops there
+    alerts.push({
+      severity: "page",
+      title: BASE_MINTS_OWED_TITLE,
+      detail:
+        (owed.length === 1
+          ? `A transfer to ${base} left Stellar ${hours} hours ago and has not been minted there. Its burn on Stellar: ${named[0]}. `
+          : `${full ? "At least " : ""}${owed.length} transfers to ${base} left Stellar more than an hour ago and have not been minted ` +
+            `there; the oldest ${hours} hours ago. Their burns on Stellar, oldest first: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. `) +
+        (minter.why === null
+          ? `Nothing this check reads stands in the way of a mint now: the Worker's log lines [base-mint] and [base-mint-sweep], every ` +
+            `quarter of an hour, say what does. A burn it declined and a mint that reverted are not tried again. `
+          : `This Worker offers no mint right now: ${minter.why}. `) +
+        `Nothing is lost: once Circle has attested a burn anybody can finish it. GET /cctp-burn/status?hash=<burn> then answers ` +
+        `with the message and the attestation that receiveMessage on Circle's MessageTransmitterV2 ` +
+        `(${cfg.pins.base.messageTransmitterV2}) takes. One the Worker no longer tries is taken off this list by hand once it is ` +
+        `minted: ZREM ${baseMintKeys(run.network, run.now).owed} <burn>.`,
+    });
+  }
+
+  if (minter.balance === null) {
+    const why = minter.unread?.why ?? "Base did not say what it holds";
+    throw minter.unread?.busy === false ? new Error(why) : new SourceBusyError(why);
+  }
+  const held = `${address} holds ${eth(minter.balance)} ETH on ${base}`;
+  const floor = `${cfg.minFundedMints === 1 ? "one mint" : `${cfg.minFundedMints} mints`} can cost ${eth(minter.needed)} ETH at the gas ceiling (CCTP_BASE_MIN_FUNDED_MINTS)`;
+  if (minter.balance < minter.needed) {
+    alerts.push({
+      severity: "page",
+      title: BASE_MINTER_LOW_TITLE,
+      detail:
+        `${held}, and ${floor}. Under that the Worker offers no mint of its own: a new transfer to Base goes only where Circle ` +
+        `forwards it, and one already on its way may wait. Send ETH to that address on ${base}.`,
+    });
+  } else if (owed.length === 0) {
+    alerts.push({
+      severity: "info",
+      title: BASE_MINTER_INFO_TITLE,
+      detail: `${held}; ${floor}. No transfer waits for its mint.${minter.why === null ? "" : ` None would be offered right now: ${minter.why}.`}`,
+    });
+  }
+  return true;
+}
+
 /** The NEAR relayer's float is under NEAR_RELAYER_MIN_NEAR. The number stays out of the title (the cooldown keys off it). */
 export const NEAR_RELAYER_LOW_TITLE = "NEAR relayer balance below the floor";
 
@@ -2818,6 +2927,12 @@ export async function runWatchdog(
     if (await checkReturns(config, alerts, run)) checked.push("returns");
   } catch (e) {
     checkFailed("Watchdog check failed: return sweep", "Parked and overdue returns are unobserved until this clears", e);
+  }
+
+  try {
+    if (await checkBaseMinter(config, alerts, run)) checked.push("base-minter");
+  } catch (e) {
+    checkFailed("Watchdog check failed: Base minter", "The balance of the Worker's own key on Base is unobserved until this clears", e);
   }
 
   try {
