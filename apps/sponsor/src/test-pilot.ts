@@ -28,7 +28,7 @@ import {
   PILOT_MAILED_SECONDS,
 } from "./lib/pilot.js";
 import { notifyPilotApproved, notifyPilotRejected } from "./lib/pilot-request.js";
-import { ipBucket, rateLimitKeys, checkRateLimit, checkRateLimitDurable } from "./lib/rate-limit.js";
+import { checkRateLimit, checkRateLimitDurable, ipBucket, makeBucketStore, MAX_BUCKETS, rateLimitKeys } from "./lib/rate-limit.js";
 import { SubmitUnconfirmedError } from "./lib/stellar.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { RESERVE_SCRIPT } from "./lib/reservation.js";
@@ -708,6 +708,18 @@ async function main() {
   {
     const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 5, accountWindowMs: 60_000 };
     const t = Date.now();
+    {
+      // One bucket per address would grow with every address a flood sends from, for as long as the isolate lives.
+      const limited = makeBucketStore();
+      for (let i = 0; i < 3; i++) limited("a", 3, 60_000, t);
+      for (let i = 0; i < MAX_BUCKETS * 3; i++) limited(`flood-${i}`, 3, 60_000, t + 1);
+      check("a flood from thirty thousand addresses does not throw, and the address that comes next is limited as ever", [1, 2, 3, 4].map(() => limited("b", 3, 60_000, t + 2)).join() === "false,false,false,true");
+      const quiet = makeBucketStore();
+      for (let i = 0; i < 4; i++) quiet("spent", 3, 60_000, t + 59_000);
+      for (let i = 0; i < MAX_BUCKETS - 1; i++) quiet(`old-${i}`, 3, 60_000, t);
+      quiet("one more", 3, 60_000, t + 61_000);
+      check("room is made out of the addresses that were quiet for a whole window, and one that spent its window stays spent", quiet("spent", 3, 60_000, t + 61_000) === true);
+    }
     const v6 = (ip: string) => checkRateLimit(ip, undefined, cfg, t, { ipPrefix: "v6test:" }).limited;
     const firstTwo = [v6("2a02:db8:1:2::1"), v6("2a02:db8:1:2:ffff:ffff:ffff:ffff")];
     check("with a prefix, two addresses in one /64 share one bucket (the third ask is limited)", firstTwo.every((l) => !l) && v6("2a02:db8:1:2:aaaa::7"));

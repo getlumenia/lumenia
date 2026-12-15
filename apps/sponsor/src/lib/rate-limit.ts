@@ -21,10 +21,22 @@ interface Bucket {
   ts: number;
 }
 
+/** The most buckets one isolate keeps: about 2 MB. One IPv6 block alone can send from 65,536 addresses. */
+export const MAX_BUCKETS = 10_000;
+
 /** A token-bucket keyed store: `true` = this request is over the limit. */
-function makeBucketStore() {
+export function makeBucketStore() {
   const buckets = new Map<string, Bucket>();
+  /** A key that was quiet for a whole window has a full bucket, which is what no bucket means. Then the oldest go. */
+  const makeRoom = (windowMs: number, now: number) => {
+    for (const [key, b] of buckets) if (now - b.ts >= windowMs) buckets.delete(key);
+    for (const key of buckets.keys()) {
+      if (buckets.size <= MAX_BUCKETS * 0.9) return;
+      buckets.delete(key);
+    }
+  };
   return function limited(key: string, cap: number, windowMs: number, now: number): boolean {
+    if (buckets.size >= MAX_BUCKETS && !buckets.has(key)) makeRoom(windowMs, now);
     const b = buckets.get(key) ?? { tokens: cap, ts: now };
     const refill = ((now - b.ts) / windowMs) * cap;
     b.tokens = Math.min(cap, b.tokens + refill);
