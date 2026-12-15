@@ -22,7 +22,8 @@ export function CopyButton({
   children?: ReactNode;
   /** The small label before it is pressed. */
   idle?: string;
-  /** What a screen reader calls this, when the visible label alone would not say what is copied. */
+  /** What a screen reader calls this, for a button that shows "Copy" and nothing else. Where the button shows
+   *  what it copies, those words are its name. */
   name?: string;
 }) {
   const [said, setSaid] = useState<string | null>(null);

@@ -71,7 +71,7 @@ export function Voice() {
       <ul className="br-lines-we-use">
         {LINES.map((line) => (
           <li key={line}>
-            <CopyButton value={line} className="br-line" name={`Copy: ${line}`}>
+            <CopyButton value={line} className="br-line">
               <span>{line}</span>
             </CopyButton>
           </li>

@@ -47,7 +47,6 @@ export function Palette({ sets }: { sets: Array<{ title: string; swatches: Swatc
               <CopyButton
                 key={s.name}
                 value={s.written[way]}
-                name={`Copy ${s.name}, ${s.written[way]}`}
                 className="br-ink"
                 style={{ background: s.hex, color: s.on } as CSSProperties}
               >

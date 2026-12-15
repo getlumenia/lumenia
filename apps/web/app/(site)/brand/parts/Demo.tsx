@@ -24,7 +24,7 @@ export function Demo({ title, note, children }: { title: string; note: string; c
       </div>
       <div className="br-demo-top">
         <h3 className="br-h3">{title}</h3>
-        <button type="button" className="br-again" onClick={() => setTake((n) => n + 1)} aria-label={`Play ${title} again`}>
+        <button type="button" className="br-again" onClick={() => setTake((n) => n + 1)} aria-label={`Play again: ${title}`}>
           Play again
         </button>
       </div>

@@ -67,7 +67,7 @@ export function Motion() {
       <ul className="br-curves">
         {CURVES.map((c) => (
           <li key={c.name}>
-            <CopyButton value={c.css} className="br-curve" name={`Copy the curve ${c.name}, ${c.css}`}>
+            <CopyButton value={c.css} className="br-curve">
               <svg viewBox="0 0 100 100" fill="none" aria-hidden="true">
                 <path className="br-curve-box" d="M8 8V92H92" />
                 <path className="br-curve-line" d={c.path} />

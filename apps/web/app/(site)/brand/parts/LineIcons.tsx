@@ -40,7 +40,7 @@ export function LineIcons() {
     <ul ref={grid} className="br-lines">
       {ICONS.map(([name, Icon]) => (
         <li key={name}>
-          <button type="button" data-icon={name} onClick={() => copy(name)} aria-label={`Copy the ${name} icon as SVG`}>
+          <button type="button" data-icon={name} onClick={() => copy(name)} aria-label={said?.name === name ? undefined : `Copy the ${name} icon as SVG`}>
             <Icon size={24} strokeWidth={2} aria-hidden="true" />
             <span aria-live="polite">{said?.name === name ? said.text : name}</span>
           </button>
