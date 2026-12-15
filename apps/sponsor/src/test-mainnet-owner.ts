@@ -199,6 +199,11 @@ try {
   check("a commit this checkout does not have: refused, with the way out", r.code === 1 && r.out.includes("git pull"), r.out);
   r = run(["check", two], { HEALTH: "down" });
   check("a Worker that does not answer: refused", r.code === 1 && r.out.includes("does not say how it is"), r.out);
+  r = run(["check", two], { TAG: "" });
+  check("a Worker deployed without its commit: refused, with what to do", r.code === 1 && r.out.includes("--tag"), r.out);
+  const both = { OWNER_KEYS: "first second" };
+  r = run(["install-030"], { ...both, TAG: UNTOLD }, "MAINNET\n");
+  check("with both keys on this machine it asks the Worker as well, before it signs", r.code === 1 && r.out.includes("nothing was signed or sent") && sent() === "", r.out);
   const often = Array.from({ length: 12 }, () => run(["check", two]).code);
   check("a Worker that was told: ready, every time it is asked", often.every((c) => c === 0), often.join(" "));
 

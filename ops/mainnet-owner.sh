@@ -47,7 +47,8 @@
 # BEFORE AN INSTALL, tell the mainnet Worker which code is coming, or its watchdog halts the sponsor
 # when the code changes: set LUMENDROP_WASM_NEXT = "<hash>" in [env.mainnet.vars] of
 # apps/sponsor/wrangler.toml and deploy it (npx wrangler deploy --env mainnet). `check` and `send` read
-# the commit the Worker runs from its /health and refuse an install that commit does not announce. After
+# the commit the Worker runs from its /health and refuse an install that commit does not announce, and so
+# does the script when it signs with OWNER_KEYS. After
 # the install, set LUMENDROP_WASM_HASH to the new hash, delete LUMENDROP_WASM_NEXT and deploy again.
 #
 # Every transaction sent is appended to evidence/sow3/mainnet-owner.md.
@@ -171,6 +172,7 @@ worker_expects() { # HASH
   local tag vars
   tag="$(curl -fsS "$WORKER/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("halted" if d["halt"]["halted"] else d["version"]["tag"])')" || { echo "the mainnet Worker does not say how it is ($WORKER/health)"; return 1; }
   [ "$tag" != halted ] || { echo "the mainnet sponsor is halted: find out why before anything else"; return 1; }
+  case "$tag" in '' | None | *[!0-9a-f]*) echo "the mainnet Worker does not name its commit: deploy it again with --tag <commit>"; return 1 ;; esac
   vars="$(git -C "$ROOT" show "$tag:apps/sponsor/wrangler.toml" 2>/dev/null | sed -n '/^\[env\.mainnet\.vars\]/,/^\[/p')" || vars=""
   [ -n "$vars" ] || { echo "the mainnet Worker runs commit $tag, which is not in this checkout: git pull, then again"; return 1; }
   if ! grep -E "^LUMENDROP_WASM_(NEXT|HASH) = \"$1\"" <<<"$vars" >/dev/null; then
@@ -232,6 +234,11 @@ run_owner() { # stage, then the contract call
   fi
   read -r k1 k2 _ <<<"$OWNER_KEYS"
   [ -n "${k1:-}" ] && [ -n "${k2:-}" ] || { echo "OWNER_KEYS must name two identities" >&2; exit 1; }
+  if [ "$1" = upgrade ]; then
+    local worker
+    worker="$(worker_expects "$3")" || { echo "   $worker" >&2; echo "   nothing was signed or sent" >&2; exit 1; }
+    echo "   $worker"
+  fi
   confirm "$stage, signed by $k1 and $k2"
   "$S" tx sign --sign-with-key "$k1" --network "$NET" <"$file" >"$WORK/s1.xdr"
   "$S" tx sign --sign-with-key "$k2" --network "$NET" <"$WORK/s1.xdr" >"$WORK/s2.xdr"
