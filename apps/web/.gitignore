@@ -5,3 +5,6 @@
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# Packed before every build from public/brand (scripts/brand-kit.mjs)
+/public/brand/lumenia-brand-kit.zip
