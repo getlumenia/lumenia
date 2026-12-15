@@ -14,7 +14,10 @@
  *   - the watchdog has completed one FULL run (every check finished) after the deploy: the
  *     scheduled half of the Worker works on the new code, not only the fetch half;
  *   - the return run (the second schedule) has run once after the deploy as well. Cloudflare sets
- *     the schedules after the code, so a refused one leaves new code live without it.
+ *     the schedules after the code, so a refused one leaves new code live without it;
+ *   - the version has no address of its own. With Cloudflare's Version URLs on, every version ever
+ *     uploaded answers at `<version>-<worker>...` with today's secrets, the one just replaced
+ *     included (PK-79); asking for the new one's shows whether they are off.
  * The $0.10 claim is the owner's step (real money) and is printed as the next step, not faked.
  */
 
@@ -42,6 +45,14 @@ export interface DeployExpectations {
   account?: string;
   contract?: string;
   signerKind?: "env" | "kms";
+  /** What asking the version at an address of its own came back with; left out, nothing is said about it. */
+  versionUrlStatus?: number | null;
+}
+
+/** The address one version would have of its own, beside the Worker's. */
+export function versionUrl(base: string, versionId: string): string {
+  const u = new URL(base);
+  return `${u.protocol}//${versionId.slice(0, 8)}-${u.host}`;
 }
 
 export interface CheckLine {
@@ -71,6 +82,9 @@ export function checkHealth(h: HealthSnapshot | null, e: DeployExpectations): Ch
       Number.isFinite(vts) && vts >= e.since - 60_000,
       `version=${String(vid)} uploaded ${h.version?.timestamp ?? "?"}`,
     );
+  }
+  if (e.versionUrlStatus !== undefined) {
+    add("no version has an address of its own", e.versionUrlStatus === 404, `asked for this one: ${e.versionUrlStatus === null ? "no answer" : `HTTP ${e.versionUrlStatus}`}`);
   }
   add("not halted", h.halt?.halted === false, `halted=${String(h.halt?.halted)}${h.halt?.reason ? ` (${h.halt.reason})` : ""}`);
   add("the signer is available", h.signer?.available === true, `kind=${String(h.signer?.kind)} available=${String(h.signer?.available)}`);

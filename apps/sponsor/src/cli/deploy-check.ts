@@ -11,7 +11,7 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatChecks, waitForDeploy, type DeployExpectations, type HealthSnapshot } from "../lib/deploy-check.js";
+import { formatChecks, versionUrl, waitForDeploy, type DeployExpectations, type HealthSnapshot } from "../lib/deploy-check.js";
 import { SPONSOR_URL, argFail, argValue, networkArg } from "./deployment.js";
 
 const CLI = "deploy-check";
@@ -40,9 +40,12 @@ async function main(): Promise<void> {
   const sinceArg = argValue("--since");
   const since = sinceArg ? Date.parse(sinceArg) : first?.version?.timestamp ? Date.parse(first.version.timestamp) : Number.NaN;
   if (!Number.isFinite(since)) argFail(CLI, "no --since and /health reports no version timestamp");
+  const running = first?.version?.id;
+  const own = running ? await fetch(`${versionUrl(base, running)}/health`, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status, () => null) : null;
   const e: DeployExpectations = {
     network,
     since,
+    versionUrlStatus: own,
     versionId: argValue("--version"),
     account: argValue("--account"),
     contract: argValue("--contract"),

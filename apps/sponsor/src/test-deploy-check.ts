@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allPassed, checkHealth, formatChecks, onlyWaiting, waitForDeploy, type HealthSnapshot } from "./lib/deploy-check.js";
+import { allPassed, checkHealth, formatChecks, onlyWaiting, versionUrl, waitForDeploy, type HealthSnapshot } from "./lib/deploy-check.js";
 
 let pass = 0;
 let fail = 0;
@@ -104,6 +104,10 @@ async function main(): Promise<void> {
   check("another version id fails when one is expected", checkHealth(healthy(), { network: "mainnet", since: DEPLOY, versionId: "v-other" }).some((l) => !l.ok && l.name === "runs the deployed version"));
   check("without an id, a version uploaded before the deploy fails", failed(healthy({ version: { id: "v-old", timestamp: after(-60) } })).includes("runs a version uploaded after the deploy started"));
   check("a minute of clock skew is tolerated", !failed(healthy({ version: { id: "v", timestamp: after(-0.5) } })).includes("runs a version uploaded after the deploy started"));
+  const own = (status: number | null) => checkHealth(healthy(), { network: "mainnet", since: DEPLOY, versionUrlStatus: status }).find((l) => l.name === "no version has an address of its own");
+  check("a version that answers at an address of its own fails: so would the one before it", own(200)?.ok === false && own(404)?.ok === true);
+  check("no answer there is not taken for a closed door", own(null)?.ok === false && !checkHealth(healthy(), { network: "mainnet", since: DEPLOY }).some((l) => l.name.startsWith("no version")));
+  check("the address is the version's first eight characters before the Worker's host", versionUrl("https://lumenia-sponsor.example.workers.dev", "550fe84f-f46a-44c0-bcf7-6be1e1a60b4e") === "https://550fe84f-lumenia-sponsor.example.workers.dev");
   check("a halted sponsor fails", failed(healthy({ halt: { halted: true, source: "store", reason: "drill" } })).includes("not halted"));
   check("an unavailable signer fails", failed(healthy({ signer: { kind: "kms", available: false } })).includes("the signer is available"));
   check("the wrong signer kind fails when one is expected", checkHealth(healthy(), { network: "mainnet", since: DEPLOY, signerKind: "kms" }).some((l) => !l.ok && l.name === "the signer is kms"));
