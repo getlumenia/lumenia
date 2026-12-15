@@ -1,11 +1,12 @@
-# The follow-up branch against testnet, before its deploy
+# The follow-up branch against testnet, before its deploy and after it
 
-SOW 3. Recorded on 2026-12-14 between 17:57 and 18:13 UTC.
+SOW 3. The first part was recorded on 2026-12-14 between 17:57 and 18:13 UTC.
 
 The branch `sow3/open-findings` closes most of the rows the security review had left open
-([REMEDIATION_LOG.md](../../security/REMEDIATION_LOG.md)). Its Worker can be deployed only after the
-web it belongs to is live (a mailed sign-in link now carries its ticket after the `#`, which only the
-new pages read), so the deployed testnet Worker does not run it yet. This is what it did before that.
+([REMEDIATION_LOG.md](../../security/REMEDIATION_LOG.md)). Its Worker could be deployed only after the
+web it belongs to was live (a mailed sign-in link now carries its ticket after the `#`, which only the
+new pages read). It was merged on 2026-12-15 at 16:45 UTC (pull request #76, `5972b70`); the testnet Worker
+runs it since 16:50. Everything up to the last section is what it did before that.
 
 ## What was run, and what it is not
 
@@ -90,3 +91,41 @@ new one. The check was corrected (`c7b6f8a`) and passed.
 
 Not covered here, as before: a real mailbox, Cloudflare's own limits, and mainnet. That a phone follows
 **real** money is held by `test:claimlost` and `test:pilotaccess` alone: nobody claims real money for a test.
+
+## Once more on the code that was merged (2026-12-15)
+
+A third review had changed the code again, so the same runs were made on it, between 16:22 and 16:43 UTC:
+the code of `1ba38f7`, to which the merge added documents and one test. Same set-up.
+
+**In a browser, 25 of 25.** Run one after another: started side by side, five of them failed at first, because
+the groups shared one sponsor account and the testnet Horizon answered HTTP 504 in those minutes.
+
+| Run | On the ledger |
+|---|---|
+| `base-landing`, first | $0.30 burned in `2813340c7f73c3d357cce85acb9cc253ddbfbe6dd5eace3a89a051b17d0f04c3`, 0.247808 USDC minted in `0xe9e50d37bab267d3dcd1c3130c6949727fe30778f95e85eb3b5dd0c8c32e1c6c` |
+| `base-landing`, its answer lost | the page found the burn: `bbdd6904b585d8e67271e8dad5d0fcb854a4bfc62083ac9294054de5952b9e86` |
+| `claim-lost-answer`, four phones | `9756dfadce91ccfe524d2ed92e23ab23e6b8a65a672551b46d6d1dccc58a04b9`, `adf353816488901628b6bb71353b6dbec1aae97971f4111634da17391f33c9ee`, `8b589c71225ee1ee64c9dbc691257a6384c4d6fcac6fe16449cc67402501dcd3`, `6991823ad45ace92b8880ec9aeecaa63d84102180caddcda79364917a4343fb4` |
+
+Over HTTP: `check:live-repeat` 12/12, `check:live-payout` 11/11, `check:live-recovery` 8/8.
+
+## On the deployed Worker (2026-12-15)
+
+Version `d1409c56`, deployed at 16:50:24 UTC from the merge commit, four minutes after the website. Its post-deploy
+check passed with the first full watchdog run at 17:00:21 ([deploy-check.md](deploy-check.md)). Now nothing is
+local but the browser: the shared sponsor, its hosted store, Cloudflare.
+
+| Check | Result |
+|---|---|
+| The live claim regression from GitHub, against getlumenia.com | passed with the new site and the Worker before this one (run 49593603573), and with both new (run 49594543121) |
+| `check:live-repeat`: a money link, a payment and a cash-out, each posted three times, the last after its time window had closed | 12/12; each moved once (1.0 before, 0.7 after): `2805b781c7642007185cfdde1115290b51ad85339b45dd3b53e09649f523c8c7`, `20cb2dc08046718cc8c321573227d5355a935c58145c0509c3cb31358fb4050b`, `18405ff0e4774454005518846210c342cae45c893e723d3647cf04f6514205a5` |
+| `check:live-payout` | 11/11 |
+| `check:live-recovery` | 8/8. Its first run said 7/8: the clock's minute had turned under its last question, and the check was corrected |
+| `check:live-failover` | 29/29 |
+| `claim-lost-answer`, in a browser: four phones whose answer is lost | told as paid on all four, by the deployed Worker's own memory of the claim: `105a22dcfacfef7dd09b384b3e5bdb78907bd92ec50508650884ac27ea606fb9`, `99c8d38a2519a05b08e59d6368e27d971460b40fdddd8e950be6b489774b7a85`, `31824c65e34f216c084bd46a7e7c24406b0b1d3d44d0d0e9b092f2c7742be2b5`, `dce8586410f40b0865eea5cda109fdd5a2101295a8cb41e87193c6673c35f144` |
+| `base-landing`, in a browser | $0.30 burned in `b597cc0ec8c443235fba53c03711a08c34455fe8dc92cbccaf46018e43c2cdaa`, minted in `0xaaada5531ee13d387bdbf230e3435590d9e10451576201658831c24162dbc935`; with its answer lost, found again as `2b952e1f476ef6e761657dd913e51379e7d8caa15d6cb3f5c477be0e7eb0e7b3` |
+| `claim-without-home`, `home`, `preview`, `private-variants`, `request` (both kinds), `send`, `send-once` (both) and `spent-link`, in a browser | 10 of 10. The second of `send-once` was started twice: at 17:02 the testnet Horizon gave no answer for six seconds while it opened an account, and the page offered to try again, with the service's own sentence under it. That case now reads as a busy network (`b820dea`) |
+| The first sweep of old demo links (PK-33) | 50 links taken back in one transaction at 16:52:33, `625b34aada7838602b046a7a6afb74b091a7aacfd275ba1926d9cd1c4e583afc`; 475 were left, worth 273.50 practice dollars, at most 50 a run |
+| The escrow's books over seven days ([escrow-books.md](escrow-books.md)) | 377 movements, each with its event; no link paid more than it held |
+| The GitHub heartbeat, started by hand | passed for both Workers (run 49597720748) |
+
+Not covered, still: a real mailbox, and mainnet.
