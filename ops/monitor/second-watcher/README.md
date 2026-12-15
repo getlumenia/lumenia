@@ -2,8 +2,9 @@
 
 An independent watcher on its own Linux host, next to the watchdog that runs inside each sponsor
 Worker (SOW 3 D3: "no single scheduler, no single node"). It runs as one unprivileged user under
-that user's own systemd instance, opens no port, and touches nothing outside its home directory
-and its user units, so it can share a host with other services.
+that user's own systemd instance, opens no port to the network, and touches nothing outside its home
+directory and its user units. It can share a host with other services when its limits are set first
+("On a host with other services" below).
 
 ## What runs where
 
@@ -12,14 +13,15 @@ and its user units, so it can share a host with other services.
 | `lumenia-heartbeat.timer` + `.service` | every 15 minutes (at :07, :22, :37, :52, catching up after downtime) | Reads both Workers' `/health` (read-only): reachable, on the right network, not halted, able to sign, watchdog stamp younger than 35 minutes, last full watchdog run younger than 3 hours, mainnet alerting configured, the last mail to the owner not refused by the mail provider, clocks within 5 minutes. `apps/sponsor/src/cli/heartbeat.ts` | `vps-heartbeat`; `vps-pager-token` two weeks before the pager token expires |
 | `lumenia-canary-testnet.timer` + `.service` | twice a day: a window opens at 03:20 and 15:20, the run lands in the following 2 hours | Funds a one-cent link from one canary account and claims it into the other through the testnet sponsor's public routes (`/v2-deposit`, `/v2-claim`), times funding to claim, checks the balance arrived. `apps/sponsor/src/cli/canary.ts` | `canary-testnet` |
 | `lumenia-canary-mainnet.timer` + `.service` | the same at 05:40 and 17:40; **installed, not enabled** | The same with real USDC on mainnet. Off until the owner turns it on (below). | `canary-mainnet` |
-| `lumenia-oz-monitor.service` | always on | OpenZeppelin Monitor v1.7.0 with the rules in `ops/monitor/` (the escrows' governance events and `upgrade()` calls, value leaving the sponsor accounts). `ops/monitor/README.md` | `oz-monitor-testnet`, `oz-monitor-mainnet` |
+| `lumenia-oz-follow.timer` + `.service` | every 5 minutes (at :02, :07, :12, ...) | Runs OpenZeppelin Monitor v1.7.0 with the rules in `ops/monitor/` (the escrows' governance events and `upgrade()` calls, value leaving the sponsor accounts) on every ledger since the last run that one of them could match. `apps/sponsor/src/cli/oz-follow.ts`, `ops/monitor/README.md` | `oz-monitor-testnet`, `oz-monitor-mainnet` |
+| `lumenia-oz-monitor.service` | only with `LUMENIA_OZ_MODE=stream` | The same monitor in its own loop, which downloads every ledger whole: about 170 GB a day for both networks | the same |
 | `lumenia-oz-liveness.timer` + `.service` | every 15 minutes (at :11, :26, :41, :56) | Pages when the monitor's per-network checkpoint stops moving for 15 minutes; resolves the page when it moves again. `oz-liveness.sh` | `oz-monitor-stalled` |
 
 Everything in the heartbeat and in the monitor is read-only. The canaries sign their own deposits
 and claims with their own two accounts; nothing on this host holds a sponsor, owner or faucet key.
 
 Files in this folder: `install.sh` (sets the host up, idempotent), `run.sh` (runs one of the
-sponsor package's CLIs with the right Node), `oz-liveness.sh`, the nine unit files, and three env
+sponsor package's CLIs with the right Node), `oz-liveness.sh`, the eleven unit files, and three env
 templates (`pager.env.example`, `oz.env.example`, `watcher.env.example`, placeholders only).
 
 On the host, after installation:
@@ -31,7 +33,9 @@ On the host, after installation:
   etc/   (0700)                  pager.env, oz.env, watcher.env, all 0600
   keys/  (0700)                  canary-<network>-a.secret, canary-<network>-b.secret, 0600
   state/ (0700)                  heartbeat-last.json, canary-<network>-state.json (a pending link's key, 0600),
-                                 canary-<network>.jsonl (one line per run), pager-<label>.json, install logs
+                                 canary-<network>.jsonl (one line per run), oz-follow-<network>.json (how far
+                                 each network was looked through), pager-<label>.json, install logs
+  tmp/                           temporary files of the tools, so none land in /tmp
   oz/bin/openzeppelin-monitor    v1.7.0, sha256-pinned by install.sh
   oz/config/                     links into repo/ops/monitor (only the networks being watched)
   oz/data/                       the monitor's per-network checkpoints
@@ -44,9 +48,37 @@ A Linux host with systemd 243 or newer (the mainnet canary's lock uses `ExecCond
 (Debian 12 or Ubuntu 22.04 or newer), x86_64 or aarch64, with `curl`, `git`, `tar`, `gzip`,
 `sha256sum`. Outbound HTTPS to: both Workers (`*.avakit.workers.dev`), Horizon and Soroban RPC on
 both networks, `friendbot.stellar.org` (testnet canary setup), `api.github.com` (the pager), and at
-install time `nodejs.org`, `github.com` (the monitor release) and `registry.npmjs.org` (pnpm). Check
-the RPC bandwidth note in `ops/monitor/README.md` ("RPC load") before pointing the monitor at
-mainnet through a public endpoint.
+install time `nodejs.org`, `github.com` (the monitor release) and `registry.npmjs.org` (pnpm). Read
+"RPC load" in `ops/monitor/README.md` before turning on `LUMENIA_OZ_MODE=stream`.
+
+Measured on the first host (2026-12-15, x86_64, Ubuntu 24.04): 0.75 GB of disk, 945 MB of memory at the
+peak of the install, then under 200 MB for two seconds every 15 minutes (heartbeat) and about ten seconds
+every 5 minutes (the monitor's rules; about 5 MB of traffic for each ledger it has to judge).
+
+## On a host with other services
+
+Do this before the first run, as root, right after the user is made (next section). It puts everything the
+watcher ever starts under one ceiling, so whatever it does, the other services keep their memory and their
+processor:
+
+```bash
+U=$(id -u lumenia-monitor)
+systemctl set-property "user-${U:?}.slice" MemoryHigh=900M MemoryMax=1000M MemorySwapMax=0 CPUQuota=50% CPUQuotaPeriodSec=20ms TasksMax=256 IOWeight=10
+cat "/sys/fs/cgroup/user.slice/user-${U:?}.slice/memory.max"        # 1048576000; if not, stop here
+# and once the install below is done:
+systemctl set-property "user-${U:?}.slice" MemoryHigh=450M MemoryMax=600M CPUQuota=30%
+```
+
+A shell opened with `sudo` stays in the administrator's own slice, outside that ceiling. So start anything
+heavy inside it, as the watcher user:
+
+```bash
+in_slice() { systemd-run --user --wait --pipe --collect --quiet -p Nice=19 -p IOSchedulingClass=idle -p OOMScoreAdjust=900 "$@" </dev/null; }
+in_slice cat /proc/self/cgroup                                       # must name user-<uid>.slice
+```
+
+The units carry the same manners themselves: last for processor and disk, a memory ceiling each, and first
+to go if memory runs out. Compare the other services' process ids and `ss -lntup` before and after.
 
 ## One-time setup
 
@@ -58,35 +90,37 @@ chmod 750 /opt/lumenia-monitor
 loginctl enable-linger lumenia-monitor        # timers keep running without a login session
 ```
 
+Then the limits of the section above, if the host does anything else.
+
 Then as that user:
 
 ```bash
 sudo -iu lumenia-monitor                      # or: machinectl shell lumenia-monitor@
 export XDG_RUNTIME_DIR=/run/user/$(id -u)     # sudo does not set it; systemctl --user needs it
-git clone https://github.com/getlumenia/lumenia.git ~/repo
-~/repo/ops/monitor/second-watcher/install.sh
+# in_slice as defined above; on a host of its own, leave the word out
+in_slice git clone --depth 1 https://github.com/getlumenia/lumenia.git "$HOME/repo"
+in_slice "$HOME/repo/ops/monitor/second-watcher/install.sh"
 ```
 
 The first run installs Node, the sponsor package's dependencies and the monitor, copies the three
-env templates to `~/etc` (0600), enables the heartbeat, and enables the monitor without starting
-it. Then:
+env templates to `~/etc` (0600), runs `openzeppelin-monitor --check`, and starts the heartbeat, the
+monitor's rules and their liveness check. Then:
 
 1. **Pager token**: put a token in `~/etc/pager.env` ("The pager" below). Until then everything
    runs and logs, and nothing pages.
-2. **RPC endpoints**: review `~/etc/oz.env`; a private provider for mainnet if you have one. To run
-   the monitor on testnet only for now: `LUMENIA_OZ_NETWORKS=testnet ~/repo/ops/monitor/second-watcher/install.sh`.
+2. **RPC endpoints**: the public ones in `~/etc/oz.env` are enough for the rules as they run by default. To
+   leave a network out: `LUMENIA_OZ_NETWORKS=testnet ~/repo/ops/monitor/second-watcher/install.sh`.
 3. **Testnet canary accounts** (testnet only, free):
    `~/repo/ops/monitor/second-watcher/run.sh canary-setup --network testnet --dir ~/keys`
    makes the two key files, funds both accounts from friendbot, adds the Circle testnet USDC
    trustline and takes one test dollar from the testnet sponsor's `/faucet`.
-4. Run `install.sh` again: it now runs `openzeppelin-monitor --check`, starts the monitor and its
-   liveness check, and enables the testnet canary timer.
+4. Run `install.sh` again: it now enables the testnet canary timer.
 5. Prove each piece once by hand:
 
 ```bash
 systemctl --user start lumenia-heartbeat.service && journalctl --user -u lumenia-heartbeat -n 5
 systemctl --user start lumenia-canary-testnet.service && tail -n 1 ~/state/canary-testnet.jsonl
-journalctl --user -u lumenia-oz-monitor -n 20     # one "Processing blocks" line per network per minute
+systemctl --user start lumenia-oz-follow.service && journalctl --user -u lumenia-oz-follow -n 4
 ```
 
 and replay a past governance ledger through the monitor (`ops/monitor/README.md`, "Testing a rule
@@ -121,7 +155,7 @@ systemctl --user list-timers 'lumenia-*' --all       # next and last run of ever
 systemctl --user --failed                             # units whose last run exited non-zero
 journalctl --user -u lumenia-heartbeat --since today
 journalctl --user -u lumenia-canary-testnet --since -2d
-journalctl --user -u lumenia-oz-monitor -f            # follow the monitor
+journalctl --user -u lumenia-oz-follow --since -1h    # what was looked through, judged, and what waits
 journalctl --user -u lumenia-oz-liveness -n 20
 cat ~/state/heartbeat-last.json                       # the last heartbeat's findings
 tail -n 3 ~/state/canary-testnet.jsonl                # one JSON line per canary run (no secrets)
@@ -142,8 +176,8 @@ per-user files; as root, `journalctl _UID=$(id -u lumenia-monitor)` shows the sa
 systemctl --user disable --now lumenia-canary-testnet.timer          # one piece
 LUMENIA_OZ_NETWORKS=testnet ~/repo/ops/monitor/second-watcher/install.sh   # stop watching mainnet with the monitor
 LUMENIA_OZ_NETWORKS= ~/repo/ops/monitor/second-watcher/install.sh          # stop the monitor altogether
-systemctl --user disable --now lumenia-heartbeat.timer lumenia-canary-testnet.timer \
-  lumenia-canary-mainnet.timer lumenia-oz-liveness.timer lumenia-oz-monitor.service   # everything
+systemctl --user disable --now lumenia-heartbeat.timer lumenia-canary-testnet.timer lumenia-canary-mainnet.timer \
+  lumenia-oz-follow.timer lumenia-oz-liveness.timer lumenia-oz-monitor.service        # everything
 ```
 
 The mainnet canary alone: `systemctl --user disable --now lumenia-canary-mainnet.timer`, or set
@@ -151,9 +185,19 @@ The mainnet canary alone: `systemctl --user disable --now lumenia-canary-mainnet
 progress finishes; a link it funded and did not claim is finished by its next run, or stays
 reclaimable by its sender in the escrow.
 
-To remove it from the host: stop everything as above, `rm ~/.config/systemd/user/lumenia-*` and
-`systemctl --user daemon-reload`; move any USDC and XLM out of the canary accounts (the keys are in
-`~/keys`); then as root `loginctl disable-linger lumenia-monitor` and `userdel -r lumenia-monitor`.
+To remove it from the host: stop everything as above, and move any USDC and XLM out of the canary accounts
+(the keys are in `~/keys` and go with the home). Then as root:
+
+```bash
+U=$(id -u lumenia-monitor)
+loginctl disable-linger lumenia-monitor
+loginctl terminate-user lumenia-monitor; systemctl stop "user@${U:?}.service"
+pgrep -u "${U:?}"                                                    # must print nothing
+userdel -r lumenia-monitor
+rm -r "/etc/systemd/system.control/user-${U:?}.slice.d"              # the limits, or the next user with this number gets them
+```
+
+and delete the pager's token on GitHub.
 
 ## Enabling the mainnet canary
 
