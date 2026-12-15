@@ -9,8 +9,8 @@ const TAKEN_AWAY = ["A wallet", "Twelve secret words", "An app to install", "A f
 
 const HOLD: Array<{ icon: string; title: string; text: string }> = [
   { icon: "people", title: "Start with the person receiving", text: "They did not ask for any of this. If a step only helps us, it goes." },
-  { icon: "link", title: "One thing to do", text: "Every screen has one next step, in words a friend would use." },
-  { icon: "key", title: "The money is never ours", text: "It waits on a public ledger, and only the link opens it." },
+  { icon: "link", title: "One thing to do", text: "Most screens have one next step, in words a friend would use." },
+  { icon: "key", title: "The money is never ours", text: "It waits on a public ledger. The link opens it. If nobody does, the sender can take it back after seven days." },
   { icon: "arrived", title: "Say what is true today", text: "What works, what is practice, what is not ready yet." },
 ];
 
