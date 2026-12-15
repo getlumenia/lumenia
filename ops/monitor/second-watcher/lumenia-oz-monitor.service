@@ -1,5 +1,5 @@
 # The OpenZeppelin Monitor in its own loop, for a host that has the traffic for it: it downloads every
-# ledger whole, about 70 GB a day for testnet and 100 GB for mainnet, and after an hour offline one
+# ledger whole, about 70 GB a day for testnet and 110 GB for mainnet, and after an hour offline one
 # answer it loads can be hundreds of megabytes. install.sh turns this on only with LUMENIA_OZ_MODE=stream;
 # otherwise lumenia-oz-follow.timer runs the same rules on the ledgers they can match.
 #

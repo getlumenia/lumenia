@@ -14,7 +14,7 @@ directory and its user units. It can share a host with other services when its l
 | `lumenia-canary-testnet.timer` + `.service` | twice a day: a window opens at 03:20 and 15:20, the run lands in the following 2 hours | Funds a one-cent link from one canary account and claims it into the other through the testnet sponsor's public routes (`/v2-deposit`, `/v2-claim`), times funding to claim, checks the balance arrived. `apps/sponsor/src/cli/canary.ts` | `canary-testnet` |
 | `lumenia-canary-mainnet.timer` + `.service` | the same at 05:40 and 17:40; **installed, not enabled** | The same with real USDC on mainnet. Off until the owner turns it on (below). | `canary-mainnet` |
 | `lumenia-oz-follow.timer` + `.service` | every 5 minutes (at :02, :07, :12, ...) | Runs OpenZeppelin Monitor v1.7.0 with the rules in `ops/monitor/` (the escrows' governance events and `upgrade()` calls, value leaving the sponsor accounts) on every ledger since the last run that one of them could match. `apps/sponsor/src/cli/oz-follow.ts`, `ops/monitor/README.md` | `oz-monitor-testnet`, `oz-monitor-mainnet`; `oz-monitor-lost` for ledgers that left the RPC's seven days before the rules were tried on them |
-| `lumenia-oz-monitor.service` | only with `LUMENIA_OZ_MODE=stream` | The same monitor in its own loop, which downloads every ledger whole: about 170 GB a day for both networks | the same |
+| `lumenia-oz-monitor.service` | only with `LUMENIA_OZ_MODE=stream` | The same monitor in its own loop, which downloads every ledger whole: about 180 GB a day for both networks | the same |
 | `lumenia-oz-liveness.timer` + `.service` | every 15 minutes (at :11, :26, :41, :56) | Pages when the monitor's per-network checkpoint stops moving for 15 minutes; resolves the page when it moves again. `oz-liveness.sh` | `oz-monitor-stalled` |
 
 Everything in the heartbeat and in the monitor is read-only. The canaries sign their own deposits
@@ -51,7 +51,7 @@ both networks, `friendbot.stellar.org` (testnet canary setup), `api.github.com` 
 install time `nodejs.org`, `github.com` (the monitor release) and `registry.npmjs.org` (pnpm). Read
 "RPC load" in `ops/monitor/README.md` before turning on `LUMENIA_OZ_MODE=stream`.
 
-Measured on the first host (2026-12-15, x86_64, Ubuntu 24.04): 0.75 GB of disk, 945 MB of memory at the
+Measured on the first host (2026-12-15, x86_64): 0.75 GB of disk, 945 MB of memory at the
 peak of the install, then under 200 MB for two seconds every 15 minutes (heartbeat) and about ten seconds
 every 5 minutes (the monitor's rules; about 5 MB of traffic for each ledger it has to judge).
 

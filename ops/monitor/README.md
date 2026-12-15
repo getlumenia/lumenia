@@ -10,8 +10,9 @@ scheduler, no single node"):
    running the rules in this directory. Section 2 below; the host kit (systemd units, install
    script, pager) is [second-watcher/README.md](second-watcher/README.md).
 
-Either one alone pages on a stolen owner key or a stolen sponsor key. The second watcher also pages
-when the first one stops (a stale watchdog stamp in `/health`). It runs since 2026-12-15 and has no pager
+Either one alone sees value leaving the sponsor and every governance call on the escrow. A change of an
+account's signers only the Worker watchdog sees ("What these rules cannot see" below). The second watcher
+also pages when the first one stops (a stale watchdog stamp in `/health`). It runs since 2026-12-15 and has no pager
 token yet: until it has one it logs what it finds and pages nobody.
 
 ## 1. The Worker watchdog
@@ -183,7 +184,7 @@ other seven start to match on their own once 0.3.0 is installed there. The depos
 quiet.
 
 The function rule `upgrade(Bytes32,Address)` (the spec's `BytesN<32>` is written `Bytes32`) is the
-only trace an upgrade of 0.2.0 leaves, and catches the timelocked install of 0.3.0+ a second time.
+only one of these rules that an upgrade of 0.2.0 matches, and catches the timelocked install of 0.3.0+ a second time.
 Both monitors require `"status": "Success"`, so a failed or unauthorized call pages nothing.
 
 ### Sponsor outflow: how the rules match
@@ -232,7 +233,7 @@ In its own loop the monitor reads every ledger in full (`getLedgers`), every tra
 (`getTransactions`, 200 per page, with envelope, result and meta XDR) and every contract event
 (`getEvents` with no contract filter), then filters locally. Measured on 2026-12-15 by replaying those
 calls for four ledgers of each network: 4.1 MB a testnet ledger and 6.4 MB a mainnet one, so about
-**70 GB a day for testnet and 99 GB for mainnet** (the measurement of 2026-12-11, 40 and 50 GB, had left
+**70 GB a day for testnet and 110 GB for mainnet** (the measurement of 2026-12-11, 40 and 50 GB, had left
 out `getLedgers`). After an hour offline one answer it loads is about 90 MB on testnet and 400 MB on
 mainnet. That needs a host and a private RPC provider of its own.
 

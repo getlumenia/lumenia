@@ -16,7 +16,7 @@
 #   5. installs OpenZeppelin Monitor (pinned release + sha256) into ~/oz/bin and links the configs
 #      of the networks in LUMENIA_OZ_NETWORKS (default "testnet mainnet"; empty skips the monitor);
 #      its rules then run on the ledgers they can match (LUMENIA_OZ_MODE=follow, the default) or on
-#      every ledger (LUMENIA_OZ_MODE=stream, more than 150 GB a day for both networks);
+#      every ledger (LUMENIA_OZ_MODE=stream, about 180 GB a day for both networks);
 #   6. copies the env templates to ~/etc where none exists yet (0600);
 #   7. installs the user units, enables the heartbeat (and the testnet canary once its keys
 #      exist, and the monitor's rules + their liveness check when configured), and lists the timers.
