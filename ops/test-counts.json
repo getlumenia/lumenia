@@ -38,7 +38,7 @@
   "apps/web test:sendrefusal": 39,
   "apps/web test:receive": 36,
   "apps/web test:horizon": 129,
-  "apps/web test:claimerr": 102,
+  "apps/web test:claimerr": 103,
   "apps/web test:suggest": 8,
   "apps/web test:txguard": 48,
   "apps/web test:money": 41,
