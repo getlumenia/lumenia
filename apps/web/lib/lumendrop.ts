@@ -36,7 +36,7 @@ import { submitOrConfirm } from "./submit";
 /* The relayer's contract-error tokens are read in exactly one place. A resumed group claim coming
    back "this payout already has a share" is a SUCCESS wearing a failure's clothes, and the classifier
    is what knows the difference. (No cycle: claim-error.ts imports nothing from here.) */
-import { classifyClaimError } from "./claim-error";
+import { claimRuledOut, classifyClaimError } from "./claim-error";
 import { DepositRefusedError } from "./deposit-refusal";
 import { decidesNothing } from "./sponsor-answer";
 
@@ -790,9 +790,11 @@ export const CLAIM_SETTLE = { timeboundMs: 60_000, marginMs: 20_000, stepMs: 2_0
 export async function settleUnconfirmedClaim(
   hash: string,
   readers: ClaimSettleReaders,
-  opts: { acceptedAt: number; timeboundMs?: number; marginMs?: number; stepMs?: number; useBalance?: boolean },
+  opts: { acceptedAt: number; timeboundMs?: number; marginMs?: number; stepMs?: number; useBalance?: boolean; pays?: bigint },
 ): Promise<"claimed" | "not-landed" | "unknown"> {
   const useBalance = opts.useBalance ?? true;
+  // What the link pays. Less than that in the account is not this claim: anybody can send it a speck.
+  const pays = opts.pays ?? 1n;
   const deadline = opts.acceptedAt + (opts.timeboundMs ?? CLAIM_SETTLE.timeboundMs) + (opts.marginMs ?? CLAIM_SETTLE.marginMs);
   const named = /^[0-9a-f]{64}$/i.test(hash);
   for (;;) {
@@ -812,7 +814,7 @@ export async function settleUnconfirmedClaim(
     if (useBalance) {
       try {
         const held = await readers.payoutStroops();
-        if (held !== null && held > 0n) return "claimed";
+        if (held !== null && held >= pays) return "claimed";
       } catch {
         /* unreadable is not empty */
       }
@@ -999,6 +1001,8 @@ async function readClaimState(
 ): Promise<{
   state: "claimable" | "already-claimed" | "no-such-drop" | "expired";
   kind: V2LinkKind;
+  /** claimable only: what the link pays one claimant, in stroops. */
+  pays?: bigint;
   /** expired only: the escrow holding it sends what nobody took home by itself. */
   comesBack?: boolean;
 }> {
@@ -1028,6 +1032,7 @@ async function readClaimState(
           expiry?: bigint | number;
           slots?: number;
           remaining?: bigint;
+          amount?: bigint;
           amount_per?: bigint;
         }>(server, contract, view, linkHex, net);
         if (d == null) continue; // this escrow doesn't hold it => try the next
@@ -1038,7 +1043,7 @@ async function readClaimState(
              takes it back. Asked of THIS escrow: a superseded one keeps its old code. Only a "yes"
              stops the tap here; an escrow we could not ask still gets the claim, and its own answer. */
           if (nowSec >= Number(d.expiry ?? 0) && (await escrowSendsLinksHome(net, contract)) === "yes") return { state: "expired", kind, comesBack: true };
-          return { state: "claimable", kind };
+          return { state: "claimable", kind, pays: d.amount };
         }
         // claim_share is refused once expiry passes, on every version of the escrow.
         // Expiry is checked first because the contract checks it first: past it, an exhausted pool
@@ -1046,7 +1051,7 @@ async function readClaimState(
         if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind, comesBack: (await escrowSendsLinksHome(net, contract)) === "yes" };
         const exhausted =
           Number(d.claimed ?? 0) >= Number(d.slots ?? 0) || (d.remaining ?? 0n) < (d.amount_per ?? 0n);
-        return { state: exhausted ? "already-claimed" : "claimable", kind };
+        return exhausted ? { state: "already-claimed", kind } : { state: "claimable", kind, pays: d.amount_per };
       } catch {
         unread = true; // unreachable escrow => try the next one
       }
@@ -1174,7 +1179,7 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* Everything below this line spends a sponsor reserve and leaves an account on this device. A
      drop that can never pay out must cost neither, however many times the button is pressed - and
      the answer carries WHICH escrow replied, because that is what the signature is bound to. */
-  const { state, kind, comesBack } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  const { state, kind, comesBack, pays = 1n } = await readClaimState(server, linkHex, Boolean(opts.group), net);
   if (state !== "claimable") {
     /* SPENT, AND THIS PHONE ASKED FOR IT BEFORE. A claim whose answer was lost is the likeliest reason,
        and "this link has already been used" was what the person read whose money it was. */
@@ -1276,6 +1281,7 @@ export async function claimV2ToSponsoredAccount(opts: {
         acceptedAt: Date.now(),
         // The balance means something only for a payout made in this attempt (see the settle).
         useBalance: payout !== null,
+        pays,
       });
       if (verdict === "not-landed") {
         throw new Error(`v2-claim did not go through (tx ${hash}): the network refused it or its window closed`);
@@ -1294,12 +1300,19 @@ export async function claimV2ToSponsoredAccount(opts: {
     /* A refusal answers ONE post, and a line that went dead answers none. The browser may have sent this
        claim before by itself and kept that answer from us (postDeposit has the story), and then the
        escrow refuses the second because it paid the first. The payout was made for this claim a moment
-       ago and nobody else knows it, so money in it is this claim's, whatever the last answer said. */
+       ago, so what the link pays, sitting in it, is this claim's, whatever the last answer said. Less
+       than that is not: the account is on the ledger for anybody to send a speck of dust to, and a
+       refused claim then read "It's yours". */
     if (payout !== null) {
-      const usd = await loadPayoutUsd(payoutPublic, net);
-      if (usd !== null && usdcStroops(usd) > 0n) {
+      const usd = await payoutUsdNow(payoutPublic, net);
+      if (usd !== null && usdcStroops(usd) >= pays) {
         writeClaimLatch(linkHex, { state: "taken", payout: payoutPublic, link: kind, at: Date.now() });
         return { kind: "claimed", hash, publicKey: payoutPublic, link: kind };
+      }
+      /* Nobody could look, and the escrow has just said that the link is spent: by this very claim, for
+         all anybody knows. "Someone took the last share" is not said on that; opening the link again is. */
+      if (usd === null && claimRuledOut(classifyClaimError(e).kind)) {
+        throw new Error("v2-claim tx NOT_FOUND: the link is spent, and the account this claim was for could not be read");
       }
     }
     throw e;
@@ -1581,6 +1594,17 @@ async function loadPayoutUsd(address: string, net: NetworkConfig): Promise<strin
     return lines.find((b) => b.asset_issuer === USDC_ISSUER[net.id])?.balance ?? "0";
   } catch {
     return null;
+  }
+}
+
+const PAYOUT_AGAIN_MS = 1_500;
+
+/** The same, asked twice more while nobody answers: for the moment when an account that was not read would pass for an empty one. */
+async function payoutUsdNow(address: string, net: NetworkConfig): Promise<string | null> {
+  for (let asked = 1; ; asked++) {
+    const usd = await loadPayoutUsd(address, net);
+    if (usd !== null || asked === 3) return usd;
+    await new Promise((r) => setTimeout(r, PAYOUT_AGAIN_MS));
   }
 }
 

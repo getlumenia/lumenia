@@ -52,6 +52,8 @@ interface World {
   drop: { amount: bigint; claimed: boolean } | null;
   pool: { slots: number; claimed: number; share: bigint } | null;
   usd: Map<string, bigint>;
+  /** Horizon answers nothing about accounts this many times more. */
+  unread: number;
   /** The status of the one transaction a 202 names. */
   tx: "SUCCESS" | "FAILED" | "NOT_FOUND";
   opened: number;
@@ -59,7 +61,7 @@ interface World {
   relay: (payout: string, pay: () => void) => Response | "dead";
 }
 let w: World;
-const fresh = (over: Partial<World> = {}): World => ({ drop: { amount: 10_000_000n, claimed: false }, pool: null, usd: new Map(), tx: "SUCCESS", opened: 0, posts: [], relay: () => json(500, {}), ...over });
+const fresh = (over: Partial<World> = {}): World => ({ drop: { amount: 10_000_000n, claimed: false }, pool: null, usd: new Map(), unread: 0, tx: "SUCCESS", opened: 0, posts: [], relay: () => json(500, {}), ...over });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function pay(payout: string): void {
@@ -98,6 +100,10 @@ async function main(): Promise<void> {
   Horizon.Server.prototype.loadAccount = (async function (this: Horizon.Server, id: string) {
     const url = this.serverURL.toString();
     readAt.push(url);
+    if (w.unread > 0) {
+      w.unread--;
+      throw new Error("429");
+    }
     const held = url.startsWith(HORIZON.public) ? realMoney.get(id) : w.usd.get(id);
     const issuer = network.USDC_ISSUER[url.startsWith(HORIZON.public) ? "public" : "testnet"];
     return { balances: [{ asset_code: "USDC", asset_issuer: issuer, balance: `${(held ?? 0n) / 10_000_000n}.${String((held ?? 0n) % 10_000_000n).padStart(7, "0")}` }] };
@@ -186,6 +192,28 @@ async function main(): Promise<void> {
     w.relay = lastShareGone;
     const notMine = await tap(pot, true);
     ok("money in an account an EARLIER attempt made proves nothing: it may have been paid by somebody else", notMine.kind === "failed" && w.opened === 1, notMine);
+
+    /* The account a claim opens is on the ledger for everybody to see, and to send a speck to. */
+    for (const [name, dust, answer] of [
+      ["refused", 1n, refusedAsSpent],
+      ["refused with one speck too few", 9_999_999n, masked],
+      ["answered with a transaction that failed", 1n, remembered],
+    ] as [string, bigint, () => Response][]) {
+      w = fresh({ tx: "FAILED", relay: (to) => (w.usd.set(to, dust), answer()) });
+      const dusted = Keypair.random();
+      const r = await tap(dusted);
+      ok(`${name}, and somebody sent dust to the new account: it is not told as paid`, r.kind === "failed" && latchOf(dusted)?.state === "attempted", r);
+    }
+    w = fresh({ drop: null, pool: { slots: 2, claimed: 1, share: 5_000_000n }, relay: (to) => (w.usd.set(to, 5_000_000n), lastShareGone()) });
+    ok("  ...one whole share is", (await tap(Keypair.random(), true)).kind === "claimed");
+
+    /* The last share of a pot went to this phone, the repeat was refused, and nobody answers for the account. */
+    w = fresh({ drop: null, pool: { slots: 1, claimed: 0, share: 5_000_000n }, unread: 3, relay: (_p, paid) => (paid(), lastShareGone()) });
+    const unseen = Keypair.random();
+    const unsure = await tap(unseen, true);
+    ok("the escrow says spent and the account cannot be read: 'someone took the last share' is not said on that", unsure.kind === "failed" && unsure.why === "uncertain" && latchOf(unseen)?.state === "attempted", unsure);
+    w = fresh({ drop: null, pool: { slots: 1, claimed: 0, share: 5_000_000n }, unread: 2, relay: (_p, paid) => (paid(), lastShareGone()) });
+    ok("  ...it is asked three times before that", (await tap(Keypair.random(), true)).kind === "claimed");
   }
 
   console.log("\n[c] opened or tapped again after a lost answer");
