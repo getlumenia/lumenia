@@ -55,3 +55,38 @@ Its first two runs halted the Worker, as they should: that morning the same thre
 called the private escrow of the [returns rehearsal](returns-rehearsal.md), a contract that is not on
 the sponsor's list. With the halt cleared, the third run was clean: 16.21 USDC in the escrow, exactly
 what its events account for, the owner account as pinned, 117 days of rent, no forbidden operation.
+
+## The same again on the last code, with lines that fail (2026-12-15)
+
+Recorded between 14:24 and 15:13 UTC on the code of `1fa1773`. `claim-lost-answer`, `claim` and
+`check:live-repeat` ran once more on that of `0c78e62`, and the claims named below are from that second run.
+Same set-up as above: the branch's Worker in `wrangler dev` with throwaway testnet keys and a store of its
+own, a production build of the web, the public testnet.
+
+Two reviews of the branch had come back to one fault in many places: an answer that is lost. A browser
+posts a request again by itself when its connection dies before the answer comes (seen with Chromium 160,
+130 to 135 seconds later), and the page gets only the second answer. So these runs stage the line and
+nothing else: the test holds the page's POST, hands the very same bytes to the same sponsor itself, and
+decides what the page hears. The money is real testnet money.
+
+**In a browser, 25 of 25:** the 21 runs above, and these four.
+
+| Run | What the line did | What the person saw |
+|---|---|---|
+| `send-once`, first | a payment to a person reached the sponsor, and its answer never came | "We couldn't confirm this one". Left, opened the request again: still that payment, then "on its way". One payment on the ledger |
+| `send-once`, second | the page heard a refusal while the first copy was still on its way, and that copy landed | "Your money hasn't moved", and at the next press "Your last $0.20 went through after all, so nothing new was sent". Nothing was posted |
+| `base-landing`, second | the answer to a burn towards Base was cut | the page found the burn by what it had signed: `b10d1f0c9471b998cd304affcc73ded83c509153805da6159b079d5ee4fbc255` |
+| `claim-lost-answer` | four phones: the repeat's answer alone; a line that died after the claim; one that died before it; the last share of a group link | "It's yours" on all four, with the claim's own transaction: `26d5690a821e9540a431da9880b9ce331acaa3c23fb3350a7e458e80b4a76576`, `ff60f8f00cb0bd8df0c0665a2763fe3a728f9e64d9996bc2c0c052266c059827`, `6190144e42dd66765b0e8db952c8b8690bc258d874ec769ec7c6e48c67057fad`, `749e99f716b4a7e0d94eb9cc045a2ac3ac4ba137835dd774065cb3fe3eaae596` |
+
+`preview` failed once in that list, on a check that names the fields of a counter message: the message has a
+new one. The check was corrected (`c7b6f8a`) and passed.
+
+| Check, over HTTP | Result |
+|---|---|
+| The store's scripts on the hosted testnet store, the one a reservation is made with included (`src/cli/store-scripts.ts`) | 38/38, ten requests at once for each |
+| `check:live-payout` | 11/11 |
+| `check:live-recovery` | 8/8 |
+| `check:live-repeat`: a money link, a payment and a cash-out, each posted three times, the last after its time window had closed | 12/12; each moved once (1.0 before, 0.7 after), and every repeat was answered with the transaction to look up |
+
+Not covered here, as before: a real mailbox, Cloudflare's own limits, and mainnet. That a phone follows
+**real** money is held by `test:claimlost` and `test:pilotaccess` alone: nobody claims real money for a test.
