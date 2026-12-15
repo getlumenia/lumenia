@@ -231,6 +231,7 @@ async function main(): Promise<void> {
     const switched = at("if (net.isMainnet) setActiveNetwork(net.id);", ready);
     ok("the claim page follows real money once its key is kept, before the claim is asked for, and waits with practice money", ready > 0 && at("await keepClaimKey(", ready) < switched && switched < at("if (outcome.kind !== \"claimed\")"));
     ok("  ...and puts the phone back as it was only when the claim was ruled out", /if \(!moneyMayArrive\(info\.kind\)\) asItWas\(\);/.test(page) && at("const asItWas = networkAsItIs();") < ready);
+    ok("a pot with nothing left, on a phone that had asked for a share: it is sent to its account, not away", /outcome\.kind === "already-claimed" && outcome\.link === "group" && keptAccount\.current\) \{\s*setResume\(\{ say: "over" \}\);/.test(page));
     {
       const g = globalThis as unknown as { window?: unknown; localStorage: unknown };
       g.window = { localStorage: g.localStorage };

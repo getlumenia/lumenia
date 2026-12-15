@@ -480,6 +480,13 @@ export default function V2ClaimButton({
            and counting a second look at money already taken as a failure would understate the very
            funnel this route was instrumented to measure. */
         dropKey();
+        /* A pot with nothing left, and this phone had asked for a share of it without hearing back: "every
+           share has been taken" sends somebody away from money that may be on this phone. */
+        if (outcome.kind === "already-claimed" && outcome.link === "group" && keptAccount.current) {
+          setResume({ say: "over" });
+          setState("idle");
+          return;
+        }
         setSettled({
           kind: outcome.kind,
           link: outcome.link,
