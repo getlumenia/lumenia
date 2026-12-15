@@ -65,7 +65,8 @@
   opacity: 0; transform: translateY(4px); transition: opacity .18s, transform .18s;
 }
 .br-get:is(:hover, :focus-visible) span { opacity: 1; transform: none }
-.br .br-get:focus-visible { border-radius: inherit }
+/* The tile cuts off what is drawn outside it, so this ring is drawn inside, on a light edge of its own. */
+.br .br-get:focus-visible { border-radius: inherit; outline: 3px solid var(--pw-accent); outline-offset: -3px; box-shadow: inset 0 0 0 5px #fbfaf8 }
 /* With no pointer to hover, a small arrow says that the picture can be taken. */
 @media (hover: none) { .br-get span { right: 8px; bottom: 8px; opacity: 1; transform: none; gap: 0; padding: 8px; font-size: 0 } }
 .br-copied { font-size: 13px; font-weight: 600 }
@@ -151,6 +152,7 @@
   .br-rail ol { display: flex; gap: 4px; margin: 0; padding-inline: clamp(20px, 4vw, 64px); overflow-x: auto; scrollbar-width: none }
   .br-rail ol::-webkit-scrollbar { display: none }
   .br-rail li { flex: none }
+  .br .br-rail li a:focus-visible { outline-offset: -2px } /* the row cuts off what stands out of it */
   .br-rail-kit { display: none }
 }
 
