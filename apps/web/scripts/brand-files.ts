@@ -133,18 +133,52 @@ const POSES = {
   messenger: { file: "mascot-messenger-cut.webp", box: [238, 187, 563, 708], fade: [0.74, 0.93] },
   wave: { file: "mascot-wave-cut.webp", box: [0, 0, 650, 720], fade: [0.82, 1] },
   tap: { file: "mascot-phone-cut.webp", box: [0, 0, 508, 720], fade: [0.82, 1] },
-  celebrate: { file: "mascot-celebrate-cut.webp", box: [165, 187, 696, 703], fade: [0.72, 0.92] },
+  celebrate: { file: "mascot-celebrate-cut.webp", box: [165, 187, 696, 703], fade: [0.72, 0.92], rim: true },
   "thumbs-up": { file: "mascot-thumbsup-cut.webp", box: [0, 0, 575, 720], fade: [0.82, 1] },
-  heart: { file: "avatar-heart-cut.webp", box: [250, 187, 526, 712], fade: [0.72, 0.92] },
+  heart: { file: "avatar-heart-cut.webp", box: [250, 187, 526, 712], fade: [0.72, 0.92], rim: true },
 } as const;
+
+/**
+ * Two of the cutouts kept a grey line of their old ground around them. The last few pixels before the edge
+ * take the colour of the body just inside, and the outermost one goes.
+ */
+async function withoutRim(png: Buffer): Promise<Buffer> {
+  const { width, height } = await sharp(png).metadata();
+  const edge: Buffer = await sharp(png).extractChannel(3).blur(1.2).linear(3.6, -0.64 * 3.6 * 255).raw().toBuffer();
+  const inside: Buffer = await sharp(png).extractChannel(3).blur(2.2).raw().toBuffer();
+  const colour: Buffer = await sharp(png).removeAlpha().raw().toBuffer();
+  const clean = Buffer.from(colour);
+  const solid = (at: number) => inside[at] >= 252;
+  const REACH = 8;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * width + x;
+      if (edge[at] === 0 || solid(at)) continue;
+      const sum = [0, 0, 0];
+      let weight = 0;
+      for (let dy = -REACH; dy <= REACH; dy++) {
+        for (let dx = -REACH; dx <= REACH; dx++) {
+          const near = (y + dy) * width + x + dx;
+          if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height || !solid(near)) continue;
+          const w = 1 / (1 + dx * dx + dy * dy) ** 2;
+          weight += w;
+          for (let n = 0; n < 3; n++) sum[n] += colour[near * 3 + n] * w;
+        }
+      }
+      if (weight > 0) for (let n = 0; n < 3; n++) clean[at * 3 + n] = Math.round(sum[n] / weight);
+    }
+  }
+  return sharp(clean, { raw: { width, height, channels: 3 } }).joinChannel(edge, { raw: { width, height, channels: 1 } }).png().toBuffer();
+}
 
 async function messenger() {
   fresh("messenger");
-  for (const [pose, { file, box, fade }] of Object.entries(POSES)) {
+  for (const [pose, { file, box, fade, ...more }] of Object.entries(POSES)) {
     const [left, top, width, height] = box;
     const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => `<stop offset="${fade[0] + (fade[1] - fade[0]) * t}" stop-color="#fff" stop-opacity="${1 - t * t * (3 - 2 * t)}"/>`);
     const mask = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1">${stops.join("")}</linearGradient></defs><rect width="${width}" height="${height}" fill="url(#f)"/></svg>`;
-    const body = await sharp(join(ART, file)).extract({ left, top, width, height }).ensureAlpha().png().toBuffer();
+    const cut = await sharp(join(ART, file)).extract({ left, top, width, height }).ensureAlpha().png().toBuffer();
+    const body = "rim" in more ? await withoutRim(cut) : cut;
     put(`messenger/lumenia-messenger-${pose}.png`, await sharp(body).composite([{ input: Buffer.from(mask), blend: "dest-in" }]).png({ compressionLevel: 9 }).toBuffer());
   }
 }
