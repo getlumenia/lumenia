@@ -117,8 +117,11 @@
   .br-tile-m .mascot-frame { height: clamp(150px, 48vw, 410px) }
   .br-tile-s img { width: 78% }
 }
-/* On a phone a label would cover the small tiles, so there it is only read aloud. */
+/* On a phone the messenger has a row of its own, and a label would cover the small tiles, so there it is
+   only read aloud. */
 @media (max-width: 560px) {
+  .br-wall { grid-template-areas: "m m m m m m" "m m m m m m" "m m m m m m" "w w w s s s" "t t t s s s" "a a a s s s" "p p p p p p" "p p p p p p" "c c c c c c" "i i i i i i" }
+  .br-tile-m .mascot-frame { height: clamp(220px, 74vw, 360px) }
   :is(.br-tile-w, .br-tile-t, .br-tile-a, .br-tile-c, .br-tile-i) a > span { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
   .br-tile-i a { padding-bottom: 0 }
   .br-tile-i img { width: 17% }
