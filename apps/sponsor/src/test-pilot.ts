@@ -1749,7 +1749,7 @@ async function notifyListChecks(): Promise<void> {
 
   // A store that fails half way: nobody is told "not saved" about an address that stayed on the list.
   const PILOT = "lumenia:pilot";
-  const interest = () => mails.filter((m) => m.to?.[0] === OWNER && /cleo@example\.test|dora@example\.test/.test(`${m.subject} ${m.text} ${m.html}`)).length;
+  const interest = () => mails.filter((m) => m.to?.[0] === OWNER && /(cleo|dora|finn)@example\.test/.test(`${m.subject} ${m.text} ${m.html}`)).length;
   fault = (cmds) => (opOn(cmds, "SCARD", PILOT) ? "refused" : undefined);
   const half = await ask("pilot", "cleo@example.test", "203.0.113.94");
   check("the list's size cannot be read: not saved, and not on the list either", half.status === 503 && !on("pilot", "cleo@example.test"), JSON.stringify(half));
@@ -1764,7 +1764,20 @@ async function notifyListChecks(): Promise<void> {
   fault = (cmds) => (opOn(cmds, "SADD", PILOT) ? "refused" : undefined);
   const refused = await ask("pilot", "eve@example.test", "203.0.113.94");
   check("the write was refused: not saved, and the day's place is given back", refused.status === 503 && !on("pilot", "eve@example.test") && store.get(dayKey) === counted, `${refused.status}, ${counted} then ${store.get(dayKey)}`);
+  // The write lands, its answer is lost, and the store stays silent for the look too.
+  let silent = false;
+  fault = (cmds) => {
+    if (silent) return "refused";
+    if (!opOn(cmds, "SADD", PILOT)) return undefined;
+    silent = true;
+    return "lost";
+  };
+  const unsaid = await ask("pilot", "finn@example.test", "203.0.113.94");
   fault = undefined;
+  check("nobody can say whether it was kept: not answered as saved, and the owner hears of it all the same", unsaid.status === 503 && on("pilot", "finn@example.test") && interest() === 3, `${unsaid.status}, ${interest()} mail(s)`);
+  check("  ...the day's place stays counted, because the address may be on the list", store.get(dayKey) === String(Number(counted) + 1), `${counted} then ${store.get(dayKey)}`);
+  const asked = await ask("pilot", "finn@example.test", "203.0.113.94");
+  check("  ...and asking again, as they were told to, is answered as kept and is no second mail", asked.status === 200 && interest() === 3, `${asked.status}, ${interest()} mail(s)`);
   clearMainnetEnv();
 }
 

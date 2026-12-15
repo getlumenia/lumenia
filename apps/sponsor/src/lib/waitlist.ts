@@ -47,8 +47,11 @@ const FULL_RETRY_SECONDS = 900;
 /**
  * `added`: the address was NEW to the list. `ok: false`: it was not kept; `reason` may be shown and
  * `status` is what the route answers. `full`: the list itself has no room left (tell the owner).
+ * `undecided`: it was written and the store fell silent before saying so, so it may be on the list. The
+ * person asks again, and is then told that they are on it: whoever waits for news of them has to hear
+ * it now, because the second time it is none.
  */
-export type SavedContact = { ok: true; added: boolean } | { ok: false; status: 429 | 503; reason: string; full?: true };
+export type SavedContact = { ok: true; added: boolean } | { ok: false; status: 429 | 503; reason: string; full?: true; undecided?: true };
 
 /**
  * Put an address on a list. The caller uses `added` to decide whether anyone needs telling: a set
@@ -80,6 +83,7 @@ export async function saveContact(list: string, email: string, connection = ""):
   const isOn = async () => (await ask("SISMEMBER", key, clean)) === 1;
 
   let today: DayCountVerdict | undefined;
+  let undecided = false;
   try {
     if (await isOn()) return { ok: true, added: false };
     if ((await ask("SCARD", key)) >= MAX_PER_LIST) {
@@ -99,16 +103,19 @@ export async function saveContact(list: string, email: string, connection = ""):
     if (!today.ok) return { ok: false, status: 429, reason: today.reason! };
     const added = await ask("SADD", key, clean).catch(async (e: unknown) => {
       // The address may be in and only the answer lost: look, before saying that it was not kept.
-      if (!(await isOn())) throw e;
+      undecided = true;
+      const there = await isOn();
+      undecided = false;
+      if (!there) throw e;
       return 1;
     });
     // 0: the same address came in by another request meanwhile. It is on the list, and no news.
     if (added !== 1) await today.release?.();
     return { ok: true, added: added === 1 };
   } catch (e) {
-    await today?.release?.();
+    if (!undecided) await today?.release?.();
     console.error(`[contact:${list}] ${e instanceof Error ? e.message : String(e)}`);
-    return { ok: false, status: 503, reason: "This could not be saved. Try again in a minute." };
+    return { ok: false, status: 503, reason: "This could not be saved. Try again in a minute.", ...(undecided ? { undecided } : {}) };
   }
 }
 

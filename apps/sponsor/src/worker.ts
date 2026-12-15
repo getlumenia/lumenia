@@ -1148,25 +1148,23 @@ const handlers = {
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
         const saved = await saveContact(body.list, body.email, clientIp(request));
-        if (!saved.ok) {
-          if (saved.full) {
-            const tell = notifyListFull(body.list).catch(() => undefined);
-            if (ctx?.waitUntil) ctx.waitUntil(tell);
-            else await tell;
-          }
-          return json(saved.status, { error: saved.reason });
-        }
         // Asking for real money is a request TO somebody. The other two lists are notify-me
         // captures with nobody waiting on them, but this one had a person on the other end who
-        // was never told — the ask reached a database and stopped there. Only for a NEW address,
-        // so a second attempt is not a second email, and after the response, so the mail never
-        // slows the person down.
-        if (body.list === "pilot" && saved.added) {
+        // was never told — the ask reached a database and stopped there. Only for an address that is
+        // NEW, or may be (lib/waitlist.ts, `undecided`), so a second attempt is not a second email,
+        // and after the response, so the mail never slows the person down.
+        if (body.list === "pilot" && (saved.ok ? saved.added : saved.undecided)) {
           const notify = notifyPilotInterest(body.email, new URL(request.url).origin).catch(() => undefined);
           if (ctx?.waitUntil) ctx.waitUntil(notify);
           else await notify;
         }
-        return json(200, { ok: true });
+        if (saved.ok) return json(200, { ok: true });
+        if (saved.full) {
+          const tell = notifyListFull(body.list).catch(() => undefined);
+          if (ctx?.waitUntil) ctx.waitUntil(tell);
+          else await tell;
+        }
+        return json(saved.status, { error: saved.reason });
       }
 
       // Client asks "is this account approved for mainnet?" — read-only, moves nothing. When the
