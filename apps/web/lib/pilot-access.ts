@@ -338,7 +338,9 @@ export interface SwitchAccount {
  * Why a switch to real money must not happen now, or null when it may.
  *   "invite-only"  the pilot is on and this wallet is not approved;
  *   "secure-first" the pilot is retired, and this account is not yet locked and backed up.
- * A switch back to practice money is never blocked.
+ * A switch back to practice money is never blocked. Nor is the way back to real money on a device that
+ * has been there (`beenThere`, lib/network.ts wasOnRealMoney): it may hold dollars somebody sent it, and
+ * the list decides who may SEND, which the sponsor enforces whatever this answers.
  */
 export function mainnetSwitchBlock(opts: {
   to: "public" | "testnet";
@@ -346,9 +348,10 @@ export function mainnetSwitchBlock(opts: {
   pilotState: PilotState;
   account: SwitchAccount | null;
   backedUp: boolean;
+  beenThere?: boolean;
 }): null | "invite-only" | "secure-first" {
   if (opts.to !== "public") return null;
-  if (!opts.mainnetApproved) return "invite-only";
+  if (!opts.mainnetApproved) return opts.beenThere ? null : "invite-only";
   if (opts.pilotState === "open" && opts.account && !(opts.account.phase === 2 && opts.backedUp)) return "secure-first";
   return null;
 }

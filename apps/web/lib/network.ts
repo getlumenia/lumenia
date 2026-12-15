@@ -158,6 +158,7 @@ export const ACTIVE: NetworkConfig =
   process.env.NEXT_PUBLIC_STELLAR_NETWORK === "mainnet" ? MAINNET : TESTNET;
 
 const NETWORK_KEY = "lumenia.network";
+const REAL_KEY = "lumenia.network.real";
 
 /**
  * The network the classic value path uses RIGHT NOW on THIS device. The product is testnet for
@@ -176,14 +177,50 @@ export function activeNetwork(): NetworkConfig {
   return TESTNET;
 }
 
-/** Switch this device's active network. Mainnet only sticks if this deployment is configured for it. */
+/**
+ * Switch this device's active network. Mainnet only sticks if this deployment is configured for it, and
+ * leaves a mark, on the way in and on the way out: a device that has been on real money may hold some,
+ * and keeps its way back to it.
+ */
 export function setActiveNetwork(id: NetworkId): void {
   try {
     if (id === "public" && !MAINNET_CONFIGURED) return;
+    if (id === "public" || window.localStorage.getItem(NETWORK_KEY) === "public") window.localStorage.setItem(REAL_KEY, "1");
     window.localStorage.setItem(NETWORK_KEY, id);
   } catch {
     /* storage blocked — no-op */
   }
+}
+
+/**
+ * This device has been on real money: a claim brought it there, or somebody was let in. A practice claim
+ * moves the phone to practice money, and the way back asked only whether the account is on the pilot's
+ * list. Someone who was sent real dollars is not, and could not see them again.
+ */
+export function wasOnRealMoney(): boolean {
+  try {
+    return window.localStorage.getItem(REAL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Remember which network this device is on and has been on; the function returned puts both back. */
+export function networkAsItIs(): () => void {
+  const keys = [NETWORK_KEY, REAL_KEY];
+  let was: (string | null)[] = [];
+  try {
+    was = keys.map((k) => window.localStorage.getItem(k));
+  } catch {
+    return () => {};
+  }
+  return () => {
+    try {
+      keys.forEach((k, i) => (was[i] === null || was[i] === undefined ? window.localStorage.removeItem(k) : window.localStorage.setItem(k, was[i]!)));
+    } catch {
+      /* storage blocked: nothing was changed either */
+    }
+  };
 }
 
 /** stellar.expert transaction link on the active network. */

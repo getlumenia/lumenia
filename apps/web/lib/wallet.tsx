@@ -14,7 +14,7 @@ import type { Signer } from "./signer";
 import { loadWalletKeys, warmWalletKeys } from "./on-demand";
 import { NeedsBackupError, NeedsPasswordError } from "./signer-error";
 import { passwordStrength } from "./password-strength";
-import { activeNetwork, setActiveNetwork, mainnetConfig, type NetworkId } from "./network";
+import { activeNetwork, setActiveNetwork, mainnetConfig, wasOnRealMoney, type NetworkId } from "./network";
 import { DEFAULT_ARGON } from "./argon";
 import { wrapWithPassword, unwrapWithPassword, wrapWithPrf, unwrapWithPrf, emptyBox, putCopy, findCopy, prfToBoxId, prfToAliasProof, type PasswordCopy, type RecoveryBox } from "./recovery";
 import { assertPasskeyPrf, facePrf } from "./passkey-prf";
@@ -411,6 +411,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         pilotState,
         account: account ? { phase: account.phase } : null,
         backedUp: account ? hasBackup(account.address) : false,
+        beenThere: wasOnRealMoney(),
       });
       if (block === "invite-only") {
         // The sponsor is the real gate, so refusing here is only a UI courtesy — but refusing
@@ -916,7 +917,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   );
 
   // Where "Not now" on the arrival sheet may leave this device: back to practice money only when the
-  // switch back to real money is open to this account right now (lib/pilot-access.ts).
+  // switch back to real money is open to this account right now (lib/pilot-access.ts). Not merely because
+  // the device has been there: this sheet is what somebody reads who was just sent real dollars.
   const arrivalTarget = arrivalDismissTarget(
     mainnetSwitchBlock({
       to: "public",

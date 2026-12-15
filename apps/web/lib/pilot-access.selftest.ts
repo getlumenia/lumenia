@@ -687,12 +687,16 @@ async function main(): Promise<void> {
   ok("a pending wallet is invite-only", on("pending", false, 2, true) === "invite-only");
   ok("a wallet that never asked is invite-only", on("none", false, 2, true) === "invite-only");
   ok("no account and no approval is invite-only", on("none", false, null, false) === "invite-only");
+  for (const state of ["none", "pending", "rejected"] as const) {
+    ok(`a device that has been on real money may go back to it (${state}): somebody may have sent it dollars`, mainnetSwitchBlock({ to: "public", mainnetApproved: false, pilotState: state, account: { phase: 1 }, backedUp: false, beenThere: true }) === null);
+  }
 
   console.log("[3] who may switch, with the pilot RETIRED (PILOT_MODE unset)");
   ok("a locked and backed-up wallet may switch, with no approval of its own", on("open", true, 2, true) === null);
   ok("a locked wallet without a backup is sent to back up first", on("open", true, 2, false) === "secure-first");
   ok("an unlocked wallet is sent to lock and back up first", on("open", true, 1, true) === "secure-first");
   ok("an unlocked wallet with no backup likewise", on("open", true, 1, false) === "secure-first");
+  ok("  ...also on a device that has been there: locking and backing up is a step it can take", mainnetSwitchBlock({ to: "public", mainnetApproved: true, pilotState: "open", account: { phase: 1 }, backedUp: false, beenThere: true }) === "secure-first");
   ok("a device with no account yet may switch (the account it makes there moves nothing until it is locked and backed up)", on("open", true, null, false) === null);
   ok(
     "  ...and that holds: such an account is blocked from moving money until it is backed up",
