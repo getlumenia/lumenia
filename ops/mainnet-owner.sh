@@ -191,7 +191,8 @@ put_files() { # VERSION...
   local v price cost=0 missing="" names
   for v in "$@"; do on_ledger "$(pin_of "$v")" || missing="$missing $v"; done
   [ -n "$missing" ] || return 0
-  names="$(echo $missing | sed 's/ / and /')" # shellcheck disable=SC2086
+  names="${missing# }"
+  names="${names// / and }"
   echo "   the contract file of $names has to be on the ledger first, and is not there yet"
   for v in $missing; do
     [ -f "$(wasm_file "$v")" ] || fetch_wasm "$v"
