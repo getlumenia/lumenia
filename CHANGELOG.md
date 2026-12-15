@@ -25,8 +25,8 @@ grouped the same way; what is proven and what is still owed, row by row, is in
 
 The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and
 2026-12-15 (#76). The website runs all of it since 2026-12-15 16:46 UTC, and both Workers since that
-evening, from one commit (`46afaf4`): testnet as version `a34fc434` since 19:39:46 UTC (after
-`d1409c56`, tag `5972b70`, from 16:50), mainnet as version `550fe84f` since 19:42:07 UTC. The testnet
+evening: mainnet as version `550fe84f` (commit `46afaf4`) since 19:42:07 UTC, testnet as version
+`6b82a096` (commit `8036bba`, with #81 and #82) since 22:29:14, after two earlier ones that day. The testnet
 escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **The mainnet
 escrow has none of it yet:** it still runs LumenDrop 0.2.0 and nothing is proposed on it, so an upgrade
 there needs no notice, the contract holds no limits, and a link nobody claims waits until its sender
@@ -94,7 +94,8 @@ Workers followed from commit `46afaf4`.
 - **The address people are given receives mail.** The one on the brand page and in the code of conduct had
   never been set up, and a letter to it came back (pull request #82). Our own mails were sent from that
   address too, the one that opens real money for somebody among them, and it says "Reply to this email
-  anytime": every reply came back. Replies reach a person from each Worker's next deploy on.
+  anytime": every reply came back. Replies reach a person from each Worker's next deploy on: on testnet
+  since 22:29 UTC that evening.
 - **The risk page says where links cannot come back by themselves yet.** The mainnet service reports its
   list of links to return since that evening, and the page would have read as if the contract there could
   return them.
