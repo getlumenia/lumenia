@@ -232,7 +232,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
   goes to the chapter lead and to reviewers on request.
-- **Open findings are open.** REMEDIATION_LOG.md has 221 rows: 3 are open, 15 partly fixed, and 12 wait
+- **Open findings are open.** REMEDIATION_LOG.md has 222 rows: 3 are open, 15 partly fixed, and 12 wait
   for a step of the owner's. Each of those rows says what is left and why. 28 more are closed on testnet
   only.
 

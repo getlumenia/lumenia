@@ -116,7 +116,7 @@ after a notice of seven days, 0.4.0; on 2026-12-15 nothing was proposed there. R
 marks each affected row.
 
 One address for each Worker: every version of a Worker ever uploaded had kept an address of its own
-and answered there with today's secrets and today's store, so a deploy that repaired something left
+and answered there with the secrets it was uploaded with and today's store, so a deploy that repaired something left
 the code without the repair within reach, on both networks (PK-79). Since the two deploys of that
 evening each Worker answers on its own address alone (`preview_urls = false` in
 `apps/sponsor/wrangler.toml`): the seven old addresses that were tried answer 404, and the check after
@@ -567,11 +567,13 @@ remains.
 **Tamper.5, store tampering (High)**
 
 - **Tamper.5.R.1**: what the store cannot change.
-  - Store credentials are Worker secrets, separate for each Worker.
+  - The store's credentials are Worker secrets. Both Workers use one store, and every key in it names
+    its network.
   - The store holds no signing key and no plaintext user key: backup boxes are ciphertext.
   - The contract enforces every money rule, whatever the store says.
   - Caps fail closed on mainnet.
-- **Residual (open):** whoever can write the store can:
+- **Residual (open):** whoever can write the store can do the following, on both networks, because one store
+  serves both and either Worker's token opens it:
   - halt every value route or clear a halt (DoS.9);
   - reset caps counters and budgets, which lifts the off-chain caps (mainnet's 0.2.0 has no limits
     of its own);
@@ -1132,7 +1134,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
 
 **Elevation.3, platform account takeover (Critical)**
 
-- **Elevation.3.R.1**: separate secrets per Worker, release attestations that bind the contract
+- **Elevation.3.R.1**: a sponsor key of its own for each Worker, release attestations that bind the contract
   wasm to a workflow run at a commit, secret scanning and push protection.
 - **Residual (open):**
   - The account security of these platforms (second factors, who has access) is not recorded in
