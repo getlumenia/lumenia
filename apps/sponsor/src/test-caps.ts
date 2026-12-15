@@ -61,7 +61,7 @@ import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
-import { setLedgerRecheckMsForTests } from "./lib/stellar.js";
+import { isFailedOnLedger, isSubmitUnconfirmed, setLedgerRecheckMsForTests } from "./lib/stellar.js";
 import { __resetDayCountsForTests, dayCountKey } from "./lib/day-count.js";
 import { MAX_DAY_EXITS_PER_ACCOUNT } from "./lib/exit-budget.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
@@ -1403,28 +1403,32 @@ async function main() {
     };
     const claim = (h: Horizon.Server) =>
       feebumpHandler(h, config, realSigner, { xdr: claimTx(), recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID });
-    const cases: Array<{ name: string; answer: () => unknown; lookup?: () => unknown; counted: bigint; unconfirmed?: boolean }> = [
+    /** `onLedger`: the refusal says that the transaction was included, or may have been (FailedOnLedgerError). */
+    const cases: Array<{ name: string; answer: () => unknown; lookup?: () => unknown; counted: bigint; unconfirmed?: boolean; onLedger?: boolean }> = [
       { name: "SUCCESS: counted at the ledger's fee_charged (200 of the 2000 bid)", answer: () => ({ hash: "ab".repeat(32), ledger: 7, result_xdr: result("txSuccess", 200) }), counted: 200n },
       { name: "refused while validating (txBadSeq): the whole bid comes back", answer: rejected(400, result("txBadSeq", 100)), counted: 0n },
       { name: "a fee-bump whose INNER was refused while validating (inner txBadSeq): the whole bid comes back", answer: rejected(400, result("innerBadSeq", 200)), counted: 0n },
-      { name: "txFailed and the ledger unreadable: counted at the result's fee, never below it", answer: rejected(400, result("txFailed", 300)), counted: 300n },
-      { name: "a fee-bump whose inner FAILED, ledger unreadable: counted at the result's fee", answer: rejected(400, result("innerFailed", 250)), counted: 250n },
+      { name: "txFailed and the ledger unreadable: counted at the result's fee, never below it", answer: rejected(400, result("txFailed", 300)), counted: 300n, onLedger: true },
+      { name: "a fee-bump whose inner FAILED, ledger unreadable: counted at the result's fee", answer: rejected(400, result("innerFailed", 250)), counted: 250n, onLedger: true },
       { name: "txFailed that the ledger does NOT know (core refused a malformed op while validating): the whole bid comes back", answer: rejected(400, result("txFailed", 300)), lookup: notFound, counted: 0n },
-      { name: "txFailed that the ledger DID include: counted at the ledger's fee_charged", answer: rejected(400, result("txFailed", 300)), lookup: () => ({ fee_charged: "200" }), counted: 200n },
-      { name: "txFailed whose FIRST lookup 404s (an instance a ledger behind), the second finds it: counted at the ledger's fee", answer: rejected(400, result("txFailed", 300)), lookup: lagging(), counted: 200n },
+      { name: "txFailed that the ledger DID include: counted at the ledger's fee_charged", answer: rejected(400, result("txFailed", 300)), lookup: () => ({ fee_charged: "200" }), counted: 200n, onLedger: true },
+      { name: "txFailed whose FIRST lookup 404s (an instance a ledger behind), the second finds it: counted at the ledger's fee", answer: rejected(400, result("txFailed", 300)), lookup: lagging(), counted: 200n, onLedger: true },
       { name: "a Horizon 400 with no result at all (it never reached core): the whole bid comes back", answer: rejected(400), counted: 0n },
       { name: "a 504 (undecided): the whole bid stays, and the answer is an unconfirmed submit", answer: rejected(504), counted: 2000n, unconfirmed: true },
     ];
     for (const c of cases) {
       const kvH = installFakeKv();
       let unconfirmed = false;
+      let onLedger = false;
       lookups = 0;
       try {
         await claim(horizonAnswering(c.answer, c.lookup));
       } catch (e) {
-        unconfirmed = (e as { submitUnconfirmed?: boolean }).submitUnconfirmed === true;
+        unconfirmed = isSubmitUnconfirmed(e);
+        onLedger = isFailedOnLedger(e);
       }
       check(`/feebump ${c.name}`, (kvH.store.get(todayFeeKey) ?? 0n) === c.counted && unconfirmed === (c.unconfirmed ?? false), `${kvH.store.get(todayFeeKey)}`);
+      check(`  and the error ${c.onLedger ? "says that the ledger may have it" : "does not say that the ledger has it"}`, onLedger === (c.onLedger ?? false));
       if (c.lookup === notFound) check("  and 'never included' took TWO 404s, one ledger apart, never one", lookups === 2, `${lookups} lookups`);
     }
     // The sweep junk of the review: a never-funded throwaway is refused while validating

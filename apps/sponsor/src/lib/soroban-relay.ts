@@ -15,7 +15,7 @@ import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
-import { feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
+import { FailedOnLedgerError, feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
 import { CLAIM_LOCK_SECONDS, takeClaimTurn } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
@@ -993,13 +993,13 @@ export async function relayDepositHandler(
     /* Charge, sign, send and watch (`payAndSubmit`). It throws a plain Error, or RelayBusyError
      * (503), only when nothing reached the network: the fee budget refused, the signer threw, the
      * send was refused outright, ERROR, or TRY_AGAIN_LATER. Those are the branches that can
-     * honestly say the money did not move, and the catch below gives the cap back for them. Three
-     * subrequests are reserved after the window, all for an on-ledger FAILED: the cap release below,
-     * the pilot slot's and the transaction's mark (worker.ts: withPilotSlot, sentOnce). */
+     * honestly say the money did not move, and the catch below gives the cap back for them. Two
+     * subrequests are reserved after the window, both for an on-ledger FAILED: the cap release below
+     * and the pilot slot's (worker.ts, withPilotSlot). */
     const { hash, got } = await payAndSubmit(server, signer, feeBump, "v2-deposit", deps, {
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
-      reserve: 3,
+      reserve: 2,
       onSent: () => listForReturn(config, method, args),
       feeBudget: valueInFeeBudget(),
     });
@@ -1010,7 +1010,7 @@ export async function relayDepositHandler(
     // budget goes back. (The fee does not: an included transaction pays its fee whatever it did.)
     if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
       await releaseOnce();
-      throw new Error(`v2-deposit tx ${got.status}`);
+      throw new FailedOnLedgerError(`v2-deposit tx ${got.status}`);
     }
 
     /* Still NOT_FOUND after the poll window. This used to throw, and the catch below released the
@@ -1113,14 +1113,12 @@ export async function relayReclaimHandler(
     config.networkPassphrase,
   );
   refuseInflatedBid(feeBump, inner, "v2-reclaim");
-  // Charge the bid, sign, send and watch: the same single step every relay uses (`payAndSubmit`). One
-  // subrequest is reserved for an on-ledger FAILED: the transaction's mark.
+  // Charge the bid, sign, send and watch: the same single step every relay uses (`payAndSubmit`).
   const { hash, got } = await payAndSubmit(server, signer, feeBump, "v2-reclaim", deps, {
     pollMs: V2_SUBMIT_POLL_MS,
     maxPolls: V2_SUBMIT_MAX_POLLS,
-    reserve: 1,
   });
-  if (got.status === rpc.Api.GetTransactionStatus.FAILED) throw new Error(`v2-reclaim tx ${got.status}`);
+  if (got.status === rpc.Api.GetTransactionStatus.FAILED) throw new FailedOnLedgerError(`v2-reclaim tx ${got.status}`);
   if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
   /* NOT_FOUND after the window: accepted, undecided. A reclaim reported as failed is retried by
    * the sender's screen, and the contract refuses the second one (the drop is gone), which the

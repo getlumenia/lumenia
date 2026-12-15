@@ -17,6 +17,7 @@
  * [5] the mark that tells a copy from a first post: whose it is, how long it stays, when it goes.
  * [6] a late repeat, which a browser can send by itself: never a refusal, whatever the reason.
  * [7] the first post itself: what became of it here is its answer, whatever is left of its mark.
+ * [8] a transaction the ledger included and FAILED: refused once, and no copy of it costs anything.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:client-signed
  */
@@ -41,7 +42,7 @@ import {
   type Transaction,
 } from "@stellar/stellar-sdk";
 import { answerEval, type Reply } from "./cli/fenced-script.js";
-import { isPublicRefusal } from "./lib/caps.js";
+import { feeDayKey, isPublicRefusal } from "./lib/caps.js";
 import { NOT_SIGNED, TOO_LATE, refuseUnsigned, refuseUnsignedEnvelope, signedBy } from "./lib/client-signed.js";
 import { makeConfig } from "./lib/config.js";
 import { feebumpHandler } from "./lib/feebump.js";
@@ -53,7 +54,7 @@ import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
-import { SubmitUnconfirmedError } from "./lib/stellar.js";
+import { FailedOnLedgerError, SubmitUnconfirmedError } from "./lib/stellar.js";
 import { relayDepositHandler, relayReclaimHandler, type RelayDeps } from "./lib/soroban-relay.js";
 import { sweepHandler } from "./lib/sweep.js";
 import worker from "./worker.js";
@@ -375,6 +376,8 @@ async function pilotPlaces(): Promise<void> {
 /** Horizon and the RPC, on this machine: what each was asked, and what it answers. */
 async function localLedger() {
   const posts: string[] = [];
+  /** Included and failed: what every submission is answered while `on`, and what the ledger then says of its hash. */
+  const fails = { on: false, result: "" };
   const rpc: { waiting: Array<() => void>; hold: boolean } = { waiting: [], hold: false };
   const hashOf = new Map<string, string>();
   const server = createServer((req, res) => {
@@ -384,16 +387,19 @@ async function localLedger() {
   });
   async function answer(url: string, body: string, res: ServerResponse): Promise<void> {
     const send = (value: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
+    const refuse = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/problem+json" }).end(JSON.stringify(value));
+    if (url.startsWith("/transactions/")) return void send({ hash: url.split("/")[2], successful: false, fee_charged: "200" });
     if (url.startsWith("/transactions")) {
       const envelope = new URLSearchParams(body).get("tx")!;
       posts.push(envelope);
+      if (fails.on) return void refuse(400, { status: 400, title: "Transaction Failed", extras: { result_xdr: fails.result, result_codes: { transaction: "tx_failed", operations: ["op_underfunded"] } } });
       // As Horizon answered on 2026-12-14: the same envelope again is the first one's success.
       if (!hashOf.has(envelope)) hashOf.set(envelope, TransactionBuilder.fromXDR(envelope, Networks.PUBLIC).hash().toString("hex"));
       return void send({ hash: hashOf.get(envelope), ledger: 7, successful: true });
     }
     if (url.startsWith("/claimable_balances")) return void send({ _links: {}, _embedded: { records: [{ id: BALANCE_ID }] } });
     // The SDK asks whether an account that is paid wants a memo; these do not exist here.
-    if (url.startsWith("/accounts/")) return void res.writeHead(404, { "content-type": "application/problem+json" }).end(JSON.stringify({ status: 404, title: "Resource Missing" }));
+    if (url.startsWith("/accounts/")) return void refuse(404, { status: 404, title: "Resource Missing" });
     const { id, method } = JSON.parse(body) as { id: number; method: string };
     if (method !== "simulateTransaction") throw new Error(`unexpected RPC call ${method}`);
     if (rpc.hold) await new Promise<void>((go) => rpc.waiting.push(go));
@@ -402,7 +408,7 @@ async function localLedger() {
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const settings = { HORIZON_URL: url, SOROBAN_RPC_URL: url, HORIZON_FALLBACK_URL: "none", SOROBAN_RPC_FALLBACK_URL: "none" };
-  return { settings, posts, rpc, close: () => server.close() };
+  return { settings, posts, rpc, fails, close: () => server.close() };
 }
 
 async function copies(): Promise<void> {
@@ -603,6 +609,52 @@ async function firstPosts(): Promise<void> {
   }
 }
 
+/** A failed transaction is public like any other, and Horizon answers it again with its stored failure. */
+async function failedOnLedger(): Promise<void> {
+  console.log("[8] what the ledger included and failed is refused once, and its copies cost nothing");
+  const ledger = await localLedger();
+  const quiet = { error: console.error, warn: console.warn };
+  console.error = console.warn = () => {};
+  try {
+    const { store } = installStore();
+    onMainnetPilot(ledger.settings);
+    await approvePilot(wallet.publicKey());
+    ledger.fails.on = true;
+    ledger.fails.result = new xdr.TransactionResult({ feeCharged: xdr.Int64.fromString("200"), result: xdr.TransactionResultResult.txFailed([]), ext: new xdr.TransactionResultExt(0) }).toXDR("base64");
+    const me = wallet.publicKey();
+    const pay = (destination: string) => Operation.payment({ destination, asset: USDC, amount: "1", source: me });
+    const each: Array<[path: string, ops: xdr.Operation[]]> = [
+      ["/send-link", sendOps()],
+      ["/feebump", [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]],
+      ["/payout", [pay(exchange)]],
+      ["/sweep", [pay(home), Operation.changeTrust({ asset: USDC, limit: "0", source: me }), Operation.accountMerge({ destination: home, source: me })]],
+    ];
+    const feeDay = feeDayKey(Date.now(), "mainnet");
+    for (const [i, [path, ops]] of each.entries()) {
+      const tx = signed(build(ops, { network: Networks.PUBLIC, sequence: String(700 + i) }), wallet);
+      const [feesBefore, submittedBefore] = [Number(store.get(feeDay) ?? 0), ledger.posts.length];
+      const first = await post(path, tx);
+      const fees = Number(store.get(feeDay) ?? 0);
+      const places = store.get(placesKey) ?? "0";
+      const copies = [];
+      for (let n = 0; n < 5; n++) copies.push(await post(path, tx));
+      check(
+        `${path}: the first post hears the refusal, pays what the ledger charged and holds no place`,
+        first.status === 400 && fees - feesBefore === 200 && places === "0" && ledger.posts.length === submittedBefore + 1,
+        `${first.status} ${first.error}, ${fees - feesBefore} stroops, ${places} places, ${ledger.posts.length - submittedBefore} submitted`,
+      );
+      check(
+        `${path}: five copies are undecided, with the hash, and cost no fee, no place and no submission`,
+        copies.every((a) => a.status === 202 && a.body.hash === tx.hash().toString("hex")) && Number(store.get(feeDay) ?? 0) === fees && (store.get(placesKey) ?? "0") === "0" && ledger.posts.length === submittedBefore + 1,
+        `${copies.map((a) => a.status).join(",")}, ${Number(store.get(feeDay) ?? 0) - fees} stroops, ${ledger.posts.length - submittedBefore} submitted`,
+      );
+    }
+  } finally {
+    Object.assign(console, quiet);
+    ledger.close();
+  }
+}
+
 /** The mark by itself, for the outcomes the routes above do not reach. */
 async function theMark(): Promise<void> {
   console.log("[5] the mark belongs to the post that left it");
@@ -627,6 +679,8 @@ async function theMark(): Promise<void> {
     const landed = async () => ({ hash: "ab" });
     check("a send that ended is remembered", (await run(landed)).kept);
     check("one the network never ruled on is remembered: it may still land", (await run(async () => ({ hash: "ab", confirmed: false }))).kept && (await run(() => Promise.reject(new SubmitUnconfirmedError("no answer")))).kept);
+    const spent = await run(() => Promise.reject(new FailedOnLedgerError("the ledger refused it")));
+    check("one the ledger included and failed is too: the same bytes can never land", spent.kept && spent.said === "the ledger refused it");
     check("one the pilot refused in words is not", !(await run(async () => ({ error: "not admitted to the pilot" }))).kept);
     const busy = await run(() => Promise.reject(new Error("busy")));
     check("nor one that failed before the network had it, and its error is passed on", !busy.kept && busy.said === "busy");
@@ -693,6 +747,7 @@ async function main(): Promise<void> {
   await theMark();
   await lateRepeats();
   await firstPosts();
+  await failedOnLedger();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }

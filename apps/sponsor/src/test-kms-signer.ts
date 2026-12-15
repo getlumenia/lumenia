@@ -1473,9 +1473,9 @@ async function main() {
         `${dep.status} ${JSON.stringify(dep.answer)} after ${dep.polls} polls`,
       );
       check(
-        "/v2-deposit: the window closed with four subrequests free for what an on-ledger FAILED would still need (settle, cap, pilot slot and the transaction's mark)",
-        dep.listed === 1 && dep.fetches + 4 <= SUBREQUEST_BUDGET,
-        `${dep.fetches} fetches, + 4`,
+        "/v2-deposit: the window closed with three subrequests free for what an on-ledger FAILED would still need (settle, cap and pilot slot)",
+        dep.listed === 1 && dep.fetches + 3 <= SUBREQUEST_BUDGET,
+        `${dep.fetches} fetches, + 3`,
       );
 
       const claim = await call("/v2-claim", { method: "claim", linkHex: "ab".repeat(32), payout: Keypair.random().publicKey(), sigHex: "cd".repeat(64) }, WORST);
@@ -1497,8 +1497,8 @@ async function main() {
 
       const rec = await call("/v2-reclaim", { xdr: reclaimTx().toXDR(), senderPublicKey: sender.publicKey() }, WORST);
       check(
-        `/v2-reclaim, KMS, worst case: ${rec.fetches} subrequests, two under ${SUBREQUEST_BUDGET} for an on-ledger FAILED (settle and the mark), and an undecided 202`,
-        rec.fetches + 2 <= SUBREQUEST_BUDGET && rec.status === 202 && rec.answer.confirmed === false && rec.polls < 41,
+        `/v2-reclaim, KMS, worst case: ${rec.fetches} subrequests, one under ${SUBREQUEST_BUDGET} for an on-ledger FAILED (settle), and an undecided 202`,
+        rec.fetches + 1 <= SUBREQUEST_BUDGET && rec.status === 202 && rec.answer.confirmed === false && rec.polls < 41,
         `${rec.fetches} fetches, ${rec.status} after ${rec.polls} polls`,
       );
 

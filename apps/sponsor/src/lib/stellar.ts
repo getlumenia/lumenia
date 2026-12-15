@@ -150,28 +150,29 @@ export const CLASSIC_BID_PER_OP_STROOPS = 1000;
  * Without a result: Horizon refused the request itself (a malformed envelope, its own rate limit) or
  * the SEP-29 guard stopped it before the POST, so core never saw it; unless result codes came without
  * their XDR, which names nothing, and the bid stays.
+ *
+ * Answers whether the ledger included the transaction, or may have (`FailedOnLedgerError`).
  */
 async function settleRefusal(
   server: Horizon.Server,
   tx: Parameters<Horizon.Server["submitTransaction"]>[0],
   charge: FeeCharge,
   e: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const extras = (e as { response?: { data?: { extras?: { result_xdr?: string; result_codes?: unknown } } } })?.response
     ?.data?.extras;
   if (extras?.result_xdr) {
-    if (refusedWhileValidating(extras.result_xdr)) {
-      await charge.notIncluded();
-      return;
+    const onLedger = refusedWhileValidating(extras.result_xdr) ? null : await ledgerFeeCharged(server, tx);
+    if (onLedger !== null) {
+      await charge.settled(onLedger ?? feeChargedOf(extras.result_xdr));
+      return true;
     }
-    const onLedger = await ledgerFeeCharged(server, tx);
-    if (onLedger === null) await charge.notIncluded();
-    else if (onLedger !== undefined) await charge.settled(onLedger);
-    else await charge.settled(feeChargedOf(extras.result_xdr));
-    return;
+  } else if (extras?.result_codes) {
+    await charge.settled(null);
+    return true;
   }
-  if (extras?.result_codes) await charge.settled(null);
-  else await charge.notIncluded();
+  await charge.notIncluded();
+  return false;
 }
 
 export function horizon(config: SponsorConfig): Horizon.Server {
@@ -202,6 +203,25 @@ export function isSubmitUnconfirmed(e: unknown): boolean {
     e instanceof SubmitUnconfirmedError ||
     (e as { submitUnconfirmed?: boolean } | null | undefined)?.submitUnconfirmed === true
   );
+}
+
+/**
+ * A refusal of a transaction the ledger INCLUDED and failed, or may have: nothing says that it did
+ * not. It moved nothing, so it is a refusal like any other, and whatever was held for it goes back.
+ * But its fee was paid and its sequence number is used: the same bytes can never land, and each time
+ * they are handed over again they cost another look at the ledger (lib/posted-once.ts).
+ */
+export class FailedOnLedgerError extends Error {
+  readonly failedOnLedger = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "FailedOnLedgerError";
+  }
+}
+
+/** True for a refusal the ledger itself gave, or may have. Reads the brand, not the class. */
+export function isFailedOnLedger(e: unknown): boolean {
+  return (e as { failedOnLedger?: boolean } | null | undefined)?.failedOnLedger === true;
 }
 
 /**
@@ -262,8 +282,9 @@ export async function submit(
       }
       throw new SubmitUnconfirmedError(detail, hash);
     }
-    if (charge) await settleRefusal(server, tx, charge, e);
-    throw new Error(`submit failed: ${detail}`);
+    const said = `submit failed: ${detail}`;
+    if (charge && (await settleRefusal(server, tx, charge, e))) throw new FailedOnLedgerError(said);
+    throw new Error(said);
   }
   // result_xdr names exactly what THIS tx did (e.g. the created CB id): callers
   // that need an id must read it from here, not from a "newest matching entry"

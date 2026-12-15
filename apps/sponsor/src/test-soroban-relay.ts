@@ -52,7 +52,7 @@ import {
   type RelayDeps,
   type RelayRpc,
 } from "./lib/soroban-relay.js";
-import { extrasDetail, isSubmitUnconfirmed } from "./lib/stellar.js";
+import { extrasDetail, isFailedOnLedger, isSubmitUnconfirmed } from "./lib/stellar.js";
 import { resetServiceCache } from "./lib/service.js";
 import { subrequestsUsed, withSubrequestMeter } from "./lib/subrequests.js";
 import worker from "./worker.js";
@@ -480,6 +480,7 @@ interface Outcome {
   message: string;
   publicRefusal: boolean;
   unconfirmed: boolean;
+  failedOnLedger?: boolean;
   busy: boolean;
   hash?: string;
 }
@@ -492,6 +493,7 @@ async function outcomeOf(run: () => Promise<{ hash: string; confirmed: boolean }
       message: (e as Error).message,
       publicRefusal: isPublicRefusal(e),
       unconfirmed: isSubmitUnconfirmed(e),
+      failedOnLedger: isFailedOnLedger(e),
       busy: isRelayBusy(e),
       hash: (e as { hash?: string }).hash,
     };
@@ -824,7 +826,7 @@ async function main() {
   }
   {
     const { o } = await dep({ send: "PENDING", get: ["NOT_FOUND", "FAILED"], charged: 31_000 });
-    check("on-ledger FAILED: the handler throws", /tx FAILED/.test(o.message), o.message);
+    check("on-ledger FAILED: the handler throws, and says that the ledger has it, so its mark stays", /tx FAILED/.test(o.message) && o.failedOnLedger === true, o.message);
     check("on-ledger FAILED: the day's budget is released exactly once (it used to be twice)", kv.dayReleases() === 1, `${kv.dayReleases()} released`);
     check("on-ledger FAILED: the fee is NOT given back whole, it is trued down to what the ledger charged", kv.feeTotal() === 31_000n, `${kv.feeTotal()} counted`);
     check("on-ledger FAILED: the row written at the send stays (the sweep's first look finds no such link and drops it)", kv.listed().length === 1);
@@ -1016,7 +1018,9 @@ async function main() {
     const over = await reclaim("3000001", { sim: { minResourceFee: 500_000 } });
     check("a reclaim fee one stroop over sim + 0.25 XLM is refused", /exceeds what the reclaim needs \(3000000\)/.test(over.message), over.message);
     const broken = await reclaim("1000000", { sim: { error: "not expired" } });
-    check("a reclaim the contract would reject is refused by the simulation, no fee spent", /would fail/.test(broken.message), broken.message);
+    check("a reclaim the contract would reject is refused by the simulation, no fee spent", /would fail/.test(broken.message) && !broken.failedOnLedger, broken.message);
+    const failedThere = await reclaim("1000000", { get: ["FAILED"] });
+    check("a reclaim the ledger included and failed says so, as a deposit does", /tx FAILED/.test(failedThere.message) && failedThere.failedOnLedger === true, failedThere.message);
     kv.reset();
     const ok = await reclaim("3000000", { get: ["SUCCESS"] });
     check("a reclaim at exactly the bound is relayed and returns {confirmed:true}", !!ok.returned && ok.returned.confirmed === true, ok.message);
@@ -1350,8 +1354,8 @@ async function main() {
     const never = counted({ get: ["NOT_FOUND"] });
     const cut = await metered(() => relayDepositHandler(TESTNET, realSigner, { xdr: deposit("1000000").toXDR(), senderPublicKey: sender.publicKey() }, never.deps));
     check(
-      `a deposit the RPC never shows stops polling with four subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
-      cut.used === LIMIT - 4 && never.calls.get > 0 && never.calls.get < 41,
+      `a deposit the RPC never shows stops polling with three subrequests still free: what follows the window fits inside them, and the link was listed before it (${LIMIT} allowed, ${cut.used} used, ${never.calls.get} polls)`,
+      cut.used === LIMIT - 3 && never.calls.get > 0 && never.calls.get < 41,
       `${cut.used} used, ${never.calls.get} polls`,
     );
     check("and answers what a closed window answers: {confirmed:false} with the hash (the Worker's 202)", !!cut.out.returned && cut.out.returned.confirmed === false && /^[0-9a-f]{64}$/.test(cut.out.returned.hash), cut.out.message);

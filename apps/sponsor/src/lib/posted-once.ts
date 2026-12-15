@@ -21,14 +21,16 @@
  * that has. So the Worker asks `postedBefore` before it lets any refusal out of these routes.
  *
  * The mark is this post's own: it holds a random value, and only the post that wrote it takes it back,
- * when the transaction definitely did not happen. It can then be posted again. A store that cannot be
- * read lets a transaction through: the places themselves refuse there, on mainnet, and a way out is
- * never closed by a store.
+ * when the transaction never got as far as a ledger. It can then be posted again. One that a ledger
+ * included and failed keeps its mark: it can never land, and each copy of it was one more submission
+ * with a bid of its own, until the day's fee budget refused somebody else's cash-out. A store that
+ * cannot be read lets a transaction through: the places themselves refuse there, on mainnet, and a way
+ * out is never closed by a store.
  */
 import { TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import { PublicRefusal } from "./caps.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
-import { SubmitUnconfirmedError, isSubmitUnconfirmed } from "./stellar.js";
+import { SubmitUnconfirmedError, isFailedOnLedger, isSubmitUnconfirmed } from "./stellar.js";
 import { storeCommand, takeBackInStore, type StoreConn } from "./store-command.js";
 
 const STORE = "posted-transaction store";
@@ -80,7 +82,7 @@ export async function postedOnce<T>(tx: Transaction, network: string, run: () =>
     if (out && typeof out === "object" && "error" in out) await forget();
     return out;
   } catch (e) {
-    if (!isSubmitUnconfirmed(e)) await forget();
+    if (!isSubmitUnconfirmed(e) && !isFailedOnLedger(e)) await forget();
     throw e;
   }
 }
