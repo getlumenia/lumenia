@@ -26,23 +26,28 @@
 #   limits-cancel           withdraw the pending raise
 #   limits-refusal          by simulation only, once limits are in force: a link one unit over the limit
 #                           for one link is refused by the contract itself (#17)
+#   sign [FILE]             both signatures of the newest envelope (or FILE) in one go, then send it: the first
+#                           key signs here, the second in Stellar Laboratory (see SIGNING)
 #   check FILE              what an envelope does, whose signatures it carries, and whether it is ready to
 #                           send; reads only
 #   send FILE               submit an envelope you signed elsewhere (see SIGNING); refuses what `check` refuses
 #
 # SIGNING. With OWNER_KEYS="<identity> <identity>" (two stellar CLI identities of the owner's keys) the
 # script signs and sends. Without it, it writes the unsigned envelope to evidence/sow3/mainnet-owner/
-# and stops. The first key signs here, the second in Stellar Laboratory:
+# and stops. `sign` then does the rest: it signs with the first key (OWNER_KEY, default lumenia-owner),
+# puts the text on the clipboard, says what to do in Laboratory, waits, reads the clipboard itself, checks
+# what came back and sends it. Reading the clipboard is its job because a person who copies the next
+# command from a list overwrites the signature with it.
 #
-#   stellar tx sign --sign-with-key <identity> --network mainnet <FILE.unsigned.xdr >one.xdr
-#
-# lab.stellar.org, Transactions > Import transaction, network Mainnet, paste one.xdr. With one signature
-# of two the page already says "All required signatures are included" and offers "Submit transaction":
-# it does not know that this account needs two. Choose "2 Sign transaction" on the right instead, then
+# In Laboratory (lab.stellar.org, Transactions > Import transaction, network Mainnet): with one signature
+# of two the page already says "All required signatures are included" and offers "Submit transaction". It
+# does not know that this account needs two. Choose "2 Sign transaction" on the right instead, then
 # "Wallet extension", and copy the result with its box switched from JSON to XDR. In that order: an
-# envelope with no signature yet has to be simulated there first, which changes it. Save the copied text
-# with `pbpaste >two.xdr`, then `check two.xdr` and `send two.xdr`, which refuse an envelope whose
-# transaction differs from the one built here, or that is not signed by exactly two of the owner's keys.
+# envelope with no signature yet has to be simulated there first, which changes it.
+#
+# `check` and `send` do the last part for a file that was signed some other way. Both refuse an envelope
+# whose transaction differs from the one built here, one whose sequence number is used, and one that is
+# not signed for mainnet by exactly two of the owner's keys.
 #
 # BEFORE AN INSTALL, tell the mainnet Worker which code is coming, or its watchdog halts the sponsor
 # when the code changes: set LUMENDROP_WASM_NEXT = "<hash>" in [env.mainnet.vars] of
@@ -61,6 +66,7 @@ OWNER=GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2
 HORIZON=https://horizon.stellar.org
 WORKER=https://lumenia-sponsor-mainnet.avakit.workers.dev
 REPO=getlumenia/lumenia
+BID=10000 # stroops offered to get into a ledger, 0.001 XLM; the CLI's 100 is the least that ever gets in
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 PINS="$ROOT/contracts/lumen-drop/release-pins.txt"
 OUT="$ROOT/evidence/sow3/mainnet-owner"
@@ -124,7 +130,7 @@ build_call() { # stage, then the contract call
   shift
   file="$OUT/$(printf '%s' "$stage" | tr -c 'A-Za-z0-9._-' '_').unsigned.xdr"
   rm -f "$file" "$file.hash"
-  "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/call.raw" || return 1
+  "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --inclusion-fee "$BID" --build-only -- "$@" >"$WORK/call.raw" || return 1
   "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/call.raw" >"$WORK/call.xdr" || return 1
   [ -s "$WORK/call.xdr" ] || return 1
   "$S" tx hash --network "$NET" <"$WORK/call.xdr" >"$WORK/call.hash" || return 1
@@ -133,25 +139,42 @@ build_call() { # stage, then the contract call
 }
 
 # What an envelope does and who signed it, as three lines: the call, the code it names (or a dash), and
-# "ok" or "no" with a sentence about its signatures. A signature names its key by the key's last four
-# bytes, so this sees a missing, a double and a foreign one; whether it is genuine the network decides.
-read_envelope() { # FILE
+# "ok" or "no" with a sentence about its signatures and its sequence number. A signature names its key by
+# the key's last four bytes; whether it is genuine, and made for this network, node can tell.
+read_envelope() { # FILE HASH
   local account
-  account="$(curl -fsS "$HORIZON/accounts/$OWNER")" || return 1
-  "$S" tx decode <"$1" 2>/dev/null | python3 -c 'import base64, json, sys
-owner = {base64.b32decode(s["key"])[-6:-2].hex(): s["key"] for s in json.loads(sys.argv[1])["signers"] if s["key"][0] == "G" and s["weight"] > 0}
+  account="$(curl -fsS --max-time 20 "$HORIZON/accounts/$OWNER" 2>/dev/null)" || account=""
+  case "$account" in '{'*) ;; *) echo "   Horizon does not answer just now. Nothing is wrong with the file: run this again in a minute" >&2; return 1 ;; esac
+  "$S" tx decode <"$1" 2>/dev/null | python3 -c 'import base64, json, subprocess, sys
+account, digest = json.loads(sys.argv[1]), sys.argv[2]
+raw = lambda key: base64.b32decode(key)[1:-2]
+owner = {raw(s["key"])[-4:].hex(): s["key"] for s in account["signers"] if s["key"][0] == "G" and s["weight"] > 0}
 short = lambda key: key[:6] + "..." + key[-4:]
 try:
     envelope = json.load(sys.stdin)["tx"]
     call = envelope["tx"]["operations"][0]["body"]["invoke_host_function"]["host_function"]["invoke_contract"]
-    hints = [s["hint"] for s in envelope["signatures"]]
+    signatures = envelope["signatures"]
+    hints = [s["hint"] for s in signatures]
 except Exception:
-    sys.exit("this is not a transaction envelope as XDR text (from Laboratory: switch the box from JSON to XDR before copying)")
+    sys.exit("   this envelope is not a contract call")
+VERIFY = """const c = require("node:crypto"); const [key, digest, signature] = process.argv.slice(1).map((h) => Buffer.from(h, "hex"));
+const k = c.createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key]), format: "der", type: "spki" });
+process.exit(signature.length === 64 && c.verify(null, digest, k, signature) ? 0 : 3)"""
+def genuine(s):
+    try:
+        return subprocess.run(["node", "-e", VERIFY, raw(owner[s["hint"]]).hex(), digest, s["signature"]], capture_output=True, timeout=20).returncode != 3
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # no node here: the network will say
 print(call["function_name"])
 print(next((a["bytes"] for a in call["args"] if isinstance(a, dict) and "bytes" in a), "-"))
 foreign = [h for h in hints if h not in owner]
 names = " and ".join(short(owner[h]) for h in dict.fromkeys(hints) if h in owner)
-if foreign:
+ahead = int(envelope["tx"]["seq_num"]) - int(account["sequence"])
+if ahead < 1:
+    print("no its sequence number is used: it was sent already, or the owner account has sent something else since. Read status before anything else")
+elif ahead > 1:
+    print("no Horizon has not seen the last transaction of the owner account yet. Nothing is wrong with the file: run this again in a minute")
+elif foreign:
     print("no signed by a key that is not one of the owner account: the last bytes are " + ", ".join(foreign) + ". Start again from the file with one signature")
 elif not hints:
     print("no nobody has signed it yet")
@@ -161,8 +184,10 @@ elif len(hints) < 2:
     print("no signed by " + names + " only; one more of the owner account is needed")
 elif len(hints) > 2:
     print("no signed by three keys; the network refuses a signature it does not need. Two are enough")
+elif not all(genuine(s) for s in signatures):
+    print("no a signature is not valid on mainnet: was Laboratory set to Mainnet? Start again from the file with one signature")
 else:
-    print("ok signed by " + names)' "$account"
+    print("ok signed by " + names)' "$account" "$2"
 }
 
 # An install changes the code of the escrow, and a Worker nobody told halts the sponsor for that, claims
@@ -170,7 +195,7 @@ else:
 # announce this very code.
 worker_expects() { # HASH
   local tag vars
-  tag="$(curl -fsS "$WORKER/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("halted" if d["halt"]["halted"] else d["version"]["tag"])')" || { echo "the mainnet Worker does not say how it is ($WORKER/health)"; return 1; }
+  tag="$(curl -fsS --max-time 20 "$WORKER/health" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print("halted" if d["halt"]["halted"] else d["version"]["tag"])' 2>/dev/null)" || { echo "the mainnet Worker does not say how it is ($WORKER/health)"; return 1; }
   [ "$tag" != halted ] || { echo "the mainnet sponsor is halted: find out why before anything else"; return 1; }
   case "$tag" in '' | None | *[!0-9a-f]*) echo "the mainnet Worker does not name its commit: deploy it again with --tag <commit>"; return 1 ;; esac
   vars="$(git -C "$ROOT" show "$tag:apps/sponsor/wrangler.toml" 2>/dev/null | sed -n '/^\[env\.mainnet\.vars\]/,/^\[/p')" || vars=""
@@ -186,13 +211,18 @@ worker_expects() { # HASH
 ready_to_send() { # FILE
   local file="$1" h hf lines verdict worker
   STAGE=""
-  h="$("$S" tx hash --network "$NET" <"$file" 2>/dev/null)" || { echo "   this is not a transaction envelope as XDR text (from Laboratory: switch the box from JSON to XDR before copying)"; return 1; }
+  [ -f "$file" ] || { echo "   there is no file $file"; return 1; }
+  if ! h="$("$S" tx hash --network "$NET" <"$file" 2>/dev/null)"; then
+    echo "   this is not a transaction envelope as XDR text (from Laboratory: switch the box from JSON to XDR before copying). It starts with:"
+    echo "      $(head -c 60 "$file" | tr -d '\000-\037')"
+    return 1
+  fi
   for hf in "$OUT"/*.unsigned.xdr.hash; do
     [ -s "$hf" ] || continue
     if [ "$h" = "$(cat "$hf")" ]; then STAGE="$(basename "$hf" .unsigned.xdr.hash)"; fi
   done
   [ -n "$STAGE" ] || { echo "   this envelope's transaction was not built by this script (or the stage was built again since): refusing"; return 1; }
-  lines="$(read_envelope "$file")" || { echo "   its signatures could not be read"; return 1; }
+  lines="$(read_envelope "$file" "$h" 2>&1)" || { echo "$lines"; return 1; }
   { read -r CALL; read -r CODE; read -r verdict; } <<<"$lines"
   echo "   stage:      $STAGE"
   echo "   call:       $CALL${CODE:+ $([ "$CODE" = - ] || echo "${CODE:0:12}...")}"
@@ -207,18 +237,32 @@ ready_to_send() { # FILE
 send_signed() { # stage, signed file, signers label
   local stage="$1" file="$2" who="$3" h out
   h="$("$S" tx hash --network "$NET" <"$file")"
+  # Written down before it leaves: an interrupted wait must not look like nothing happened.
+  log_row "$stage" "$who" "$h" "sent, waiting for the ledger"
+  echo "   $stage: sending $h"
+  echo "   this can take a minute; do not interrupt it (if you did: '$0 status' says whether it landed)"
   if out="$("$S" tx send --network "$NET" <"$file" 2>&1)"; then
     log_row "$stage" "$who" "$h" "ok"
-    echo "   $stage: sent $h"
+    echo "   $stage: landed"
   else
     log_row "$stage" "$who" "$h" "FAILED: $(echo "$out" | tr '\n' ' ' | cut -c1-160)"
     echo "   $stage: FAILED ($h)" >&2
     echo "$out" >&2
-    echo "   It can still have landed if the answer only came too late: read '$0 status' first. If nothing" >&2
-    echo "   changed, send the same file again (one transaction is never applied twice). On TxBadSeq the owner" >&2
-    echo "   account has sent something else since: run the stage again and sign the new file." >&2
+    echo "   Read '$0 status' first: it can still have landed if only the answer came too late." >&2
+    echo "   Nothing changed: send the same file again, one transaction is never applied twice. But on TxBadAuth" >&2
+    echo "   sign again (Laboratory on Mainnet), and on TxBadSeq run the stage again and sign the new file." >&2
     exit 1
   fi
+}
+
+# What `send` and `sign` do once an envelope is ready.
+send_ready() { # FILE
+  confirm "send the signed envelope for stage '$STAGE'"
+  send_signed "$STAGE" "$1" "signed elsewhere"
+  [ "$CALL" = upgrade ] || return 0
+  [ "$(installed_code)" = "$CODE" ] || { echo "   the escrow does not run ${CODE:0:12}... yet: read '$0 status' in a minute" >&2; exit 1; }
+  echo "   the escrow runs ${CODE:0:12}... now"
+  echo "   NEXT: set LUMENDROP_WASM_HASH = \"$CODE\" for the mainnet Worker, replace or delete LUMENDROP_WASM_NEXT, commit, deploy"
 }
 
 run_owner() { # stage, then the contract call
@@ -228,8 +272,7 @@ run_owner() { # stage, then the contract call
   file="$(build_call "$stage" "$@")" || { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign" >&2; exit 1; }
   if [ -z "${OWNER_KEYS:-}" ]; then
     echo "   unsigned envelope: $file"
-    echo "   sign it with TWO of the owner's keys (SIGNING, at the top of this script), save the signed XDR to"
-    echo "   a file, then: $0 check <file>, and: $0 send <file>"
+    echo "   next: $0 sign    (both signatures, then it is sent; SIGNING at the top of this script says how)"
     return 0
   fi
   read -r k1 k2 _ <<<"$OWNER_KEYS"
@@ -279,7 +322,7 @@ upload)
   f="$(checked_wasm "$v")"
   : "${PAYER:?set PAYER to a funded stellar identity that pays the upload (not an owner key)}"
   confirm "upload the $v wasm ($(sha "$f" | cut -c1-12)...), paid by $PAYER"
-  h="$("$S" contract upload --wasm "$f" --source-account "$PAYER" --network "$NET" 2>"$WORK/up.err")" || { cat "$WORK/up.err" >&2; exit 1; }
+  h="$("$S" contract upload --wasm "$f" --source-account "$PAYER" --network "$NET" --inclusion-fee "$BID" 2>"$WORK/up.err")" || { cat "$WORK/up.err" >&2; exit 1; }
   log_row "upload $v" "$PAYER (payer)" "wasm $h" "ok"
   echo "   uploaded: $h"
   ;;
@@ -355,6 +398,39 @@ limits-refusal)
   log_row "refusal: $what" "none (simulated)" "no transaction" "$( [ "$got" = "Error(Contract, #17)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
   echo "   $what: $got"
   ;;
+sign)
+  file="${2:-}"
+  if [ -z "$file" ]; then
+    # shellcheck disable=SC2012 # the script named these files itself
+    file="$(ls -t "$OUT"/*.unsigned.xdr 2>/dev/null | head -1 || true)"
+    [ -n "$file" ] || { echo "there is nothing to sign: build a stage first" >&2; exit 1; }
+  fi
+  key="${OWNER_KEY:-lumenia-owner}"
+  one="${file%.unsigned.xdr}.one.xdr"
+  two="${file%.unsigned.xdr}.signed.xdr"
+  echo "   the first signature, by $key: $(basename "$file")"
+  "$S" tx sign --sign-with-key "$key" --network "$NET" <"$file" >"$one" || { echo "   $key could not sign it" >&2; exit 1; }
+  pbcopy <"$one"
+  cat <<TEXT
+
+   It is on the clipboard. The second signature, in the browser:
+     1. open https://lab.stellar.org/transaction/import and set the network, top right, to Mainnet
+     2. paste. The page says that all signatures are there; it does not know this account needs two.
+        Do NOT press "Submit transaction". Choose "2 Sign transaction" on the right
+     3. "Wallet extension", "Sign with wallet", with the SECOND key's account open in the wallet
+     4. in "Signed transaction" switch JSON to XDR and press the copy icon
+     5. come back here. Copy nothing else in between
+
+TEXT
+  while :; do
+    read -r -p "   Press Enter when the signed XDR is on the clipboard (q stops): " answer || exit 1
+    [ "$answer" != q ] || { echo "   stopped; nothing was sent. The file with one signature: $one" >&2; exit 1; }
+    pbpaste >"$two"
+    if ready_to_send "$two"; then break; fi
+    echo "   not ready. Correct it in Laboratory, copy it again and come back"
+  done
+  send_ready "$two"
+  ;;
 check)
   ready_to_send "${2:?check FILE}" || { echo "   NOT ready to send"; exit 1; }
   echo "   ready: $0 send $2"
@@ -362,16 +438,10 @@ check)
 send)
   file="${2:?send FILE}"
   ready_to_send "$file" || { echo "   nothing was sent" >&2; exit 1; }
-  confirm "send the signed envelope for stage '$STAGE'"
-  send_signed "$STAGE" "$file" "signed elsewhere"
-  if [ "$CALL" = upgrade ]; then
-    [ "$(installed_code)" = "$CODE" ] || { echo "   the escrow does not run ${CODE:0:12}... yet: read '$0 status' in a minute" >&2; exit 1; }
-    echo "   the escrow runs ${CODE:0:12}... now"
-    echo "   NEXT: set LUMENDROP_WASM_HASH = \"$CODE\" for the mainnet Worker, replace or delete LUMENDROP_WASM_NEXT, commit, deploy"
-  fi
+  send_ready "$file"
   ;;
 *)
-  echo "usage: $0 status|fetch V|upload V|install-030|propose V|refusals|cancel|install V|pause|unpause|limits|limits-lower L T|limits-propose L T|limits-apply L T|limits-cancel|limits-refusal|check FILE|send FILE" >&2
+  echo "usage: $0 status|fetch V|upload V|install-030|propose V|refusals|cancel|install V|pause|unpause|limits|limits-lower L T|limits-propose L T|limits-apply L T|limits-cancel|limits-refusal|sign [FILE]|check FILE|send FILE" >&2
   exit 2
   ;;
 esac
