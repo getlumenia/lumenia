@@ -1,18 +1,18 @@
 /** The character: six poses on a ground you can change, when each one appears, and what is left alone. */
+import Image from "next/image";
 import { Check, X } from "lucide-react";
-import { Mascot, type MascotPose } from "../../../../components/brand/Mascot";
 import { brandFile } from "../files";
 import { Get } from "../parts/Download";
 import { Section } from "../parts/Section";
 import { Switch } from "../parts/Switch";
 
-const CAST: Array<{ pose: MascotPose; file: string; name: string; when: string }> = [
-  { pose: "messenger", file: "messenger", name: "Messenger", when: "Hands over the link. The first hello." },
-  { pose: "wave", file: "wave", name: "Wave", when: "Welcome, or see you soon." },
-  { pose: "phone", file: "tap", name: "Tap", when: "The link has just been opened." },
-  { pose: "celebrate", file: "celebrate", name: "Celebrate", when: "The money has arrived." },
-  { pose: "thumbsup", file: "thumbs-up", name: "Thumbs up", when: "Done. Nothing left to do." },
-  { pose: "heart", file: "heart", name: "Heart", when: "Thank you." },
+const CAST = [
+  { file: "messenger", name: "Messenger", when: "Hands over the link. The first hello." },
+  { file: "wave", name: "Wave", when: "Welcome, or see you soon." },
+  { file: "tap", name: "Tap", when: "The link has just been opened." },
+  { file: "celebrate", name: "Celebrate", when: "The money has arrived." },
+  { file: "thumbs-up", name: "Thumbs up", when: "Done. Nothing left to do." },
+  { file: "heart", name: "Heart", when: "Thank you." },
 ];
 
 const RULES: Array<[boolean, string, string]> = [
@@ -39,19 +39,23 @@ export function Messenger() {
         options={[["soft", "Soft"], ["paper", "Paper"], ["peri", "Periwinkle"], ["night", "Night"]]}
       >
         <ul>
-          {CAST.map((c) => (
-            <li key={c.pose}>
-              <figure>
-                <Mascot pose={c.pose} enter="none" lazy alt={`The messenger, ${c.name.toLowerCase()}`} />
-                <Get path={`messenger/lumenia-messenger-${c.file}.png`} of={`the messenger, ${c.name.toLowerCase()}`} />
-              </figure>
-              <h4 className="br-h3">{c.name}</h4>
-              <p className="br-p">{c.when}</p>
-              <small>
-                {brandFile(`messenger/lumenia-messenger-${c.file}.png`).width} by {brandFile(`messenger/lumenia-messenger-${c.file}.png`).height} px
-              </small>
-            </li>
-          ))}
+          {CAST.map((c) => {
+            const path = `messenger/lumenia-messenger-${c.file}.png`;
+            const f = brandFile(path);
+            return (
+              <li key={c.file}>
+                <figure>
+                  <Image src={f.href} alt={`The messenger, ${c.name.toLowerCase()}`} width={f.width} height={f.height} sizes="(max-width: 860px) 40vw, 280px" />
+                  <Get path={path} of={`the messenger, ${c.name.toLowerCase()}`} />
+                </figure>
+                <h4 className="br-h3">{c.name}</h4>
+                <p className="br-p">{c.when}</p>
+                <small>
+                  {f.width} by {f.height} px
+                </small>
+              </li>
+            );
+          })}
         </ul>
       </Switch>
       <ul className="br-rules">
