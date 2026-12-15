@@ -18,7 +18,7 @@ const CAST: Array<{ pose: MascotPose; file: string; name: string; when: string }
 const RULES: Array<[boolean, string, string]> = [
   [true, "At a moment that matters", "A hello, a tap, an arrival, a thank you."],
   [true, "One at a time", "This page is the only place they line up."],
-  [true, "Whole, and the right way up", "Head to foot, looking at the person."],
+  [true, "As the file is", "The feet fade out on purpose. Don't cut, flip or turn the rest."],
   [false, "No new clothes", "No coins, no hats, no other colours."],
   [false, "Never a pattern", "Not a background, not a border, not a bullet."],
   [false, "Never in bad news", "When something went wrong, words do the work."],
@@ -29,12 +29,12 @@ export function Messenger() {
     <Section
       id="messenger"
       title="The messenger."
-      lead="A small ceramic character who hands you the money. The envelope is the link. It comes out when something has happened to a person, and stays home the rest of the time."
+      lead="A small ceramic character who brings you the link: that is the envelope. The messenger comes out when something has happened to a person, and stays home the rest of the time."
     >
       <Switch
         className="br-cast"
         title="Six poses"
-        note="PNG with a clear ground. Press a pose to download it."
+        note="PNG on a transparent background. Press a pose to download it."
         label="The ground behind the messenger"
         options={[["soft", "Soft"], ["paper", "Paper"], ["peri", "Periwinkle"], ["night", "Night"]]}
       >
