@@ -714,8 +714,10 @@ export async function relayClaimHandler(
     if (rpc.Api.isSimulationError(sim)) {
       // The escrow refuses a claim that it has paid. A repeat of that claim is answered with the
       // transaction that paid it (lib/claim-lock.ts), never with a refusal of the person who has it.
+      // One that failed on the ledger paid nobody, and then the refusal is the answer.
       const before = await turn.sentBefore();
-      if (before) return { hash: before, confirmed: false };
+      const ended = before ? await server.getTransaction(before).then((t) => t.status, () => null) : null;
+      if (before && ended !== rpc.Api.GetTransactionStatus.FAILED) return { hash: before, confirmed: ended === rpc.Api.GetTransactionStatus.SUCCESS };
       const head = simErrorHead(sim.error);
       if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(head)) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
       /* A pot's refusal is the same answer before a fee as after one, so it goes out under the same

@@ -70,7 +70,7 @@ test("a claim that paid is told as paid, however its answer was lost", async ({ 
     });
     await a.claim();
     await expectMoneyLanded(a.page);
-    expect(heard.map((h) => h.status), heard.map((h) => h.text).join(" | ")).toEqual([200, 202]);
+    expect(heard.map((h) => h.status), heard.map((h) => h.text).join(" | ")).toEqual([200, 200]);
     expect(hashOf(heard[1]!)).toBe(hashOf(heard[0]!));
     await expect(record(a.page)).toHaveAttribute("data-tx-hash", hashOf(heard[0]!));
     console.log(`  1. the repeat was answered with the claim's own transaction, ${hashOf(heard[0]!)}`);
@@ -143,7 +143,7 @@ test("a claim that paid is told as paid, however its answer was lost", async ({ 
     });
     await last.claim();
     await expectMoneyLanded(last.page);
-    expect(heard.map((h) => h.status), heard.map((h) => h.text).join(" | ")).toEqual([200, 202]);
+    expect(heard.map((h) => h.status), heard.map((h) => h.text).join(" | ")).toEqual([200, 200]);
     await expect(record(last.page)).toHaveAttribute("data-tx-hash", hashOf(heard[0]!));
     console.log(`  4. the last share's repeat was answered with ${hashOf(heard[0]!)}`);
     await last.context.close();

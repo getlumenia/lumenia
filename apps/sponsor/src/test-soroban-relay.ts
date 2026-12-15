@@ -1664,10 +1664,14 @@ async function main() {
     for (const [method, refusal] of [["claim", "HostError: Error(Contract, #3)"], ["claim_share", "HostError: Error(Contract, #7)"], ["claim", "HostError: Error(Contract, #9)"]] as const) {
       const paid = signedClaim(Keypair.random(), mine, method);
       const won = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ get: ["SUCCESS"] }).deps));
-      const refusing = depsFor({ sim: { error: refusal } });
+      const refusing = depsFor({ sim: { error: refusal }, get: ["SUCCESS"] });
       const repeat = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, refusing.deps));
       const word = `${method}, ${refusal.slice(-3, -1)}`;
-      check(`${word}: the repeat of a claim that paid is answered with its transaction, and sends nothing`, won.returned?.confirmed === true && repeat.returned?.confirmed === false && repeat.hash === won.hash && refusing.calls.send === 0, repeat.message);
+      check(`${word}: the repeat of a claim that paid is answered with its transaction, and sends nothing`, won.returned?.confirmed === true && repeat.returned?.confirmed === true && repeat.hash === won.hash && refusing.calls.send === 0, repeat.message);
+      const unseen = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ sim: { error: refusal }, get: ["NOT_FOUND"] }).deps));
+      check(`${word}: while the ledger does not show it, undecided, with its hash`, unseen.returned?.confirmed === false && unseen.hash === won.hash, unseen.message);
+      const failedThere = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ sim: { error: refusal }, get: ["FAILED"] }).deps));
+      check(`${word}: one that failed on the ledger paid nobody, so the refusal is what is said`, !failedThere.returned && failedThere.hash === undefined && failedThere.message.length > 0, failedThere.message);
       const stranger = signedClaim(Keypair.random(), theirs, method);
       const foreign = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, { ...stranger, linkHex: paid.linkHex }, undefined, depsFor({ sim: { error: refusal } }).deps));
       check(`${word}: whoever did not sign with the link's key hears the refusal, and no hash`, !foreign.returned && foreign.hash === undefined && foreign.message.length > 0, foreign.message);
