@@ -10,9 +10,11 @@
  *   [a] the claim that just paid: whatever the last answer was, it is told as paid
  *   [b] what must stay a failure
  *   [c] the link opened or tapped again after a lost answer
+ *   [d] which network the app reads afterwards
  *
  * RUN: pnpm --filter @lumenia/web test:claimlost   (offline, no keys, no network)
  */
+import { readFileSync } from "node:fs";
 import {
   Account, Asset, BASE_FEE, Horizon, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, rpc, xdr,
   type FeeBumpTransaction, type Transaction,
@@ -73,7 +75,7 @@ function pay(payout: string): void {
 async function main(): Promise<void> {
   const network = await import("./network");
   const ld = await import("./lumendrop");
-  const { classifyClaimError } = await import("./claim-error");
+  const { classifyClaimError, moneyMayArrive } = await import("./claim-error");
   const net = network.testnetConfig();
   const sponsor = Keypair.random();
   const sender = Keypair.random().publicKey();
@@ -215,6 +217,21 @@ async function main(): Promise<void> {
     w = fresh({ drop: { amount: 10_000_000n, claimed: true } });
     const stranger = await tap(Keypair.random());
     ok("a spent link this phone never asked for: the relayer is not asked at all", stranger.kind === "already-claimed" && w.posts.length === 0, stranger);
+  }
+
+  console.log("\n[d] the network the app reads");
+  {
+    const may = ["uncertain", "offline", "unknown", "already-yours"] as const;
+    const never = ["already-claimed", "pool-empty", "expired", "link-mismatch", "group-failed", "busy", "network-busy", "day-limit", "connection-limit", "paused", "link-invalid", "refused"] as const;
+    ok("money may still arrive exactly when nobody ruled", may.every(moneyMayArrive) && !never.some(moneyMayArrive));
+    const page = readFileSync(new URL("../app/v2/c/[linkHex]/V2ClaimButton.tsx", import.meta.url), "utf8");
+    const at = (s: string, from = 0) => page.indexOf(s, from);
+    const ready = at("onAccountReady: async (publicKey, seed) => {");
+    const switched = at("setActiveNetwork(net.id);", ready);
+    ok("the claim page follows the link's network once the key is kept, before the claim is asked for", ready > 0 && at("await keepClaimKey(", ready) < switched && switched < at("if (outcome.kind !== \"claimed\")"));
+    ok("  ...and goes back only when the claim was ruled out", /if \(!moneyMayArrive\(info\.kind\)\) setActiveNetwork\(before\);/.test(page) && at("const before = activeNetwork().id;") < ready);
+    ok("  ...'Check my account' opens on that network when this phone holds the account", /href="\/home"\s*onClick=\{openOnThisNetwork\}/.test(page) && /if \(net && keptAccount\.current\) setActiveNetwork\(net\.id\);/.test(page));
+    ok("the receipt names the account when there is no transaction to name", /hash \? `tx\/\$\{hash\}` : `account\/\$\{account\}`/.test(page) && /explorer\(hash, paid,/.test(page));
   }
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} CLAIM LOST SELF-TEST ${passed}/${passed + failed}\n`);

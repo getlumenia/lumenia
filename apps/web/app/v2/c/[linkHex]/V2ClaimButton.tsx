@@ -46,7 +46,7 @@ import { readClaimQuery } from "../../../../lib/link-fragment";
 import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, recount, withAnswer, type LedgerRead } from "../../../../lib/claim-ledger";
 import { senderFirst, senderIn, settledCopy, type SettledAnswer } from "../../../../lib/claim-words";
 import { parseLinkFragment, unlockLink } from "../../../../lib/claim-password";
-import { classifyClaimError, type ClaimErrorInfo } from "../../../../lib/claim-error";
+import { classifyClaimError, moneyMayArrive, type ClaimErrorInfo } from "../../../../lib/claim-error";
 import { copy } from "../../../../lib/copy";
 import { formatUsd } from "../../../../lib/money";
 import { getHome, hasAccountKey, keystoreReady, savePhase1 } from "../../../../lib/keystore";
@@ -61,11 +61,12 @@ import {
   type InAppBrowser,
 } from "../../../../lib/webview";
 import { isSeededLink, sendEvent } from "../../../../lib/events";
-import { resolveNetwork, setActiveNetwork, type NetworkConfig } from "../../../../lib/network";
+import { activeNetwork, resolveNetwork, setActiveNetwork, type NetworkConfig } from "../../../../lib/network";
 
 const SPONSOR_URL = process.env.NEXT_PUBLIC_SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
-const explorer = (hash: string, net: NetworkConfig) =>
-  `https://stellar.expert/explorer/${net.isMainnet ? "public" : "testnet"}/tx/${hash}`;
+/** The public record of the claim: its transaction, or the account it paid when only that one could say so. */
+const explorer = (hash: string, account: string, net: NetworkConfig) =>
+  `https://stellar.expert/explorer/${net.isMainnet ? "public" : "testnet"}/${hash ? `tx/${hash}` : `account/${account}`}`;
 
 type State = "idle" | "unlocking" | "claiming" | "done" | "settled" | "error";
 
@@ -124,6 +125,10 @@ export default function V2ClaimButton({
   /** The account this phone claimed into and has already sent on to Base: how that went is shown under any screen. */
   const [sentOn, setSentOn] = useState<string | null>(null);
   const [hash, setHash] = useState("");
+  /** The account the claim paid: what the public record is shown by when there is no transaction to name. */
+  const [paid, setPaid] = useState("");
+  /** This phone keeps the key of the account this link was asked to pay, by this visit or an earlier one. */
+  const keptAccount = useRef(false);
   const [noKey, setNoKey] = useState(false);
   /** The escrow's settled answer about this drop, and which escrow gave it. Null until one does. */
   const [settled, setSettled] = useState<SettledAnswer | null>(null);
@@ -209,6 +214,7 @@ export default function V2ClaimButton({
     const latch = readClaimLatch(linkHex);
     isGroup.current = hinted !== null || latch?.link === "group";
     if (latch && landingStarted(latch.payout)) setSentOn(latch.payout);
+    if (latch) void hasAccountKey(latch.payout).then((kept) => (keptAccount.current ||= kept));
     /* The name: the fragment's (a private link), else the query's (believed only on a legacy or a
        rich link, see readClaimQuery), else none. The query's `a` is never read for anything.
        Skipped on a second run that finds the fragment already stripped (StrictMode in development),
@@ -406,7 +412,17 @@ export default function V2ClaimButton({
     void sendEvent("claim_failed", linkHex, claimedAccount.current ?? undefined, { net: beacon.current.net, seeded: beacon.current.seeded });
   }
 
+  /**
+   * On the way from this page to the account: it opens on this link's network when the money, if there
+   * is any, is in an account this phone holds. A phone that claimed real money and never saw the answer
+   * still read the practice ledger, and "Check my account" showed it $0.00.
+   */
+  function openOnThisNetwork() {
+    if (net && keptAccount.current) setActiveNetwork(net.id);
+  }
+
   async function claimWith(secret: string) {
+    const before = activeNetwork().id;
     setState("claiming");
     setFailure(null);
     setStorageBlocked(false);
@@ -440,6 +456,13 @@ export default function V2ClaimButton({
             save: savePhase1,
             hasHome: async () => (await getHome()) !== null,
           });
+          /* THE APP FOLLOWS THE MONEY FROM HERE, not from the answer. The account just kept exists on this
+             link's network alone, and the claim is about to pay it. The answer can be lost (the line dies,
+             the page is reloaded or closed), and a phone left reading the practice ledger then showed
+             "$0.00" over real dollars, with the switch to real money refused as invite-only. A refusal
+             puts the old network back, further down. */
+          keptAccount.current = true;
+          setActiveNetwork(net.id);
         },
       });
 
@@ -470,13 +493,11 @@ export default function V2ClaimButton({
          own key has done its job. */
       dropKey();
 
-      /* The money is on MAINNET but this device's flag still says practice, so /home would read the
-         testnet ledger and greet a recipient who just received real dollars with "$0.00". The link
-         is the only thing that knows which network this was, so the moment it lands is the only
-         moment we can set it. */
+      // Again, for a claim that resumed into the account an earlier attempt made (onAccountReady never ran).
       setActiveNetwork(net.id);
 
       setHash(outcome.hash);
+      setPaid(outcome.publicKey);
       setState("done");
       /* THE FUNNEL'S INPUT SIDE, which this route did not have. v2 is the live money loop — every
          link /send hands out today is a v2 link — and it emitted no events at all, so "how many
@@ -517,6 +538,8 @@ export default function V2ClaimButton({
         return;
       }
       const info = classifyClaimError(e);
+      // Refused, and the account was looked at: no money of this link is coming to this phone.
+      if (!moneyMayArrive(info.kind)) setActiveNetwork(before);
       // The classifier redacts bearer material; the raw error must never reach a console on this
       // route, because the link secret is one string substitution away from anything built here.
       console.warn("[v2-claim] failed:", info.kind, "—", info.detail);
@@ -721,7 +744,7 @@ export default function V2ClaimButton({
           <p>Your account was just created on Stellar. You didn&apos;t need XLM.</p>
         </div>
         <a
-          href={explorer(hash, net ?? resolveNetwork(undefined))}
+          href={explorer(hash, paid, net ?? resolveNetwork(undefined))}
           target="_blank"
           rel="noreferrer"
           className="text-sm text-ink-soft underline-offset-2 hover:underline"
@@ -801,6 +824,7 @@ export default function V2ClaimButton({
         {said.home && (
           <Link
             href="/home"
+            onClick={openOnThisNetwork}
             prefetch={false}
             className="flex h-12 w-full items-center justify-center rounded-full bg-money text-sm font-semibold text-primary-foreground"
           >

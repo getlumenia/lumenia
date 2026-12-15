@@ -73,6 +73,15 @@ export type ClaimErrorKind =
   /** Anything we could not identify. Retryable advice, because we do not know better. */
   | "unknown";
 
+/**
+ * After this failure, can the money still turn up on this phone? True whenever nobody ruled on the claim.
+ * A named refusal comes with the claim path's own look at the payout account (lib/lumendrop.ts), so it
+ * is a no.
+ */
+export function moneyMayArrive(kind: ClaimErrorKind): boolean {
+  return kind === "uncertain" || kind === "offline" || kind === "unknown" || kind === "already-yours";
+}
+
 export interface ClaimErrorInfo {
   kind: ClaimErrorKind;
   /**
