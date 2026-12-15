@@ -930,8 +930,8 @@ async function secretsDropped(ks: Keystore): Promise<void> {
       /const sendersSettled = \(await settleSenders\(\)\)\.unknown === 0;\s*for \(const other of sendersSettled \? others : \[\]\) \{/.test(page));
     const links = source("lib", "sent-links.ts");
     const sendPage = source("app", "(app)", "send", "page.tsx");
-    ok("every record is written with its funding account: a link's from the signed deposit, a direct pay's from the signer or the signed source",
-      /from: ctx\.from,\s*fromAddress: p\.sender,/.test(links) && /fromAddress: signer\.publicKey\(\),/.test(sendPage) && /fromAddress: p\.signed\.source,/.test(sendPage));
+    ok("every record is written with its funding account: a link's from the signed deposit, a direct pay's from the signed payment",
+      /from: ctx\.from,\s*fromAddress: p\.sender,/.test(links) && /fromAddress: p\.signed\.source,/.test(links) && /pendingPayRecord\(p, \{/.test(sendPage));
     ok("both link creators hand the signer's own account to onPrepared as the sender",
       (drop.match(/await opts\.onPrepared\?\.\(\{\s*link: url,\s*linkHex,\s*sender,/g) ?? []).length === 2 && (drop.match(/const sender = opts\.signer\.publicKey\(\);/g) ?? []).length >= 2);
   }
