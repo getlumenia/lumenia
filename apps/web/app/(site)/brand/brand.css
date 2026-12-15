@@ -139,7 +139,7 @@
 
 /* ---- The menu beside the chapters -------------------------------------------------------- */
 .br-body { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: clamp(28px, 4vw, 72px); align-items: start }
-.br-rail { position: sticky; top: 104px; display: grid; gap: 18px; padding-top: clamp(40px, 5vw, 72px) }
+.br-rail { position: sticky; top: 84px; display: grid; gap: 18px; margin-top: clamp(40px, 5vw, 72px) }
 .br-rail ol { display: grid; gap: 1px; margin-left: -12px }
 .br-rail li a { display: block; padding: 6px 12px; border-radius: 9px; font-size: 14.5px; font-weight: 500; color: var(--pw-muted); text-decoration: none; transition: color .18s, background .18s }
 .br-rail li a:hover { color: var(--pw-ink) }
@@ -148,7 +148,7 @@
 .br-rail-kit:hover { text-decoration: underline; text-underline-offset: 4px }
 @media (max-width: 1080px) {
   .br-body { display: block }
-  .br-rail { z-index: 20; top: 66px; display: block; padding: 10px 0; margin-inline: calc(clamp(20px, 4vw, 64px) * -1); border-bottom: 1px solid var(--pw-line);
+  .br-rail { z-index: 20; top: 66px; display: block; padding: 10px 0; margin: 0 calc(clamp(20px, 4vw, 64px) * -1); border-bottom: 1px solid var(--pw-line);
     /* Solid, and the strip above it too, up to the top of the screen: what passes behind would show around the site's menu. */
     background: var(--pw-paper); box-shadow: 0 -33px 0 var(--pw-paper), 0 -66px 0 var(--pw-paper) }
   .br-open { padding-bottom: 72px }
