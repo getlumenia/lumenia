@@ -167,7 +167,7 @@ function shortName(name: string): string {
 warmLedger();
 
 export default function SendPage() {
-  const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot, network } =
+  const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot, network, onItsMoney } =
     useWallet();
   const router = useRouter();
   const [balance, setBalance] = useState<string | null>(null);
@@ -482,6 +482,7 @@ export default function SendPage() {
   }
 
   async function sendOnce() {
+    if (!onItsMoney()) return; // another tab switched networks: this page is being drawn again
     clearAnswer();
     // Validate the ROUNDED amount — "0.001" parses > 0 but formats to "0.00",
     // which the ledger (and /r's parser) rejects. The guard must see what ships.

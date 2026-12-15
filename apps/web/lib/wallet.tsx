@@ -203,6 +203,11 @@ interface WalletState {
   /** Switch this device's active network (mainnet only sticks if approved + configured); reloads. */
   switchNetwork: (id: NetworkId) => void;
   /**
+   * Is this page still about the money it was drawn for? False when another tab has switched since: the
+   * page is then drawn again, and whoever asked must not go on. getSigner asks it by itself.
+   */
+  onItsMoney: () => boolean;
+  /**
    * Make another account on this device the active one — the account the app IS: shown, sent from,
    * and where incoming links consolidate. Reloads, for the same reason switchNetwork does: an
    * unlocked seed belongs to the account it was unlocked for, and every money module reads the
@@ -281,9 +286,34 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // The signing half of this provider, fetched once the first picture is up (lib/on-demand.ts).
   useEffect(() => warmWalletKeys(), []);
 
+  /* ONE FLAG, MANY TABS. Which money the app is on is one flag of this browser, read whenever something
+     is built or sent, and only the tab that switches it is drawn again. A tab left open on practice money
+     then sent real dollars under "This is practice money", with the amount typed for the other. So a page
+     remembers what it was drawn for and is drawn again before anything is signed, and as soon as somebody
+     looks at it. The first question sets it, because a child's effect can ask before the one below runs. */
+  const drawnFor = useRef<NetworkId | null>(null);
+  const onItsMoney = useCallback((): boolean => {
+    const now = activeNetwork().id;
+    drawnFor.current ??= now;
+    if (drawnFor.current === now) return true;
+    toastAfterReload(now === "public" ? "You're on real money now." : "You're on practice money now.");
+    window.location.reload();
+    return false;
+  }, []);
+  useEffect(() => {
+    const look = () => void (document.visibilityState === "visible" && onItsMoney());
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("storage", look); // another tab wrote something; asking costs one read
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("storage", look);
+    };
+  }, [onItsMoney]);
+
   // Reflect the device's chosen network once mounted (localStorage is client-only, not at SSR).
   useEffect(() => {
     const id = activeNetwork().id;
+    drawnFor.current = id;
     setNetworkState(id);
     /* ARRIVING on real money unacknowledged gets the warning too. The switch below was the only
        place it showed, and two ways onto real money never pass through it: a mainnet claim (the
@@ -501,6 +531,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const getSigner = useCallback(async (opts?: { movesMoney?: boolean }): Promise<Signer> => {
     if (!account) throw new Error("no local account");
+    if (!onItsMoney()) return new Promise<never>(() => {}); // this page is being drawn again: nothing of it goes on
     const onMainnet = activeNetwork().id === "public";
     /* THE PILOT'S PRECONDITION, WHERE MONEY LEAVES. With the pilot retired the sponsor admits every
        wallet, and the lock-AND-backup rule used to run only inside switchNetwork(): a mainnet claim,
@@ -556,7 +587,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       throw new Error("unlocked key does not match this account");
     }
     return signer;
-  }, [account]);
+  }, [account, onItsMoney]);
 
   const secureRecovery = useCallback(
     async (
@@ -603,6 +634,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   /** An account brought here may hold real dollars this browser knows nothing of (lib/restored-money.ts). */
   const openOnRealMoney = useCallback(async (pub: string, active: boolean): Promise<void> => {
     if (!(await openOnItsMoney(pub, active))) return;
+    drawnFor.current = "public";
     setNetworkState("public");
     // Arriving there unacknowledged gets the warning, as on a fresh start (the mount effect above).
     const plan = mainnetWarningPlan({ trigger: "mount", network: "public", seen: mainnetWarningSeen() });
@@ -962,6 +994,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         autoLockMinutes,
         setAutoLockMinutes,
         switchNetwork,
+        onItsMoney,
         switchAccount,
         createAccount,
         forgetAccount,
