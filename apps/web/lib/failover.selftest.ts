@@ -1092,6 +1092,8 @@ async function main(): Promise<void> {
   secondary.used.set("5", "34".repeat(32));
   const overtaken = await horizon.loadSubmitOutcome(refusedPayment, testnet);
   ok("...unless the second provider shows which other transaction used its number: that is a record, and the payment is dead", overtaken === "failed", overtaken);
+  const unsure = await thrown(() => horizon.holdDollarsAnywhere([sponsorKey.publicKey()]));
+  ok("lib/horizon.ts holdDollarsAnywhere: with the primary away nobody says that an account about to lose its key is empty", unsure !== undefined && secondary.count(`GET ${PREFIX}/accounts/${sponsorKey.publicKey()} `) === 0, String(unsure));
   const plainList = await failoverFetch(`${testnet.horizonUrl}/accounts/${sponsorKey.publicKey()}/transactions?limit=200`).then((r) => r.status, () => "thrown");
   ok("...and every other caller of that list still has it from the primary alone (rule 8)", plainList !== 200, String(plainList));
 
