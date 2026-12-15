@@ -102,9 +102,11 @@ run once on each of those (`--block`), judges it with the rules below and pages.
 
 An answer counts only for what it covers: the endpoint has to serve the right network, a node that is a few
 ledgers behind is believed up to the ledger it has seen, and a ledger the monitor could not judge, or whose
-page did not go out, waits for the next run. The checkpoint that `oz-liveness.sh` watches moves only when
-nothing is open. A host that was away for more than the RPC's seven days is told so by name
-(`oz-monitor-lost`), because those ledgers can only be read by hand.
+page did not go out, waits and is tried again (every run for an hour, then once an hour for a day, then every
+six hours). The checkpoint that `oz-liveness.sh` watches moves only when nothing is open. A host that was away
+for more than the RPC's seven days goes on where the RPC begins, and a page (`oz-monitor-lost`) names the
+ledgers that can only be read by hand. A change of the escrow's code that the monitor did not match is paged
+by the follower itself.
 
 Two reasons the monitor is not left to its own loop:
 
@@ -242,9 +244,9 @@ for a ledger the monitor has to judge; on most days there is none.
 
 ### Testing a rule against a past ledger
 
-`second-watcher/install.sh` runs `--check` on the host. Past ledgers are replayed through the follower,
-with its place kept somewhere else and `--dry-run`, so that a page is printed into the monitor's log and
-not sent:
+`second-watcher/install.sh` runs `--check` on the host. Past ledgers are replayed through the follower with
+`--dry-run`: it prints the page instead of sending it, and writes down neither a place nor a checkpoint. It
+wants a `--state-dir` without a place in it:
 
 ```bash
 set -a; . ~/etc/oz.env; set +a      # only if oz.env holds no URL with & or ; in it
