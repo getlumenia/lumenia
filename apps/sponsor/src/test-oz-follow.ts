@@ -18,9 +18,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { MAX_ANSWER, oneLedger, restored, startRelay, textWithin } from "./lib/oz-relay.js";
-import { couldMatch, EDGE, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, STALE_AFTER_MS, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
+import { couldMatch, due, EDGE, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, STALE_AFTER_MS, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
 
 let pass = 0;
 let fail = 0;
@@ -87,7 +87,7 @@ const rpcOf =
       return full as T;
     };
     if (method === "getNetwork") return answer({ passphrase: c.passphrase ?? "Test SDF Network ; September 2015" });
-    if (method === "getHealth") return answer({ latestLedger: c.latest, oldestLedger: c.oldest, ...(c.closed === undefined ? {} : { latestLedgerCloseTime: String(c.closed) }) });
+    if (method === "getHealth") return answer({ latestLedger: c.latest, oldestLedger: c.oldest, latestLedgerCloseTime: String(c.closed ?? 0) });
     if (method === "getLedgerEntries") {
       const keys = (params as { keys: string[] }).keys;
       const entries = keys.flatMap((k) => {
@@ -128,6 +128,22 @@ async function main(): Promise<void> {
   const who = Address.fromString(SPONSOR).toScVal().toXDR("base64");
   const topics = out.filters.flatMap((q) => q.topics ?? []);
   check("the asset contracts are asked only about what leaves the sponsor", topics.length === 2 && topics.every((t) => t[1] === who) && topics.some((t) => t[0] === symbol("transfer") && t.length === 4) && topics.some((t) => t[0] === symbol("burn") && t.length === 3), JSON.stringify(topics));
+  const OTHER = Keypair.random().publicKey();
+  const two = rules(OUTFLOW);
+  two.match_conditions.events = [...two.match_conditions.events!, ...two.match_conditions.events!.map((e) => ({ ...e, expression: (e.expression ?? "").replace(SPONSOR, OTHER) }))];
+  const both = lookOf(OUTFLOW, two).filters.flatMap((q) => q.topics ?? []);
+  check("two accounts in one outflow rule (an old and a new sponsor) are asked about by name as well", both.length === 4 && new Set(both.map((t) => t[1])).size === 2, JSON.stringify(both));
+  const half = rules(OUTFLOW);
+  half.match_conditions.events = [...half.match_conditions.events!, { signature: "transfer(Address,Address,String,I128)" }];
+  const halfSaid = ((): string => {
+    try {
+      lookOf(OUTFLOW, half);
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  })();
+  check("a rule file that names an account in some of its rules only is refused: it would be asked about every transfer", halfSaid.includes("some of its rules only"), halfSaid);
   const noContract = (() => {
     try {
       lookOf("x.json", { name: "x", networks: [], addresses: [], match_conditions: {} });
@@ -215,7 +231,7 @@ async function main(): Promise<void> {
     r = await follow(rpcOf(chain({ lacking: { [method]: field } })), [gov], start, fine, 34);
     check(`${method} without "${field}" is no answer, and the place stays`, r.state.last === 4000 && !r.caughtUp && (r.why ?? "").includes(method), r.why);
   }
-  for (const field of ["latestLedger", "oldestLedger"]) {
+  for (const field of ["latestLedger", "oldestLedger", "latestLedgerCloseTime"]) {
     const said = await follow(rpcOf(chain({ lacking: { getHealth: field } })), [gov], start, fine, 34).catch((e: Error) => e.message);
     check(`getHealth without "${field}" ends the run`, typeof said === "string" && said.includes("getHealth"), String(said));
   }
@@ -225,7 +241,31 @@ async function main(): Promise<void> {
   r = await follow(rpcOf(chain({ closed: (noon - 6000) / 1000 })), [gov], start, fine, noon);
   check("...and one that closed seconds ago is fine", r.caughtUp && r.why === undefined, r.why);
   r = await follow(rpcOf(chain({ latest: 3500 })), [gov], start, fine, 35);
-  check("an RPC behind the place of the last run: said, and the place stays", !r.caughtUp && r.state.last === 4000 && (r.why ?? "").includes("behind 4000"), r.why);
+  check("an RPC behind the place of the last run: said, and the place stays", !r.caughtUp && r.state.last === 4000 && (r.why ?? "").includes("behind 4000") && !(r.why ?? "").includes("reset"), r.why);
+  r = await follow(rpcOf(chain({ latest: 900 })), [gov], start, fine, 36);
+  check("...and one that is far behind it is asked whether the network was reset", r.state.last === 4000 && (r.why ?? "").includes("reset?"), r.why);
+  seen = [];
+  r = await follow(rpcOf(chain({ events: [at(4100, ESCROW, [symbol("upgrade_proposed")])], lacking: { getLedgerEntries: "entries" } })), [gov], start, noting, 37);
+  check("while the second question gets no answer, what the first one found is judged all the same", seen.join() === "gov 4100" && r.state.last === 4000 && !r.caughtUp, `${seen.join()} ${r.why}`);
+  seen = [];
+  const outOnly: FollowState = { last: 4000, files: { [GOVERNANCE]: 5000, [OUTFLOW]: 4250 }, waiting: [] };
+  r = await follow(rpcOf(chain({ ...busy, calls: [] })), [gov], outOnly, noting, 38);
+  check("a rule file that is missing for a run keeps its place, and the run says so", r.state.files?.[OUTFLOW] === 4250 && !r.caughtUp && (r.why ?? "").includes(`${OUTFLOW} was followed up to ledger 4250 and is not there now`), r.why);
+  r = await follow(rpcOf(chain({ ...busy, calls: [] })), [gov, out], r.state, noting, 39);
+  check("...so nothing is passed over when it is back", r.caughtUp && seen.join() === "out 4300", seen.join());
+
+  console.log("\n[3d] a change of the escrow's code that no rule matched");
+  const changed = chain({ events: [{ ...at(4200, ESCROW, [symbol("executable_update")]), system: true }] });
+  const blind: Judge = async () => ({ ok: true, matches: 0 });
+  r = await follow(rpcOf(changed), [gov], start, blind, 70);
+  check("is handed back, not passed over with '0 matches'", r.unmatched.length === 1 && r.unmatched[0]!.ledger === 4200 && !r.caughtUp);
+  r = await follow(rpcOf(changed), [gov], start, noting, 71);
+  check("one that a rule matched is the monitor's to page", r.unmatched.length === 0 && r.caughtUp);
+  r = await follow(rpcOf(changed), [gov], start, async () => ({ ok: false, matches: 0, why: "x" }), 72);
+  r = await follow(rpcOf(changed), [gov], r.state, blind, 73);
+  check("it is still known for one when the ledger had to wait", r.unmatched.length === 1 && r.state.waiting.length === 0, JSON.stringify(r.state));
+  r = await follow(rpcOf(chain({ events: [at(4200, ESCROW, [symbol("paused")])] })), [gov], start, blind, 74);
+  check("another event without a match is not called a change of code", r.unmatched.length === 0 && r.caughtUp);
 
   console.log("\n[3c] a run that gets only half of its answers keeps that half");
   const long = { latest: 100_000, events: [at(10_000, ESCROW, [symbol("paused")]), at(90_000, ESCROW, [symbol("unpaused")]), leaves(80_000, 9n)] };
@@ -272,6 +312,26 @@ async function main(): Promise<void> {
   r = await follow(rpcOf(kept), [gov], { last: 7000, waiting: [waitingTwo.waiting[1]!] }, fine, 15, { timeUp: () => left-- <= 0 });
   check("when the time is up the rest stays on the list, no try counted", r.judged.length === 1 && r.state.waiting.length === 1 && r.state.waiting[0]!.ledger === 4200 && r.state.waiting[0]!.tries === 3 && !r.caughtUp);
 
+  const written: FollowState[] = [];
+  let given: number[] = [];
+  const dies: Judge = async (_, ledger) => {
+    given.push(ledger);
+    if (ledger === 4100) throw new Error("the run is killed");
+    return { ok: true, matches: 1 };
+  };
+  const twoLedgers = chain({ events: [at(4100, ESCROW, [symbol("paused")]), at(4200, ESCROW, [symbol("unpaused")])] });
+  const save = async (state: FollowState): Promise<void> => void written.push(JSON.parse(JSON.stringify(state)) as FollowState);
+  await follow(rpcOf(twoLedgers), [gov], start, dies, 16, { save }).catch(() => null);
+  check("the place and the list are written down before the first ledger is judged", written.length === 2 && written[0]!.last === 5000 && written[0]!.waiting.length === 2, JSON.stringify(written));
+  await follow(rpcOf(twoLedgers), [gov], written.at(-1)!, dies, 17, { save }).catch(() => null);
+  check("...with the try in hand counted, so a ledger that brings the run down is behind the others next time", given.join() === "4100,4200,4100", given.join());
+  const hour = 3_600_000;
+  const tried = (tries: number, ago: number): boolean => due({ file: GOVERNANCE, ledger: 1, since: 0, tries, tried: 100 * hour - ago }, 100 * hour);
+  check("a ledger that keeps failing is tried every run for an hour, then once an hour, then every six hours", tried(11, 1) && !tried(12, hour / 2) && tried(12, hour) && !tried(36, 2 * hour) && tried(36, 6 * hour));
+  given = [];
+  r = await follow(rpcOf(chain()), [gov], { last: 5000, waiting: [{ file: GOVERNANCE, ledger: 4100, since: 1, tries: 40, tried: 99 * hour }] }, async (_, l) => (given.push(l), { ok: true, matches: 1 }), 100 * hour);
+  check("...and until then it stays on the list without a word to the monitor", given.length === 0 && r.state.waiting.length === 1 && !r.caughtUp, JSON.stringify(r.state));
+
   console.log("\n[5] reading the monitor's verdict (v1.7.0 exits 0 even when a page could not be sent)");
   const good = "2026-12-15T19:00:00Z  INFO Monitor execution completed successfully\n  INFO =========== Execution Results ===========\n  INFO test_monitor_execution: openzeppelin_monitor: Found matches, total: 2\n";
   check("finished, two matches", JSON.stringify(readVerdict(0, good)) === JSON.stringify({ ok: true, matches: 2 }));
@@ -280,13 +340,20 @@ async function main(): Promise<void> {
   check("another error", !readVerdict(0, `ERROR something else\n${good}`).ok);
   check("a ledger it could not fetch (it ends with 1)", !readVerdict(1, "Error: Failed to get block 7").ok && !readVerdict(null, good).ok);
   check("silence is not a verdict", !readVerdict(0, "").ok);
-  const refusedBy = rpcAt("https://rpc.example/secret-key", (async () => new Response(JSON.stringify({ error: { message: "no" } }))) as typeof fetch);
+  const refusedBy = rpcAt("https://rpc.example/secret-key", { fetchImpl: (async () => new Response(JSON.stringify({ error: { message: "no" } }))) as typeof fetch });
   let message = "";
   await refusedBy("getHealth").catch((e: Error) => (message = e.message));
   check("an error never shows the RPC's address", message === "getHealth: no");
-  const endless = rpcAt("https://rpc.example/secret-key", (async () => new Response("x".repeat(5000))) as typeof fetch, 1000, 4999);
+  const endless = rpcAt("https://rpc.example/secret-key", { fetchImpl: (async () => new Response("x".repeat(5000))) as typeof fetch, most: 4999 });
   await endless("getEvents").catch((e: Error) => (message = e.message));
   check("an answer that never ends is cut off", message === "getEvents: HTTP 200, cut off", message);
+  const waits: number[] = [];
+  let busyFor = 2;
+  const later = rpcAt("https://rpc.example/secret-key", { fetchImpl: (async () => (busyFor-- > 0 ? new Response("later", { status: 429, headers: { "retry-after": "1" } }) : new Response('{"result":{"ok":1}}'))) as typeof fetch, wait: async (ms) => void waits.push(ms) });
+  check("an RPC that says 'later' (HTTP 429) is asked again after the time it names", ((await later("getEvents")) as { ok: number }).ok === 1 && waits.join() === "1000,1000", waits.join());
+  busyFor = 99;
+  await later("getEvents").catch((e: Error) => (message = e.message));
+  check("...three times, and then it is an answer that did not come", message === "getEvents: HTTP 429, not JSON" && busyFor === 95 && waits.length === 5, `${message} ${busyFor} ${waits.length}`);
 
   console.log("\n[6] the address the monitor is given: today's answers, with the one field v1.7.0 insists on");
   const today = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { events: [{ id: "1", ledger: 7 }, { id: "2", inSuccessfulContractCall: false }], cursor: "c", latestLedger: 9 } });
@@ -314,7 +381,7 @@ async function main(): Promise<void> {
 
   console.log("\n[7] the command itself");
   const home = mkdtempSync(join(tmpdir(), "oz-follow-"));
-  const answers = chain({ latest: 4110, events: [at(4100, ESCROW, [symbol("paused")])] });
+  const answers = chain({ latest: 4110, closed: Math.floor(Date.now() / 1000), events: [at(4100, ESCROW, [symbol("paused")])] });
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -333,7 +400,7 @@ async function main(): Promise<void> {
     symlinkSync(join(NETWORKS, "stellar_testnet.json"), join(home, "oz/config/networks/stellar_testnet.json"));
     for (const f of [GOVERNANCE, OUTFLOW]) symlinkSync(join(MONITORS, f), join(home, "oz/config/monitors", f));
     const bin = join(home, "oz/bin/openzeppelin-monitor");
-    writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\ncurl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getEvents","params":{"startLedger":4100,"endLedger":4101,"filters":[{"type":"contract","contractIds":["${ESCROW}"]}],"pagination":{"limit":10}}}' "$LUMENIA_OZ_TESTNET_RPC_URL" | grep -q '"inSuccessfulContractCall":true' || { echo "ERROR missing field"; exit 1; }\necho "INFO Monitor execution completed successfully"\necho "INFO Found matches, total: 1"\n`);
+    writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\ncurl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getEvents","params":{"startLedger":'"$6"',"endLedger":'$(($6 + 1))',"filters":[{"type":"contract","contractIds":["${ESCROW}"]},{"type":"system","contractIds":["${ESCROW}"]}],"pagination":{"limit":10}}}' "$LUMENIA_OZ_TESTNET_RPC_URL" | grep -q '"inSuccessfulContractCall":true' || { echo "ERROR missing field"; exit 1; }\n[ -z "$LUMENIA_PAGE_DRY_RUN" ] || { echo "INFO started"; echo "[dry run] label oz-monitor-testnet"; echo "[dry run] title the page"; }\necho "INFO Monitor execution completed successfully"\nif [ -e "${home}/blind" ]; then echo "INFO Found matches, total: 0"; else echo "INFO Found matches, total: 1"; fi\n`);
     chmodSync(bin, 0o755);
     const run = (...more: string[]): Promise<{ code: number | null; out: string }> =>
       new Promise((ok) => {
@@ -359,6 +426,8 @@ globalThis.fetch = async (url, init) => {
 `);
     const pages = (): string => (existsSync(join(home, "github")) ? readFileSync(join(home, "github"), "utf8") : "");
     const checkpoint = join(home, "oz/data/stellar_testnet_last_block.txt");
+    const before = await run("--from", "4050", "--dry-run");
+    check("a replay prints the page and writes nothing down: no place, no checkpoint", before.code === 0 && before.out.includes("[dry run] title the page") && readdirSync(join(home, "state")).length === 0 && !existsSync(checkpoint), before.out);
     writeFileSync(join(home, "broken"), "");
     let ran = await run("--from", "4050");
     check("a page that did not go out: exit 1, the ledger waits, no checkpoint", ran.code === 1 && ran.out.includes("WAITS, its page did not go out") && !existsSync(checkpoint), ran.out);
@@ -366,12 +435,14 @@ globalThis.fetch = async (url, init) => {
     ran = await run();
     check("the next run sends it: exit 0 and the checkpoint is written", ran.code === 0 && existsSync(checkpoint) && readFileSync(checkpoint, "utf8") === "4110", ran.out);
     const asked = readFileSync(join(home, "asked"), "utf8").trim().split("\n");
-    check("the monitor was given that ledger, that rule file and that network", asked.length === 2 && asked.every((l) => l === `--monitor-path config/monitors/${GOVERNANCE} --network stellar_testnet --block 4100`), asked.join(" | "));
+    check("the monitor was given that ledger, that rule file and that network", asked.length === 3 && asked.every((l) => l === `--monitor-path config/monitors/${GOVERNANCE} --network stellar_testnet --block 4100`), asked.join(" | "));
     writeFileSync(checkpoint, "1");
     ran = await run("--dry-run");
     check("a dry run leaves the checkpoint alone, so a replay cannot hide a stall", ran.code === 0 && readFileSync(checkpoint, "utf8") === "1", ran.out);
     ran = await run();
-    check("and a quiet run asks the monitor nothing", ran.code === 0 && ran.out.includes("0 judged, 0 waiting") && readFileSync(join(home, "asked"), "utf8").trim().split("\n").length === 2, ran.out);
+    check("and a quiet run asks the monitor nothing", ran.code === 0 && ran.out.includes("0 judged, 0 waiting") && readFileSync(join(home, "asked"), "utf8").trim().split("\n").length === 3, ran.out);
+    ran = await run("--from", "4000");
+    check("--from beside a place that is there is refused, not ignored", ran.code === 1 && ran.out.includes("--from is for a first run"), ran.out);
     answers.down = true;
     ran = await run();
     check("an RPC that is away: exit 1, and the address is not in the log", ran.code === 1 && !ran.out.includes("127.0.0.1"), ran.out);
@@ -406,9 +477,33 @@ globalThis.fetch = async (url, init) => {
     ran = await run("--env-file", env);
     check("...once: the next run is quiet and the checkpoint moves", ran.code === 0 && pages() === told && readFileSync(checkpoint, "utf8") === "9000", `${ran.out} ${pages()}`);
 
-    writeFileSync(place, "{ half a fi");
+    Object.assign(answers, { latest: 9100, events: [{ ...at(9050, ESCROW, [symbol("executable_update")]), system: true }] });
+    writeFileSync(join(home, "blind"), "");
+    ran = await run("--env-file", env);
+    check("a change of the escrow's code that the monitor did not match is paged by the follower itself", ran.code === 1 && pages().includes("The escrow's code changed on testnet, and no rule matched") && pages().includes("ledger 9050 (lumendrop_governance)") && readFileSync(checkpoint, "utf8") === "9000", `${ran.out} ${pages().slice(told.length)}`);
+    ran = await run("--env-file", env);
+    check("...once, and the checkpoint moves again", ran.code === 0 && pages().split("no rule matched").length === 2 && readFileSync(checkpoint, "utf8") === "9100", ran.out);
+    rmSync(join(home, "blind"));
+
+    chmodSync(env, 0o644);
+    Object.assign(answers, { latest: 9200, events: [at(9150, ESCROW, [symbol("paused")])] });
+    ran = await run("--env-file", env);
+    check("a pager file the tools refuse does not stop the rules", ran.code === 1 && ran.out.includes("no pager:") && ran.out.includes("ledger 9150, lumendrop_governance: 1 match") && readFileSync(checkpoint, "utf8") === "9200", ran.out);
+    chmodSync(env, 0o600);
+
+    Object.assign(answers, { latest: 19_000, oldest: 18_000, events: [] });
     ran = await run();
-    check("a damaged place is named, and not started over in silence", ran.code === 1 && ran.out.includes("oz-follow-testnet.json is damaged") && readFileSync(place, "utf8") === "{ half a fi", ran.out);
+    ran = await run();
+    check("without a pager what is lost stays to be told, and the checkpoint waits for that", ran.code === 1 && ran.out.includes("was never tried on ledgers 9201 to") && readFileSync(checkpoint, "utf8") === "9200", ran.out);
+
+    for (const odd of ["{ half a fi", "null", "{}", '{"last":"4940","waiting":[]}', '{"last":4940,"waiting":[{}]}', '{"last":4940,"waiting":[],"files":{"x":null}}']) {
+      writeFileSync(place, odd);
+      ran = await run();
+      check(`a place that is not one is named, and not started over in silence: ${odd}`, ran.code === 1 && ran.out.includes("oz-follow-testnet.json is damaged") && readFileSync(place, "utf8") === odd, ran.out);
+    }
+    rmSync(join(home, "oz/config/networks/stellar_testnet.json"));
+    ran = await run();
+    check("nothing linked is a fault, not a quiet run", ran.code === 1 && ran.out.includes("nothing is followed"), ran.out);
   } finally {
     server.close();
     rmSync(home, { recursive: true, force: true });
