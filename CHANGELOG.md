@@ -45,9 +45,10 @@ Workers followed from commit `46afaf4`.
 - **A new brand page**, `/brand`: thirteen chapters on the logo, the messenger, colours, type, icons,
   pictures, the product's screens, motion, words and ready-made posts. Its 91 files can be taken one by
   one or as one ZIP, and colours and thin icons are copied at a press.
-- **`ops/mainnet-owner.sh check FILE`** says what an envelope does, whose signatures it carries and
-  whether it is ready to send. It reads only. The script has a suite of its own now
-  (`test:mainnet-owner`, 31 offline checks against a stand-in ledger).
+- **`ops/mainnet-owner.sh sign`** takes the owner through both signatures of an envelope and sends it,
+  and `check FILE` says what an envelope does, whose signatures it carries and whether it is ready to
+  send. The script has a suite of its own now (`test:mainnet-owner`, 44 offline checks against a
+  stand-in ledger).
 - **The upgrade rehearsal on the two released files.** Downloaded from the releases and checked against
   their pins and attestations, they were walked through on the mainnet escrow's state of 19:19:53 UTC:
   0.3.0 in one step, 0.4.0 proposed, refused one second early and installed at its notice, and the three
@@ -82,8 +83,13 @@ Workers followed from commit `46afaf4`.
 - **The owner's script called an empty file an envelope to sign** when the build or the simulation had
   been refused. `send` also noticed neither a single signature, nor the same key twice, nor a key that is
   not the owner's, nor an install the mainnet Worker had not been told about, which would have halted
-  the sponsor. It refuses all of them now. Nothing had been signed with it on mainnet
-  (`security/REMEDIATION_LOG.md`, PK-80).
+  the sponsor. It refuses all of them now, and a signature made for another network too. Nothing had been
+  signed with it on mainnet (`security/REMEDIATION_LOG.md`, PK-80).
+- **The second watcher could pass a ledger over** when the node that answered was a few ledgers behind,
+  when an endpoint served the other network, or when an install that emits nothing was followed by another
+  change. It had missed nothing (`security/REMEDIATION_LOG.md`, PK-83).
+- **The address on the brand page and in the code of conduct receives mail.** The one they named had never
+  been set up, and a letter to it came back (pull request #82).
 - **The risk page says where links cannot come back by themselves yet.** The mainnet service reports its
   list of links to return since that evening, and the page would have read as if the contract there could
   return them.
