@@ -1,0 +1,224 @@
+/**
+ * Claim-lost self-test: a claim that paid, and a page that never saw it happen.
+ *
+ * The line dies while the claim runs, the page is reloaded, or the browser repeats the POST by itself
+ * and hands the page only the second answer: a refusal, because the escrow had paid the first. The real
+ * claim path (lib/lumendrop.ts claimV2ToSponsoredAccount) runs here over a small ledger, an RPC, a
+ * Horizon and a relayer of this file's own, the relayer as it is today and as it was before it
+ * remembered what it sent (apps/sponsor/src/lib/claim-lock.ts).
+ *
+ *   [a] the claim that just paid: whatever the last answer was, it is told as paid
+ *   [b] what must stay a failure
+ *   [c] the link opened or tapped again after a lost answer
+ *
+ * RUN: pnpm --filter @lumenia/web test:claimlost   (offline, no keys, no network)
+ */
+import {
+  Account, Asset, BASE_FEE, Horizon, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, rpc, xdr,
+  type FeeBumpTransaction, type Transaction,
+} from "@stellar/stellar-sdk";
+
+let passed = 0;
+let failed = 0;
+function ok(label: string, cond: boolean, detail: unknown = ""): void {
+  if (cond) passed++;
+  else failed++;
+  console.log(`  ${cond ? "ok  " : "FAIL"} ${label}${cond ? "" : `  (${typeof detail === "string" ? detail : JSON.stringify(detail)})`}`);
+}
+
+/* A deployment that serves both networks, set before lib/network.ts reads it. */
+const SPONSOR = "https://sponsor.claim-lost.test";
+const HORIZON = { testnet: "https://horizon-practice.claim-lost.test", public: "https://horizon-real.claim-lost.test" };
+process.env.NEXT_PUBLIC_HORIZON = HORIZON.testnet;
+process.env.NEXT_PUBLIC_SPONSOR_URL = SPONSOR;
+process.env.NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET = StrKey.encodeContract(Buffer.alloc(32, 9));
+process.env.NEXT_PUBLIC_SPONSOR_URL_MAINNET = SPONSOR;
+process.env.NEXT_PUBLIC_HORIZON_MAINNET = HORIZON.public;
+
+const storage = new Map<string, string>();
+(globalThis as unknown as { localStorage: unknown }).localStorage = {
+  getItem: (k: string) => storage.get(k) ?? null,
+  setItem: (k: string, v: string) => void storage.set(k, String(v)),
+  removeItem: (k: string) => void storage.delete(k),
+};
+
+const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+const TX = "ab".repeat(32);
+
+/** One escrow, the accounts on one ledger, and what a relayer says to the claim posts. */
+interface World {
+  drop: { amount: bigint; claimed: boolean } | null;
+  pool: { slots: number; claimed: number; share: bigint } | null;
+  usd: Map<string, bigint>;
+  /** The status of the one transaction a 202 names. */
+  tx: "SUCCESS" | "FAILED" | "NOT_FOUND";
+  opened: number;
+  posts: string[];
+  relay: (payout: string, pay: () => void) => Response | "dead";
+}
+let w: World;
+const fresh = (over: Partial<World> = {}): World => ({ drop: { amount: 10_000_000n, claimed: false }, pool: null, usd: new Map(), tx: "SUCCESS", opened: 0, posts: [], relay: () => json(500, {}), ...over });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function pay(payout: string): void {
+  if (w.pool) {
+    w.pool.claimed++;
+    w.usd.set(payout, (w.usd.get(payout) ?? 0n) + w.pool.share);
+  } else if (w.drop) {
+    w.drop.claimed = true;
+    w.usd.set(payout, (w.usd.get(payout) ?? 0n) + w.drop.amount);
+  }
+}
+
+async function main(): Promise<void> {
+  const network = await import("./network");
+  const ld = await import("./lumendrop");
+  const { classifyClaimError } = await import("./claim-error");
+  const net = network.testnetConfig();
+  const sponsor = Keypair.random();
+  const sender = Keypair.random().publicKey();
+  const usdc = new Asset("USDC", network.USDC_ISSUER.testnet);
+  const expiry = BigInt(Math.floor(Date.now() / 1000) + 86_400);
+
+  const simulated = (retval: xdr.ScVal) => ({ _parsed: true, id: "1", latestLedger: 1, events: [], minResourceFee: "100", result: { auth: [], retval } }) as unknown as rpc.Api.SimulateTransactionResponse;
+  rpc.Server.prototype.getAccount = (async (a: string) => new Account(a, "1")) as typeof rpc.Server.prototype.getAccount;
+  rpc.Server.prototype.getTransaction = (async () => ({ status: w.tx })) as unknown as typeof rpc.Server.prototype.getTransaction;
+  rpc.Server.prototype.simulateTransaction = (async (tx: Transaction | FeeBumpTransaction) => {
+    const op = ("innerTransaction" in tx ? tx.innerTransaction : tx).operations[0] as Operation.InvokeHostFunction;
+    const fn = op.func.invokeContract().functionName().toString();
+    if (fn === "get_drop" && w.drop) return simulated(nativeToScVal({ sender, amount: w.drop.amount, expiry, claimed: w.drop.claimed }));
+    if (fn === "get_pool" && w.pool)
+      return simulated(nativeToScVal({ sender, amount_per: w.pool.share, remaining: BigInt(w.pool.slots - w.pool.claimed) * w.pool.share, slots: w.pool.slots, claimed: w.pool.claimed, expiry }));
+    return simulated(xdr.ScVal.scvVoid());
+  }) as typeof rpc.Server.prototype.simulateTransaction;
+  const readAt: string[] = [];
+  Horizon.Server.prototype.loadAccount = (async function (this: Horizon.Server, id: string) {
+    const url = this.serverURL.toString();
+    readAt.push(url);
+    const held = url.startsWith(HORIZON.public) ? realMoney.get(id) : w.usd.get(id);
+    const issuer = network.USDC_ISSUER[url.startsWith(HORIZON.public) ? "public" : "testnet"];
+    return { balances: [{ asset_code: "USDC", asset_issuer: issuer, balance: `${(held ?? 0n) / 10_000_000n}.${String((held ?? 0n) % 10_000_000n).padStart(7, "0")}` }] };
+  }) as unknown as typeof Horizon.Server.prototype.loadAccount;
+  const realMoney = new Map<string, bigint>();
+  Horizon.Server.prototype.submitTransaction = (async () => ({ hash: TX, successful: true })) as unknown as typeof Horizon.Server.prototype.submitTransaction;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = JSON.parse(String(init?.body ?? "{}")) as { recipientPublicKey?: string; payout?: string };
+    if (url === `${SPONSOR}/create-account`) {
+      w.opened++;
+      const me = body.recipientPublicKey!;
+      const tx = new TransactionBuilder(new Account(sponsor.publicKey(), "5"), { fee: BASE_FEE, networkPassphrase: net.passphrase })
+        .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: me, source: sponsor.publicKey() }))
+        .addOperation(Operation.createAccount({ destination: me, startingBalance: "0", source: sponsor.publicKey() }))
+        .addOperation(Operation.changeTrust({ asset: usdc, source: me }))
+        .addOperation(Operation.endSponsoringFutureReserves({ source: me }))
+        .setTimeout(180)
+        .build();
+      return json(200, { xdr: tx.toXDR() });
+    }
+    if (url === `${SPONSOR}/v2-claim`) {
+      w.posts.push(body.payout!);
+      const said = w.relay(body.payout!, () => pay(body.payout!));
+      if (said === "dead") throw new TypeError("Failed to fetch");
+      return said;
+    }
+    throw new Error(`unexpected request to ${url}`);
+  }) as typeof fetch;
+
+  /** What the relayer answered before it remembered its claims, and answers now. */
+  const refusedAsSpent = () => json(400, { error: "v2-claim simulation failed: HostError: Error(Contract, #3)" });
+  const masked = () => json(400, { error: "request failed", ref: "k1" });
+  const lastShareGone = () => json(400, { error: "group-claim-failed: drop-empty" });
+  const remembered = () => json(202, { hash: TX, confirmed: false });
+
+  const tap = async (link: Keypair, group = false, kept: string[] = []) => {
+    try {
+      return await ld.claimV2ToSponsoredAccount({ linkSecret: link.secret(), sponsorUrl: SPONSOR, net, group, onAccountReady: (pk) => void kept.push(pk), hasKeyFor: async () => true });
+    } catch (e) {
+      return { kind: "failed" as const, why: classifyClaimError(e).kind, message: (e as Error).message };
+    }
+  };
+  const latchOf = (link: Keypair) => ld.readClaimLatch(hex(link.rawPublicKey()));
+
+  console.log("\n[a] the claim that just paid, told as paid whatever the last answer was");
+  for (const [name, world, answer, hash] of [
+    ["the browser's repeat, refused as already claimed", {}, refusedAsSpent, ""],
+    ["the same on real money's relayer, which gives no reason", {}, masked, ""],
+    ["the repeat, answered with the claim's own transaction", {}, remembered, TX],
+    ["a line that died before the answer", {}, () => "dead" as const, ""],
+    ["a pot's last share, the repeat told that nothing is left", { drop: null, pool: { slots: 2, claimed: 1, share: 5_000_000n } }, lastShareGone, ""],
+    ["the same, answered with the claim's own transaction", { drop: null, pool: { slots: 2, claimed: 1, share: 5_000_000n } }, remembered, TX],
+  ] as [string, Partial<World>, () => Response | "dead", string][]) {
+    w = fresh({ ...structuredClone(world), relay: (_payout, paid) => (paid(), answer()) });
+    const link = Keypair.random();
+    const kept: string[] = [];
+    const r = await tap(link, w.pool !== null, kept);
+    ok(`${name}: claimed`, r.kind === "claimed" && r.hash === hash && r.publicKey === kept[0] && w.opened === 1 && w.posts.length === 1, r);
+    ok("  ...and this phone remembers it as money that landed", latchOf(link)?.state === "taken" && latchOf(link)?.payout === kept[0]);
+  }
+
+  console.log("\n[b] what must stay a failure");
+  {
+    w = fresh({ relay: refusedAsSpent });
+    const refused = await tap(Keypair.random());
+    ok("refused, and the account it was for is empty: the refusal stands", refused.kind === "failed" && refused.message.includes("#3"), refused);
+    w = fresh({ relay: () => "dead" });
+    const link = Keypair.random();
+    const dead = await tap(link);
+    ok("a dead line and an empty account: not claimed, and the attempt is kept for the next look", dead.kind === "failed" && dead.why === "offline" && latchOf(link)?.state === "attempted", dead);
+    w = fresh({ drop: null, pool: { slots: 2, claimed: 1, share: 5_000_000n }, relay: () => "dead" });
+    const pot = Keypair.random();
+    await tap(pot, true);
+    const payout = latchOf(pot)!.payout;
+    w.usd.set(payout, 70_000_000n); // somebody paid this account meanwhile: it is this phone's home now
+    w.relay = lastShareGone;
+    const notMine = await tap(pot, true);
+    ok("money in an account an EARLIER attempt made proves nothing: it may have been paid by somebody else", notMine.kind === "failed" && w.opened === 1, notMine);
+  }
+
+  console.log("\n[c] opened or tapped again after a lost answer");
+  {
+    /** A claim that paid and whose answer never came, and nothing to see on the account at that moment. */
+    const lost = async (world: Partial<World> = {}) => {
+      const link = Keypair.random();
+      w = fresh({ ...world, relay: () => "dead" });
+      await tap(link, w.pool !== null);
+      pay(latchOf(link)!.payout);
+      return link;
+    };
+    const one = await lost();
+    w.relay = remembered;
+    const again = await tap(one);
+    ok("a spent link this phone had asked for: the relayer names the transaction, and it is this phone's money", again.kind === "claimed" && again.hash === TX && again.publicKey === latchOf(one)?.payout && latchOf(one)?.state === "taken", again);
+    ok("  ...no second account was opened for that", w.opened === 1);
+
+    const last = await lost({ drop: null, pool: { slots: 1, claimed: 0, share: 5_000_000n } });
+    w.relay = remembered;
+    const share = await tap(last, true);
+    ok("the same for the last share of a pot", share.kind === "claimed" && share.hash === TX, share);
+
+    const older = await lost();
+    w.relay = refusedAsSpent;
+    const unsaid = await tap(older);
+    ok("a relayer that remembers nothing: the link is called used, as before, and nothing is claimed for sure", unsaid.kind === "already-claimed" && latchOf(older)?.state === "attempted", unsaid);
+
+    const rival = Keypair.random();
+    w = fresh({ relay: () => "dead" });
+    await tap(rival);
+    w.drop!.claimed = true; // somebody else took it; this phone's own transaction failed
+    w.tx = "FAILED";
+    w.relay = remembered;
+    const beaten = await tap(rival);
+    ok("its own transaction failed and somebody else has the money: the link is used, not this phone's", beaten.kind === "already-claimed" && latchOf(rival)?.state === "attempted", beaten);
+
+    w = fresh({ drop: { amount: 10_000_000n, claimed: true } });
+    const stranger = await tap(Keypair.random());
+    ok("a spent link this phone never asked for: the relayer is not asked at all", stranger.kind === "already-claimed" && w.posts.length === 0, stranger);
+  }
+
+  console.log(`\n${failed === 0 ? "PASS" : "FAIL"} CLAIM LOST SELF-TEST ${passed}/${passed + failed}\n`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+void main();

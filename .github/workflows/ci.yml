@@ -125,7 +125,7 @@ jobs:
       # release once; the Worker itself reaches nothing but a server on the runner.
       - name: Sponsor in the Workers runtime (cancelled requests)
         run: node ops/counted.mjs apps/sponsor test:cancelled-request
-      - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + linkcheck + claimmeta + claimledger + claimhome + pilotaccess + linkreturn + refusedsends)
+      - name: Web self-tests (recovery + claimpw + receive + horizon + claimerr + suggest + txguard + money + cctp-web + group + swap + extseam + walletkit + agentmcp + linkprivacy + linkcheck + claimmeta + claimledger + claimhome + pilotaccess + linkreturn + refusedsends + claimlost)
         run: |
           node ops/counted.mjs apps/web test:recovery
           node ops/counted.mjs apps/web test:claimpw
@@ -156,6 +156,8 @@ jobs:
           node ops/counted.mjs apps/web test:linkreturn
           # A send the service refused and the ledger has after all: told, listed, and never paid twice.
           node ops/counted.mjs apps/web test:refusedsends
+          # A claim that paid and a page that never saw the answer: told as paid, and opened on its own network.
+          node ops/counted.mjs apps/web test:claimlost
           # SOW 3 D3: the claim screen's Base landing (checked against the sponsor's own parser) and the /safety page.
           node ops/counted.mjs apps/web test:base-landing
           node ops/counted.mjs apps/web test:safety

@@ -845,6 +845,7 @@ function claimSettleReaders(server: rpc.Server, payout: string, net: NetworkConf
 export type V2ClaimOutcome =
   | {
       kind: "claimed";
+      /** The transaction that paid it; "" when only the account could say that the money is there. */
       hash: string;
       publicKey: string;
       /* No seed here. The payout's key is handed to `onAccountReady` once, before the money moves,
@@ -1070,6 +1071,32 @@ export class PriorAttemptUnreadError extends Error {
   }
 }
 
+/** How long a spent link's own transaction is looked for: the escrow has shown its effect already. */
+const EARLIER_CLAIM_MS = 6_000;
+
+/**
+ * The transaction that paid a claim this phone asked for earlier, or null when none did or nobody can
+ * say. The relayer remembers what it sent for a link and a payout and answers the very same claim with
+ * it (apps/sponsor/src/lib/claim-lock.ts); the ledger says how that ended. Never a throw: the caller then
+ * says what the escrow said.
+ */
+async function earlierClaim(claim: Parameters<typeof claimV2>[0] & { net: NetworkConfig }, server: rpc.Server): Promise<string | null> {
+  try {
+    const { hash, confirmed } = await claimV2(claim);
+    if (confirmed) return hash;
+    const verdict = await settleUnconfirmedClaim(hash, claimSettleReaders(server, claim.payout, claim.net), {
+      acceptedAt: Date.now(),
+      timeboundMs: 0,
+      marginMs: EARLIER_CLAIM_MS,
+      // Its balance proves nothing here: an account made by an earlier attempt may have been paid since.
+      useBalance: false,
+    });
+    return verdict === "claimed" ? hash : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Zero a Keypair's secret material in place (W4). `rawSecretKey()` returns the Keypair's own seed
  * buffer in this SDK, so filling it wipes the seed; the expanded signing key sits in a private
@@ -1143,8 +1170,18 @@ export async function claimV2ToSponsoredAccount(opts: {
      drop that can never pay out must cost neither, however many times the button is pressed - and
      the answer carries WHICH escrow replied, because that is what the signature is bound to. */
   const { state, kind, comesBack } = await readClaimState(server, linkHex, Boolean(opts.group), net);
-  if (state === "expired") return { kind: state, link: kind, comesBack };
-  if (state !== "claimable") return { kind: state, link: kind };
+  if (state !== "claimable") {
+    /* SPENT, AND THIS PHONE ASKED FOR IT BEFORE. A claim whose answer was lost is the likeliest reason,
+       and "this link has already been used" was what the person read whose money it was. */
+    if (latch?.state === "attempted" && held && state !== "no-such-drop") {
+      const paid = await earlierClaim({ linkSecret: opts.linkSecret, payout: latch.payout, sponsorUrl: base, net, group: kind === "group" }, server);
+      if (paid !== null) {
+        writeClaimLatch(linkHex, { ...latch, state: "taken", link: kind });
+        return { kind: "claimed", hash: paid, publicKey: latch.payout, link: kind };
+      }
+    }
+    return state === "expired" ? { kind: state, link: kind, comesBack } : { kind: state, link: kind };
+  }
 
   /* RESUME rather than a second claim. Reusing the payout this device already presented makes a
      retry idempotent at the contract: it either lands, or the pool answers "this address already has
@@ -1247,6 +1284,17 @@ export async function claimV2ToSponsoredAccount(opts: {
     if (classifyClaimError(e).kind === "already-yours") {
       writeClaimLatch(linkHex, { state: "taken", payout: payoutPublic, link: kind, at: Date.now() });
       return { kind: "already-yours", publicKey: payoutPublic, link: kind };
+    }
+    /* A refusal answers ONE post, and a line that went dead answers none. The browser may have sent this
+       claim before by itself and kept that answer from us (postDeposit has the story), and then the
+       escrow refuses the second because it paid the first. The payout was made for this claim a moment
+       ago and nobody else knows it, so money in it is this claim's, whatever the last answer said. */
+    if (payout !== null) {
+      const usd = await loadPayoutUsd(payoutPublic, net);
+      if (usd !== null && usdcStroops(usd) > 0n) {
+        writeClaimLatch(linkHex, { state: "taken", payout: payoutPublic, link: kind, at: Date.now() });
+        return { kind: "claimed", hash, publicKey: payoutPublic, link: kind };
+      }
     }
     throw e;
   }
