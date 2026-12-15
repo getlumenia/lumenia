@@ -522,6 +522,7 @@
 @media (max-width: 760px) { .br-posts { gap: 22px } .br-posts ul { flex-wrap: wrap; gap: 22px var(--gap) } .br-posts li { flex: var(--r) 1 calc(var(--r) * 40vw); max-width: 100% } }
 .br-post { position: relative; display: block; margin-bottom: 10px; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px var(--pw-line) }
 .br-post img { display: block; width: 100%; height: auto }
+@media (hover: none) { .br-posts .br-get span { display: none } } /* it would cover the small ones; the chapter says to press */
 .br-posts b { display: block; font-size: 15px; font-weight: 600 }
 .br-posts small { display: block; max-width: 44ch }
 
