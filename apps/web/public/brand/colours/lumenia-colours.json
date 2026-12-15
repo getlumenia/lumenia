@@ -1,0 +1,120 @@
+{
+  "lumenia": {
+    "day": {
+      "paper": {
+        "$type": "color",
+        "$value": "#F5F3EF",
+        "$description": "Paper. The ground of every page."
+      },
+      "ink": {
+        "$type": "color",
+        "$value": "#1E1B22",
+        "$description": "Ink. Words."
+      },
+      "accent": {
+        "$type": "color",
+        "$value": "#6E5FCE",
+        "$description": "Periwinkle. What you can do, and what has arrived."
+      },
+      "surface": {
+        "$type": "color",
+        "$value": "#FBFAF8",
+        "$description": "Surface. Cards."
+      },
+      "accent-soft": {
+        "$type": "color",
+        "$value": "#E8E3F7",
+        "$description": "Soft. Tints."
+      },
+      "line": {
+        "$type": "color",
+        "$value": "#E5DFE8",
+        "$description": "Line. Edges."
+      },
+      "muted": {
+        "$type": "color",
+        "$value": "#67626E",
+        "$description": "Muted. The second voice."
+      },
+      "accent-hover": {
+        "$type": "color",
+        "$value": "#5F50C2",
+        "$description": "Deep. Under the pointer."
+      },
+      "accent-pressed": {
+        "$type": "color",
+        "$value": "#4E40A8",
+        "$description": "Pressed. Under the finger."
+      },
+      "on-accent": {
+        "$type": "color",
+        "$value": "#F6F4FD",
+        "$description": "Pale. Words on periwinkle."
+      }
+    },
+    "night": {
+      "paper": {
+        "$type": "color",
+        "$value": "#15121C",
+        "$description": "Night. The ground after dark."
+      },
+      "ink": {
+        "$type": "color",
+        "$value": "#EDEAF3",
+        "$description": "Pale ink. Words."
+      },
+      "accent": {
+        "$type": "color",
+        "$value": "#B7ACE8",
+        "$description": "Lavender. Periwinkle, lifted for the dark."
+      },
+      "surface": {
+        "$type": "color",
+        "$value": "#1D1926",
+        "$description": "Surface. Cards."
+      },
+      "accent-soft": {
+        "$type": "color",
+        "$value": "#2A2338",
+        "$description": "Soft. Tints."
+      },
+      "line": {
+        "$type": "color",
+        "$value": "#2C2536",
+        "$description": "Line. Edges."
+      },
+      "muted": {
+        "$type": "color",
+        "$value": "#A59DB2",
+        "$description": "Muted. The second voice."
+      },
+      "accent-hover": {
+        "$type": "color",
+        "$value": "#C7BEF0",
+        "$description": "Bright. Under the pointer."
+      },
+      "accent-pressed": {
+        "$type": "color",
+        "$value": "#A99CE0",
+        "$description": "Pressed. Under the finger."
+      },
+      "on-accent": {
+        "$type": "color",
+        "$value": "#1A1622",
+        "$description": "Dark ink. Words on lavender."
+      }
+    },
+    "signal": {
+      "warning": {
+        "$type": "color",
+        "$value": "#D98A2B",
+        "$description": "Amber. A warning."
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "#C4362B",
+        "$description": "Red. A problem."
+      }
+    }
+  }
+}
