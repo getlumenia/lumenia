@@ -1,7 +1,7 @@
 "use client";
 
 /** TypeTester: write something and see it in either face, at the size it will have. */
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 const FACES = [
   ["sentient", "Sentient"],
@@ -16,7 +16,16 @@ export function TypeTester() {
   const [text, setText] = useState("Money home, in a link.");
   const [face, setFace] = useState<string>("sentient");
   const [weight, setWeight] = useState(500);
-  const [size, setSize] = useState(72);
+  const [wanted, setSize] = useState(72);
+  // A short word at 140 px does not fit a phone, so the largest size follows the screen.
+  const [largest, setLargest] = useState(140);
+  useEffect(() => {
+    const fit = () => setLargest(Math.min(140, Math.floor(window.innerWidth * 0.17)));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  const size = Math.min(wanted, largest);
   const id = useId();
   const heavy = WEIGHTS[face].some(([w]) => w === weight) ? weight : WEIGHTS[face][0][0];
   return (
@@ -44,7 +53,7 @@ export function TypeTester() {
         )}
         <label className="br-range">
           <span>{size} px</span>
-          <input type="range" min={14} max={140} value={size} onChange={(e) => setSize(Number(e.target.value))} aria-label="Size" />
+          <input type="range" min={14} max={largest} value={size} onChange={(e) => setSize(Number(e.target.value))} aria-label="Size" />
         </label>
       </div>
       <textarea
@@ -54,7 +63,7 @@ export function TypeTester() {
         spellCheck={false}
         rows={2}
         data-face={face}
-        style={{ fontSize: `min(${size}px, 17vw)`, fontWeight: heavy }}
+        style={{ fontSize: size, fontWeight: heavy }}
       />
     </div>
   );
