@@ -6,7 +6,8 @@ The branch `sow3/open-findings` closes most of the rows the security review had 
 ([REMEDIATION_LOG.md](../../security/REMEDIATION_LOG.md)). Its Worker could be deployed only after the
 web it belongs to was live (a mailed sign-in link now carries its ticket after the `#`, which only the
 new pages read). It was merged on 2026-12-15 at 16:45 UTC (pull request #76, `5972b70`); the testnet Worker
-runs it since 16:50. Everything up to the last section is what it did before that.
+runs it since 16:50, and the mainnet Worker since 19:42 UTC that evening. Everything up to the last section
+is what it did before the merge.
 
 ## What was run, and what it is not
 
@@ -112,7 +113,8 @@ Over HTTP: `check:live-repeat` 12/12, `check:live-payout` 11/11, `check:live-rec
 
 Version `d1409c56`, deployed at 16:50:24 UTC from the merge commit, four minutes after the website. Its post-deploy
 check passed with the first full watchdog run at 17:00:21 ([deploy-check.md](deploy-check.md)). Now nothing is
-local but the browser: the shared sponsor, its hosted store, Cloudflare.
+local but the browser: the shared sponsor, its hosted store, Cloudflare. (At 19:39:46 UTC the same evening
+version `a34fc434` took its place: the same code, and two lines of settings more.)
 
 | Check | Result |
 |---|---|
@@ -128,4 +130,6 @@ local but the browser: the shared sponsor, its hosted store, Cloudflare.
 | The escrow's books over seven days ([escrow-books.md](escrow-books.md)) | 377 movements, each with its event; no link paid more than it held |
 | The GitHub heartbeat, started by hand | passed for both Workers (run 49597720748) |
 
-Not covered, still: a real mailbox, and mainnet.
+Not covered, still: a real mailbox, and mainnet. The mainnet Worker runs this code since 19:42:07 UTC that
+evening (version `550fe84f`). What was read there is its health and one full run of its watchdog
+([deploy-check.md](deploy-check.md)), and none of the runs above was made on it.
