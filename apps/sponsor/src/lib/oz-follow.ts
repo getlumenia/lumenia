@@ -240,7 +240,7 @@ export type Judge = (file: string, ledger: number) => Promise<Judged>;
 export function readVerdict(code: number | null, output: string): Judged {
   // Its log lines carry colour codes when it thinks somebody is watching.
   const lines = output.replace(/\u001b\[[0-9;]*m/g, "").split("\n");
-  const matches = Number(/Found matches.*?total=(\d+)/.exec(lines.join("\n"))?.[1] ?? 0);
+  const matches = Number(/Found matches, total: (\d+)/.exec(lines.join("\n"))?.[1] ?? 0);
   const error = lines.find((l) => /\bERROR\b/.test(l));
   if (code !== 0) return { ok: false, matches, why: `the monitor ended with ${code ?? "no code (stopped)"}` };
   if (error) return { ok: false, matches, why: /notification|trigger|script/i.test(error) ? "its page did not go out" : "the monitor reported an error" };

@@ -79,5 +79,5 @@
   "apps/web test:claimlost": 67,
   "apps/sponsor test:same-answer": 31,
   "apps/sponsor test:mainnet-owner": 29,
-  "apps/sponsor test:oz-follow": 49
+  "apps/sponsor test:oz-follow": 50
 }

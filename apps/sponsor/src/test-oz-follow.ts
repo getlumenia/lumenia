@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { restored, startRelay } from "./lib/oz-relay.js";
+import { oneLedger, restored, startRelay } from "./lib/oz-relay.js";
 import { couldMatch, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
 
 let pass = 0;
@@ -171,9 +171,9 @@ async function main(): Promise<void> {
   check("an RPC that is away moves nothing: the run ends and the place stays", threw.includes("unreachable"));
 
   console.log("\n[5] reading the monitor's verdict (v1.7.0 exits 0 even when a page could not be sent)");
-  const good = "2026-12-15T19:00:00Z  INFO Monitor execution completed successfully\n  INFO =========== Execution Results ===========\n  INFO Found matches total=2\n";
+  const good = "2026-12-15T19:00:00Z  INFO Monitor execution completed successfully\n  INFO =========== Execution Results ===========\n  INFO test_monitor_execution: openzeppelin_monitor: Found matches, total: 2\n";
   check("finished, two matches", JSON.stringify(readVerdict(0, good)) === JSON.stringify({ ok: true, matches: 2 }));
-  check("finished with colours in the log", readVerdict(0, "\u001b[32m INFO\u001b[0m Monitor execution completed successfully\n\u001b[32m INFO\u001b[0m Found matches \u001b[3mtotal\u001b[0m\u001b[2m=\u001b[0m1\n").matches === 1);
+  check("finished with colours in the log", readVerdict(0, "\u001b[32m INFO\u001b[0m Monitor execution completed successfully\n\u001b[32m INFO\u001b[0m \u001b[2mopenzeppelin_monitor\u001b[0m\u001b[2m:\u001b[0m Found matches, \u001b[1mtotal\u001b[0m: 1\n").matches === 1);
   check("the page did not go out", readVerdict(0, `ERROR Error sending notifications: Script execution failed\n${good}`).why === "its page did not go out");
   check("another error", !readVerdict(0, `ERROR something else\n${good}`).ok);
   check("a ledger it could not fetch (it ends with 1)", !readVerdict(1, "Error: Failed to get block 7").ok && !readVerdict(null, good).ok);
@@ -188,6 +188,8 @@ async function main(): Promise<void> {
   const put = JSON.parse(restored("getEvents", today)) as { result: { events: Array<{ inSuccessfulContractCall: boolean }>; cursor: string } };
   check("the missing field comes back as true, one that is there stays as it is", put.result.events[0]!.inSuccessfulContractCall === true && put.result.events[1]!.inSuccessfulContractCall === false && put.result.cursor === "c");
   check("no other answer is touched, nor one that is not JSON", restored("getTransactions", today) === today && restored("getEvents", "<html>") === "<html>" && restored("getEvents", '{"error":{"code":1}}') === '{"error":{"code":1}}');
+  const page = '{"method":"getLedgers","params":{"pagination":{"cursor":"7","limit":200}}}';
+  check("the 200 ledgers it would throw away are asked for as one", oneLedger(page) === page.replace("200", "1") && oneLedger('{"method":"getTransactions","params":{"pagination":{"limit":200}}}').includes("200") && oneLedger('{"method":"getLedgers"}') === '{"method":"getLedgers"}');
   const passed: string[] = [];
   const relay = await startRelay("https://rpc.example/secret-key", (async (url: string, init: RequestInit) => {
     passed.push(`${url} ${String(init.body)}`);
@@ -223,7 +225,7 @@ async function main(): Promise<void> {
     writeFileSync(join(home, "oz/config/networks/stellar_testnet.json"), "{}");
     for (const f of [GOVERNANCE, OUTFLOW]) symlinkSync(join(MONITORS, f), join(home, "oz/config/monitors", f));
     const bin = join(home, "oz/bin/openzeppelin-monitor");
-    writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\ncurl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getEvents","params":{"startLedger":4100,"endLedger":4101,"filters":[{"type":"contract","contractIds":["${ESCROW}"]}],"pagination":{"limit":10}}}' "$LUMENIA_OZ_TESTNET_RPC_URL" | grep -q '"inSuccessfulContractCall":true' || { echo "ERROR missing field"; exit 1; }\necho "INFO Monitor execution completed successfully"\necho "INFO Found matches total=1"\n`);
+    writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\ncurl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getEvents","params":{"startLedger":4100,"endLedger":4101,"filters":[{"type":"contract","contractIds":["${ESCROW}"]}],"pagination":{"limit":10}}}' "$LUMENIA_OZ_TESTNET_RPC_URL" | grep -q '"inSuccessfulContractCall":true' || { echo "ERROR missing field"; exit 1; }\necho "INFO Monitor execution completed successfully"\necho "INFO Found matches, total: 1"\n`);
     chmodSync(bin, 0o755);
     const run = (...more: string[]): Promise<{ code: number | null; out: string }> =>
       new Promise((ok) => {

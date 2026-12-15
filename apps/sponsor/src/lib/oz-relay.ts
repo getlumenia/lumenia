@@ -6,10 +6,12 @@
  * the released binary), and the RPC stopped sending it once it listed the events of successful calls
  * only. So with any endpoint of today it judges no ledger at all, in its own loop or on one.
  *
- * The monitor is therefore given this address. Every request goes on to the real RPC unchanged, and in
- * the answer to getEvents the missing field is put back as what it now always is: true. Nothing else is
- * touched. It listens on the loopback interface only, on a port the system picks, and is gone when the
- * run ends. When a release reads today's answers, this file and its one call go.
+ * The monitor is therefore given this address. Its requests go on to the real RPC, and in the answer to
+ * getEvents the missing field is put back as what it now always is: true. One request is made smaller:
+ * judging a single ledger, the monitor also asks for the 200 ledgers after it and throws them away, 79 MB
+ * on testnet; here it gets one. Nothing else is touched. It listens on the loopback interface only, on a
+ * port the system picks, and is gone when the run ends. When a release reads today's answers, this file
+ * and its one call go.
  */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -27,6 +29,14 @@ export function restored(method: unknown, answer: string): string {
   if (!Array.isArray(events)) return answer;
   for (const e of events) if (e.inSuccessfulContractCall === undefined) e.inSuccessfulContractCall = true;
   return JSON.stringify(body);
+}
+
+/** The same request, for one ledger where it asks for a page of them. */
+export function oneLedger(request: string): string {
+  const asked = JSON.parse(request) as { method?: unknown; params?: { pagination?: { limit?: number } } };
+  if (asked.method !== "getLedgers" || !asked.params?.pagination || !(Number(asked.params.pagination.limit) > 1)) return request;
+  asked.params.pagination.limit = 1;
+  return JSON.stringify(asked);
 }
 
 export interface Relay {
@@ -49,7 +59,7 @@ export async function startRelay(rpcUrl: string, fetchImpl: typeof fetch = fetch
       void (async () => {
         try {
           const asked = JSON.parse(request) as { method?: unknown };
-          const answer = await fetchImpl(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: request, signal: AbortSignal.timeout(timeoutMs) });
+          const answer = await fetchImpl(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: oneLedger(request), signal: AbortSignal.timeout(timeoutMs) });
           const text = restored(asked.method, await answer.text());
           res.writeHead(answer.status, { "content-type": "application/json" });
           res.end(text);
