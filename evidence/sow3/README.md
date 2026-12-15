@@ -4,7 +4,7 @@ Every item the SOW's success criteria name, where its evidence is, and what stil
 Sprint 2026-12-01 to 2026-12-30. "Owner" marks a step that needs the owner's keys, money or
 accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository can close those.
 
-## Where it stands (2026-12-15, 19:50 UTC)
+## Where it stands (2026-12-15, 20:30 UTC)
 
 | | Testnet | Mainnet |
 |---|---|---|
@@ -30,7 +30,7 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
   PK-78). It ran against testnet from the author's machine first, and on the deployed Worker since
   ([follow-up-rehearsal.md](follow-up-rehearsal.md)).
 - **The mainnet Worker runs the code testnet runs,** since 2026-12-15, 19:42:07 UTC, and with it every fix
-  made in the Worker since 2026-10-10. Among them are the repairs of the two faults that were still open
+  made in the Worker between 2026-10-10 and that deploy. Among them are the repairs of the two faults that were still open
   there ([incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md)). Right before
   the deploy, at 19:41:49, the new watchdog was run once more against mainnet, read-only: nothing to page,
   no halt ([mainnet-worker-preflight.md](mainnet-worker-preflight.md)). Its first full run on the deployed
@@ -80,7 +80,7 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
 | Evidence | Where | Status |
 |---|---|---|
 | Returns, single-link expiry, limits, a 14-day window on proposals | `contracts/lumen-drop/src/lib.rs`, its tests | done |
-| Invariants, unit, property and mutation tests, coverage gate | `security/` (tool outputs), `contracts/lumen-drop/README.md` | done: the solvency fuzzer ran 77,488 and 95,781 times on 0.4.0 without a crash and OpenZeppelin's scanner reported nothing new (CI runs 49177441232 of 2026-12-13 and 49284789437 of 2026-12-14); 62 tests (and three more on `sow3/open-findings`, about links the network has archived), `lib.rs` line coverage 95.26%, all 112 viable mutants caught (127 mutants, 15 unviable). The run of 2026-12-11 missed one, in the `DropEmpty` guard of `claim_share`; it was not equivalent, and a test for it was added (`security/REMEDIATION_LOG.md`, P1-55) |
+| Invariants, unit, property and mutation tests, coverage gate | `security/` (tool outputs), `contracts/lumen-drop/README.md` | done: the solvency fuzzer ran 77,488 and 95,781 times on 0.4.0 without a crash and OpenZeppelin's scanner reported nothing new (CI runs 49177441232 of 2026-12-13 and 49284789437 of 2026-12-14); 62 tests (and three more since pull request #76, on `main` since 2026-12-15, about links the network has archived), `lib.rs` line coverage 95.26%, all 112 viable mutants caught (127 mutants, 15 unviable). The run of 2026-12-11 missed one, in the `DropEmpty` guard of `claim_share`; it was not equivalent, and a test for it was added (`security/REMEDIATION_LOG.md`, P1-55) |
 | Snapshot rehearsal on the real escrow state (mainnet and testnet) | `contracts/lumen-drop/rehearsal/README.md`, Results | done 2026-12-11 (mainnet ledger 65,943,801: 3 links, 1.50 USDC, all returned), and again 2026-12-15 with the two released, attested files themselves (ledger 66,014,218, the same result) |
 | 0.4.0 proposed on testnet (2-of-3) | `governance-proof.md`, `release-pins.txt` | done 2026-12-11 18:09:11 UTC (the Mac build `29828751...`, the same program as the release pin `f09e9f14...`, see D1) |
 | 0.4.0 installed on testnet after seven days; a link returned with nobody signing | `governance-proof.md` (`after`), then `returns-testnet.md` (written by `pnpm -C apps/sponsor return-proof --network testnet --link ... --write`) | from 2026-12-18 18:09 UTC. Rehearsed on 2026-12-14 on two private testnet escrows running the proposed bytes (`returns-rehearsal.md`): links expired and came home in a browser, by the sweep with the sender's phone off and by the sender's app with no sweep, one to one and for a group; early returns, late claims and second returns refused by the contract; a stranger's return; a return while paused and while the sponsor was halted |

@@ -1,8 +1,8 @@
 # One cancelled request stopped a whole copy of the Worker (2026-12-14)
 
 Found while testing the web app against the live testnet Worker, fixed and redeployed on testnet the
-same morning. The mainnet Worker carried the same fault from its 2026-10-10 deploy on, and got the fix
-with the next one, on 2026-12-15 at 19:42:07 UTC. In the remediation log this is PK-21.
+same morning. The mainnet Worker carried the same fault from its deploy of 2026-10-08 on, and got the fix
+with the deploy of 2026-12-15 at 19:42:07 UTC. In the remediation log this is PK-21.
 
 A second fault of the same family was found and fixed later that morning: what the visitor who leaves
 had asked for was left half done (PK-27). It has its own section at the end.
@@ -36,8 +36,8 @@ reads, its read in flight was shared: the first request started it, the others a
 promise. If the first visitor left during those few milliseconds, the dead promise stayed behind and
 every later request of that copy awaited it, until Cloudflare recycled the copy.
 
-The sharing came in with `227db3f` (2026-10-08), which was also in the mainnet Worker of that time
-(`c961c69`, deployed 2026-10-10). The same commit shared the KMS bootstrap (`lib/service.ts`; no Worker
+The sharing came in with `227db3f` (2026-10-08). The mainnet Worker had it from its deploy of that day on,
+and in `c961c69` (deployed 2026-10-10) as well. The same commit shared the KMS bootstrap (`lib/service.ts`; no Worker
 signs with KMS yet) and the readings behind `/health` the same way. Later code repeated it in the signer
 probe, the Base mint's availability, and the caches behind `/near/health` and the name lookups, which only
 the testnet Worker ran then. The caches drop a dead promise after five to ten seconds. The kill switch, the

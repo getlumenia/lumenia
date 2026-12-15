@@ -1,7 +1,7 @@
 # The second watcher (SOW 3 D3)
 
 What was built, what ran on the build machine on 2026-12-11 (sections 1 to 4, all times UTC), what
-runs on a host of its own since 2026-12-15 (section 6), and what is left for the owner (section 5). The
+runs on a separate host since 2026-12-15 (section 6), and what is left for the owner (section 5). The
 kit is `ops/monitor/second-watcher/` (README, `install.sh`, `run.sh`, `oz-liveness.sh`, eleven systemd
 user units, three env templates); the OpenZeppelin Monitor rules are in `ops/monitor/` (README section
 2). Nothing was signed on mainnet and no mainnet key was used: every mainnet call below is a read.
@@ -136,7 +136,7 @@ Steps 1, 3, 4 and 5 of this list are done (section 6).
    canary no longer runs out on its sixth day), one run by hand, then the timer. Seven consecutive days
    of its log lines become `canary-mainnet.md`.
 
-## 6. On a host of its own (2026-12-15)
+## 6. On a separate host (2026-12-15)
 
 A separate Linux host (Ubuntu 24.04, x86_64) that also does other work. The watcher got its own
 unprivileged user with a ceiling of 600 MB of memory and 30 % of one core (1000 MB and 50 % during the

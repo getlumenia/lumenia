@@ -62,7 +62,7 @@ Workers followed from commit `46afaf4`.
 #### Changed
 
 - **The mainnet Worker runs what the testnet Worker runs,** after nine weeks on the 2026-10-10 deploy.
-  With it every sponsor fix made since then reaches real money. Among them are the two about visitors who
+  With it every sponsor fix made until then reaches real money. Among them are the two about visitors who
   leave, the allowlist behind the automatic halt, the watch over the escrow's owner, the issuer's freeze
   and the escrow's books, and a second provider behind the first. The pilot's approvals and its dollar
   caps are as they were, and transfers to Base stay off. The first full watchdog run on it, at 19:45:17
@@ -420,7 +420,8 @@ since 09:37 UTC; an earlier deploy that day, `afb6aa3c` (tag `7e699f0`), carried
 alone. The mainnet Worker runs version `dd9408b4` (tag `c961c69`) since 13:16 UTC, deployed by the
 owner, with `PILOT_MODE=1` kept and the caps unchanged ($5 a link, $25 a day per sender, $50 a day
 in total, a 15 XLM fee budget). The website runs `main` at `c961c69` (the Vercel production
-deployment succeeded). Read at 13:26 UTC, both Workers' `/health` showed those versions and an `env`
+deployment succeeded). Correction (2026-12-15): all three run later releases by now; the mainnet Worker ran
+`dd9408b4` until 2026-12-15, 19:42:07 UTC. Read at 13:26 UTC, both Workers' `/health` showed those versions and an `env`
 signer: the KMS cutover, and metrics 1 and 2 of SOW 2, are still pending.
 
 Checked after the deploys: the full offline gate on `c961c69`, 54 commands, all green (sponsor
