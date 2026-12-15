@@ -419,7 +419,9 @@
 }
 
 /* ---- The product ------------------------------------------------------------------------- */
-.br-phones > ul { display: flex; gap: clamp(18px, 2vw, 32px); margin-inline: calc(clamp(20px, 4vw, 64px) * -1); padding: 14px clamp(20px, 4vw, 64px) 20px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--pw-line) transparent }
+.br-phones > ul { display: flex; gap: clamp(18px, 2vw, 32px); margin-inline: calc(clamp(20px, 4vw, 64px) * -1); padding: 14px clamp(20px, 4vw, 64px) 20px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--pw-line) transparent;
+  /* It goes on past the edge, so it fades there instead of being cut. The padding keeps the first and last clear of it. */
+  --edge: clamp(20px, 4vw, 64px); mask-image: linear-gradient(to right, transparent, #000 var(--edge), #000 calc(100% - var(--edge)), transparent); -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--edge), #000 calc(100% - var(--edge)), transparent) }
 .br-phones li { flex: none; width: clamp(196px, 17.4vw, 262px); scroll-snap-align: center; font-size: 14.5px; font-weight: 600; text-align: center }
 .br-phones li small { display: block; margin-top: 3px; font-weight: 400 }
 .br-phones .br-popup { width: clamp(250px, 24vw, 350px) }
