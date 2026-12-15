@@ -172,6 +172,7 @@ if [ "$#" -gt 0 ]; then
     die "$home/oz/config/triggers is a real directory; remove it so it can link to the repository"
   fi
   ln -sfn "$repo/ops/monitor/triggers" "$home/oz/config/triggers"
+  chmod go-w "$repo"/ops/monitor/triggers/scripts/*.js # a checkout under umask 002 leaves them writable by the group
   find "$home/oz/config/networks" "$home/oz/config/monitors" -maxdepth 1 -name '*.json' -type l -exec rm -f {} +
   for net in "$@"; do
     ln -s "$repo/ops/monitor/networks/stellar_$net.json" "$home/oz/config/networks/stellar_$net.json"
