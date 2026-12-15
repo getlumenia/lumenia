@@ -13,6 +13,7 @@ import type { Metadata } from "next";
 import { Footer } from "../../../components/site/sections/Footer";
 import { KIT, weight } from "./files";
 import { Rail } from "./parts/Rail";
+import { Spoken } from "./parts/useCopy";
 import { WordmarkArt } from "./parts/Wordmark";
 import { Colour } from "./sections/Colour";
 import { Files } from "./sections/Files";
@@ -72,6 +73,7 @@ export default function Brand() {
   return (
     <div className="pg br">
       <WordmarkArt />
+      <Spoken />
       <main>
         <Opening />
         <div className="br-wide br-body">

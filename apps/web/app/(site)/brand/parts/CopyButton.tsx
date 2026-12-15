@@ -1,10 +1,11 @@
 "use client";
 
 /**
- * CopyButton: puts one exact string on the clipboard and says so. The brand page uses it on
- * every colour (the whole swatch is the button) and under the ready-made descriptions.
+ * CopyButton: copies one exact string and says so. The brand page uses it on every colour (the whole swatch
+ * is the button) and under the ready-made descriptions.
  */
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useCopy } from "./useCopy";
 
 export function CopyButton({
   value,
@@ -26,28 +27,11 @@ export function CopyButton({
    *  what it copies, those words are its name. */
   name?: string;
 }) {
-  const [said, setSaid] = useState<string | null>(null);
-  const timer = useRef(0);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  async function copy() {
-    let answer = "Copied";
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      answer = "Not copied"; // the browser refused; the text is on the page to select by hand
-    }
-    setSaid(answer);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setSaid(null), 1600);
-  }
-
+  const [said, copy] = useCopy();
   return (
-    <button type="button" className={className} style={style} onClick={copy} aria-label={name} data-said={said ? "" : undefined}>
+    <button type="button" className={className} style={style} onClick={() => copy(value)} aria-label={name} data-said={said ? "" : undefined}>
       {children}
-      <span className="br-copied" aria-live="polite">
-        {said ?? idle}
-      </span>
+      <span className="br-copied">{said ?? idle}</span>
     </button>
   );
 }
