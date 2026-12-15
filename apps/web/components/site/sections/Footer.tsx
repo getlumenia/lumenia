@@ -67,7 +67,7 @@ export function Footer() {
       </div>
 
       <div className="foot-bottom">
-        <span>Your money is never ours. That&rsquo;s the point.</span>
+        <span>Your money is never ours. That&apos;s the point.</span>
       </div>
     </footer>
   );
