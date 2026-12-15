@@ -104,10 +104,20 @@ log_row() {
   echo "| $(now) | $1 | $2 | \`$3\` | $4 |" >>"$LOG"
 }
 
+# The word before anything leaves. Asked until it is there or somebody stops: a slip or an Enter too many
+# must not end a round that has both signatures. The dotted I is what a Turkish keyboard types.
+KEPT=""
 confirm() {
+  local answer
   echo "About to: $1 (MAINNET, escrow $ESCROW)."
-  read -r -p "Type MAINNET to continue: " answer
-  [ "$answer" = "MAINNET" ] || { echo "stopped; nothing was sent" >&2; exit 1; }
+  while read -r -p "Type MAINNET to continue (q stops): " answer; do
+    case "$answer" in
+      MAINNET | mainnet | Mainnet | MAİNNET | maınnet | Maınnet) return 0 ;;
+      q | Q) break ;;
+    esac
+  done
+  echo "   stopped; nothing was sent${KEPT:+. Both signatures are kept; to send it later: $0 send $KEPT}" >&2
+  exit 1
 }
 
 read_only() { "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --send=no -- "$@" 2>/dev/null; }
@@ -157,7 +167,14 @@ fetch_wasm() { # VERSION
 upload_wasm() { # VERSION; whoever calls it has asked
   local v="$1" f h
   f="$(checked_wasm "$v")" || exit 1
-  h="$("$S" contract upload --wasm "$f" --source-account "$PAYER" --network "$NET" --inclusion-fee "$BID" 2>"$WORK/up.err")" || { cat "$WORK/up.err" >&2; exit 1; }
+  log_row "upload $v" "$PAYER (payer)" "wasm $(sha "$f")" "sent, waiting for the ledger"
+  echo "   sending the file of $v; this can take a minute, do not interrupt it"
+  if ! h="$("$S" contract upload --wasm "$f" --source-account "$PAYER" --network "$NET" --inclusion-fee "$BID" 2>"$WORK/up.err")"; then
+    log_row "upload $v" "$PAYER (payer)" "wasm $(sha "$f")" "FAILED: $(reason "$(cat "$WORK/up.err")")"
+    cat "$WORK/up.err" >&2
+    echo "   run this again: what did land is not paid for twice" >&2
+    exit 1
+  fi
   log_row "upload $v" "$PAYER (payer)" "wasm $h" "ok"
   echo "   uploaded: $h"
 }
@@ -171,10 +188,11 @@ upload_price() { # VERSION
 
 # The files of these versions on the ledger, paid by PAYER: the ones that are missing, after one question.
 put_files() { # VERSION...
-  local v price cost=0 missing=""
+  local v price cost=0 missing="" names
   for v in "$@"; do on_ledger "$(pin_of "$v")" || missing="$missing $v"; done
   [ -n "$missing" ] || return 0
-  echo "   first the file of$missing goes on the ledger; it is not there yet"
+  names="$(echo $missing | sed 's/ / and /')" # shellcheck disable=SC2086
+  echo "   the contract file of $names has to be on the ledger first, and is not there yet"
   for v in $missing; do
     [ -f "$(wasm_file "$v")" ] || fetch_wasm "$v"
     checked_wasm "$v" >/dev/null || exit 1
@@ -182,7 +200,7 @@ put_files() { # VERSION...
     cost="$(python3 -c 'import sys; print("%.2f" % (float(sys.argv[1]) + float(sys.argv[2])))' "$cost" "$price")"
   done
   payer_has "$(python3 -c 'import sys; print("%.2f" % (float(sys.argv[1]) + 1))' "$cost")" || exit 1
-  confirm "put the file of$missing on the ledger, for at most $cost XLM from $PAYER"
+  confirm "put the contract file of $names on the ledger, for at most $cost XLM from $PAYER"
   for v in $missing; do upload_wasm "$v"; done
 }
 
@@ -205,6 +223,9 @@ print(0 if d.get("status") == 404 else next(b["balance"] for b in d["balances"] 
   echo "   paid by $PAYER ($key), which holds $has XLM"
 }
 
+# The CLI's reason in one line, without the notes it prints before it.
+reason() { printf '%s' "$1" | grep -v -E 'local config was found|config migrate' | tr '\n' ' ' | sed 's/.*error: //' | cut -c1-160; }
+
 # Build an owner call, simulated, unsigned; record its transaction hash. It runs inside $( ), where
 # bash forgets `set -e`, so every step says for itself that it failed: until 2026-12-15 a refused
 # simulation left an empty file here and the script called it an envelope to sign.
@@ -222,13 +243,13 @@ build_call() { # stage, then the contract call
 }
 
 # What an envelope does and who signed it, as four lines: the call, the code it names (or a dash), the
-# owner's keys that have not signed, and "ok" or "no" with a sentence about its signatures and its
-# sequence number. A signature names its key by
+# owner's keys that have not signed, and "ok", "no" or "later" with a sentence about its signatures and
+# its sequence number. Returns 2 when it cannot tell, because an answer is missing. A signature names its key by
 # the key's last four bytes; whether it is genuine, and made for this network, node can tell.
 read_envelope() { # FILE HASH
   local account
   account="$(curl -fsS --max-time 20 "$HORIZON/accounts/$OWNER" 2>/dev/null)" || account=""
-  case "$account" in '{'*) ;; *) echo "   Horizon does not answer just now. Nothing is wrong with the file: run this again in a minute" >&2; return 1 ;; esac
+  case "$account" in '{'*) ;; *) echo "   Horizon does not answer just now. Nothing is wrong with the file" >&2; return 2 ;; esac
   "$S" tx decode <"$1" 2>/dev/null | python3 -c 'import base64, json, subprocess, sys
 account, digest = json.loads(sys.argv[1]), sys.argv[2]
 raw = lambda key: base64.b32decode(key)[1:-2]
@@ -258,29 +279,29 @@ ahead = int(envelope["tx"]["seq_num"]) - int(account["sequence"])
 if ahead < 1:
     print("no its sequence number is used: it was sent already, or the owner account has sent something else since. Read status before anything else")
 elif ahead > 1:
-    print("no Horizon has not seen the last transaction of the owner account yet. Nothing is wrong with the file: run this again in a minute")
+    print("later Horizon has not seen the last transaction of the owner account yet. Nothing is wrong with the file")
 elif foreign:
-    print("no signed by a key that is not one of the owner account: the last bytes are " + ", ".join(foreign) + ". Start again from the file with one signature")
+    print("no signed by a key that is not one of the owner account: the last bytes are " + ", ".join(foreign))
 elif not hints:
     print("no nobody has signed it yet")
 elif len(set(hints)) < len(hints):
-    print("no signed twice with the same key, " + names + ". The second signature has to come from another of the three")
+    print("no signed twice with the same key, " + short(owner[max(hints, key=hints.count)]) + ". The second signature has to come from another of the three")
 elif len(hints) < 2:
     print("no signed by " + names + " only; one more of the owner account is needed")
 elif len(hints) > 2:
     print("no signed by three keys; the network refuses a signature it does not need. Two are enough")
 elif not all(genuine(s) for s in signatures):
-    print("no a signature is not valid on mainnet: was Laboratory set to Mainnet? Start again from the file with one signature")
+    print("no a signature is not valid on mainnet: was Laboratory set to Mainnet?")
 else:
     print("ok signed by " + names)' "$account" "$2"
 }
 
 # An install changes the code of the escrow, and a Worker nobody told halts the sponsor for that, claims
 # and take-backs included. Its /health names the commit it was deployed from: that commit has to
-# announce this very code.
+# announce this very code. Returns 2 when the Worker does not answer.
 worker_expects() { # HASH
   local tag vars
-  tag="$(curl -fsS --max-time 20 "$WORKER/health" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print("halted" if d["halt"]["halted"] else d["version"]["tag"])' 2>/dev/null)" || { echo "the mainnet Worker does not say how it is ($WORKER/health)"; return 1; }
+  tag="$(curl -fsS --max-time 20 "$WORKER/health" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print("halted" if d["halt"]["halted"] else d["version"]["tag"])' 2>/dev/null)" || { echo "the mainnet Worker does not say how it is ($WORKER/health)"; return 2; }
   [ "$tag" != halted ] || { echo "the mainnet sponsor is halted: find out why before anything else"; return 1; }
   case "$tag" in '' | None | *[!0-9a-f]*) echo "the mainnet Worker does not name its commit: deploy it again with --tag <commit>"; return 1 ;; esac
   vars="$(git -C "$ROOT" show "$tag:apps/sponsor/wrangler.toml" 2>/dev/null | sed -n '/^\[env\.mainnet\.vars\]/,/^\[/p')" || vars=""
@@ -292,15 +313,25 @@ worker_expects() { # HASH
   echo "the mainnet Worker (commit $tag) expects this code"
 }
 
+# A secret key or a seed phrase, which is what is on a clipboard right after a key was moved to a wallet.
+looks_secret() { # FILE
+  tr '\n\r\t' '   ' <"$1" | LC_ALL=C grep -cE '(^|[^A-Z2-7])S[A-Z2-7]{55}([^A-Z2-7]|$)|(^| )([a-z]{3,8} +){11}[a-z]{3,8}( |$)' >/dev/null
+}
+
 # Everything an envelope is asked before it is sent. Sets STAGE, CALL, CODE and OTHERS; says what is wrong
-# and returns 1. With `none` or `one` it carries that many signatures yet, and all the rest has to be right.
+# and returns 1, or 2 when only an answer is missing and the same file can be right in a minute. With
+# `none` or `one` it carries that many signatures yet, and all the rest has to be right.
 ready_to_send() { # FILE [none|one]
-  local file="$1" h hf lines verdict worker
+  local file="$1" h hf lines verdict worker rc=0
   STAGE=""
   [ -f "$file" ] || { echo "   there is no file $file"; return 1; }
   if ! h="$("$S" tx hash --network "$NET" <"$file" 2>/dev/null)"; then
+    if looks_secret "$file"; then
+      echo "   that is a SECRET KEY or a seed phrase. It is neither shown nor kept"
+      return 1
+    fi
     echo "   this is not a transaction envelope as XDR text (from Laboratory: switch the box from JSON to XDR before copying). It starts with:"
-    echo "      $(head -c 60 "$file" | tr -d '\000-\037')"
+    echo "      $(head -c 60 "$file" | LC_ALL=C tr -d '\000-\037')"
     return 1
   fi
   for hf in "$OUT"/*.unsigned.xdr.hash; do
@@ -308,17 +339,18 @@ ready_to_send() { # FILE [none|one]
     if [ "$h" = "$(cat "$hf")" ]; then STAGE="$(basename "$hf" .unsigned.xdr.hash)"; fi
   done
   [ -n "$STAGE" ] || { echo "   this envelope's transaction was not built by this script (or the stage was built again since): refusing"; return 1; }
-  lines="$(read_envelope "$file" "$h" 2>&1)" || { echo "$lines"; return 1; }
+  lines="$(read_envelope "$file" "$h" 2>&1)" || { rc=$?; echo "$lines"; return "$rc"; }
   { read -r CALL; read -r CODE; read -r OTHERS; read -r verdict; } <<<"$lines"
   echo "   stage:      $STAGE"
   echo "   call:       $CALL${CODE:+ $([ "$CODE" = - ] || echo "${CODE:0:12}...")}"
   echo "   signatures: ${verdict#* }"
+  [ "${verdict%% *}" != later ] || return 2
   case "${2:-both} $verdict" in
   "none no nobody has signed it"* | "one no signed by "*" only; one more"* | "both ok "*) ;;
   *) return 1 ;;
   esac
   if [ "$CALL" = upgrade ]; then
-    worker="$(worker_expects "$CODE")" || { echo "   worker:     $worker"; return 1; }
+    worker="$(worker_expects "$CODE")" || { rc=$?; echo "   worker:     $worker"; return "$rc"; }
     echo "   worker:     $worker"
   fi
 }
@@ -334,12 +366,13 @@ send_signed() { # stage, signed file, signers label
     log_row "$stage" "$who" "$h" "ok"
     echo "   $stage: landed"
   else
-    log_row "$stage" "$who" "$h" "FAILED: $(echo "$out" | tr '\n' ' ' | cut -c1-160)"
+    log_row "$stage" "$who" "$h" "FAILED: $(reason "$out")"
     echo "   $stage: FAILED ($h)" >&2
-    echo "$out" >&2
-    echo "   Read '$0 status' first: it can still have landed if only the answer came too late." >&2
-    echo "   Nothing changed: send the same file again, one transaction is never applied twice. But on TxBadAuth" >&2
-    echo "   sign again (Laboratory on Mainnet), and on TxBadSeq run the stage again and sign the new file." >&2
+    echo "   $(reason "$out")" >&2
+    case "$out" in *TxBadAuth*) rm -f "$file" ;; esac
+    echo "   It can still have landed if only the answer came too late: '$0 status' says so. If it did not," >&2
+    echo "   run '$0 next' again: one transaction is never applied twice, and signatures that are good are kept." >&2
+    echo "   (A stage of its own: '$0 send $file'. On TxBadSeq build the stage again.)" >&2
     exit 1
   fi
 }
@@ -354,13 +387,16 @@ send_ready() { # FILE, signers label
   echo "   for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
 }
 
-# The same for an envelope on its way through the signatures, with patience for a Horizon that is busy or a
-# ledger behind. What was said is in $WORK/said; when it is a no, it is shown and the script ends.
+# The same for an envelope on its way through the signatures, with patience for a Horizon or a Worker that
+# does not answer. What was said is in $WORK/said; when it is a no, it is shown and the script ends.
 right_so_far() { # FILE none|one
-  local try
+  local try rc
   for try in 1 2 3 4 5 6; do
-    if ready_to_send "$1" "$2" >"$WORK/said"; then return 0; fi
-    if [ "$try" = 6 ] || ! grep -q "in a minute" "$WORK/said"; then break; fi
+    rc=0
+    ready_to_send "$1" "$2" >"$WORK/said" || rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ "$rc" = 2 ] && [ "$try" != 6 ] || break
+    [ "$try" != 1 ] || { cat "$WORK/said"; echo "   asking again for a minute"; }
     sleep 10
   done
   cat "$WORK/said" >&2
@@ -368,36 +404,75 @@ right_so_far() { # FILE none|one
   exit 1
 }
 
+# A wallet can hand back its own signature alone: then the first one is put beside it again.
+with_first() { # FILE ONE
+  [ "$("$S" tx hash --network "$NET" <"$1" 2>/dev/null)" = "$("$S" tx hash --network "$NET" <"$2" 2>/dev/null)" ] || return 0
+  "$S" tx decode <"$1" >"$WORK/got.json" 2>/dev/null || return 0
+  "$S" tx decode <"$2" >"$WORK/one.json" 2>/dev/null || return 0
+  python3 -c 'import json, sys
+got, one = (json.load(open(path)) for path in sys.argv[1:3])
+theirs, ours = got["tx"]["signatures"], one["tx"]["signatures"]
+if all(s in theirs for s in ours):
+    sys.exit(1)
+got["tx"]["signatures"] = ours + theirs
+json.dump(got, sys.stdout)' "$WORK/got.json" "$WORK/one.json" >"$WORK/both.json" 2>/dev/null || return 0
+  if "$S" tx encode <"$WORK/both.json" >"$WORK/both.xdr" 2>/dev/null; then cp "$WORK/both.xdr" "$1"; fi
+}
+
 # Both signatures of one envelope, and then it is sent: the first key signs here, the second in a browser.
 # What can be wrong is said before the first one is made, so nobody goes to the browser for nothing.
 sign_and_send() { # FILE
-  local file="$1" key="${OWNER_KEY:-lumenia-owner}" one two answer
+  local file="$1" key="${OWNER_KEY:-lumenia-owner}" want one two back answer rc others
+  want="$(basename "$file" .unsigned.xdr)"
   one="${file%.unsigned.xdr}.one.xdr"
   two="${file%.unsigned.xdr}.signed.xdr"
+  back="$WORK/back.xdr"
   right_so_far "$file" none
+  if [ -f "$two" ] && ready_to_send "$two" >"$WORK/said" && [ "$STAGE" = "$want" ]; then
+    echo "   both signatures of this are here from before"
+    cat "$WORK/said"
+    KEPT="$two"
+    send_ready "$two" "$key here, the second key in Laboratory"
+    return
+  fi
   echo "   the first signature, by $key: $(basename "$file")"
   "$S" tx sign --sign-with-key "$key" --network "$NET" <"$file" >"$one" || { rm -f "$one"; echo "   $key could not sign it" >&2; exit 1; }
   right_so_far "$one" one
   cat "$WORK/said"
+  others="$OTHERS"
   pbcopy <"$one"
   cat <<TEXT
 
    It is on the clipboard. The second signature, in the browser:
-     1. open https://lab.stellar.org/transaction/import and set the network, top right, to Mainnet
+     1. open https://lab.stellar.org/transaction/import in a NEW tab, and set the network, top right, to
+        Mainnet. (A tab that was used before still holds the last transaction.)
      2. paste. It must show $CALL$([ "$CODE" = - ] || echo " and ${CODE:0:8}"). The page says that all signatures are there; it
         does not know this account needs two. Do NOT press "Submit transaction".
         Choose "2 Sign transaction" on the right
-     3. "Wallet extension", "Sign with wallet", with $OTHERS open in the wallet
+     3. "Wallet extension", "Sign with wallet", with $others open in the wallet
      4. in "Signed transaction" switch JSON to XDR and press the copy icon
      5. come back here. Copy nothing else in between
 TEXT
   while :; do
     read -r -p "   Press Enter when the signed XDR is on the clipboard (q stops): " answer || exit 1
     [ "$answer" != q ] || { echo "   stopped; nothing was sent. The file with one signature: $one" >&2; exit 1; }
-    pbpaste >"$two"
-    if ready_to_send "$two"; then break; fi
-    echo "   not ready. Correct it in Laboratory, copy it again and come back"
+    echo "   reading it..."
+    pbpaste >"$back"
+    with_first "$back" "$one"
+    rc=0
+    ready_to_send "$back" || rc=$?
+    if [ "$rc" = 0 ] && [ "$STAGE" = "$want" ]; then break; fi
+    if [ "$rc" = 2 ]; then
+      echo "   nothing to do in Laboratory: press Enter again in a minute"
+      continue
+    fi
+    if [ -n "$STAGE" ] && [ "$STAGE" != "$want" ]; then echo "   that is $STAGE, and this is about $want: the tab still holds the last transaction"; fi
+    pbcopy <"$one"
+    echo "   not ready. The text with the first signature is on the clipboard again: in Laboratory press \"Start over\""
+    echo "   and \"Clear all\" (or open a new tab), paste it, sign with $others, copy the XDR, and come back"
   done
+  cp "$back" "$two"
+  KEPT="$two"
   send_ready "$two" "$key here, the second key in Laboratory"
 }
 
@@ -422,7 +497,8 @@ run_owner() { # stage, then the contract call
   "$S" tx sign --sign-with-key "$k1" --network "$NET" <"$file" >"$WORK/s1.xdr"
   "$S" tx sign --sign-with-key "$k2" --network "$NET" <"$WORK/s1.xdr" >"$WORK/s2.xdr"
   ready_to_send "$WORK/s2.xdr" || { echo "   nothing was sent" >&2; exit 1; }
-  send_signed "$stage" "$WORK/s2.xdr" "two keys ($k1, $k2)"
+  cp "$WORK/s2.xdr" "${file%.unsigned.xdr}.signed.xdr"
+  send_signed "$stage" "${file%.unsigned.xdr}.signed.xdr" "two keys ($k1, $k2)"
   SENT=1
 }
 SENT=0
@@ -448,8 +524,8 @@ must_refuse() {
 # By simulation only, while a proposal is pending: what the timelock refuses, written to the log.
 show_refusals() {
   local pend ph other row what rest code call got
-  pend="$(read_only pending_upgrade || true)"
-  [ -n "$pend" ] && [ "$pend" != "null" ] || { echo "nothing is pending: propose first (the refusals are the timelock's)" >&2; exit 1; }
+  pend="$(read_only pending_upgrade)" || { echo "the RPC does not answer, or the escrow still runs 0.2.0, which has no proposals: read '$0 status'" >&2; exit 1; }
+  [ "$pend" != "null" ] || { echo "nothing is pending: propose first (the refusals are the timelock's)" >&2; exit 1; }
   ph="$(echo "$pend" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wasm_hash"])')"
   other="$(printf 'not-a-release-%s' "$(date +%s)" | shasum -a 256 | cut -d' ' -f1)"
   for row in "early install of the proposed hash|15|upgrade --new_wasm_hash $ph --operator $OWNER" \
@@ -465,10 +541,17 @@ show_refusals() {
 
 case "${1:-status}" in
 status)
-  curl -fsS "$HORIZON/accounts/$OWNER" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("owner thresholds", d["thresholds"], "signers", [(s["key"][:6]+"..."+s["key"][-4:], s["weight"]) for s in d["signers"]])'
-  echo "installed code $(installed_code || echo '(the RPC does not answer)')"
-  echo "pending upgrade $(read_only pending_upgrade || echo '(no pending_upgrade: 0.2.0, which installs in one step)')"
-  echo "paused $(read_only paused)"
+  curl -fsS --max-time 20 "$HORIZON/accounts/$OWNER" 2>/dev/null |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print("owner thresholds", d["thresholds"], "signers", [(s["key"][:6]+"..."+s["key"][-4:], s["weight"]) for s in d["signers"]])' 2>/dev/null ||
+    echo "the owner account: Horizon does not answer just now"
+  live="$(installed_code)" || { echo "the escrow: the RPC does not answer just now, which says nothing about it. Ask again in a minute" >&2; exit 1; }
+  echo "installed code $live"
+  if [ "$live" = "$RUNS_020" ]; then
+    echo "pending upgrade: 0.2.0 has none, it installs in one step"
+  else
+    echo "pending upgrade $(read_only pending_upgrade || echo '(the RPC does not answer just now: ask again in a minute)')"
+  fi
+  echo "paused $(read_only paused || echo '(the RPC does not answer just now)')"
   ;;
 fetch)
   fetch_wasm "${2:?fetch VERSION}"

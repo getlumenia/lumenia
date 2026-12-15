@@ -146,10 +146,11 @@ if (a === "tx" && b === "sign") {
   process.stdout.write("XDR " + JSON.stringify(envelope) + "\\n");
   process.exit(0);
 }
+if (a === "tx" && b === "encode") { process.stdout.write("XDR " + JSON.stringify(JSON.parse(stdin())) + "\\n"); process.exit(0); }
 if (a === "tx" && b === "decode") { process.stdout.write(JSON.stringify(open(stdin())) + "\\n"); process.exit(0); }
 if (a === "tx" && b === "send") {
   const envelope = open(stdin());
-  if (process.env.SEND === "fails") { process.stderr.write("error: transaction submission timeout\\n"); process.exit(1); }
+  if (process.env.SEND) { process.stderr.write("A local config was found at \\"/somebody/.stellar\\" but is no longer read.\\n     Run stellar config migrate to move it\\nerror: " + process.env.SEND + "\\n"); process.exit(1); }
   const call = callOf(envelope);
   fs.appendFileSync(ledger + "/sent", call.function_name + "\\n");
   if (call.function_name === "upgrade") {
@@ -181,29 +182,39 @@ writeFileSync(
   `#!/usr/bin/env bash
 case "$*" in
   *horizon.stellar.org/accounts/GPAYER*) if [ "\${PAYER_XLM}" = none ]; then echo '{"status":404}'; else printf '{"balances":[{"asset_type":"native","balance":"%s"}]}' "\${PAYER_XLM}"; fi ;;
-  *horizon.stellar.org/accounts/*) case "\${HORIZON_IS:-up}" in up) cat "${join(home, "account.json")}" ;; html) echo "<html>busy</html>" ;; *) exit 22 ;; esac ;;
+  *horizon.stellar.org/accounts/*)
+    n=$(cat "${join(home, "asked")}" 2>/dev/null || echo 0); echo $((n + 1)) >"${join(home, "asked")}"
+    [ "\${HORIZON_AWAY_AT:-}" != $((n + 1)) ] || exit 22
+    case "\${HORIZON_IS:-up}" in up) cat "${join(home, "account.json")}" ;; html) echo "<html>busy</html>" ;; *) exit 22 ;; esac ;;
   *lumenia-sponsor-mainnet*/health) [ "\${HEALTH:-up}" = up ] || exit 22; printf '{"halt":{"halted":%s},"version":{"tag":"%s"}}' "\${HALTED:-false}" "\${TAG}" ;;
   *) exit 22 ;;
 esac
 `,
 );
-// The clipboard: what is copied is kept, and what is read back is what Laboratory would have put there. With
-// LAB=signs that is the copied text with the second key's signature; otherwise the files named in LAB, one
-// after another, the last one again and again.
+// The clipboard: what is copied is kept, and what is read back is what Laboratory would have put there: the
+// things named in LAB, one after another, the last one again and again. `signs` is the copied text with the
+// second key's signature added, `alone` the same with that signature only, anything else a file.
 writeFileSync(join(bin, "pbcopy"), `#!/usr/bin/env bash\ncat >"${join(home, "copied")}"\n`);
 writeFileSync(join(home, "lab.cjs"), `const { createHash, createPrivateKey, sign } = require("node:crypto");
 const envelope = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(join(home, "copied"))}, "utf8").slice(4));
 const key = createPrivateKey({ key: Buffer.from("302e020100300506032b657004220420${KEYS.second.rawSecretKey().toString("hex")}", "hex"), format: "der", type: "pkcs8" });
+if (process.argv[2] === "alone") envelope.tx.signatures = [];
 envelope.tx.signatures.push({ hint: "${hintOf("second")}", signature: sign(null, createHash("sha256").update(JSON.stringify(envelope.tx.tx)).digest(), key).toString("hex") });
 process.stdout.write("XDR " + JSON.stringify(envelope));
 `);
 writeFileSync(join(bin, "sleep"), "#!/bin/sh\n");
-writeFileSync(join(bin, "pbpaste"), `#!/usr/bin/env bash\nif [ "\${LAB}" = signs ]; then exec node "${join(home, "lab.cjs")}"; fi\nn=$(cat "${join(home, "reads")}" 2>/dev/null || echo 0); echo $((n + 1)) >"${join(home, "reads")}"\nread -r -a files <<<"\${LAB}"\n[ "$n" -lt "\${#files[@]}" ] || n=$((\${#files[@]} - 1))\ncat "\${files[$n]}"\n`);
+writeFileSync(join(bin, "pbpaste"), `#!/usr/bin/env bash
+n=$(cat "${join(home, "reads")}" 2>/dev/null || echo 0); echo $((n + 1)) >"${join(home, "reads")}"
+read -r -a things <<<"\${LAB}"
+[ "$n" -lt "\${#things[@]}" ] || n=$((\${#things[@]} - 1))
+case "\${things[$n]}" in signs | alone) exec node "${join(home, "lab.cjs")}" "\${things[$n]}" ;; *) cat "\${things[$n]}" ;; esac
+`);
 for (const f of ["stellar", "curl", "pbcopy", "pbpaste", "sleep"]) chmodSync(join(bin, f), 0o755);
 
 /* ------------------------------ running it ------------------------------ */
 
 function run(args: string[], env: Record<string, string> = {}, typed = ""): { code: number | null; out: string } {
+  for (const f of ["reads", "asked"]) rmSync(join(home, f), { force: true });
   const r = spawnSync("bash", [join(repo, "ops/mainnet-owner.sh"), ...args], {
     cwd: home,
     encoding: "utf8",
@@ -312,12 +323,14 @@ try {
   check("an install the Worker was not told about is not sent", r.code === 1 && sent() === "", r.out);
   r = run(["send", two], {}, "yes\n");
   check("without the word nothing is sent", r.code === 1 && sent() === "", r.out);
-  r = run(["send", two], { SEND: "fails" }, "MAINNET\n");
-  check("an answer that did not come says what to read first", r.code === 1 && r.out.includes("status' first") && r.out.includes("TxBadSeq") && r.out.includes("TxBadAuth"), r.out);
+  r = run(["send", two], {}, "q\n");
+  check("q stops it", r.code === 1 && r.out.includes("stopped; nothing was sent") && sent() === "", r.out);
+  r = run(["send", two], { SEND: "transaction submission timeout" }, "MAINNET\n");
+  check("an answer that did not come says what to read first, and how to go on", r.code === 1 && r.out.includes("status' says so") && r.out.includes("next' again") && r.out.includes(`send ${two}'`) && r.out.includes("TxBadSeq"), r.out);
   r = run(["send", two], {}, "MAINNET\n");
   check("a good one is sent once, and the code is read back", r.code === 0 && sent() === "upgrade\n" && r.out.includes(`the escrow runs ${sha(V3).slice(0, 12)}`) && r.out.includes("for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH"), r.out);
   const log = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
-  check("the log has the failure and the success, each with its transaction", /FAILED: error: transaction submission timeout/.test(log) && /\| signed elsewhere \| `[0-9a-f]{64}` \| ok \|/.test(log), log);
+  check("the log has the failure and the success, each with its transaction", /FAILED: transaction submission timeout/.test(log) && !log.includes("/somebody/") && /\| signed elsewhere \| `[0-9a-f]{64}` \| ok \|/.test(log), log);
   check("...and each was written down before it left, so an interrupted wait leaves a trace", (log.match(/sent, waiting for the ledger/g) ?? []).length === 2, log);
 
   console.log("\nthe proposal after it");
@@ -332,11 +345,13 @@ try {
   r = run(["sign", join(OUT, `${INSTALL}.unsigned.xdr`)]);
   check("an envelope that was sent already is refused before anybody goes to the browser", r.code === 1 && r.out.includes("its sequence number is used") && !r.out.includes("lab.stellar.org") && !r.out.includes("the first signature") && !existsSync(join(OUT, `${INSTALL}.one.xdr`)), r.out);
   writeFileSync(join(home, "a-command"), "ops/mainnet-owner.sh check iki.xdr");
-  r = run(["sign"], { LAB: `${join(home, "a-command")} ${signed("propose_0.4.0", ["first"])} ${signed("propose_0.4.0", ["first", "second"])}` }, "\n\n\nMAINNET\n");
-  check("it signs, waits, refuses what is not the signature, waits again, and sends", r.code === 0 && sent() === "upgrade\npropose_upgrade\n" && r.out.split("not ready. Correct it in Laboratory").length === 3, r.out);
+  const halves = signed("propose_0.4.0", ["first"]);
+  r = run(["sign"], { LAB: `${join(home, "a-command")} ${halves} ${two} signs` }, "\n\n\n\n\n\nMAINNET\n");
+  check("it signs, waits, refuses what is not the signature, waits again, and sends, whatever Enter is pressed in between", r.code === 0 && sent() === "upgrade\npropose_upgrade\n" && r.out.split("not ready. The text with the first signature is on the clipboard again").length === 4, r.out);
+  check("...a tab that still holds the last transaction is called that", r.out.includes(`that is ${INSTALL}, and this is about propose_0.4.0: the tab still holds the last transaction`), r.out);
   const copied = JSON.parse(readFileSync(join(home, "copied"), "utf8").slice(4)) as { tx: { signatures: Array<{ hint: string }> } };
   check("what it put on the clipboard is the newest envelope with the first key's signature", copied.tx.signatures.length === 1 && copied.tx.signatures[0]!.hint === hintOf("first"));
-  check("it says what the page must show, who signs there, and not to press the page's own button", r.out.includes(`It must show propose_upgrade and ${sha(V4).slice(0, 8)}`) && r.out.includes(`with ${nameOf("second")} or ${nameOf("third")} open`) && r.out.includes('Do NOT press "Submit transaction"'), r.out);
+  check("it says what the page must show, who signs there, and not to press the page's own button", r.out.includes(`It must show propose_upgrade and ${sha(V4).slice(0, 8)}`) && r.out.includes(`with ${nameOf("second")} or ${nameOf("third")} open`) && r.out.includes('Do NOT press "Submit transaction"') && r.out.includes("in a NEW tab"), r.out);
   run(["pause"]);
   rmSync(join(home, "copied"));
   r = run(["sign"], { OWNER_KEY: "mallory" });
@@ -345,10 +360,36 @@ try {
   check("a Horizon that stays away ends it, with nothing on the clipboard", r.code === 1 && r.out.includes("Nothing is wrong with the file") && !existsSync(join(home, "copied")), r.out);
   r = run(["sign"], {}, "q\n");
   check("q stops it, with nothing sent", r.code === 1 && r.out.includes("stopped; nothing was sent") && sent() === "upgrade\npropose_upgrade\n", r.out);
+  const secret = KEYS.third.secret();
+  writeFileSync(join(home, "a-secret"), `${secret}\n`);
+  writeFileSync(join(home, "a-phrase"), "illness spike retreat truth genius clock brain pass fit cave bargain toe");
+  r = run(["sign"], { LAB: `${join(home, "a-secret")} ${join(home, "a-phrase")}` }, "\n\nq\n");
+  const kept = readdirSync(OUT).filter((f) => f.includes(".xdr")).map((f) => readFileSync(join(OUT, f), "utf8")).join(" ");
+  check("a secret key or a seed phrase on the clipboard is not shown, not kept, and gone from there", r.code === 1 && r.out.split("SECRET KEY or a seed phrase").length === 3 && !r.out.includes(secret.slice(0, 12)) && !r.out.includes("illness") && !kept.includes(secret) && !kept.includes("illness") && readFileSync(join(home, "copied"), "utf8").startsWith("XDR "), r.out);
+  r = run(["sign"], { HORIZON_AWAY_AT: "3" }, "\n\nq\n");
+  check("a Horizon that is away for a moment sends nobody back to Laboratory", r.out.includes("nothing to do in Laboratory: press Enter again in a minute") && !r.out.includes("not ready.") && r.out.includes("About to: send the signed envelope"), r.out);
+  check("...and q at the last question keeps both signatures, and says how to send them", r.code === 1 && r.out.includes("Both signatures are kept; to send it later:") && existsSync(join(OUT, "pause.signed.xdr")) && sent() === "upgrade\npropose_upgrade\n", r.out);
+  r = run(["sign"], { SEND: "TxBadAuth" }, "MAINNET\n");
+  check("run again it needs no browser, and a signature the network refuses is not kept", r.code === 1 && r.out.includes("are here from before") && !r.out.includes("lab.stellar.org") && !existsSync(join(OUT, "pause.signed.xdr")), r.out);
+  r = run(["sign"], { LAB: "alone", SEND: "timeout" }, "\nMAİNNET\n");
+  check("a wallet that hands back its own signature alone: the first one is put beside it", r.code === 1 && r.out.includes(`signed by ${nameOf("first")} and ${nameOf("second")}`) && r.out.includes("FAILED"), r.out);
+  r = run(["sign"], {}, "mainnet\n");
+  check("after an answer that was lost, the same two signatures are sent again", r.code === 0 && !r.out.includes("lab.stellar.org") && sent() === "upgrade\npropose_upgrade\npause\n", r.out);
+  run(["unpause"]);
   r = run(["sign"], { OWNER_KEY: "nobody" });
   check("a first key that is not on this machine ends it", r.code === 1 && r.out.includes("nobody could not sign it"), r.out);
   r = run(["pause"], { OWNER_KEYS: "lumenia-owner lumenia-owner" }, "MAINNET\n");
-  check("two names for one key sign nothing that goes out", r.code === 1 && r.out.includes("signed twice with the same key") && sent() === "upgrade\npropose_upgrade\n", r.out);
+  check("two names for one key sign nothing that goes out", r.code === 1 && r.out.includes("signed twice with the same key") && sent() === "upgrade\npropose_upgrade\npause\n", r.out);
+
+  console.log("\nwhat `status` says");
+  r = run(["status"]);
+  check("the owner, the code and the proposal", r.code === 0 && r.out.includes(`installed code ${sha(V3)}`) && r.out.includes(`"wasm_hash":"${sha(V4)}"`) && r.out.includes("owner thresholds"), r.out);
+  r = run(["status"], { HORIZON_IS: "html" });
+  check("a Horizon that is away hides only what Horizon knows", r.code === 0 && r.out.includes("Horizon does not answer just now") && r.out.includes(`installed code ${sha(V3)}`) && !r.out.includes("Traceback"), r.out);
+  r = run(["status"], { RPC: "down" });
+  check("an RPC that is away is never read as 0.2.0", r.code === 1 && r.out.includes("says nothing about it") && !r.out.includes("0.2.0"), r.out);
+  r = run(["refusals"], { RPC: "down" });
+  check("nor as nothing being proposed", r.code === 1 && !r.out.includes("nothing is pending"), r.out);
 
   console.log("\nthe next step, whatever it is");
   const fresh = (): void => {
@@ -377,7 +418,7 @@ try {
   check("run again it pays for nothing twice, installs 0.3.0 and proposes 0.4.0, with two signatures each", r.code === 0 && sent() === evening && existsSync(join(ledger, "pending")), r.out);
   check("...shows the three refusals, and says when to come back", ["#15", "#16", "#13"].every((n) => r.out.includes(n)) && !r.out.includes("UNEXPECTED") && r.out.includes("It can be installed from 20"), r.out);
   const told = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
-  check("...with every step in the log", (told.match(/refused, as it must be/g) ?? []).length === 3 && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
+  check("...with every step in the log, each written down before it left", (told.match(/refused, as it must be/g) ?? []).length === 3 && /\| upload 0\.3\.0 \| lumenia-payer \(payer\) \| `wasm [0-9a-f]{64}` \| sent, waiting for the ledger \|/.test(told) && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
   r = run(["next"]);
   check("before the notice has run there is nothing to do, and it says so", r.code === 0 && r.out.includes("Nothing to do until then") && sent() === evening, r.out);
   const waiting = JSON.parse(readFileSync(join(ledger, "pending"), "utf8")) as { not_before: number; wasm_hash: string };

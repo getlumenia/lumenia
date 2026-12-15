@@ -78,6 +78,6 @@
   "apps/web test:refusedsends": 109,
   "apps/web test:claimlost": 67,
   "apps/sponsor test:same-answer": 31,
-  "apps/sponsor test:mainnet-owner": 63,
+  "apps/sponsor test:mainnet-owner": 75,
   "apps/sponsor test:oz-follow": 88
 }
