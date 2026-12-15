@@ -174,4 +174,10 @@ The follower found the seven ledgers with events among 70,000 by itself. 6197546
 event for a change of code and finds all eight: asked again at 20:48 UTC from this repository, read only,
 about the 78,814 ledgers from 6190000 on, it named those eight and no other.
 
-**Not yet:** a page that went out (the token is the owner's), and the mainnet canary.
+**Updated at 22:29 UTC** to `main` at `8036bba`, which has the repairs of PK-83: the rules stood still for the
+second it took to link their files, went on from their old place, and looked both networks through to the
+newest ledger. The configuration check passed, and every other service on the host had the same process id and
+start time afterwards.
+
+**Not yet:** a page that went out (the token is the owner's), and the mainnet canary, whose two accounts were
+made on the host at 21:33 UTC and wait for their first XLM.
