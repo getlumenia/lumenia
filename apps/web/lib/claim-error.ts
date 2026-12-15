@@ -74,12 +74,13 @@ export type ClaimErrorKind =
   | "unknown";
 
 /**
- * After this failure, can the money still turn up on this phone? True whenever nobody ruled on the claim.
- * A named refusal comes with the claim path's own look at the payout account (lib/lumendrop.ts), so it
- * is a no.
+ * Does this answer rule the claim out for good? Only the escrow's own word about the link does, and it
+ * comes with the claim path's look at the account it would have paid (lib/lumendrop.ts). A busy relay, a
+ * limit, a pause or a dead line is about ONE post, and the browser may have sent another by itself that
+ * is landing right now.
  */
-export function moneyMayArrive(kind: ClaimErrorKind): boolean {
-  return kind === "uncertain" || kind === "offline" || kind === "unknown" || kind === "already-yours";
+export function claimRuledOut(kind: ClaimErrorKind): boolean {
+  return kind === "already-claimed" || kind === "pool-empty" || kind === "expired" || kind === "link-mismatch" || kind === "group-failed" || kind === "link-invalid" || kind === "refused";
 }
 
 export interface ClaimErrorInfo {

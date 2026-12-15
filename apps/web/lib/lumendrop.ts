@@ -1141,6 +1141,11 @@ export async function claimV2ToSponsoredAccount(opts: {
    */
   onAccountReady?: (publicKey: string, seed: Uint8Array) => Promise<void> | void;
   /**
+   * Called right before the claim is posted, on a first try and on a resumed one alike: from here on
+   * the money may arrive whether or not an answer does.
+   */
+  onPosting?: () => void;
+  /**
    * Whether this device still holds the key for an account (lib/keystore.ts hasAccountKey). The
    * latch below is a RESUME only while it does; a caller that passes nothing trusts its latch.
    */
@@ -1247,6 +1252,7 @@ export async function claimV2ToSponsoredAccount(opts: {
 
   // The guard goes down BEFORE the relay, because the response is the thing that gets lost.
   writeClaimLatch(linkHex, { state: "attempted", payout: payoutPublic, link: kind, at: Date.now() });
+  opts.onPosting?.();
 
   // 2. claim the v2 drop into the new account via the relayer (walletless + gasless).
   let hash = "";

@@ -159,6 +159,8 @@ export const ACTIVE: NetworkConfig =
 
 const NETWORK_KEY = "lumenia.network";
 const REAL_KEY = "lumenia.network.real";
+/** Real claims that were asked for and not ruled on: `was` is the flag before the first of them. */
+const CLAIMS_KEY = "lumenia.network.claims";
 
 /**
  * The network the classic value path uses RIGHT NOW on THIS device. The product is testnet for
@@ -187,8 +189,62 @@ export function setActiveNetwork(id: NetworkId): void {
     if (id === "public" && !MAINNET_CONFIGURED) return;
     if (id === "public" || window.localStorage.getItem(NETWORK_KEY) === "public") window.localStorage.setItem(REAL_KEY, "1");
     window.localStorage.setItem(NETWORK_KEY, id);
+    window.localStorage.removeItem(CLAIMS_KEY); // a choice, or a claim that landed: no claim undoes it any more
   } catch {
     /* storage blocked — no-op */
+  }
+}
+
+/** Leave the mark alone: this device may hold real money, so the way there stays open. */
+export function rememberRealMoney(): void {
+  try {
+    if (MAINNET_CONFIGURED) window.localStorage.setItem(REAL_KEY, "1");
+  } catch {
+    /* storage blocked — no-op */
+  }
+}
+
+function claimsFollowed(): { was: string | null; links: string[] } | null {
+  const f = JSON.parse(window.localStorage.getItem(CLAIMS_KEY) ?? "null") as { was?: unknown; links?: unknown } | null;
+  if (!f || !Array.isArray(f.links)) return null;
+  return { was: typeof f.was === "string" ? f.was : null, links: f.links.filter((l): l is string => typeof l === "string") };
+}
+
+/**
+ * A claim of real money is about to be posted: the app reads real money from here on, not from the
+ * answer, because the answer can be lost and the money arrive all the same. Two tabs can each have a
+ * claim out, so it is remembered whose sake the app is there for.
+ */
+export function followClaim(linkHex: string): void {
+  try {
+    if (!MAINNET_CONFIGURED) return;
+    const before = claimsFollowed();
+    const was = before ? before.was : window.localStorage.getItem(NETWORK_KEY);
+    if (!before && was === "public") return; // there already, and for no claim's sake
+    window.localStorage.setItem(CLAIMS_KEY, JSON.stringify({ was, links: [...new Set([...(before?.links ?? []), linkHex])] }));
+    window.localStorage.setItem(NETWORK_KEY, "public");
+    window.localStorage.setItem(REAL_KEY, "1");
+  } catch {
+    /* storage blocked — no-op */
+  }
+}
+
+/**
+ * That claim was ruled out. The app goes back to what it read before, unless another claim is still
+ * out, one has landed since, or the person has chosen. The mark stays: taking it back is how a phone
+ * that had been paid in one tab was told in another that real money is invite-only.
+ */
+export function unfollowClaim(linkHex: string): void {
+  try {
+    const now = claimsFollowed();
+    if (!now?.links.includes(linkHex)) return;
+    const links = now.links.filter((l) => l !== linkHex);
+    if (links.length > 0) return window.localStorage.setItem(CLAIMS_KEY, JSON.stringify({ ...now, links }));
+    window.localStorage.removeItem(CLAIMS_KEY);
+    if (now.was === null) window.localStorage.removeItem(NETWORK_KEY);
+    else window.localStorage.setItem(NETWORK_KEY, now.was);
+  } catch {
+    /* storage blocked: nothing was changed either */
   }
 }
 
@@ -203,24 +259,6 @@ export function wasOnRealMoney(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Remember which network this device is on and has been on; the function returned puts both back. */
-export function networkAsItIs(): () => void {
-  const keys = [NETWORK_KEY, REAL_KEY];
-  let was: (string | null)[] = [];
-  try {
-    was = keys.map((k) => window.localStorage.getItem(k));
-  } catch {
-    return () => {};
-  }
-  return () => {
-    try {
-      keys.forEach((k, i) => (was[i] === null || was[i] === undefined ? window.localStorage.removeItem(k) : window.localStorage.setItem(k, was[i]!)));
-    } catch {
-      /* storage blocked: nothing was changed either */
-    }
-  };
 }
 
 /** stellar.expert transaction link on the active network. */

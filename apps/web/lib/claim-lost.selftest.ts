@@ -75,7 +75,7 @@ function pay(payout: string): void {
 async function main(): Promise<void> {
   const network = await import("./network");
   const ld = await import("./lumendrop");
-  const { classifyClaimError, moneyMayArrive } = await import("./claim-error");
+  const { claimRuledOut, classifyClaimError } = await import("./claim-error");
   const { holdDollarsAnywhere } = await import("./horizon");
   const net = network.testnetConfig();
   const sponsor = Keypair.random();
@@ -135,9 +135,17 @@ async function main(): Promise<void> {
   const lastShareGone = () => json(400, { error: "group-claim-failed: drop-empty" });
   const remembered = () => json(202, { hash: TX, confirmed: false });
 
-  const tap = async (link: Keypair, group = false, kept: string[] = []) => {
+  /** What happened in which order, as far as the claim screen hears of it. */
+  const heard: string[] = [];
+  const tap = async (link: Keypair, group = false, kept: string[] = [], hasKeyFor: (pk: string) => Promise<boolean> = async () => true) => {
+    heard.length = 0;
+    const posts = w.posts.length;
     try {
-      return await ld.claimV2ToSponsoredAccount({ linkSecret: link.secret(), sponsorUrl: SPONSOR, net, group, onAccountReady: (pk) => void kept.push(pk), hasKeyFor: async () => true });
+      return await ld.claimV2ToSponsoredAccount({
+        linkSecret: link.secret(), sponsorUrl: SPONSOR, net, group, hasKeyFor,
+        onAccountReady: (pk) => void (kept.push(pk), heard.push("account")),
+        onPosting: () => void heard.push(`posting after ${w.posts.length - posts}`),
+      });
     } catch (e) {
       return { kind: "failed" as const, why: classifyClaimError(e).kind, message: (e as Error).message };
     }
@@ -222,15 +230,22 @@ async function main(): Promise<void> {
 
   console.log("\n[d] the network the app reads, and the keys about to be wiped");
   {
-    const may = ["uncertain", "offline", "unknown", "already-yours"] as const;
-    const never = ["already-claimed", "pool-empty", "expired", "link-mismatch", "group-failed", "busy", "network-busy", "day-limit", "connection-limit", "paused", "link-invalid", "refused"] as const;
-    ok("money may still arrive exactly when nobody ruled", may.every(moneyMayArrive) && !never.some(moneyMayArrive));
+    const ruledOut = ["already-claimed", "pool-empty", "expired", "link-mismatch", "group-failed", "link-invalid", "refused"] as const;
+    const open = ["uncertain", "offline", "unknown", "already-yours", "busy", "network-busy", "day-limit", "connection-limit", "paused"] as const;
+    ok("a claim is ruled out by the escrow's word about the link, never by an answer about one post", ruledOut.every(claimRuledOut) && !open.some(claimRuledOut));
     const page = readFileSync(new URL("../app/v2/c/[linkHex]/V2ClaimButton.tsx", import.meta.url), "utf8");
-    const at = (s: string, from = 0) => page.indexOf(s, from);
-    const ready = at("onAccountReady: async (publicKey, seed) => {");
-    const switched = at("if (net.isMainnet) setActiveNetwork(net.id);", ready);
-    ok("the claim page follows real money once its key is kept, before the claim is asked for, and waits with practice money", ready > 0 && at("await keepClaimKey(", ready) < switched && switched < at("if (outcome.kind !== \"claimed\")"));
-    ok("  ...and puts the phone back as it was only when the claim was ruled out", /if \(!moneyMayArrive\(info\.kind\)\) asItWas\(\);/.test(page) && at("const asItWas = networkAsItIs();") < ready);
+
+    w = fresh({ relay: () => json(503, { error: "the network is busy with another claim of this link; try again shortly" }) });
+    const twice = Keypair.random();
+    await tap(twice);
+    ok("the screen hears of the post after the key is kept and before anything is sent", heard.join() === "account,posting after 0", heard.join());
+    await tap(twice);
+    ok("  ...also on the second tap, which opens no account of its own", heard.join() === "posting after 0" && w.opened === 1 && w.posts.length === 2, heard.join());
+    w = fresh({ drop: { amount: 10_000_000n, claimed: true } });
+    await tap(Keypair.random());
+    ok("  ...and not at all when nothing is posted", heard.length === 0);
+    ok("the claim page follows real money from there, and waits with practice money", /onPosting: \(\) => \{\s*if \(net\.isMainnet\) followClaim\(linkHex\);/.test(page) && (page.match(/\bfollowClaim\(/g) ?? []).length === 1);
+    ok("  ...and leaves it only for a claim that was ruled out", /if \(claimRuledOut\(info\.kind\)\) unfollowClaim\(linkHex\);/.test(page) && (page.match(/unfollowClaim\(/g) ?? []).length === 1);
     ok("a pot with nothing left, on a phone that had asked for a share: it is sent to its account, not away", /outcome\.kind === "already-claimed" && outcome\.link === "group" && keptAccount\.current\) \{\s*setResume\(\{ say: "over" \}\);/.test(page));
     {
       const g = globalThis as unknown as { window?: unknown; localStorage: unknown };
@@ -238,11 +253,43 @@ async function main(): Promise<void> {
       const onPublic = () => network.activeNetwork().id === "public";
       const { mainnetSwitchBlock } = await import("./pilot-access");
       const wayBack = () => mainnetSwitchBlock({ to: "public", mainnetApproved: false, pilotState: "none", account: { phase: 1 }, backedUp: false, beenThere: network.wasOnRealMoney() });
-      const back = network.networkAsItIs();
+      const [A, B] = ["a".repeat(64), "b".repeat(64)];
+      const before = wayBack();
+      network.followClaim(A);
+      const during = onPublic();
+      network.unfollowClaim(A);
+      ok("a real claim that came to nothing leaves the phone on practice money, with the way back open", before === "invite-only" && during && !onPublic() && wayBack() === null);
+
+      /* Two links of one chat in two tabs: what one claim comes to is not undone by the other. */
+      network.followClaim(A);
+      network.followClaim(B);
+      network.setActiveNetwork("public"); // A landed
+      network.unfollowClaim(B);
+      ok("two tabs, one paid and then the other refused: the app stays on real money", onPublic());
+      for (const [first, second] of [[A, B], [B, A]] as const) {
+        storage.clear();
+        network.followClaim(A);
+        network.followClaim(B);
+        network.unfollowClaim(first);
+        const one = onPublic();
+        network.unfollowClaim(second);
+        ok(`  ...one refused while the other is still out: stays; both refused: back as it was (${first === A ? "first" : "second"} one first)`, one && !onPublic());
+      }
+      network.unfollowClaim(A); // a practice link refused, or a claim that was never followed
+      network.followClaim(A);
+      network.setActiveNetwork("testnet"); // the person's own choice while the claim is out
+      network.unfollowClaim(A);
+      ok("a choice made meanwhile stands", !onPublic());
       network.setActiveNetwork("public");
-      const during = onPublic() && network.wasOnRealMoney();
-      back();
-      ok("a real claim that came to nothing leaves the phone as it found it: practice money, and no mark", during && !onPublic() && !network.wasOnRealMoney() && wayBack() === "invite-only");
+      network.followClaim(A);
+      network.unfollowClaim(A);
+      ok("a phone that was on real money before the claim stays there", onPublic());
+      storage.set("lumenia.network.claims", "{damaged");
+      network.unfollowClaim(A);
+      network.followClaim(B);
+      ok("a damaged note changes nothing", onPublic());
+      storage.clear();
+
       network.setActiveNetwork("public");
       network.setActiveNetwork("testnet"); // a practice claim that went fine, later
       ok("a phone that claimed real money and then practice money can still get back to the first", !onPublic() && network.wasOnRealMoney() && wayBack() === null);
