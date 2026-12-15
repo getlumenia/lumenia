@@ -24,6 +24,6 @@ The terms, in short
 
 You are welcome to use the name, the wordmark and these pictures to write about Lumenia or to link to it.
 Please leave them as they are, don't build them into a logo of your own, and don't suggest a partnership
-that doesn't exist. Anything else, or not sure: hello@getlumenia.com
+that doesn't exist. Anything else, or not sure: getlumenia@gmail.com
 
 It is one word with a capital L: Lumenia.

@@ -36,6 +36,13 @@ import { storeFetch } from "./store-fetch.js";
 
 export type MailRoute = "recovery-otp" | "feedback" | "pilot-request" | "pilot-interest";
 
+/**
+ * Where an answer to one of our mails goes. The address they are sent FROM (RESEND_FROM) only sends:
+ * until 2026-12-15 an answer went back there and was returned with "550 5.1.1 Address does not exist",
+ * under a mail that said a real person reads it.
+ */
+export const REPLY_TO = "getlumenia@gmail.com";
+
 export interface MailBudget {
   route: number;
   target: number;

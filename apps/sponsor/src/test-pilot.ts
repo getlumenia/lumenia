@@ -597,10 +597,12 @@ async function main() {
     process.env.MAX_DAY_USDC = "50";
     process.env.MAX_DAY_USDC_PER_SENDER = "25";
     check("Resend accepts -> reported as sent", (await notifyPilotApproved(W, "one@example.com")) === true);
-    const mail = JSON.parse(sent[0] ?? "{}") as { subject?: string; text?: string; html?: string };
+    const mail = JSON.parse(sent[0] ?? "{}") as { subject?: string; text?: string; html?: string; reply_to?: string };
     // Written out here, not imported: the test pins the agreed wording, not whatever the module says.
     const WARNING = "Real money on Lumenia is an early pilot. It has not been reviewed by an outside security firm yet. You can lose money, so keep amounts small.";
     const CAPS = "$5 a link and up to $25 a day from you ($50 a day across the whole pilot)";
+    const ANSWERS = "getlumenia@gmail.com"; // the sender's own address receives nothing
+    check("it asks for an answer, and an answer reaches somebody", !!mail.html?.includes("Reply to this email anytime") && mail.reply_to === ANSWERS, mail.reply_to);
     check("the text and the HTML both carry the real-money warning word for word", !!mail.text?.includes(WARNING) && !!mail.html?.includes(WARNING), mail.text?.slice(0, 160));
     check(
       "the caps follow it in a sentence of their own, from MAX_DROP_USDC, MAX_DAY_USDC_PER_SENDER and MAX_DAY_USDC",
@@ -625,7 +627,8 @@ async function main() {
     status = 403; // e.g. an unverified RESEND_FROM sending to a real inbox
     check("Resend refuses -> reported as NOT sent (the CLI must not print \"emailed\")", (await notifyPilotApproved(W, "one@example.com")) === false);
     check("the decline mail follows the same contract", (await notifyPilotRejected(W, "one@example.com")) === false);
-    const decline = JSON.parse(sent[sent.length - 1] ?? "{}") as { subject?: string; text?: string; html?: string };
+    const decline = JSON.parse(sent[sent.length - 1] ?? "{}") as { subject?: string; text?: string; html?: string; reply_to?: string };
+    check("the decline mail says to reply, and an answer reaches somebody", !!decline.text?.includes("reply to this email") && decline.reply_to === ANSWERS, decline.reply_to);
     check("the decline mail is plain ASCII too", !/[\u2013\u2014\u2018\u2019\u201C\u201D]/.test(`${decline.subject}${decline.text}${decline.html}`), decline.text?.slice(0, 60));
     delete process.env.RESEND_API_KEY;
     delete process.env.MAX_DROP_USDC;
