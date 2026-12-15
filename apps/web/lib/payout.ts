@@ -223,9 +223,9 @@ export interface PayoutInput {
    * sponsor. A caller that records this first can, after a crash, a reload or a closed tab, ask
    * the ledger what became of the payment instead of assuming nothing happened. An attempt that was
    * never written down looks like an attempt never made, and on this screen that reading pays an
-   * exchange twice.
+   * exchange twice. Awaited; if it throws, this rethrows and the payment is not handed over.
    */
-  onHandedOver?: (payment: { hash: string; retrySafeAfter: number; source: string; sequence: string }) => void;
+  onHandedOver?: (payment: { hash: string; retrySafeAfter: number; source: string; sequence: string }) => void | Promise<void>;
 }
 
 export interface PayoutResult {
@@ -389,7 +389,7 @@ export async function sendOut(opts: PayoutInput): Promise<PayoutResult> {
   /* The moment after which the ledger's silence stops being "not yet" and becomes proof. A
    * transaction with no upper bound would never reach it, so absence could never settle anything. */
   const retrySafeAfter = Number(inner.timeBounds?.maxTime ?? 0) * 1000 || Number.POSITIVE_INFINITY;
-  opts.onHandedOver?.({ hash, retrySafeAfter, source: sender, sequence: inner.sequence });
+  await opts.onHandedOver?.({ hash, retrySafeAfter, source: sender, sequence: inner.sequence });
 
   /* An answer that decided nothing is not a verdict, and neither is a guess about it. Ask the one
    * authority that can rule — the same public record the screen tells people to check — and report
