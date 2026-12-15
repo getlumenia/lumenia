@@ -273,6 +273,7 @@
 @media (max-width: 860px) {
   .br-logos li { grid-column: span 3 }
   .br-logos li:first-child, .br-logos .br-logo-flat { grid-column: span 6 }
+  .br-logos li:first-child .br-ground { aspect-ratio: 5 / 2 }
   .br-stands { grid-template-columns: 1fr 1fr }
   .br-stands li:first-child { grid-column: span 2 }
   .br-stands li:first-child .br-ground { aspect-ratio: 2 }
@@ -280,7 +281,7 @@
 }
 @media (max-width: 560px) {
   .br-logos li, .br-logos li:first-child, .br-logos .br-logo-flat { grid-column: 1 / -1 }
-  .br-logos .br-ground, .br-logos .br-logo-flat .br-ground { aspect-ratio: 2 }
+  .br-logos .br-ground, .br-logos li:first-child .br-ground, .br-logos .br-logo-flat .br-ground { aspect-ratio: 2 }
   .br-stands, .br-stands li:first-child { grid-template-columns: 1fr; grid-column: auto }
   .br-stands .br-ground { aspect-ratio: 2 }
   .br-stands img { width: 130px }
