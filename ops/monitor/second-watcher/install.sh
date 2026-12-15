@@ -15,18 +15,22 @@
 #   4. installs the sponsor package's dependencies with pnpm (pinned, frozen lockfile);
 #   5. installs OpenZeppelin Monitor (pinned release + sha256) into ~/oz/bin and links the configs
 #      of the networks in LUMENIA_OZ_NETWORKS (default "testnet mainnet"; empty skips the monitor);
+#      its rules then run on the ledgers they can match (LUMENIA_OZ_MODE=follow, the default) or on
+#      every ledger (LUMENIA_OZ_MODE=stream, more than 150 GB a day for both networks);
 #   6. copies the env templates to ~/etc where none exists yet (0600);
 #   7. installs the user units, enables the heartbeat (and the testnet canary once its keys
-#      exist, and the monitor + its liveness check when configured), and lists the timers.
+#      exist, and the monitor's rules + their liveness check when configured), and lists the timers.
 #
-# Environment knobs: LUMENIA_OZ_NETWORKS, LUMENIA_SKIP_NODE=1 (use the node on PATH, >= 20.6).
+# Environment knobs: LUMENIA_OZ_NETWORKS, LUMENIA_OZ_MODE, LUMENIA_SKIP_NODE=1 (use the node on PATH,
+# >= 20.6). On a host with other services, set the limits first (README.md).
 set -eu
 umask 077
 
 NODE_VERSION=24.21.0
 NODE_SHA256_X64=6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e88dc5ff
 NODE_SHA256_ARM64=724282c3b43aec998aa9527380465b45d229e021b58035f5f4f63095eabfe5d5
-PNPM_VERSION=9.12.0
+# with its hash, so corepack refuses any other file under that version
+PNPM_VERSION=9.12.0+sha512.4abf725084d7bcbafbd728bfc7bee61f2f791f977fd87542b3579dcb23504d170d46337945e4c66485cd12d588a0c0e570ed9c477e7ccdd8507cf05f3f92eaca
 OZ_VERSION=1.7.0
 OZ_SHA256_X64=4b907cedfca06eb724afd854bbdadf960e1bc3aeb61b856b18bb1b1f19ab7ee7
 OZ_SHA256_ARM64=cdad7e4401ab0bdfb78671ada5be82900fe0d8a98d179a84d4c0e7568d34283d
@@ -98,9 +102,11 @@ oz_networks=${LUMENIA_OZ_NETWORKS-testnet mainnet}
 for net in $oz_networks; do
   case "$net" in testnet | mainnet) ;; *) die "LUMENIA_OZ_NETWORKS: unknown network '$net' (testnet, mainnet)" ;; esac
 done
+oz_mode=${LUMENIA_OZ_MODE:-follow}
+case "$oz_mode" in follow | stream) ;; *) die "LUMENIA_OZ_MODE: '$oz_mode' is neither follow nor stream" ;; esac
 
 # ---- 2. layout -----------------------------------------------------------------------------
-mkdir -p "$home/etc" "$home/keys" "$home/state" "$home/oz/bin" "$home/oz/data" \
+mkdir -p "$home/etc" "$home/keys" "$home/state" "$home/tmp" "$home/oz/bin" "$home/oz/data" \
   "$home/oz/config/networks" "$home/oz/config/monitors" "$home/.config/systemd/user"
 chmod 700 "$home/etc" "$home/keys" "$home/state"
 find "$home/keys" "$home/etc" -type f -exec chmod 600 {} +
@@ -134,7 +140,7 @@ else
 fi
 
 # ---- 4. the sponsor package's dependencies -------------------------------------------------
-say "installing apps/sponsor's dependencies (pnpm $PNPM_VERSION, frozen lockfile; log: $home/state/install-pnpm.log)"
+say "installing apps/sponsor's dependencies (pnpm ${PNPM_VERSION%%+*}, frozen lockfile; log: $home/state/install-pnpm.log)"
 if ! (cd "$repo" && NODE_ENV=development COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME="$home/.cache/corepack" \
   corepack "pnpm@$PNPM_VERSION" install --frozen-lockfile --filter "@lumenia/sponsor..." >"$home/state/install-pnpm.log" 2>&1); then
   die "pnpm install failed; see $home/state/install-pnpm.log"
@@ -216,27 +222,36 @@ else
   say "mainnet canary: installed, not enabled (README.md, 'Enabling the mainnet canary')"
 fi
 
+quiet() { systemctl --user "$@" >/dev/null 2>&1; }
 if [ "$oz_ready" = 1 ]; then
-  case "$fresh" in
-    *oz.env*)
-      systemctl --user enable lumenia-oz-monitor.service lumenia-oz-liveness.timer >/dev/null 2>&1 || die "could not enable the OpenZeppelin Monitor units"
-      say "OpenZeppelin Monitor enabled but NOT started: review the RPC URLs in $home/etc/oz.env, then run install.sh again"
-      ;;
-    *)
-      load_env_file "$home/etc/oz.env"
-      if (cd "$home/oz" && ./bin/openzeppelin-monitor --check >"$home/state/oz-check.log" 2>&1); then
-        say "openzeppelin-monitor --check passed"
-      else
-        die "openzeppelin-monitor --check failed; see $home/state/oz-check.log (it may name your RPC URLs)"
-      fi
-      systemctl --user enable lumenia-oz-monitor.service lumenia-oz-liveness.timer >/dev/null 2>&1 || die "could not enable the OpenZeppelin Monitor units"
-      systemctl --user restart lumenia-oz-monitor.service
-      systemctl --user start lumenia-oz-liveness.timer
-      say "OpenZeppelin Monitor (re)started; liveness check every 15 minutes"
-      ;;
-  esac
+  load_env_file "$home/etc/oz.env"
+  if (cd "$home/oz" && ./bin/openzeppelin-monitor --check >"$home/state/oz-check.log" 2>&1); then
+    say "openzeppelin-monitor --check passed"
+  else
+    die "openzeppelin-monitor --check failed; see $home/state/oz-check.log (it may name your RPC URLs)"
+  fi
+  if [ "$oz_mode" = follow ]; then
+    quiet disable --now lumenia-oz-monitor.service || true
+    quiet enable --now lumenia-oz-follow.timer || die "could not enable lumenia-oz-follow.timer"
+    say "OpenZeppelin Monitor rules run every 5 minutes on the ledgers they can match"
+  else
+    quiet disable --now lumenia-oz-follow.timer || true
+    case "$fresh" in
+      *oz.env*)
+        quiet enable lumenia-oz-monitor.service || die "could not enable lumenia-oz-monitor.service"
+        say "OpenZeppelin Monitor enabled but NOT started: review the RPC URLs in $home/etc/oz.env, then run install.sh again"
+        ;;
+      *)
+        quiet enable lumenia-oz-monitor.service || die "could not enable lumenia-oz-monitor.service"
+        systemctl --user restart lumenia-oz-monitor.service
+        say "OpenZeppelin Monitor (re)started in its own loop: every ledger of $oz_networks is downloaded"
+        ;;
+    esac
+  fi
+  quiet enable --now lumenia-oz-liveness.timer || die "could not enable lumenia-oz-liveness.timer"
+  say "liveness check every 15 minutes"
 else
-  systemctl --user disable --now lumenia-oz-monitor.service lumenia-oz-liveness.timer >/dev/null 2>&1 || true
+  quiet disable --now lumenia-oz-monitor.service lumenia-oz-follow.timer lumenia-oz-liveness.timer || true
 fi
 
 systemctl --user list-timers 'lumenia-*' --all --no-pager || true

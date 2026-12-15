@@ -1,0 +1,27 @@
+# The OpenZeppelin Monitor on the ledgers its rules can match, and on no others: asks each network's RPC
+# which ledgers since the last run hold an event of the escrow, a change of its code or value leaving the
+# sponsor, and runs the monitor once on each (apps/sponsor/src/cli/oz-follow.ts). A match pages through
+# ops/monitor/triggers, as in the monitor's own loop. A ledger that could not be judged, or whose page did
+# not go out, is judged again on the next run.
+# Reads only. RPC URLs come from ~/etc/oz.env, the place of each network is in ~/state/oz-follow-*.json.
+# Exit codes: 0 every ledger judged, 1 something waits for the next run, 2 usage.
+[Unit]
+Description=Lumenia second watcher: OpenZeppelin Monitor rules on the ledgers they can match
+
+[Service]
+Type=oneshot
+Environment=LUMENIA_HOME=%h
+Environment=PATH=%h/node/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/etc/oz.env
+ExecStart=%h/repo/ops/monitor/second-watcher/run.sh oz-follow --oz-dir %h/oz --state-dir %h/state
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+UMask=0077
+# It shares its host: last in line for the processor and the disk, first to go if memory runs out, and
+# never more than this (README.md, "On a host with other services").
+Nice=19
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+MemoryMax=500M
+TasksMax=64
+Environment=TMPDIR=%h/tmp

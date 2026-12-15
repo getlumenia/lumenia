@@ -5,6 +5,7 @@
 #   run.sh canary [flags]          apps/sponsor/src/cli/canary.ts
 #   run.sh canary-setup [flags]    apps/sponsor/src/cli/canary-setup.ts
 #   run.sh page [flags] < body     apps/sponsor/src/cli/page.ts
+#   run.sh oz-follow [flags]       apps/sponsor/src/cli/oz-follow.ts
 #
 # The systemd units and the OpenZeppelin Monitor trigger call this, so every tool runs with the
 # same Node (the pinned one install.sh put in $LUMENIA_HOME/node, else the first node on PATH)
@@ -22,15 +23,15 @@ if [ -x "$home/node/bin/node" ]; then
 fi
 
 if [ "$#" -lt 1 ]; then
-  echo "usage: run.sh heartbeat|canary|canary-setup|page [flags]" >&2
+  echo "usage: run.sh heartbeat|canary|canary-setup|page|oz-follow [flags]" >&2
   exit 2
 fi
 tool=$1
 shift
 case "$tool" in
-  heartbeat | canary | canary-setup | page) ;;
+  heartbeat | canary | canary-setup | page | oz-follow) ;;
   *)
-    echo "run.sh: unknown tool '$tool' (heartbeat, canary, canary-setup or page)" >&2
+    echo "run.sh: unknown tool '$tool' (heartbeat, canary, canary-setup, page or oz-follow)" >&2
     exit 2
     ;;
 esac
