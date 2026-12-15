@@ -1,11 +1,11 @@
 #!/bin/sh
 # Pages when the OpenZeppelin Monitor on this host stops advancing.
 #
-# The monitor rewrites $OZ_DIR/data/<network slug>_last_block.txt after every tick that processed
-# ledgers (once a minute while healthy). For every network this host watches (one symlink per
-# network in $OZ_DIR/config/networks), the file must be younger than LUMENIA_OZ_STALL_MINUTES
-# (default 15). A stale or missing file opens or updates the GitHub issue labelled
-# oz-monitor-stalled; the first healthy run after a page resolves it.
+# $OZ_DIR/data/<network slug>_last_block.txt is rewritten by every run of lumenia-oz-follow that left
+# nothing open (every 5 minutes), or by the monitor itself in its own loop (once a minute). For every
+# network this host watches (one symlink per network in $OZ_DIR/config/networks), the file must be
+# younger than LUMENIA_OZ_STALL_MINUTES (default 15). A stale or missing file opens or updates the GitHub
+# issue labelled oz-monitor-stalled; the first healthy run after a page resolves it.
 #
 # Run by lumenia-oz-liveness.timer every 15 minutes. Prints one line per network; never a secret.
 # EXIT: 0 healthy (or resolved), 1 stalled (paged), 3 stalled and the pager failed.
@@ -76,11 +76,11 @@ fi
 body="The OpenZeppelin Monitor on the second watcher has stopped advancing:
 $problems
 
-Look at the service on the watcher host: \`systemctl --user status lumenia-oz-monitor\` and
-\`journalctl --user -u lumenia-oz-monitor --since -1h\`. A common cause is an RPC endpoint that
-refuses or rate-limits the monitor's getTransactions/getEvents calls (see ops/monitor/README.md,
-\"RPC load\"). While it is down, the sponsor Worker's own watchdog is the only one watching the
-escrow's governance events and the sponsor account.
+On the watcher host, \`journalctl --user -u lumenia-oz-follow --since -1h\` says why in its last lines: an
+RPC endpoint that does not answer or is behind, or a ledger that waits because the monitor could not judge it
+or its page did not go out (in the monitor's own loop the unit is \`lumenia-oz-monitor\`). While it stands
+still, the sponsor Worker's own watchdog is the only one watching the escrow's governance events and the
+sponsor account.
 
 Runbook: ops/monitor/second-watcher/README.md"
 if printf '%s\n' "$body" | "$here/run.sh" page --label "$label" --title "OpenZeppelin Monitor stalled on the second watcher" \
