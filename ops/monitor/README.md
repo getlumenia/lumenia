@@ -94,9 +94,18 @@ files into the monitor's working directory and runs `openzeppelin-monitor --chec
 ### How they run
 
 Every 5 minutes `apps/sponsor/src/cli/oz-follow.ts` asks each network's RPC which ledgers since the last
-run hold an event of the escrow a rule knows by name, XLM or USDC leaving the sponsor, or a change of the
-escrow's instance entry (an upgrade of 0.2.0 emits no event). The monitor is run once on each of those
-(`--block`), judges it with the rules below and pages. Two reasons it is not left to its own loop:
+run hold an event of the escrow a rule knows by name, a change of its code, or XLM or USDC leaving the
+sponsor. An upgrade of 0.2.0 emits no event of its own, but the network does (`executable_update`, a system
+event), and the ledger in which the escrow's instance entry last changed is looked at as well. The monitor is
+run once on each of those (`--block`), judges it with the rules below and pages.
+
+An answer counts only for what it covers: the endpoint has to serve the right network, a node that is a few
+ledgers behind is believed up to the ledger it has seen, and a ledger the monitor could not judge, or whose
+page did not go out, waits for the next run. The checkpoint that `oz-liveness.sh` watches moves only when
+nothing is open. A host that was away for more than the RPC's seven days is told so by name
+(`oz-monitor-lost`), because those ledgers can only be read by hand.
+
+Two reasons the monitor is not left to its own loop:
 
 - **What it downloads** ("RPC load" below).
 - **It cannot read what a current RPC answers.** v1.7.0 requires the field `inSuccessfulContractCall` on
@@ -109,6 +118,7 @@ escrow's instance entry (an upgrade of 0.2.0 emits no event). The monitor is run
 Proven with the released binary against testnet on 2026-12-15, in a dry run: the seven governance ledgers of
 2026-12-11 (pause, unpause, two proposals, one cancellation, and the second pause and unpause) each gave one
 match and one page, and so did ledger 6197546, the one-step install of 0.3.0, through the `upgrade()` rule.
+The follower finds all eight by itself.
 
 | File | What it does |
 |---|---|

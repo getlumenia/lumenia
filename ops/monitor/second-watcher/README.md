@@ -13,7 +13,7 @@ directory and its user units. It can share a host with other services when its l
 | `lumenia-heartbeat.timer` + `.service` | every 15 minutes (at :07, :22, :37, :52, catching up after downtime) | Reads both Workers' `/health` (read-only): reachable, on the right network, not halted, able to sign, watchdog stamp younger than 35 minutes, last full watchdog run younger than 3 hours, mainnet alerting configured, the last mail to the owner not refused by the mail provider, clocks within 5 minutes. `apps/sponsor/src/cli/heartbeat.ts` | `vps-heartbeat`; `vps-pager-token` two weeks before the pager token expires |
 | `lumenia-canary-testnet.timer` + `.service` | twice a day: a window opens at 03:20 and 15:20, the run lands in the following 2 hours | Funds a one-cent link from one canary account and claims it into the other through the testnet sponsor's public routes (`/v2-deposit`, `/v2-claim`), times funding to claim, checks the balance arrived. `apps/sponsor/src/cli/canary.ts` | `canary-testnet` |
 | `lumenia-canary-mainnet.timer` + `.service` | the same at 05:40 and 17:40; **installed, not enabled** | The same with real USDC on mainnet. Off until the owner turns it on (below). | `canary-mainnet` |
-| `lumenia-oz-follow.timer` + `.service` | every 5 minutes (at :02, :07, :12, ...) | Runs OpenZeppelin Monitor v1.7.0 with the rules in `ops/monitor/` (the escrows' governance events and `upgrade()` calls, value leaving the sponsor accounts) on every ledger since the last run that one of them could match. `apps/sponsor/src/cli/oz-follow.ts`, `ops/monitor/README.md` | `oz-monitor-testnet`, `oz-monitor-mainnet` |
+| `lumenia-oz-follow.timer` + `.service` | every 5 minutes (at :02, :07, :12, ...) | Runs OpenZeppelin Monitor v1.7.0 with the rules in `ops/monitor/` (the escrows' governance events and `upgrade()` calls, value leaving the sponsor accounts) on every ledger since the last run that one of them could match. `apps/sponsor/src/cli/oz-follow.ts`, `ops/monitor/README.md` | `oz-monitor-testnet`, `oz-monitor-mainnet`; `oz-monitor-lost` for ledgers that left the RPC's seven days before the rules were tried on them |
 | `lumenia-oz-monitor.service` | only with `LUMENIA_OZ_MODE=stream` | The same monitor in its own loop, which downloads every ledger whole: about 170 GB a day for both networks | the same |
 | `lumenia-oz-liveness.timer` + `.service` | every 15 minutes (at :11, :26, :41, :56) | Pages when the monitor's per-network checkpoint stops moving for 15 minutes; resolves the page when it moves again. `oz-liveness.sh` | `oz-monitor-stalled` |
 
@@ -127,7 +127,8 @@ and replay a past governance ledger through the monitor (`ops/monitor/README.md`
 against a past ledger"; the dry-run switch prints the page instead of opening an issue).
 
 Updating later: `cd ~/repo && git pull --ff-only && ~/repo/ops/monitor/second-watcher/install.sh`.
-It re-checks the monitor's configuration and restarts it; it never overwrites an env file or a key.
+It stops the rules while it links their files again, re-checks the monitor's configuration and starts them;
+what happened meanwhile is looked through by the next run. It never overwrites an env file or a key.
 
 ## The pager
 
@@ -135,8 +136,8 @@ A page is a GitHub issue in `LUMENIA_PAGER_REPO` (default `getlumenia/lumenia`),
 `apps/sponsor/src/lib/github-issue.ts` through `run.sh page`. One issue stays open per label: a new
 problem opens one, the same problem again comments at most once every 6 hours, a different problem
 comments at once. The heartbeat, the canaries and the liveness check close their issue on the
-first healthy run after it; a monitor issue (`oz-monitor-*`) is about one transaction, so a person
-closes it. To get the page on a phone, watch the repository's issues in GitHub (Watch > Custom >
+first healthy run after it; an issue of the rules (`oz-monitor-testnet`, `oz-monitor-mainnet`,
+`oz-monitor-lost`) is about something that happened, so a person closes it. To get the page on a phone, watch the repository's issues in GitHub (Watch > Custom >
 Issues) and allow push notifications in the GitHub app.
 
 The token: a fine-grained personal access token with access to that one repository and one
