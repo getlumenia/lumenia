@@ -13,6 +13,9 @@
 .br-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .br :is(a, button, input, textarea):focus-visible { outline: 2px solid var(--pw-accent); outline-offset: 3px; border-radius: 8px }
 
+/* Going backwards on a keyboard, a control stops below the two menus and not under them. */
+.br-main :is(a, button, input, textarea) { scroll-margin-block: 130px 24px }
+
 /* ---- Type on the page -------------------------------------------------------------------- */
 .br-h1, .br-h2 { font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; text-wrap: balance }
 .br-h1 { font-size: clamp(46px, 7.4vw, 112px); line-height: .98; letter-spacing: -.03em; max-width: 9ch }
