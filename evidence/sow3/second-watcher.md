@@ -169,7 +169,9 @@ written and not sent):
 | 6197780 | `upgrade_proposed`, the one that stands today | 1 match |
 | 6198294, 6198296 | `paused`, `unpaused` | 1 match each |
 
-The follower found the seven ledgers with events among 70,000 by itself; 6197546 was given by hand, because
-the instance entry has changed again since. In step with the network it would have been found by that entry.
+The follower found the seven ledgers with events among 70,000 by itself. 6197546 was given by hand at
+20:05, because the instance entry had changed again since. Since `5ea0a95` it also asks for the network's own
+event for a change of code and finds all eight: asked again at 20:48 UTC from this repository, read only,
+about the 78,814 ledgers from 6190000 on, it named those eight and no other.
 
 **Not yet:** a page that went out (the token is the owner's), and the mainnet canary.
