@@ -11,6 +11,14 @@ main = "src/worker.ts"
 compatibility_date = "2025-05-01"
 compatibility_flags = ["nodejs_compat"]
 
+# The Worker answers on one address, its own. Cloudflare can give every version ever uploaded an address
+# as well (a "Version URL", <version>-<name>.<account>.workers.dev), where it runs with the secrets it was
+# uploaded with and today's store: with that on, a deploy that repairs something leaves the code without the repair within
+# reach. [env.mainnet] inherits both lines. Check after a deploy that the version before it is gone:
+#   curl -s -o /dev/null -w '%{http_code}\n' https://<old version>-lumenia-sponsor.avakit.workers.dev/health   (404)
+workers_dev = true
+preview_urls = false
+
 # Non-secret var(s). Secrets (SPONSOR_SECRET, USDC_ISSUER, FAUCET_SECRET,
 # KV_REST_API_URL/TOKEN, RESEND_API_KEY, FEEDBACK_NOTIFY_TO) are set with `wrangler secret put`
 # or in the dashboard — NOT here.
@@ -67,6 +75,13 @@ MAX_DAY_ACCOUNTS_PER_SOURCE = "120"
 # default made explicit; mainnet declares its own, tight value below. The per-sender escrow cap
 # (MAX_DAY_USDC_PER_SENDER) is left unset here on purpose: unset, it equals MAX_DAY_USDC.
 MAX_DAY_FEE_XLM = "2000"
+# Mails one Worker's routes may send in a UTC day (lib/mail-budget.ts). Each Worker counts its own and both
+# send with one key, whose free tier is a hundred a day for the two together: at 40 each, twenty stay for
+# the watchdog's pages. The code's default of 80 is right for a Worker that has the key to itself.
+MAIL_DAY_CAP_TOTAL = "40"
+# The second watcher's canary on this network: two accounts it moves one cent between, twice a day. Public
+# keys; their transfers are a probe and stay out of every usage number (lib/canary-accounts.ts).
+CANARY_ACCOUNTS = "GC6S6M5NNN72FSYCCF4NHTDOHQGNIEXYJFHP3FY7QYOCY7ETYG5IWHY2,GAPNFV3H4HXAMGR35BFBJZDKTMUZMDVYZGUBBSK7VDCM3TXPAS7U5BLH"
 # Watchdog: alert when the sponsor's float drops under this many XLM (see lib/watchdog.ts).
 SPONSOR_MIN_XLM = "50"
 # Watchdog: page when fewer than this many recipients can still be onboarded (1.5 XLM each: two
@@ -240,6 +255,10 @@ LUMENDROP_OWNER_PIN = "v1 owner=GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6R
 # Same as the testnet block: the team's hashed account ids to keep out of the event counters.
 # Set the team wallet(s) here before the event so seeded sends never read as organic ones.
 EVENTS_EXCLUDE_AIDS = "b8336d21766a3493"
+# The second watcher's canary on real money: two accounts it moves one cent between, twice a day, once the
+# owner has put something in them. Public keys. Being named here gives each a daily budget instead of the
+# pilot's lifetime one, and keeps their transfers out of every usage number (lib/canary-accounts.ts).
+CANARY_ACCOUNTS = "GBIGJN27HJ5XMEV7LHJNP7STCFTD7MGDY7W5HUYGKHZAKLQMIQ2XGKWD,GCRTRFYNOOXTME474YE62ICJMWKP3KR6EPXGTL5ITBTMMVDH735UGTGP"
 # Canary caps — real money. Raise only after an audit and a soak period.
 MAX_DROP_USDC = "5"
 MAX_DAY_USDC = "50"
@@ -257,6 +276,8 @@ MAX_DAY_USDC_PER_SENDER = "25"
 # roughly 26-35 relays in flight at once, and several hundred settled ones a day. The owner may
 # change the number, never the shape (the count stays at or above the real spend).
 MAX_DAY_FEE_XLM = "15"
+# Half of what the two Workers' shared mail key may send in a day without its reserve; see [vars] above.
+MAIL_DAY_CAP_TOTAL = "40"
 # Group links are OPEN on mainnet (owner decision, 2026-09-20) and this is the bound that makes it
 # safe: the $5 per-transfer cap above already binds the whole POT, and this binds how many ways it
 # is cut, which is what the sponsor actually pays for at ~1.5 XLM of reserve per share claimed. Six
@@ -284,8 +305,8 @@ SPONSOR_MIN_XLM = "3"
 # spendable at 1.50004 XLM per onboarding = 22 recipients left, so this fires until the top-up.
 SPONSOR_MIN_RECIPIENTS = "25"
 SPONSOR_MIN_TTL_DAYS = "21"
-# State-expiry keeper on mainnet: a DRY RUN until the owner sets a budget. With 0 it simulates the
-# extension at each slot and pages "Escrow state extension needs approval" with the measured cost
+# State-expiry keeper on mainnet: a DRY RUN until the owner sets a budget. With 0, once an entry is due,
+# it simulates the extension and pages "Escrow state extension needs approval" with the measured cost
 # instead of paying (the 2026-09-09 extension was 28.1 XLM for 3M ledgers of code). The per-run cap
 # is the ceiling once a budget is set; the day fee budget above is also weighed before any payment.
 KEEPER_MONTHLY_BUDGET_XLM = "0"

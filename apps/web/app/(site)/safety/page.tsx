@@ -978,7 +978,11 @@ function CapsRow({ s }: { s: NetworkSafety }) {
       </li>,
     );
   }
-  if (r && r.waiting !== null && r.due !== null && r.parked !== null) {
+  // The service keeps its list of links to return on every network, also where the contract cannot return one
+  // yet: the version with limits of its own (0.4.0) is the first that can.
+  if (s.limits.state === "absent") {
+    items.push(<li key="r">Unclaimed links: this contract cannot send one back by itself yet. Once a link expires, its sender takes the money back.</li>);
+  } else if (r && r.waiting !== null && r.due !== null && r.parked !== null) {
     const last = r.lastSweep?.at ? `${spanWords(now - isoAt(r.lastSweep.at))} ago` : "none recorded";
     items.push(
       <li key="r">
@@ -1222,7 +1226,7 @@ const INCIDENTS: Incident[] = [
     date: "14 Dec 2026",
     title: "A visitor who closed the tab could stop the fee service for the visitors after them",
     body:
-      "On the practice network the service refused every request from one place for at least 19 minutes. A visitor had left while it was reading its halt switch, and every later request waited for an answer that could no longer come. No money was at risk: the service refused, and signed nothing. Later that morning a second fault of the same kind was found: what a visitor had asked for could stop half done when they left. Both were fixed that day on the practice service. The real-money service gets the fixes with its next deploy; which build it runs is shown live above.",
+      "On the practice network the service refused every request from one place for at least 19 minutes. A visitor had left while it was reading its halt switch, and every later request waited for an answer that could no longer come. No money was at risk: the service refused, and signed nothing. Later that morning a second fault of the same kind was found: what a visitor had asked for could stop half done when they left. Both were fixed that day on the practice service and on 15 Dec 2026 on the real-money service; which build each runs is shown live above.",
     links: [{ label: "Write-up", href: onMain("evidence/sow3/incident-2026-12-14-cancelled-request.md") }],
   },
   {
@@ -1236,7 +1240,7 @@ const INCIDENTS: Incident[] = [
     date: "11 Dec 2026",
     title: "One of two alerts about a proposed change was never sent",
     body:
-      "In a rehearsal on the practice network the owner proposed two changes to the escrow within twenty minutes. The watchdog counted its alerts by title and stayed quiet for six hours after each, so only the first was mailed. Since that evening every such event is mailed once, whatever came before it. The real-money service gets the fix with its next deploy.",
+      "In a rehearsal on the practice network the owner proposed two changes to the escrow within twenty minutes. The watchdog counted its alerts by title and stayed quiet for six hours after each, so only the first was mailed. Since that evening every such event is mailed once, whatever came before it; on the real-money service since 15 Dec 2026.",
     links: [{ label: "Write-up", href: `${onMain("evidence/sow3/watchdog-pages.md")}#the-page-that-was-lost-and-the-fix` }],
   },
   {

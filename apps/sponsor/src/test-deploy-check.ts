@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allPassed, checkHealth, formatChecks, onlyWaiting, waitForDeploy, type HealthSnapshot } from "./lib/deploy-check.js";
+import { allPassed, checkHealth, formatChecks, onlyWaiting, versionUrl, waitForDeploy, type HealthSnapshot } from "./lib/deploy-check.js";
 
 let pass = 0;
 let fail = 0;
@@ -34,7 +34,7 @@ function healthy(over: Partial<HealthSnapshot> = {}): HealthSnapshot {
     halt: { halted: false, source: null, reason: null },
     watchdog: { lastRun: after(15), lastFullRun: after(15) },
     alerting: { configured: true, missing: [] },
-    returns: { waiting: 0 },
+    returns: { lastSweep: { at: after(18) } },
     ...over,
   };
 }
@@ -104,6 +104,10 @@ async function main(): Promise<void> {
   check("another version id fails when one is expected", checkHealth(healthy(), { network: "mainnet", since: DEPLOY, versionId: "v-other" }).some((l) => !l.ok && l.name === "runs the deployed version"));
   check("without an id, a version uploaded before the deploy fails", failed(healthy({ version: { id: "v-old", timestamp: after(-60) } })).includes("runs a version uploaded after the deploy started"));
   check("a minute of clock skew is tolerated", !failed(healthy({ version: { id: "v", timestamp: after(-0.5) } })).includes("runs a version uploaded after the deploy started"));
+  const own = (status: number | null) => checkHealth(healthy(), { network: "mainnet", since: DEPLOY, versionUrlStatus: status }).find((l) => l.name === "no version has an address of its own");
+  check("a version that answers at an address of its own fails: so would the one before it", own(200)?.ok === false && own(404)?.ok === true);
+  check("no answer there is not taken for a closed door", own(null)?.ok === false && !checkHealth(healthy(), { network: "mainnet", since: DEPLOY }).some((l) => l.name.startsWith("no version")));
+  check("the address is the version's first eight characters before the Worker's host", versionUrl("https://lumenia-sponsor.example.workers.dev", "550fe84f-f46a-44c0-bcf7-6be1e1a60b4e") === "https://550fe84f-lumenia-sponsor.example.workers.dev");
   check("a halted sponsor fails", failed(healthy({ halt: { halted: true, source: "store", reason: "drill" } })).includes("not halted"));
   check("an unavailable signer fails", failed(healthy({ signer: { kind: "kms", available: false } })).includes("the signer is available"));
   check("the wrong signer kind fails when one is expected", checkHealth(healthy(), { network: "mainnet", since: DEPLOY, signerKind: "kms" }).some((l) => !l.ok && l.name === "the signer is kms"));
@@ -119,6 +123,9 @@ async function main(): Promise<void> {
   const early = checkHealth(healthy({ watchdog: { lastRun: after(-5), lastFullRun: after(-5) } }), { network: "mainnet", since: DEPLOY });
   check("a full run from before the deploy is not enough", early.some((l) => !l.ok && l.name === "one full watchdog run after the deploy"));
   check("and that check is the waitable one", onlyWaiting(early));
+  const unswept = checkHealth(healthy({ returns: { lastSweep: { at: after(-12) } } }), { network: "mainnet", since: DEPLOY });
+  check("a return run from before the deploy is not enough either", unswept.some((l) => !l.ok && l.name === "one return run after the deploy") && onlyWaiting(unswept));
+  check("a second schedule that never ran is waited for and named", onlyWaiting(checkHealth(healthy({ returns: { lastSweep: null } }), { network: "mainnet", since: DEPLOY })));
   check("a partial run (lastRun only) does not count", failed(healthy({ watchdog: { lastRun: after(15), lastFullRun: after(-5) } })).includes("one full watchdog run after the deploy"));
   check("a halt is not something to wait for", !onlyWaiting(checkHealth(healthy({ halt: { halted: true }, watchdog: { lastFullRun: after(-5) } }), { network: "mainnet", since: DEPLOY })));
 

@@ -105,10 +105,13 @@ these levels describe **real dollars**, bounded by the caps above.
 - The link secret that authorizes a claim lives only in the URL fragment and is never sent to
   any server.
 
-### New on testnet since December 2026, not on mainnet until its next release
+### New since December 2026
 
 Row by row, with the evidence, in [`evidence/sow3/README.md`](evidence/sow3/README.md). Which version
-runs where right now is read live on the risk page, <https://getlumenia.com/safety>.
+runs where right now is read live on the risk page, <https://getlumenia.com/safety>. The website and both
+sponsor Workers run their part of it since 2026-12-15. The first two points live in the contract itself. The
+notice is on testnet since 2026-12-11. Returns and limits run nowhere yet: testnet can install 0.4.0 from
+2026-12-18. Mainnet's escrow has neither until it gets its next versions.
 
 - **A seven-day notice in front of every change of the escrow's code** (LumenDrop 0.3.0). An upgrade is
   proposed on the ledger with the hash of the new code, waits seven days and can be withdrawn. Mainnet
@@ -118,9 +121,14 @@ runs where right now is read live on the risk page, <https://getlumenia.com/safe
 - **More that the watchdog reads:** the escrow's owner account and its signers against a pinned line,
   the issuer's freeze and clawback flags, the escrow's balance against its own events and every link's
   payments against what was paid into it, expired links that did not go home, and the accounts that
-  submit the claims. A keeper extends the escrow's storage before it runs out.
+  submit the claims. On testnet a keeper extends the escrow's storage before it runs out; on mainnet it has
+  no budget yet, so it would page with the cost and pay nothing.
 - **A second source for every read** of Horizon and of the Soroban RPC, in the Worker and the browser.
   A second source may say what is there, never what is not.
+- **A second watcher on a separate host** reads both Workers' health every 15 minutes and runs the
+  OpenZeppelin Monitor rules on the ledgers they can match. Until its pager has a token it logs what it
+  finds and tells nobody.
+- **A replaced version of a Worker is off the network.** It used to keep an address of its own.
 
 ### Operational controls that are live today
 

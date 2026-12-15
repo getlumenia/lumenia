@@ -1,3 +1,8 @@
+# The OpenZeppelin Monitor in its own loop, for a host that has the traffic for it: it downloads every
+# ledger whole, about 70 GB a day for testnet and 110 GB for mainnet, and after an hour offline one
+# answer it loads can be hundreds of megabytes. install.sh turns this on only with LUMENIA_OZ_MODE=stream;
+# otherwise lumenia-oz-follow.timer runs the same rules on the ledgers they can match.
+#
 # OpenZeppelin Monitor v1.7.0 (the native Linux binary install.sh puts in ~/oz/bin) watching the
 # LumenDrop escrows' governance events and the sponsor accounts' outflows on the networks
 # install.sh linked into ~/oz/config (ops/monitor/networks, monitors, triggers). A match runs
@@ -9,7 +14,8 @@
 # install.sh refuses to run while ~/oz/.env exists.
 [Unit]
 Description=Lumenia second watcher: OpenZeppelin Monitor (escrow governance, sponsor outflows)
-StartLimitIntervalSec=0
+StartLimitIntervalSec=6h
+StartLimitBurst=20
 
 [Service]
 Type=simple
@@ -24,6 +30,14 @@ RestartSec=30
 LimitNOFILE=4096
 NoNewPrivileges=yes
 UMask=0077
+# It shares its host: last in line for the processor and the disk, first to go if memory runs out, and
+# never more than this (README.md, "On a host with other services").
+Nice=19
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+MemoryMax=1G
+TasksMax=64
+Environment=TMPDIR=%h/tmp
 
 [Install]
 WantedBy=default.target

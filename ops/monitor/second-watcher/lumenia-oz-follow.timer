@@ -1,0 +1,12 @@
+# Every 5 minutes, at 2, 7, 12 ... past the hour. Persistent=true runs a missed one at boot; the run then
+# goes back to where the last one stopped.
+[Unit]
+Description=Lumenia second watcher: OpenZeppelin Monitor rules every 5 minutes
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

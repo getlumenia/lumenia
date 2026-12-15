@@ -113,7 +113,7 @@ wrangler secret put KV_REST_API_URL  --env mainnet    # same Upstash as testnet 
 wrangler secret put KV_REST_API_TOKEN --env mainnet
 wrangler secret put RESEND_API_KEY   --env mainnet    # optional, for watchdog email
 wrangler secret put ALERT_NOTIFY_TO  --env mainnet    # optional, your email
-wrangler deploy --env mainnet
+wrangler deploy --env mainnet --tag "$(git rev-parse --short HEAD)"
 ```
 
 `CAPS_FAIL_CLOSED = "1"` is already set for mainnet: if the cap counter is unreachable, the
@@ -182,7 +182,7 @@ for approved accounts.
    wrangler secret put SPONSOR_SECRET    --env mainnet   # if not already set
    wrangler secret put KV_REST_API_URL   --env mainnet
    wrangler secret put KV_REST_API_TOKEN --env mainnet
-   wrangler deploy --env mainnet --var PILOT_MODE:1
+   wrangler deploy --env mainnet --var PILOT_MODE:1 --tag "$(git rev-parse --short HEAD)"
    ```
 
 2. **Point the production site at it.** Add to Vercel (Production) and redeploy. Do NOT add
@@ -253,11 +253,23 @@ Do the four steps in one sitting: the envelope carries the owner's sequence numb
 and if the owner account sends anything else in between, rebuild. `unpause` is the same four
 steps with `unpause` in place of `pause`.
 
+`ops/mainnet-owner.sh pause` (and `unpause`) does step 1 for you and writes the envelope down. Since
+2026-12-15 its `check FILE` says what a signed file does and whose signatures it carries, and `send FILE`
+refuses one that is not signed by exactly two of the owner's keys. Use it rather than the commands above:
+[RUNBOOK_GOVERNANCE.md](RUNBOOK_GOVERNANCE.md), sections 2 and 6.
+
 **Not rehearsed.** As of 2026-11-10 this two-signature pause has not been run on either network.
 Rehearse it on testnet first, against a contract whose owner is a 2-of-3 account: check the
 testnet owner's signers on Horizon (`GET /accounts/<owner>`) before relying on it, because the
 2026-09-06 dry run in `docs/OWNER_MULTISIG_RUNBOOK.md` used a fresh account, not the testnet
 contract's owner. SOW 3's success metric asks for exactly these testnet `pause` and `unpause`
 hashes, signed by two of three keys.
+
+**Since then:** rehearsed on testnet on 2026-12-11. One key alone was refused, two of three paused, and
+two unpaused (`evidence/sow3/governance-proof.md`). On mainnet it has not been rehearsed.
+
+**Going back to an earlier version of the mainnet Worker** is in
+[RUNBOOK_SPONSOR_KEY.md](RUNBOOK_SPONSOR_KEY.md) section 5. Name the version, and never go back to the
+2026-10-10 build once LumenDrop 0.3.0 is installed on mainnet: its watchdog would halt the sponsor.
 
 Full incident sequence: [RUNBOOK_SPONSOR_KEY.md](RUNBOOK_SPONSOR_KEY.md) §4.

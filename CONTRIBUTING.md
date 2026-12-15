@@ -74,7 +74,7 @@ pnpm --filter @lumenia/web build
 ```
 
 The sponsor has no bundle step — it is a single Cloudflare Worker deployed straight from source
-(`cd apps/sponsor && npx wrangler deploy`), so `tsc --noEmit` is its build check.
+(`cd apps/sponsor && npx wrangler deploy --tag "$(git rev-parse --short HEAD)"`), so `tsc --noEmit` is its build check.
 
 Testnet-dependent suites (`test:integration`, the Playwright e2e, the spikes) are
 **not** in CI on purpose — they need friendbot/Horizon and secrets and would be flaky.

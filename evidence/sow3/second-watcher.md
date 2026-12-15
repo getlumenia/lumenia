@@ -1,10 +1,10 @@
 # The second watcher (SOW 3 D3)
 
-What was built, what ran on the build machine on 2026-12-11 (all times UTC), and what is left for
-the owner. The kit is `ops/monitor/second-watcher/` (README, `install.sh`, `run.sh`,
-`oz-liveness.sh`, nine systemd user units, three env templates); the OpenZeppelin Monitor rules are
-in `ops/monitor/` (README section 2). Nothing was installed on any remote host, nothing was signed
-on mainnet, and no mainnet key was used: every mainnet call below is a read.
+What was built, what ran on the build machine on 2026-12-11 (sections 1 to 4, all times UTC), what
+runs on a separate host since 2026-12-15 (section 6), and what is left for the owner (section 5). The
+kit is `ops/monitor/second-watcher/` (README, `install.sh`, `run.sh`, `oz-liveness.sh`, eleven systemd
+user units, three env templates); the OpenZeppelin Monitor rules are in `ops/monitor/` (README section
+2). Nothing was signed on mainnet and no mainnet key was used: every mainnet call below is a read.
 
 ## 1. Heartbeat, both Workers, read-only (2026-12-11 20:58 UTC)
 
@@ -120,22 +120,58 @@ place:
 - `shellcheck` 0.11.0 on `install.sh`, `run.sh`, `oz-liveness.sh`: clean. `tsc --noEmit` on
   apps/sponsor (strict, including the new `src/cli/canary-setup.ts`): 0 errors.
 
-## 5. What the owner does
+## 5. What is left for the owner
 
-1. On the watcher host, as root: create the `lumenia-monitor` user and enable lingering; as that
-   user: clone the repository and run `install.sh` (`ops/monitor/second-watcher/README.md`,
-   "One-time setup").
+Steps 1, 3, 4 and 5 of this list are done (section 6).
+
+1. Done 2026-12-15: the host, its user with hard limits, the repository, `install.sh`.
 2. Create the pager token (fine-grained, this repository only, Issues read and write) and put it in
-   `~/etc/pager.env`; watch the repository's issues in GitHub.
-3. Choose the RPC endpoints in `~/etc/oz.env` (about 50 GB a day for mainnet through the monitor),
-   or start with `LUMENIA_OZ_NETWORKS=testnet`.
-4. Testnet canary accounts on the host (`run.sh canary-setup --network testnet --dir ~/keys`), then
-   `install.sh` again: `--check`, the monitor and its liveness check start, the testnet canary timer
-   is enabled.
-5. Replay ledger 6197553 and 6197546 through the monitor with the dry-run switch before
-   2026-12-18 (they then leave the public RPC's window), and record the first real monitor alert.
+   `~/etc/pager.env`; watch the repository's issues in GitHub. Until then the watcher logs and cannot page.
+3. Done: the public RPC endpoints are enough for the way the rules run now.
+4. Done: the testnet canary's two accounts and its timer.
+5. Done: the replays. The first real alert follows the next governance event on either network.
 6. The mainnet canary, in the order of the kit README's "Enabling the mainnet canary": the two
    accounts and their XLM and cent, pilot approval, `CANARY_ACCOUNTS` on the mainnet Worker (since
    2026-12-14 an account listed there has six transactions a UTC day instead of five for life, so the
    canary no longer runs out on its sixth day), one run by hand, then the timer. Seven consecutive days
    of its log lines become `canary-mainnet.md`.
+
+## 6. On a separate host (2026-12-15)
+
+A separate Linux host that the watcher shares. It got its own
+unprivileged user with a ceiling of 600 MB of memory and 30 % of one core (1000 MB and 50 % during the
+install, which peaked at 945 MB). Before and after, every other service there had the same process id and
+the same start time, and the list of open ports was the same.
+
+| UTC | What | Result |
+|---|---|---|
+| 19:40:42 | `install.sh` | 50 seconds, 0.65 GB; 0.75 GB with the monitor |
+| 19:41:04 | Heartbeat, started by hand | both networks ok |
+| 19:42:50 | Testnet canary, A to B, through the public routes | ok, funded to claimed in 12.3 s: deposit `e04515526ed0078c6a8171692e37f9bf2d2faba1642f1b44a71aa553cd70bbab` (ledger 6268025), claim `2454ef75c6a943f97bd72dc222ebcd5fdeba8cc3e90ad4656bc1a94a7ff4a3b0` (ledger 6268026) |
+| 19:52:26 | Heartbeat, the first one by its timer | both networks ok |
+| 19:56:22 | `openzeppelin-monitor --check`, the released v1.7.0 binary | passed: 4 active monitors, 2 networks |
+| 19:57:10, 20:02:10, 20:07:11 | The monitor's rules by their timer | both networks looked through to the newest ledger, nothing to judge |
+
+**The binary cannot read today's RPC, and now gets help.** Its first run on a known ledger ended with
+"missing field `inSuccessfulContractCall`": v1.7.0 requires it on every event and the RPC no longer sends
+it, so the rules had never been able to match anything, in any mode. The follower gives the monitor an
+address on its own machine that puts the field back (`apps/sponsor/src/lib/oz-relay.ts`).
+
+**The rules match what they are for.** Replayed at 20:05 with the same binary, in a dry run (a page is
+written and not sent):
+
+| Testnet ledger, 2026-12-11 | Event or call | Result |
+|---|---|---|
+| 6197546 | `upgrade()`, the one-step install of 0.3.0, which emits no event | 1 match (`upgrade(Bytes32,Address)`) |
+| 6197549, 6197550 | `paused`, `unpaused` | 1 match each |
+| 6197553 | `upgrade_proposed` | 1 match (`upgrade_proposed(Bytes32,Map<String,U64>)`), transaction `b3e4d6db...` |
+| 6197778 | `upgrade_cancelled` | 1 match |
+| 6197780 | `upgrade_proposed`, the one that stands today | 1 match |
+| 6198294, 6198296 | `paused`, `unpaused` | 1 match each |
+
+The follower found the seven ledgers with events among 70,000 by itself. 6197546 was given by hand at
+20:05, because the instance entry had changed again since. Since `5ea0a95` it also asks for the network's own
+event for a change of code and finds all eight: asked again at 20:48 UTC from this repository, read only,
+about the 78,814 ledgers from 6190000 on, it named those eight and no other.
+
+**Not yet:** a page that went out (the token is the owner's), and the mainnet canary.

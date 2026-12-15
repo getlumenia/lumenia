@@ -24,22 +24,90 @@ grouped the same way; what is proven and what is still owed, row by row, is in
 ### SOW 3: where it runs (2026-12-15)
 
 The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and
-2026-12-15 (#76). The website runs all of it since 2026-12-15 16:46 UTC, and the testnet Worker since
-16:50 (version `d1409c56`, tag `5972b70`, a commit of `main`). The testnet escrow runs
-LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **Neither mainnet's
-Worker nor its escrow has any of it yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
-escrow still runs LumenDrop 0.2.0. Every mainnet step
-(the Worker deploy, the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00 transfer to Base) is the
-owner's and is listed in the evidence index. On real money the new screens stay quiet until then:
-the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link comes back by
-itself only when the escrow answers that it can.
+2026-12-15 (#76). The website runs all of it since 2026-12-15 16:46 UTC, and both Workers since that
+evening, from one commit (`46afaf4`): testnet as version `a34fc434` since 19:39:46 UTC (after
+`d1409c56`, tag `5972b70`, from 16:50), mainnet as version `550fe84f` since 19:42:07 UTC. The testnet
+escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **The mainnet
+escrow has none of it yet:** it still runs LumenDrop 0.2.0 and nothing is proposed on it, so an upgrade
+there needs no notice, the contract holds no limits, and a link nobody claims waits until its sender
+takes it back. Every mainnet step that is left (the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00
+transfer to Base) is the owner's and is listed in the evidence index. On real money the new screens
+stay quiet until then: the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link
+comes back by itself only when the escrow answers that it can.
+
+### SOW 3: the mainnet Worker, the brand page, the owner's script (2026-12-15, evening)
+
+Pull requests #79 and #80 were merged at 19:16 UTC, and the website runs them since 19:17:16. The two
+Workers followed from commit `46afaf4`.
+
+#### Added
+
+- **A new brand page**, `/brand`: thirteen chapters on the logo, the messenger, colours, type, icons,
+  pictures, the product's screens, motion, words and ready-made posts. Its 91 files can be taken one by
+  one or as one ZIP, and colours and thin icons are copied at a press.
+- **`ops/mainnet-owner.sh next`** reads the ledger, says which of the owner's steps comes next and takes
+  it: the two uploads, 0.3.0, the proposal of 0.4.0, and 0.4.0 once its notice has run. `sign` takes one
+  envelope through both signatures, and `check FILE` says what an envelope does, whose signatures it
+  carries and whether it is ready to send. The script has a suite of its own now (`test:mainnet-owner`,
+  75 offline checks against a stand-in ledger).
+- **The upgrade rehearsal on the two released files.** Downloaded from the releases and checked against
+  their pins and attestations, they were walked through on the mainnet escrow's state of 19:19:53 UTC:
+  0.3.0 in one step, 0.4.0 proposed, refused one second early and installed at its notice, and the three
+  open links returned ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)).
+- **The second watcher runs on a separate host** since 19:41:04 UTC. It reads both Workers every 15
+  minutes and sends a testnet link from one account to another twice a day; the first one took 12.3 s
+  from funding to claim. It has no pager token yet, so it logs what it finds and cannot page. The
+  OpenZeppelin Monitor rules run there every five minutes on the ledgers they can match; its own loop would
+  have downloaded about 180 GB a day, and the released version cannot read today's RPC answers without the
+  small relay it is given (`security/REMEDIATION_LOG.md`, PK-81).
+
+#### Changed
+
+- **The mainnet Worker runs what the testnet Worker runs,** after nine weeks on the 2026-10-10 deploy.
+  With it every sponsor fix made until then reaches real money. Among them are the two about visitors who
+  leave, the allowlist behind the automatic halt, the watch over the escrow's owner, the issuer's freeze
+  and the escrow's books, and a second provider behind the first. The pilot's approvals and its dollar
+  caps are as they were, and transfers to Base stay off. The first full watchdog run on it, at 19:45:17
+  UTC, paged nothing and halted nothing ([evidence/sow3/deploy-check.md](evidence/sow3/deploy-check.md)).
+- The links at the bottom of every page and the word "Received" in the app are darker by day, so that
+  they are easy to read.
+
+#### Fixed
+
+- **A replaced version of a Worker went on answering.** Every version ever uploaded had kept an address
+  of its own and ran there with its old secrets and today's store, so a deploy that repaired something
+  left the code without the repair within reach, on both networks. An independent review found it right
+  before the mainnet deploy. `workers_dev = true` and `preview_urls = false` in
+  `apps/sponsor/wrangler.toml` leave each Worker its own address only, and the seven old ones that were
+  tried answer 404 since the two deploys. `deploy-check` asks for such an address after every deploy now
+  (`security/REMEDIATION_LOG.md`, PK-79).
+- **The owner's script called an empty file an envelope to sign** when the build or the simulation had
+  been refused. `send` also noticed neither a single signature, nor the same key twice, nor a key that is
+  not the owner's, nor an install the mainnet Worker had not been told about, which would have halted
+  the sponsor. It refuses all of them now, and a signature made for another network too. Nothing had been
+  signed with it on mainnet (`security/REMEDIATION_LOG.md`, PK-80).
+- **The second watcher could pass a ledger over** when the node that answered was a few ledgers behind,
+  when an endpoint served the other network, or when an install that emits nothing was followed by another
+  change, and after more than a week away its rules would not have started again. It had missed nothing. A
+  change of the escrow's code that none of the rules matches is paged now as well
+  (`security/REMEDIATION_LOG.md`, PK-83).
+- **The address people are given receives mail.** The one on the brand page and in the code of conduct had
+  never been set up, and a letter to it came back (pull request #82). Our own mails were sent from that
+  address too, the one that opens real money for somebody among them, and it says "Reply to this email
+  anytime": every reply came back. Replies reach a person from each Worker's next deploy on.
+- **The risk page says where links cannot come back by themselves yet.** The mainnet service reports its
+  list of links to return since that evening, and the page would have read as if the contract there could
+  return them.
+- **A claim page that gets no answer from the network says that the network is busy.** It printed the
+  service's own sentence, with an account in it.
 
 ### SOW 3: what the reviews had left open (2026-12-14)
 
 The rows of [security/REMEDIATION_LOG.md](security/REMEDIATION_LOG.md) that were still open when the
 engineering was committed: 25 then, 3 now (pull request #76). The web went live before the testnet
 Worker, because a sign-in now comes back with its ticket after the `#`, which only the new pages read;
-mainnet's Worker follows in the same order. What was run before and after that deploy is in
+mainnet's Worker followed in the same order on 2026-12-15 at 19:42 UTC. What was run before and after the
+testnet deploy is in
 [evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md).
 
 #### Added
@@ -164,8 +232,8 @@ mainnet's Worker follows in the same order. What was run before and after that d
 - **The Worker's key on Base is watched (2026-12-14):** a balance too low for three mints, a key that
   cannot sign, and a transfer that left Stellar more than an hour ago and has not been minted.
 - **A second-watcher kit** for a separate host (`ops/monitor/second-watcher/`), OpenZeppelin
-  Monitor rules (`ops/monitor/`) and the logic of a mainnet canary. Installing them on a host,
-  and the canary's accounts, are the owner's steps.
+  Monitor rules (`ops/monitor/`) and the logic of a mainnet canary. The watcher runs on a host since
+  2026-12-15 (above); the mainnet canary's accounts are the owner's step.
 - **The risk page**, `/safety`: what can go wrong with the money, each sentence with the value
   read from the ledger or the Worker under it. `/safety/feed.xml` is an Atom feed with one entry
   per pending proposal and per recent governance event, and `/safety/data.json` hands out the
@@ -273,7 +341,7 @@ mainnet's Worker follows in the same order. What was run before and after that d
   Cloudflare Workers a promise dies with the request that made it, and the kill switch shared its
   store read between requests as one. Found on testnet on 2026-12-14, where one location was refused
   for at least 19 minutes, and fixed and redeployed there the same morning. No money was at risk.
-  **The mainnet Worker has the fault until its next deploy**
+  **The mainnet Worker had the fault until its deploy of 2026-12-15, 19:42:07 UTC**
   ([evidence/sow3/incident-2026-12-14-cancelled-request.md](evidence/sow3/incident-2026-12-14-cancelled-request.md)).
 - **What a visitor had asked for is finished after they leave.** The platform stops the work of a
   request whose connection drops. A sender who closed the app two seconds into making a link had a
@@ -363,7 +431,8 @@ since 09:37 UTC; an earlier deploy that day, `afb6aa3c` (tag `7e699f0`), carried
 alone. The mainnet Worker runs version `dd9408b4` (tag `c961c69`) since 13:16 UTC, deployed by the
 owner, with `PILOT_MODE=1` kept and the caps unchanged ($5 a link, $25 a day per sender, $50 a day
 in total, a 15 XLM fee budget). The website runs `main` at `c961c69` (the Vercel production
-deployment succeeded). Read at 13:26 UTC, both Workers' `/health` showed those versions and an `env`
+deployment succeeded). Correction (2026-12-15): all three run later releases by now; the mainnet Worker ran
+`dd9408b4` until 2026-12-15, 19:42:07 UTC. Read at 13:26 UTC, both Workers' `/health` showed those versions and an `env`
 signer: the KMS cutover, and metrics 1 and 2 of SOW 2, are still pending.
 
 Checked after the deploys: the full offline gate on `c961c69`, 54 commands, all green (sponsor

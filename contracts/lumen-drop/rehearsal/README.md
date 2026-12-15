@@ -43,8 +43,9 @@ bundled, and they are regenerated on every run.
 |---|---|---|---|---|---|---|---|---|
 | 2026-12-11 | mainnet | 65,943,801 | `38941538...` (0.2.0) | 9 | 3 links, 1.50 USDC | 3, 1.50 USDC | 0 | pass |
 | 2026-12-11 | testnet | 6,197,435 | `4b5780eb...` (0.2.0) | 250 | 20 links, 12.10 USDC | 19, 11.10 USDC | 1 (1.00 USDC: its sender's account no longer exists) | pass |
+| 2026-12-15 | mainnet, **the two released files** | 66,014,218 | `38941538...` (0.2.0) | 9 | 3 links, 1.50 USDC | 3, 1.50 USDC | 0 | pass |
 
-Both runs: 0.3.0 `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes,
+The two runs of 2026-12-11: 0.3.0 `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes,
 stellar-cli 30.0.1), then 0.4.0. The afternoon runs used
 `04d04e67d1e0d4fbcc7a3df2b8f987bee4ec435b8176705d2d0d9f3ffe0c6779` (33,487 bytes); both were
 repeated the same evening, on the same snapshots, with
@@ -54,12 +55,15 @@ with any change to `src/lib.rs`, doc comments included (they are compiled into t
 interface), and with the CLI or rustc version, so what is proposed must be the file the release
 workflow builds and attests (`.github/workflows/contract-release.yml`).
 
-Both files above are macOS arm64 builds. The release workflow builds the same two versions to
-other hashes: the same programs with their functions in another order, which CI checks on every push
-([`../release-pins.txt`](../release-pins.txt), `ops/wasm-program.py`). The rehearsal has not been run
-on those files themselves yet. Before the mainnet install, download them
-(`ops/mainnet-owner.sh fetch 0.3.0`, then `fetch 0.4.0`) and run step 4 of `run.sh` with
-`LUMENDROP_WASM_FROM` and `LUMENDROP_WASM_TO` pointing at them.
+Those files are macOS arm64 builds. The release workflow builds the same two versions to other
+hashes: the same programs with their functions in another order, which CI checks on every push
+([`../release-pins.txt`](../release-pins.txt), `ops/wasm-program.py`). Mainnet gets only the released
+files, so the run of 2026-12-15 used those themselves: downloaded with `ops/mainnet-owner.sh fetch 0.3.0`
+and `fetch 0.4.0`, which checked each sha256 against its pin and its build attestation
+(`a51afdd3...`, 23,108 bytes, and `f09e9f14...`, 34,602 bytes), on a snapshot taken at 19:19:53 UTC.
+The one-step install, the proposal refused one second early and installed at its notice, and the three
+returns went as before. To repeat it: step 3 of `run.sh`, then step 4 with `LUMENDROP_WASM_FROM` and
+`LUMENDROP_WASM_TO` pointing at the two files in `evidence/sow3/mainnet-owner/`.
 
 What the mainnet run found: the 1.50 USDC the escrow has held is three 0.50 USDC links deposited
 on 2026-07-26, the day the escrow was installed, and never claimed. Every pilot link from August
