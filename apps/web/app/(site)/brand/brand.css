@@ -437,7 +437,7 @@
 }
 
 /* ---- The product ------------------------------------------------------------------------- */
-.br-phones > ul { display: flex; gap: clamp(18px, 2vw, 32px); margin-inline: calc(clamp(20px, 4vw, 64px) * -1); padding: 14px clamp(20px, 4vw, 64px) 20px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--pw-line) transparent;
+.br-phones > ul { display: flex; gap: clamp(18px, 2vw, 32px); margin-inline: calc(clamp(20px, 4vw, 64px) * -1); padding: 14px clamp(20px, 4vw, 64px) 20px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--pw-muted) transparent; /* with a plain mouse, the bar is the way to the last ones */
   /* It runs on to the edge of the screen, however wide, and fades out on the side of the menu. */
   --edge: clamp(20px, 4vw, 64px); --out: max(var(--edge), calc((100vw - 1440px) / 2)); margin-right: calc(var(--out) * -1); padding-right: var(--out);
   -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--edge)); mask-image: linear-gradient(to right, transparent, #000 var(--edge)) }
