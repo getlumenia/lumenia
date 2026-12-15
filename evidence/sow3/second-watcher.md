@@ -138,7 +138,7 @@ Steps 1, 3, 4 and 5 of this list are done (section 6).
 
 ## 6. On a separate host (2026-12-15)
 
-A separate Linux host (Ubuntu 24.04, x86_64) that also does other work. The watcher got its own
+A separate Linux host that the watcher shares. It got its own
 unprivileged user with a ceiling of 600 MB of memory and 30 % of one core (1000 MB and 50 % during the
 install, which peaked at 945 MB). Before and after, every other service there had the same process id and
 the same start time, and the list of open ports was the same.
