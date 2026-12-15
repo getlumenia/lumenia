@@ -20,7 +20,7 @@
  *         ...pilot reject G...    |    ...pilot revoke G...    |    ...pilot status G...
  *         ...pilot reset G...                    put the wallet's used slots back to 0 (approval never does)
  *         ...any of them --store FILE            take the store from a file instead of the shell
- *                                                (.dev.vars.mainnet; only the four store names are read)
+ *                                                (.dev.vars for either network; only the store's names are read)
  *   NEEDS: KV_REST_API_URL / KV_REST_API_TOKEN (Upstash). No signing keys — this only writes
  *          an allowlist flag, it never touches money. The approval mail goes out only when
  *          RESEND_API_KEY (+ RESEND_FROM) are ALSO in this shell's env; otherwise the wallet is
