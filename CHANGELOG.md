@@ -88,7 +88,8 @@ Workers followed from commit `46afaf4`.
   signed with it on mainnet (`security/REMEDIATION_LOG.md`, PK-80).
 - **The second watcher could pass a ledger over** when the node that answered was a few ledgers behind,
   when an endpoint served the other network, or when an install that emits nothing was followed by another
-  change, and after more than a week away its rules would not have started again. It had missed nothing
+  change, and after more than a week away its rules would not have started again. It had missed nothing. A
+  change of the escrow's code that none of the rules matches is paged now as well
   (`security/REMEDIATION_LOG.md`, PK-83).
 - **The address people are given receives mail.** The one on the brand page and in the code of conduct had
   never been set up, and a letter to it came back (pull request #82). Our own mails were sent from that
