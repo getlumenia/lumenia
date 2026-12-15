@@ -368,11 +368,15 @@ export function markSentConfirmed(id: string): void {
   if (rec) saveSent(id, confirmedSentRecord(rec));
 }
 
-/** Remove a record whose deposit provably never moved: refused before submission, or read empty past its deadline. */
+/**
+ * Remove a record whose deposit provably never moved: refused before submission, or read empty past its
+ * deadline. Only an undecided one: two payments signed with one sequence number share an id, and the
+ * verdict on the one that could not land must not take away the record of the one that did.
+ */
 export function forgetSent(id: string): void {
   try {
     const all = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as Record<string, SentRecord>;
-    if (!(id in all)) return;
+    if (all[id]?.phase !== "submitted") return;
     delete all[id];
     localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(all));
   } catch {

@@ -397,9 +397,10 @@ function sentRecords(): void {
     markSentConfirmed("p3");
     ok("  ...and once it is confirmed it does", loadContacts().map((c) => `${c.name} ${c.address} ${c.lastAmount}`).join() === "Ana GASKER 5.00");
     forgetSent("p3");
+    ok("a confirmed payment is never forgotten: only an undecided one can turn out not to have moved", readSentRecords().p3?.phase === "confirmed");
     markSentConfirmed("zz");
     forgetSent("zz");
-    ok("confirming or forgetting an id that is not there changes nothing", Object.keys(readSentRecords()).join() === "a1");
+    ok("confirming or forgetting an id that is not there changes nothing", Object.keys(readSentRecords()).join() === "a1,p3");
     store.set([...store.keys()][0]!, "[1,2]");
     ok("a store holding something else reads as no records", Object.keys(readSentRecords()).length === 0);
     store.set([...store.keys()][0]!, "{not json");
