@@ -21,7 +21,8 @@ Everything in the heartbeat and in the monitor is read-only. The canaries sign t
 and claims with their own two accounts; nothing on this host holds a sponsor, owner or faucet key.
 
 Files in this folder: `install.sh` (sets the host up, idempotent), `run.sh` (runs one of the
-sponsor package's CLIs with the right Node), `oz-liveness.sh`, the eleven unit files, and three env
+sponsor package's CLIs with the right Node), `pager-token.sh` (asks for the pager's token, tries it and
+keeps it), `oz-liveness.sh`, the eleven unit files, and three env
 templates (`pager.env.example`, `oz.env.example`, `watcher.env.example`, placeholders only).
 
 On the host, after installation:
@@ -106,8 +107,8 @@ The first run installs Node, the sponsor package's dependencies and the monitor,
 env templates to `~/etc` (0600), runs `openzeppelin-monitor --check`, and starts the heartbeat, the
 monitor's rules and their liveness check. Then:
 
-1. **Pager token**: put a token in `~/etc/pager.env` ("The pager" below). Until then everything
-   runs and logs, and nothing pages.
+1. **Pager token**: `~/repo/ops/monitor/second-watcher/pager-token.sh` asks for it ("The pager" below).
+   Until then everything runs and logs, and nothing pages.
 2. **RPC endpoints**: the public ones in `~/etc/oz.env` are enough for the rules as they run by default. To
    leave a network out: `LUMENIA_OZ_NETWORKS=testnet ~/repo/ops/monitor/second-watcher/install.sh`.
 3. **Testnet canary accounts** (testnet only, free):
@@ -143,7 +144,10 @@ Issues) and allow push notifications in the GitHub app.
 The token: a fine-grained personal access token with access to that one repository and one
 permission, Issues: Read and write. Give it an expiry; the heartbeat opens a `vps-pager-token` issue
 two weeks before it runs out, while it can still page. It lives only in `~/etc/pager.env` (0600; the
-tools refuse to read the file when anyone else can).
+tools refuse to read the file when anyone else can). `pager-token.sh` puts it there, also a new one later:
+it asks without showing it, tries it on the repository before it keeps it, and opens and closes one test
+issue if you say yes. From another machine:
+`ssh -t <host> sudo -iu lumenia-monitor repo/ops/monitor/second-watcher/pager-token.sh`.
 
 The repository is public, so a page carries only public data: transaction hashes, ledgers, contract
 and account addresses, decoded event arguments, what each Worker's public `/health` said. Never a
