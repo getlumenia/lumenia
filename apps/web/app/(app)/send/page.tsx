@@ -133,11 +133,27 @@ interface PayUncertain {
   signed: SignedFacts;
   /** the request it answers, "" when it answers none */
   nonce: string;
+  /** see `answersThisScreen` */
+  own: boolean;
+}
+
+/**
+ * Is this earlier send the answer to what the screen was opened for? With no request in the address every
+ * send is the screen's own. With one, only a send made for that very request: what became of another
+ * one is told on its own page, with its amount and its person. A $50 link whose answer had been lost
+ * came back under a $3 request as "Done. Now send this link back to Can". Read off the address, because
+ * the request reaches this screen's state in an effect of its own.
+ */
+function answersThisScreen(rec: Pick<SentRecord, "nonce">): boolean {
+  const q = new URLSearchParams(window.location.search);
+  const nonce = q.get("req") ?? "";
+  if (!q.get("reqName")?.trim() || !(nonce || q.get("to"))) return true;
+  return nonce !== "" && rec.nonce === nonce;
 }
 
 /** A direct payment's undecided screen, from its record; `hashes` when the answer named more than our own. */
-function undecidedPay(id: string, rec: SentRecord & { signed: SignedFacts }, hashes = [rec.signed.innerHash]): PayUncertain {
-  return { id, amount: rec.amount, toName: rec.toName ?? "", hashes, signed: rec.signed, nonce: rec.nonce ?? "" };
+function undecidedPay(id: string, rec: SentRecord & { signed: SignedFacts }, own: boolean, hashes = [rec.signed.innerHash]): PayUncertain {
+  return { id, amount: rec.amount, toName: rec.toName ?? "", hashes, signed: rec.signed, nonce: rec.nonce ?? "", own };
 }
 
 /* The metadata half of a send, never the link itself, is lib/sent-links.ts SentRecord: a link's
@@ -220,6 +236,10 @@ export default function SendPage() {
     locked: boolean;
     /** This browser could not keep the link (see `Ready`). */
     onlyHere?: boolean;
+    /** see `answersThisScreen` */
+    own: boolean;
+    /** the request it answers, when its record names one. */
+    nonce?: string;
   } | null>(null);
   const [rechecking, setRechecking] = useState(false);
   // Whether this network's escrow sends unclaimed links home (LumenDrop 0.4.0): it decides which
@@ -646,7 +666,7 @@ export default function SendPage() {
           await clearToPost(kept.signed); // a refused try that went through after all stops this one here
           kept.id = sentIdOf(p.linkHex);
           kept.stored = await rememberLink(kept.id, p.link);
-          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored });
+          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored, nonce: request?.nonce });
           saveSent(kept.id, kept.record);
         },
       });
@@ -702,6 +722,7 @@ export default function SendPage() {
           safeAt: retrySafeAt(e),
           locked: Boolean(lockWith),
           onlyHere: !kept.stored,
+          own: true,
         });
         return; // deliberately skips setError: this is not an error screen
       }
@@ -711,7 +732,7 @@ export default function SendPage() {
          the ledger, and no second payment until the ledger has answered or the person insists. */
       if (e instanceof SendUnconfirmedError && kept.record?.signed) {
         setNotYet("");
-        setPayUncertain(undecidedPay(kept.id, { ...kept.record, signed: kept.record.signed }, submitHashes(e)));
+        setPayUncertain(undecidedPay(kept.id, { ...kept.record, signed: kept.record.signed }, true, submitHashes(e)));
         return;
       }
       // An earlier try we called refused went through after all, or could not be checked: nothing was posted.
@@ -767,7 +788,7 @@ export default function SendPage() {
   async function restoreOpenSend(): Promise<boolean> {
     const pay = openPay(readSentRecords(), Date.now());
     if (pay) {
-      const p = undecidedPay(pay.id, pay.rec);
+      const p = undecidedPay(pay.id, pay.rec, answersThisScreen(pay.rec));
       setNotYet("");
       setPayUncertain(p);
       void recheckPay(p);
@@ -786,6 +807,8 @@ export default function SendPage() {
       signed: open.rec.signed,
       safeAt: open.rec.retrySafeAfter ?? Number.POSITIVE_INFINITY,
       locked: Boolean(open.rec.locked),
+      own: answersThisScreen(open.rec),
+      nonce: open.rec.nonce,
     };
     setNotYet("");
     setUncertain(u);
@@ -803,11 +826,12 @@ export default function SendPage() {
       const verdict = await askAboutLink(u);
       if (verdict === "landed") {
         confirmSend(u.id);
-        if (!u.group && u.link) {
+        if (u.nonce) void sendEvent("request_paid", u.nonce);
+        if (!u.group && u.link && u.own) {
           setReady({ kind: "link", link: u.link, balanceId: u.linkHex, locked: u.locked, seeded, onlyHere: u.onlyHere });
           setUncertain(null);
         } else {
-          // A pot, or a link this device could not recall: /sent/[id] draws both from the record.
+          // A pot, a link this device could not recall, or one that answers another request: /sent/[id] draws them from the record.
           router.push(`/sent/${u.id}`);
         }
       } else if (verdict === "gone") {
@@ -841,6 +865,7 @@ export default function SendPage() {
       if (verdict === "landed") {
         confirmSend(p.id);
         if (p.nonce) void sendEvent("request_paid", p.nonce);
+        if (!p.own) return router.push(`/sent/${p.id}`);
         setReady({ kind: "direct", id: p.id, toName: p.toName });
         setPayUncertain(null);
       } else if (verdict === "gone") {

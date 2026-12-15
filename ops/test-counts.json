@@ -75,7 +75,7 @@
   "contracts/lumen-drop-near/contract test": 97,
   "apps/web test:linkcheck": 127,
   "apps/sponsor test:reservation": 41,
-  "apps/web test:refusedsends": 98,
+  "apps/web test:refusedsends": 109,
   "apps/web test:claimlost": 67,
   "apps/sponsor test:same-answer": 31
 }

@@ -226,7 +226,7 @@ export interface SentRecord {
   locked?: boolean;
   /** Submitted only: what this device signed, so the ledger can be asked what became of it. Absent on a link written before 2026-12-15. */
   signed?: SignedFacts;
-  /** A direct pay, submitted only: the request it answers, which counts as paid when the payment is found. */
+  /** Submitted only: the request it answers, which counts as paid when it is found, and whose screen may show it as its own. */
   nonce?: string;
 }
 
@@ -337,7 +337,7 @@ export function depositFacts(p: Pick<PreparedDeposit, "innerHash" | "sender" | "
  */
 export function pendingSentRecord(
   p: PreparedDeposit,
-  ctx: { from: string; locked: boolean; now: number; /** What rememberLink answered for this link. */ stored?: boolean },
+  ctx: { from: string; locked: boolean; now: number; /** What rememberLink answered for this link. */ stored?: boolean; nonce?: string },
 ): SentRecord {
   return {
     balanceId: p.linkHex,
@@ -352,6 +352,7 @@ export function pendingSentRecord(
     ...(Number.isFinite(p.retrySafeAfter) ? { retrySafeAfter: p.retrySafeAfter } : {}),
     expiry: p.expiry,
     locked: ctx.locked,
+    ...(ctx.nonce ? { nonce: ctx.nonce } : {}),
   };
 }
 
