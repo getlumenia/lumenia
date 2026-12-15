@@ -19,11 +19,12 @@
  */
 import { TransactionBuilder, type FeeBumpTransaction, type Transaction, type Horizon } from "@stellar/stellar-sdk";
 import { validateInnerTransaction, ALLOWED_SEND_OP_TYPES, type InnerTxPolicy } from "./anti-drain.js";
-import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, USDC_STROOPS } from "./caps.js";
+import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, USDC_STROOPS, valueInFeeBudget } from "./caps.js";
+import { refuseUnsigned } from "./client-signed.js";
 import { checkSendBudget, sendBudgetFromEnv } from "./send-budget.js";
 import type { SponsorConfig } from "./config.js";
 import type { SponsorSigner } from "./signer.js";
-import { submit, createdBalanceIdFromResult, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
+import { CLASSIC_BID_PER_OP_STROOPS, createdBalanceIdFromResult, isSubmitUnconfirmed, submit, SubmitUnconfirmedError } from "./stellar.js";
 
 export interface SendLinkInput {
   /** Client-signed send inner tx (base64 XDR). */
@@ -39,18 +40,24 @@ export interface SendLinkResult {
   balanceId: string;
 }
 
-/** Per-operation base fee (stroops) the sponsor pays on the fee-bump. */
-const FEEBUMP_PER_OP_STROOPS = 1000;
-
 /** The exact claimant shape the send flow builds: bearer (unconditional) + sender-reclaim. */
 const EXPECTED_CLAIMANTS = 2;
 
-export async function sendLinkHandler(
-  server: Horizon.Server,
-  config: SponsorConfig,
-  signer: SponsorSigner,
-  input: SendLinkInput,
-): Promise<SendLinkResult> {
+/** What `readSend` read: the transaction, the fee the sponsor will bid for it and the dollars in it. */
+export interface ReadSend {
+  inner: Transaction;
+  totalFee: number;
+  amountStroops: bigint;
+}
+
+/**
+ * Everything the envelope alone can say about a send: that it is the one shape this route makes, that
+ * its sender signed it, that its time window is open and that its fee fits. It throws on the first
+ * that is not so, and reads and reserves nothing. The Worker runs it before it takes one of the
+ * wallet's pilot places, so that another transaction the wallet once signed holds none, not even for
+ * a moment; the handler below starts with it again.
+ */
+export function readSend(config: SponsorConfig, signer: SponsorSigner, input: SendLinkInput): ReadSend {
   const inner = TransactionBuilder.fromXDR(input.xdr, config.networkPassphrase) as Transaction;
 
   // D3 gate — the SEND policy (separate tight allowlist; the claim path is untouched).
@@ -72,21 +79,33 @@ export async function sendLinkHandler(
   };
   const verdict = validateInnerTransaction(inner, policy);
   if (!verdict.ok) throw new Error(`anti-drain rejected the send tx: ${verdict.reason}`);
+  refuseUnsigned(inner, input.senderPublicKey);
 
-  const totalFee = FEEBUMP_PER_OP_STROOPS * (inner.operations.length + 1);
+  const totalFee = CLASSIC_BID_PER_OP_STROOPS * (inner.operations.length + 1);
   if (totalFee > Number.parseInt(config.feeBumpMaxStroops, 10)) {
     throw new Error(`fee ${totalFee} exceeds cap ${config.feeBumpMaxStroops}`);
   }
 
-  // Canary caps — bound the escrow this endpoint will create (per-send + per-UTC-day).
   // The anti-drain policy above already pinned the op sequence, so index 1 IS the CB.
   const cbOp = inner.operations.find((op) => op.type === "createClaimableBalance") as
     | { amount?: string }
     | undefined;
   const amountStroops = BigInt(Math.round(Number.parseFloat(cbOp?.amount ?? "0") * Number(USDC_STROOPS)));
+  return { inner, totalFee, amountStroops };
+}
+
+export async function sendLinkHandler(
+  server: Horizon.Server,
+  config: SponsorConfig,
+  signer: SponsorSigner,
+  input: SendLinkInput,
+): Promise<SendLinkResult> {
+  const { inner, totalFee, amountStroops } = readSend(config, signer, input);
+
+  // Canary caps: bound the escrow this endpoint will create (per-send + per-UTC-day).
   // The NUMBER of sponsored balances is bounded apart from their dollars (lib/send-budget.ts): each
   // one locks about 1 XLM of the sponsor's float until it is claimed or taken back, and the policy
-  // above only made sure that CAN happen, not how many are waiting on it at once.
+  // in readSend only made sure that CAN happen, not how many are waiting on it at once.
   const slot = await checkSendBudget(sendBudgetFromEnv(), input.senderPublicKey);
   if (!slot.ok) throw new PublicRefusal(slot.reason!);
   // The sender's key is the per-sender day bound: one wallet, or one client looping on a bug,
@@ -105,7 +124,7 @@ export async function sendLinkHandler(
      * cannot be built until the inner is signed (the builder copies the inner envelope as it is)
      * and nothing may be signed on a refused charge. A refusal throws into the catch below, which
      * gives the escrow reservation back: nothing was signed, nothing was submitted. */
-    const charge = await chargeSponsorFee(totalFee);
+    const charge = await chargeSponsorFee(totalFee, valueInFeeBudget());
 
     let feeBump: FeeBumpTransaction;
     try {
@@ -115,7 +134,7 @@ export async function sendLinkHandler(
 
       feeBump = TransactionBuilder.buildFeeBumpTransaction(
         config.sponsorAccountId,
-        String(FEEBUMP_PER_OP_STROOPS),
+        String(CLASSIC_BID_PER_OP_STROOPS),
         inner,
         config.networkPassphrase,
       );

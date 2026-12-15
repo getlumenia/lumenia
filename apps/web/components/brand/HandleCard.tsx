@@ -89,6 +89,14 @@ export function HandleCard() {
       setAvailability({ state: "idle" });
     } catch (e) {
       const message = (e as Error).message;
+      // The first try may have gone through with its answer lost: the name is then this account's already.
+      const held = await handleOf(account.address).catch(() => null);
+      if (held !== null && held === draft.trim().toLowerCase().replace(/^@+/, "")) {
+        setName(held);
+        setDraft("");
+        setAvailability({ state: "idle" });
+        return;
+      }
       setError(message === "locked" ? "Unlock your money first, then pick your name." : message);
     } finally {
       setBusy(false);
@@ -106,6 +114,13 @@ export function HandleCard() {
       setConfirmRelease(false);
     } catch (e) {
       const message = (e as Error).message;
+      // Likewise: given up already, and only the answer was lost. A read that fails says nothing.
+      const held = await handleOf(account.address).catch(() => name);
+      if (held === null) {
+        setName(null);
+        setConfirmRelease(false);
+        return;
+      }
       setError(message === "locked" ? "Unlock your money first." : message);
     } finally {
       setBusy(false);

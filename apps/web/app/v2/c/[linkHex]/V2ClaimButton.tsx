@@ -46,12 +46,12 @@ import { readClaimQuery } from "../../../../lib/link-fragment";
 import { afterPatience, afterSettled, decideDrop, decidePool, keepAnswer, recount, withAnswer, type LedgerRead } from "../../../../lib/claim-ledger";
 import { senderFirst, senderIn, settledCopy, type SettledAnswer } from "../../../../lib/claim-words";
 import { parseLinkFragment, unlockLink } from "../../../../lib/claim-password";
-import { classifyClaimError, type ClaimErrorInfo } from "../../../../lib/claim-error";
+import { claimRuledOut, classifyClaimError, type ClaimErrorInfo } from "../../../../lib/claim-error";
 import { copy } from "../../../../lib/copy";
 import { formatUsd } from "../../../../lib/money";
 import { getHome, hasAccountKey, keystoreReady, savePhase1 } from "../../../../lib/keystore";
 import { isStorageBlocked, keepClaimKey } from "../../../../lib/claim-key";
-import BaseLanding from "../../../../components/claim/BaseLanding";
+import BaseLanding, { landingStarted } from "../../../../components/claim/BaseLanding";
 import {
   androidIntentHref,
   detectInAppBrowser,
@@ -61,11 +61,12 @@ import {
   type InAppBrowser,
 } from "../../../../lib/webview";
 import { isSeededLink, sendEvent } from "../../../../lib/events";
-import { resolveNetwork, setActiveNetwork, type NetworkConfig } from "../../../../lib/network";
+import { followClaim, resolveNetwork, setActiveNetwork, unfollowClaim, type NetworkConfig } from "../../../../lib/network";
 
 const SPONSOR_URL = process.env.NEXT_PUBLIC_SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
-const explorer = (hash: string, net: NetworkConfig) =>
-  `https://stellar.expert/explorer/${net.isMainnet ? "public" : "testnet"}/tx/${hash}`;
+/** The public record of the claim: its transaction, or the account it paid when only that one could say so. */
+const explorer = (hash: string, account: string, net: NetworkConfig) =>
+  `https://stellar.expert/explorer/${net.isMainnet ? "public" : "testnet"}/${hash ? `tx/${hash}` : `account/${account}`}`;
 
 type State = "idle" | "unlocking" | "claiming" | "done" | "settled" | "error";
 
@@ -121,7 +122,13 @@ export default function V2ClaimButton({
   /* The account this claim creates, captured the instant the relayer reports it. A ref, not state:
      it is read inside the same async function that sets it, and a re-render would be pointless. */
   const claimedAccount = useRef<string | null>(null);
+  /** The account this phone claimed into and has already sent on to Base: how that went is shown under any screen. */
+  const [sentOn, setSentOn] = useState<string | null>(null);
   const [hash, setHash] = useState("");
+  /** The account the claim paid: what the public record is shown by when there is no transaction to name. */
+  const [paid, setPaid] = useState("");
+  /** This phone keeps the key of the account this link was asked to pay, by this visit or an earlier one. */
+  const keptAccount = useRef(false);
   const [noKey, setNoKey] = useState(false);
   /** The escrow's settled answer about this drop, and which escrow gave it. Null until one does. */
   const [settled, setSettled] = useState<SettledAnswer | null>(null);
@@ -204,7 +211,10 @@ export default function V2ClaimButton({
     const hinted = carried.slots ?? slots;
     /* A latch written by an earlier attempt records which escrow answered, so a link that arrived
        with no hint at all is still known to be a pool on the phone that already asked about it. */
-    isGroup.current = hinted !== null || readClaimLatch(linkHex)?.link === "group";
+    const latch = readClaimLatch(linkHex);
+    isGroup.current = hinted !== null || latch?.link === "group";
+    if (latch && landingStarted(latch.payout)) setSentOn(latch.payout);
+    if (latch) void hasAccountKey(latch.payout).then((kept) => (keptAccount.current ||= kept));
     /* The name: the fragment's (a private link), else the query's (believed only on a legacy or a
        rich link, see readClaimQuery), else none. The query's `a` is never read for anything.
        Skipped on a second run that finds the fragment already stripped (StrictMode in development),
@@ -402,6 +412,15 @@ export default function V2ClaimButton({
     void sendEvent("claim_failed", linkHex, claimedAccount.current ?? undefined, { net: beacon.current.net, seeded: beacon.current.seeded });
   }
 
+  /**
+   * On the way from this page to the account: it opens on this link's network when the money, if there
+   * is any, is in an account this phone holds. A phone that claimed real money and never saw the answer
+   * still read the practice ledger, and "Check my account" showed it $0.00.
+   */
+  function openOnThisNetwork() {
+    if (net && keptAccount.current) setActiveNetwork(net.id);
+  }
+
   async function claimWith(secret: string) {
     setState("claiming");
     setFailure(null);
@@ -436,6 +455,16 @@ export default function V2ClaimButton({
             save: savePhase1,
             hasHome: async () => (await getHome()) !== null,
           });
+          keptAccount.current = true;
+        },
+        /* THE APP FOLLOWS REAL MONEY FROM HERE, not from the answer, and on every try: a second tap, or
+           a link opened again, is posted into the account an earlier one made. The answer can be lost
+           (the line dies, the page is reloaded or closed), and a phone left reading the practice ledger
+           then showed "$0.00" over real dollars, with the switch to real money refused as invite-only.
+           Practice money waits for its answer: a practice claim that comes to nothing must not take a
+           phone away from the real money it holds. */
+        onPosting: () => {
+          if (net.isMainnet) followClaim(linkHex);
         },
       });
 
@@ -452,6 +481,13 @@ export default function V2ClaimButton({
            and counting a second look at money already taken as a failure would understate the very
            funnel this route was instrumented to measure. */
         dropKey();
+        /* A pot with nothing left, and this phone had asked for a share of it without hearing back: "every
+           share has been taken" sends somebody away from money that may be on this phone. */
+        if (outcome.kind === "already-claimed" && outcome.link === "group" && keptAccount.current) {
+          setResume({ say: "over" });
+          setState("idle");
+          return;
+        }
         setSettled({
           kind: outcome.kind,
           link: outcome.link,
@@ -466,13 +502,10 @@ export default function V2ClaimButton({
          own key has done its job. */
       dropKey();
 
-      /* The money is on MAINNET but this device's flag still says practice, so /home would read the
-         testnet ledger and greet a recipient who just received real dollars with "$0.00". The link
-         is the only thing that knows which network this was, so the moment it lands is the only
-         moment we can set it. */
       setActiveNetwork(net.id);
 
       setHash(outcome.hash);
+      setPaid(outcome.publicKey);
       setState("done");
       /* THE FUNNEL'S INPUT SIDE, which this route did not have. v2 is the live money loop — every
          link /send hands out today is a v2 link — and it emitted no events at all, so "how many
@@ -513,6 +546,8 @@ export default function V2ClaimButton({
         return;
       }
       const info = classifyClaimError(e);
+      // Ruled out by the escrow: no money of this link is coming to this phone.
+      if (claimRuledOut(info.kind)) unfollowClaim(linkHex);
       // The classifier redacts bearer material; the raw error must never reach a console on this
       // route, because the link secret is one string substitution away from anything built here.
       console.warn("[v2-claim] failed:", info.kind, "—", info.detail);
@@ -685,6 +720,7 @@ export default function V2ClaimButton({
     <>
       {header}
       {action}
+      {sentOn && net && state !== "done" && <BaseLanding account={sentOn} net={net} sponsorUrl={net.isMainnet ? net.sponsorUrl : SPONSOR_URL} />}
     </>
   );
 
@@ -716,7 +752,7 @@ export default function V2ClaimButton({
           <p>Your account was just created on Stellar. You didn&apos;t need XLM.</p>
         </div>
         <a
-          href={explorer(hash, net ?? resolveNetwork(undefined))}
+          href={explorer(hash, paid, net ?? resolveNetwork(undefined))}
           target="_blank"
           rel="noreferrer"
           className="text-sm text-ink-soft underline-offset-2 hover:underline"
@@ -796,6 +832,7 @@ export default function V2ClaimButton({
         {said.home && (
           <Link
             href="/home"
+            onClick={openOnThisNetwork}
             prefetch={false}
             className="flex h-12 w-full items-center justify-center rounded-full bg-money text-sm font-semibold text-primary-foreground"
           >
@@ -926,6 +963,8 @@ export default function V2ClaimButton({
         return copy.claim.errNetworkBusyBody;
       case "day-limit":
         return copy.claim.errDayLimitBody;
+      case "connection-limit":
+        return copy.claim.errConnectionLimitBody;
       case "paused":
         return copy.claim.errPausedBody;
       case "offline":

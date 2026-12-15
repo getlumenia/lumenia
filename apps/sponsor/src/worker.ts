@@ -12,18 +12,20 @@
  * mailer code (which reads process.env) works unchanged. getService() is called lazily
  * (inside fetch), never at module top level — env isn't available at isolate startup.
  */
+import type { SponsorConfig } from "./lib/config.js";
 import { getServiceAsync, serviceConfigFromEnv, serviceLatency, enforceRateLimit, corsHeaders, type Service } from "./lib/service.js";
 import { ChannelManager } from "./lib/channels.js";
+import { signerFromSecret } from "./lib/signer.js";
 import { horizon } from "./lib/stellar.js";
 import { isHalted, haltStatus } from "./lib/kill-switch.js";
 import { SharedReads } from "./lib/shared-read.js";
 import { runWatchdog, alertingStatus, watchdogStamps, watchdogAge, mailEventAlerts } from "./lib/watchdog.js";
-import { createAccountHandler } from "./lib/create-account.js";
+import { createAccountHandler, refuseOwnAddress } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
-import { sendLinkHandler } from "./lib/send.js";
+import { readSend, sendLinkHandler } from "./lib/send.js";
 import { payoutHandler } from "./lib/payout.js";
 import { sweepHandler } from "./lib/sweep.js";
-import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
+import { readDeposit, relayClaimHandler, relayDepositHandler, relayReclaimHandler, isRelayBusy, oneLogLine } from "./lib/soroban-relay.js";
 import { relayCctpHandler } from "./lib/cctp-relay.js";
 import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
 import { baseMintEnabled, notePlainBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
@@ -43,7 +45,10 @@ import {
 } from "./lib/near-relay.js";
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
-import { kvConfigFromEnv } from "./lib/rate-limit.js";
+import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
+import { PostedBeforeError, postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
+import { keyOf, toldOnce, worksOnce } from "./lib/same-answer.js";
+import { checkRateLimit, kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
 import { indexHealth, type IndexHealth } from "./lib/return-index.js";
@@ -54,8 +59,9 @@ import { withSubrequestMeter } from "./lib/subrequests.js";
 import { returnBudgetFromEnv, returnRouteHandler } from "./lib/v2-return.js";
 import { faucetHandler } from "./lib/faucet.js";
 import { demoLinkHandler } from "./lib/demo-link.js";
+import { sweepDemoLinks } from "./lib/demo-sweep.js";
 import { takeDemoLink, refillDemoPool } from "./lib/demo-pool.js";
-import { saveContact } from "./lib/waitlist.js";
+import { notifyListFull, saveContact } from "./lib/waitlist.js";
 import { saveFeedback } from "./lib/feedback.js";
 import { handleEvent, recordEvent, eventsSummary } from "./lib/events.js";
 import { canaryAccounts } from "./lib/canary-accounts.js";
@@ -145,7 +151,7 @@ import {
   validateHandleShape,
 } from "./lib/handles.js";
 import { isMailBudgetExceeded, isMailNotSent, MAIL_BUDGET_BODY, MAIL_UNAVAILABLE_BODY } from "./lib/mail-budget.js";
-import { StrKey } from "@stellar/stellar-sdk";
+import { StrKey, type Transaction } from "@stellar/stellar-sdk";
 
 type Env = Record<string, unknown>;
 
@@ -165,6 +171,43 @@ function json(status: number, body: unknown): Response {
     status,
     headers: { "content-type": "application/json", ...corsHeaders() },
   });
+}
+
+/**
+ * GET /federation, SEP-0002. Answers `name` and `id`, and says so plainly for the two types it does
+ * not serve. Readable from every origin, as the standard asks: another wallet's page resolves our
+ * names from its own site, where the one-origin header of the other routes would hide the answer.
+ */
+async function federation(request: Request, network: Service["config"]["network"]): Promise<Response> {
+  const answer = (status: number, body: unknown): Response => {
+    const res = json(status, body);
+    res.headers.set("access-control-allow-origin", "*");
+    return res;
+  };
+  const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "lookup:" });
+  if (rl.limited) return answer(429, { error: rl.reason });
+  const params = new URL(request.url).searchParams;
+  const q = params.get("q") ?? "";
+  const type = params.get("type") ?? "";
+  // Shape before the store, and before anything becomes a cache key: a well-formed name or a G... account.
+  if (type === "name") {
+    const [local, domain] = q.split("*");
+    if (!local || !domain || domain.length > 253 || validateHandleShape(normalizeHandle(local)).ok !== true) {
+      return answer(404, { detail: "invalid federation address" });
+    }
+  } else if (type === "id") {
+    if (!StrKey.isValidEd25519PublicKey(q)) return answer(404, { detail: "not found" });
+  } else {
+    return answer(404, { detail: "unsupported federation type" });
+  }
+  try {
+    const found = await lookupCached(`fed:${network}:${type}:${q.toLowerCase()}`, () => federationLookup(q, type, network));
+    return "ok" in found ? answer(404, { detail: found.reason }) : answer(200, found);
+  } catch (e) {
+    // The store did not answer. Said here, with the open header, or the other wallet's page could not read it.
+    console.error(`[federation] ${oneLogLine((e as Error).message, LOG_REASON_MAX)}`);
+    return answer(503, { detail: "names cannot be looked up right now; try again in a minute" });
+  }
 }
 
 /** A tiny HTML page — for the one-tap approve link the owner opens from their email. */
@@ -216,8 +259,28 @@ class BodyTooLarge extends Error {}
  * Read the body with the cap enforced on the bytes ACTUALLY READ. `content-length` is a claim,
  * not a measurement — a chunked request carries none at all — so the header check in `fetch` is
  * only an early-out, and this is what bounds what workerd ends up buffering.
+ *
+ * A body can be read once, and more than its route asks for it (the looks behind the routes), so what
+ * reading it came to is kept for as long as the request lives.
  */
 async function readCapped(request: Request): Promise<string> {
+  const before = texts.get(request);
+  if (before) {
+    if ("error" in before) throw before.error;
+    return before.text;
+  }
+  try {
+    const text = await readBody(request);
+    texts.set(request, { text });
+    return text;
+  } catch (error) {
+    texts.set(request, { error });
+    throw error;
+  }
+}
+const texts = new WeakMap<Request, { text: string } | { error: unknown }>();
+
+async function readBody(request: Request): Promise<string> {
   if (!request.body) return "";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -244,15 +307,27 @@ async function readCapped(request: Request): Promise<string> {
   return new TextDecoder().decode(joined);
 }
 
+/**
+ * A body that is not a JSON object. Carried to the top-level catch, which says so. It used to read
+ * as an empty one, so a caller with a missing quote was told that a field it had sent "is required".
+ */
+class BodyNotJson extends Error {}
+
+/** The body as an object. An empty body is an empty object: the route then names the field it needs. */
 async function readJson(request: Request): Promise<Record<string, unknown>> {
-  const text = await readCapped(request);
+  return parseJson(await readCapped(request));
+}
+
+function parseJson(text: string): Record<string, unknown> {
   if (!text) return {};
+  let body: unknown;
   try {
-    const b = JSON.parse(text) as unknown;
-    return (b ?? {}) as Record<string, unknown>;
+    body = JSON.parse(text);
   } catch {
-    return {};
+    throw new BodyNotJson("not JSON");
   }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new BodyNotJson("not an object");
+  return body as Record<string, unknown>;
 }
 
 /**
@@ -272,6 +347,11 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
  * body field, so five junk requests naming an approved wallet permanently consumed that wallet's
  * entire pilot allowance — and a genuine send that failed on a bad sequence or a Horizon blip cost
  * the user a slot too. Only a transaction that actually went through should spend one.
+ *
+ * Both routes come here LAST (`sentOnce`), with a transaction that is a send this service makes, that
+ * the wallet signed, that is still open and that was not posted before. A stranger holds none of the
+ * wallet's places, not even for a moment: not with a transaction the wallet never signed, not with a
+ * copy of a send, and not with something else the wallet signed once.
  */
 export async function withPilotSlot<T>(pubkey: string, run: () => Promise<T>): Promise<T | { error: string }> {
   if (!pilotEnabled()) return run();
@@ -325,6 +405,108 @@ const GRANT_ROUTES = new Set(["/pilot-approve", "/pilot-reject"]);
 
 /** Anything larger than this is not one of our requests; reject before parsing (F8). */
 const MAX_BODY_BYTES = 16 * 1024;
+
+/** The routes whose body carries a transaction its own account has signed (`xdr`). */
+const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim", "/cctp-burn"]);
+
+/**
+ * The requests that were the first post of their transaction. What became of one here is its answer,
+ * whatever the store says about its mark: a mark that could not be taken back made a send over the
+ * limit, which submitted nothing, read "undecided".
+ */
+const firstPosts = new WeakSet<Request>();
+
+/** `handler`, for the one post that gets to run it. */
+const asFirstPost = <T>(request: Request, handler: () => Promise<T>) => (): Promise<T> => {
+  firstPosts.add(request);
+  return handler();
+};
+
+/**
+ * `handler` for a transaction that `account` signed, once: the same one posted again reserves nothing,
+ * is signed by nobody and is answered undecided (lib/posted-once.ts).
+ */
+async function signedOnce<T>(request: Request, config: SponsorConfig, envelope: string, account: string, handler: () => Promise<T>): Promise<T> {
+  return postedOnce(refuseUnsignedEnvelope(envelope, config.networkPassphrase, account), config.network, asFirstPost(request, handler));
+}
+
+/**
+ * The same for the two routes that put money INTO a link, where the handler also needs one of the
+ * wallet's pilot places. `tx` was read by the route (`readSend`, `readDeposit`), so it is a send that
+ * the wallet signed; it must end before its mark does, or a copy of it could hold a place later.
+ */
+async function sentOnce<T>(request: Request, config: SponsorConfig, tx: Transaction, sender: string, handler: () => Promise<T>): Promise<T | { error: string }> {
+  refuseLongLived(tx);
+  return postedOnce(tx, config.network, asFirstPost(request, () => withPilotSlot(sender, handler)));
+}
+
+/** A transaction that is, or may be, on the network and was not seen decided: its hash is what settles it. */
+const answerUndecided = (hash?: string): Response => json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
+
+/**
+ * The same for a copy, by the hash its own account signed. Not for a transfer to Base: Circle knows that
+ * one only by the hash of the sponsor's envelope, so its page is given none and asks the ledger for it.
+ */
+const answerCopy = (path: string, hash: string): Response => answerUndecided(path === "/cctp-burn" ? undefined : hash);
+
+/**
+ * How often one address may have a refusal looked at, counted in this isolate's memory. The look is a
+ * store read behind posts that cost the store nothing otherwise: one with a field missing, or one that
+ * the halt turned away. A browser repeats a post once.
+ */
+const LATE_LOOKS = { ipCap: 30, ipWindowMs: 60_000, accountCap: 0, accountWindowMs: 60_000 };
+const mayLook = (request: Request): boolean => !checkRateLimit(clientIp(request), undefined, LATE_LOOKS, Date.now(), { ipPrefix: "late:" }).limited;
+
+/**
+ * The last look at a refusal on one of those routes. A transaction that was posted here before is
+ * answered undecided, whatever the reason was for refusing the copy (lib/posted-once.ts says what a
+ * refusal would do). It stands behind the routes, not in them, so that it covers the halt, the limiter,
+ * the time window and a key that cannot sign, and the next reason somebody adds. The first post itself
+ * has nothing to ask.
+ */
+async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(path)) return answer;
+  try {
+    const { config } = serviceConfigFromEnv();
+    const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network, () => mayLook(request));
+    return hash ? answerCopy(path, hash) : answer;
+  } catch {
+    return answer; // a body that names no transaction, or a service without its settings
+  }
+}
+
+/**
+ * The same for the requests that work once and carry no transaction: what one was told is kept for its own
+ * copy, and a copy that is refused is told that instead (lib/same-answer.ts). Counted with the late looks
+ * above: past those the request is answered as it stands.
+ */
+async function unlessToldBefore(request: Request, answer: () => Promise<Response>, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  if (request.method !== "POST" || !worksOnce(path)) return answer();
+  let key: string | null = null;
+  try {
+    key = await keyOf(serviceConfigFromEnv().config.network, path, await readJson(request));
+  } catch {
+    /* a body that is not JSON, or a service without its settings: the route says so */
+  }
+  if (!key || !mayLook(request)) return answer();
+  const pending: Promise<unknown>[] = [];
+  let own: Response | null = null;
+  const told = await toldOnce(
+    path,
+    key,
+    async () => {
+      own = await answer();
+      return { status: own.status, body: (await own.clone().json().catch(() => ({}))) as Record<string, unknown> };
+    },
+    (work) => void (ctx?.waitUntil ? ctx.waitUntil(work) : pending.push(work)),
+  );
+  await Promise.all(pending);
+  const route = own as Response | null;
+  // Its own answer goes out as the route wrote it, headers included.
+  return route && route.status === told.status ? route : json(told.status, told.body);
+}
 
 /**
  * /health's store readings (watchdog stamps, fee day, day counters), cached per isolate for a few
@@ -517,7 +699,10 @@ const handlers = {
     const method = request.method;
     const url = new URL(request.url).pathname;
 
-    if (method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
+    /* The preflight answer is the same for every route, so a browser may keep it for two hours (the
+       most Chrome honours). Unsaid, it keeps it five seconds, and nearly every POST from the web app
+       paid a second round trip first. */
+    if (method === "OPTIONS") return new Response(null, { status: 204, headers: { ...corsHeaders(), "access-control-max-age": "7200" } });
 
     try {
       // KMS-aware bootstrap: with KMS_KEY_ID set the sponsor signs via AWS KMS (no hot key). Only the
@@ -526,9 +711,20 @@ const handlers = {
       try {
         svc = await getServiceAsync();
       } catch (e) {
+        /* The read-only service is built from the configuration alone, so when that fails too the
+           configuration is what does not load, and no route can run: a 503 that says so, on /health
+           first of all. It was a 400 "request failed" on mainnet, the one page an operator opens. */
+        let readOnly: Service & { degraded: true };
+        try {
+          readOnly = degradedService();
+        } catch (c) {
+          const why = oneLogLine((c as Error).message, LOG_REASON_MAX);
+          console.error(`[service] the configuration does not load: ${why}`);
+          return json(503, { ok: false, error: process.env.STELLAR_NETWORK === "mainnet" ? "this service is not configured; its log says why" : `this service is not configured: ${why}` });
+        }
         if (VALUE_ROUTES.has(url) || GRANT_ROUTES.has(url)) throw e;
         console.error(`[service] the signer could not be built, read routes only: ${(e as Error).message}`);
-        svc = degradedService();
+        svc = readOnly;
       }
       const { config, signer, signerKind, faucet, server, channels } = svc;
 
@@ -633,6 +829,7 @@ const handlers = {
            of it, so exhausting one connection cannot refuse everybody else's claim for the rest of
            the day. The caller is keyed from the same address the rate limiter just used. The route
            itself stays open by design. */
+        refuseOwnAddress(body.recipientPublicKey, config, signer, channels); // before one of the day's accounts is reserved
         const budget = await checkOnboardingBudget(onboardingBudgetFromEnv(), clientIp(request), Date.now(), body.recipientPublicKey);
         if (!budget.ok) throw new PublicRefusal(budget.reason!);
         try {
@@ -662,11 +859,8 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.recipientPublicKey)) return json(400, { error: "recipientPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.recipientPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await feebumpHandler(server, config, signer, {
-          xdr: body.xdr,
-          recipientPublicKey: body.recipientPublicKey,
-          balanceId: body.balanceId,
-        }));
+        const claim = { xdr: body.xdr, recipientPublicKey: body.recipientPublicKey, balanceId: body.balanceId };
+        return json(200, await signedOnce(request, config, claim.xdr, claim.recipientPublicKey, () => feebumpHandler(server, config, signer, claim)));
       }
 
       if (method === "POST" && url === "/send-link") {
@@ -675,9 +869,9 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        const out = await withPilotSlot(body.senderPublicKey, () =>
-          sendLinkHandler(server, config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
-        );
+        const send = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
+        const { inner } = readSend(config, signer, send);
+        const out = await sentOnce(request, config, inner, send.senderPublicKey, () => sendLinkHandler(server, config, signer, send));
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         return json(200, out);
       }
@@ -692,12 +886,8 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await payoutHandler(server, config, signer, {
-          xdr: body.xdr,
-          senderPublicKey: body.senderPublicKey,
-          destination: body.destination,
-          amount: body.amount,
-        }));
+        const payout = { xdr: body.xdr, senderPublicKey: body.senderPublicKey, destination: body.destination, amount: body.amount };
+        return json(200, await signedOnce(request, config, payout.xdr, payout.senderPublicKey, () => payoutHandler(server, config, signer, payout)));
       }
 
       if (method === "POST" && url === "/sweep") {
@@ -712,13 +902,14 @@ const handlers = {
         }
         const rl = await enforceRateLimit(clientIp(request), body.throwawayPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await sweepHandler(server, config, signer, {
+        const sweep = {
           xdr: body.xdr,
           throwawayPublicKey: body.throwawayPublicKey,
           homePublicKey: body.homePublicKey,
           balanceId: body.balanceId,
           amount: body.amount,
-        }));
+        };
+        return json(200, await signedOnce(request, config, sweep.xdr, sweep.throwawayPublicKey, () => sweepHandler(server, config, signer, sweep)));
       }
 
       /* Circle CCTP inbound (hackathon build, 2026-09-19): the sponsor pays the Soroban fee to mint
@@ -771,9 +962,10 @@ const handlers = {
           if (rl.limited) return json(429, { error: rl.reason });
           // A plain burn is the Worker's to mint on Base: listed for the sweep as soon as it is sent, so neither a
           // claim screen that closes nor a relay that ends undecided loses it (best effort, a no-op without the minter key).
-          const out = await relayCctpBurnHandler(config, signer, { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey }, {
-            onPlainBurnSent: (hash) => notePlainBurn(config.network, hash),
-          });
+          const burn = { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey };
+          const out = await signedOnce(request, config, burn.xdr, burn.sourcePublicKey, () =>
+            relayCctpBurnHandler(config, signer, burn, { onPlainBurnSent: (hash) => notePlainBurn(config.network, hash) }),
+          );
           // 202 when the transaction is on the network but was not seen to land: accepted, undecided, here is the hash.
           return json(out.confirmed ? 200 : 202, out);
         }
@@ -832,7 +1024,10 @@ const handlers = {
 
         if (method === "POST" && url === "/near/relay") {
           if (!near.secret) return json(503, { error: "near_not_configured", reason: "NEAR_RELAYER_PRIVATE_KEY is not set on this Worker" });
-          const body = await readJson(request);
+          const body = await readJson(request).catch((e: unknown): Record<string, unknown> => {
+            if (e instanceof BodyNotJson) return {}; // answered below, with the shape this route takes and its code
+            throw e;
+          });
           const raw = body.signedDelegate ?? body.signed_delegate;
           if (typeof raw !== "string" || raw.trim() === "") {
             return json(400, { error: 'body must be {"signedDelegate": "<base64 borsh SignedDelegate>"}', reason: "signedDelegate is required", code: "bad_request" });
@@ -915,9 +1110,9 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        const out = await withPilotSlot(body.senderPublicKey, () =>
-          relayDepositHandler(config, signer, { xdr: body.xdr!, senderPublicKey: body.senderPublicKey! }),
-        );
+        const deposit = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
+        const { inner } = readDeposit(config, deposit);
+        const out = await sentOnce(request, config, inner, deposit.senderPublicKey, () => relayDepositHandler(config, signer, deposit));
         if (out && typeof out === "object" && "error" in out) return json(403, out);
         /* 202, not 200, when the transaction is on the network but we could not observe it land.
          * 200 asserts the deposit happened, and the client turned anything else into "your money
@@ -937,7 +1132,8 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.senderPublicKey)) return json(400, { error: "senderPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.senderPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        const out = await relayReclaimHandler(config, signer, { xdr: body.xdr, senderPublicKey: body.senderPublicKey });
+        const reclaim = { xdr: body.xdr, senderPublicKey: body.senderPublicKey };
+        const out = await signedOnce(request, config, reclaim.xdr, reclaim.senderPublicKey, () => relayReclaimHandler(config, signer, reclaim));
         // Same 202 contract as /v2-deposit and /v2-claim: accepted, undecided, here is the hash.
         return json(out.confirmed === false ? 202 : 200, out);
       }
@@ -967,7 +1163,7 @@ const handlers = {
         if (!StrKey.isValidEd25519PublicKey(body.recipientPublicKey)) return json(400, { error: "recipientPublicKey must be a G... account" });
         const rl = await enforceRateLimit(clientIp(request), body.recipientPublicKey);
         if (rl.limited) return json(429, { error: rl.reason });
-        return json(200, await faucetHandler(server, config, faucet, { recipientPublicKey: body.recipientPublicKey }));
+        return json(200, await faucetHandler(server, config, faucet, { recipientPublicKey: body.recipientPublicKey, caller: clientIp(request) }));
       }
 
       /**
@@ -1005,18 +1201,24 @@ const handlers = {
         if (rl.limited) return json(429, { error: rl.reason });
         const body = (await readJson(request)) as { list?: string; email?: string };
         if (!body.list || !body.email) return json(400, { error: "list and email are required" });
-        const saved = await saveContact(body.list, body.email);
+        const saved = await saveContact(body.list, body.email, clientIp(request));
         // Asking for real money is a request TO somebody. The other two lists are notify-me
         // captures with nobody waiting on them, but this one had a person on the other end who
-        // was never told — the ask reached a database and stopped there. Only for a NEW address,
-        // so a second attempt is not a second email, and after the response, so the mail never
-        // slows the person down.
-        if (body.list === "pilot" && saved.added) {
+        // was never told — the ask reached a database and stopped there. Only for an address that is
+        // NEW, or may be (lib/waitlist.ts, `undecided`), so a second attempt is not a second email,
+        // and after the response, so the mail never slows the person down.
+        if (body.list === "pilot" && (saved.ok ? saved.added : saved.undecided)) {
           const notify = notifyPilotInterest(body.email, new URL(request.url).origin).catch(() => undefined);
           if (ctx?.waitUntil) ctx.waitUntil(notify);
           else await notify;
         }
-        return json(200, { ok: true });
+        if (saved.ok) return json(200, { ok: true });
+        if (saved.full) {
+          const tell = notifyListFull(body.list).catch(() => undefined);
+          if (ctx?.waitUntil) ctx.waitUntil(tell);
+          else await tell;
+        }
+        return json(saved.status, { error: saved.reason });
       }
 
       // Client asks "is this account approved for mainnet?" — read-only, moves nothing. When the
@@ -1481,27 +1683,7 @@ const handlers = {
         return result.ok ? json(200, result) : json(409, { error: result.reason });
       }
 
-      /** SEP-0002. Answers `name` and `id`; says so plainly for the two types it does not serve. */
-      if (method === "GET" && url === "/federation") {
-        const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "lookup:" });
-        if (rl.limited) return json(429, { error: rl.reason });
-        const params = new URL(request.url).searchParams;
-        const q = params.get("q") ?? "";
-        const type = params.get("type") ?? "";
-        // Shape before the store, and before anything becomes a cache key: a well-formed name or a G... account.
-        if (type === "name") {
-          const [local, domain] = q.split("*");
-          if (!local || !domain || domain.length > 253 || validateHandleShape(normalizeHandle(local)).ok !== true) {
-            return json(404, { detail: "invalid federation address" });
-          }
-        } else if (type === "id") {
-          if (!StrKey.isValidEd25519PublicKey(q)) return json(404, { detail: "not found" });
-        } else {
-          return json(404, { detail: "unsupported federation type" });
-        }
-        const answer = await lookupCached(`fed:${config.network}:${type}:${q.toLowerCase()}`, () => federationLookup(q, type, config.network));
-        return "ok" in answer ? json(404, { detail: answer.reason }) : json(200, answer);
-      }
+      if (method === "GET" && url === "/federation") return await federation(request, config.network);
 
       /* ------------------------------------------------------------------------------
        * WAYS BACK IN — docs/IDENTITY_AND_ACCOUNTS.md §5.
@@ -1617,7 +1799,6 @@ const handlers = {
           address,
           config.network,
           b.box,
-          typeof b.passkeyProof === "string" ? b.passkeyProof : undefined,
           accountProof,
         );
         return attached.ok ? json(200, attached) : json(409, { error: attached.reason, conflict: attached.conflict });
@@ -1682,6 +1863,7 @@ const handlers = {
       return json(404, { error: "not found" });
     } catch (e) {
       if (e instanceof BodyTooLarge) return json(413, { error: "request body too large" });
+      if (e instanceof BodyNotJson) return json(400, { error: "the request body must be a JSON object" });
       /* The mail routes (lib/mail-budget.ts): a spent day budget is a 429 with no mail sent, a
        * refusal from Resend a 503; both on every network, both saying only that. */
       if (isMailBudgetExceeded(e)) return json(429, MAIL_BUDGET_BODY);
@@ -1710,10 +1892,8 @@ const handlers = {
        * reading is a second payment to an exchange. 202 says what is true: accepted, undecided,
        * here is the hash to settle it against the ledger. The web client already treats 202 and
        * the words "submit unconfirmed" as exactly that. */
-      if (isSubmitUnconfirmed(e)) {
-        const hash = (e as { hash?: string }).hash;
-        return json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
-      }
+      if (e instanceof PostedBeforeError) return answerCopy(url, e.hash!);
+      if (isSubmitUnconfirmed(e)) return answerUndecided((e as { hash?: string }).hash);
       /* The RPC declined to queue a relayed transaction (TRY_AGAIN_LATER): nothing is on the
        * network and the budget was given back. 503 with a public sentence, on every network: the
        * claim screen reads "shortly" as a short wait worth a retry, never as a failure. */
@@ -1745,7 +1925,11 @@ const handlers = {
     const fired = event as { cron?: unknown; scheduledTime?: unknown } | null;
     const job = scheduledJob(fired?.cron, fired?.scheduledTime);
     if (job === "near-practice-sweep") {
-      const sweep = runPracticeSweep();
+      // Testnet's two jobs about practice money: old demo links first (about four requests), then NEAR's.
+      const sweep = withSubrequestMeter(async () => {
+        await runDemoSweep();
+        await runPracticeSweep();
+      });
       ctx.waitUntil(sweep);
       await sweep;
       return;
@@ -1806,6 +1990,22 @@ async function runReturnSweep(): Promise<void> {
     );
   } catch (e) {
     console.error(`[return-sweep] ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * One run of the demo-link sweep (lib/demo-sweep.ts): practice money in links nobody claimed goes
+ * back to the practice account. Testnet only, with the faucet's key, and not while the sponsor is
+ * halted. Never throws.
+ */
+async function runDemoSweep(): Promise<void> {
+  try {
+    const { config } = serviceConfigFromEnv();
+    if (config.network !== "testnet" || !config.faucetSecret || (await isHalted())) return;
+    const run = await sweepDemoLinks(horizon(config), config, signerFromSecret(config.faucetSecret));
+    console.log(`[demo-sweep] looked at ${run.looked}: ${run.taken} taken back${run.hash ? ` in ${run.hash}` : ""}`);
+  } catch (e) {
+    console.error(`[demo-sweep] ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -1909,7 +2109,9 @@ export default {
    * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    const work = withSubrequestMeter(() => handlers.fetch(request, env, ctx)).finally(() => flushLatencyAfter(ctx));
+    hydrateEnv(env);
+    const answered = () => unlessToldBefore(request, async () => unlessPostedBefore(request, await handlers.fetch(request, env, ctx)), ctx);
+    const work = withSubrequestMeter(answered).finally(() => flushLatencyAfter(ctx));
     ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
     return work;
   },

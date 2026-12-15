@@ -15,7 +15,7 @@ import { useState } from "preact/hooks";
 import { AUTOLOCK_CHOICES, URLS, VERSION } from "../../config";
 import type { AutolockMin } from "../../config";
 import { CAPS_SENTENCE } from "../../lib/copy";
-import { MESSAGES, UNCONFIRMED_LOSS, openLinksMessage } from "../../lib/errors";
+import { lossOnLeaving, openLinksMessage } from "../../lib/errors";
 import { openLinks } from "../../lib/links";
 import { CHECKING, sendsLeft, standingCopy } from "../../lib/standing";
 import { ask } from "../api";
@@ -50,6 +50,8 @@ export function Settings({ locked = false }: { locked?: boolean }) {
   const [forgetting, setForgetting] = useState(false);
   /** the worker's open-links refusal, when it knew of links this screen had not loaded */
   const [workerOpen, setWorkerOpen] = useState<string | null>(null);
+  /** the worker's not-backed-up refusal, when this screen still took the backup for a confirmed one */
+  const [workerLoss, setWorkerLoss] = useState<string | null>(null);
   /**
    * The held account's open links, from the same records the worker gates on (links.list is scoped
    * to the account held): exactly what Forget removes. The links of an account switched away from
@@ -62,7 +64,7 @@ export function Settings({ locked = false }: { locked?: boolean }) {
    * copy at all; one whose backup the server never confirmed as its own may have none either. Only a
    * confirmed backup is "restore again from your backup".
    */
-  const lossNote = ws.backup.needed ? MESSAGES["not-backed-up"] : bound !== true ? UNCONFIRMED_LOSS : null;
+  const lossNote = workerLoss ?? lossOnLeaving(ws.backup.needed, bound);
   const [lockMessage, setLockMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [switchNote, setSwitchNote] = useState("");
@@ -141,6 +143,12 @@ export function Settings({ locked = false }: { locked?: boolean }) {
         // Links this screen had not loaded: show what is at stake, and ask again.
         setWorkerOpen(plainSentence(r.message) ?? r.message);
         void reloadRecords();
+        return;
+      }
+      if (r.code === "not-backed-up") {
+        // The backup changed after this screen was drawn: say what is at stake, and ask again.
+        setWorkerLoss(plainSentence(r.message) ?? r.message);
+        void refresh();
         return;
       }
       setConfirmForget(false);

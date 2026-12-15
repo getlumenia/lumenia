@@ -27,7 +27,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { useWallet } from "../../../../lib/wallet";
-import { loadBalance, loadXlmBalance, type XlmBalance } from "../../../../lib/horizon";
+import { loadBalance, loadSubmitOutcome, loadXlmBalance, type XlmBalance } from "../../../../lib/horizon";
 import { prepareAccount } from "../../../../lib/sponsor";
 import { isNeedsBackup, isNeedsPassword } from "../../../../lib/signer-error";
 import { formatUsd, sanitizeAmountInput } from "../../../../lib/money";
@@ -46,10 +46,13 @@ import {
   shouldOfferConversion,
   spendableXlm,
   toStroops,
+  watchStep,
   watchUntil,
+  type ConversionOutcome,
   type SwapFailure,
   type SwapQuote,
 } from "../../../../lib/swap";
+import { GoHome } from "../../../../components/brand/GoHome";
 import { MoneyCard } from "../../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
 import type { Signer } from "../../../../lib/signer";
@@ -102,8 +105,8 @@ export default function ConvertPage() {
   /** One conversion at a time: a second tap inside the first await would be a second conversion. */
   const inFlight = useRef(false);
   /** What was handed over, so a lost answer can still be resolved against the ledger. */
-  const handed = useRef<{ hash: string; retrySafeAfter: number } | null>(null);
-  /** Leaving the screen ends the balance watch instead of writing into an unmounted tree. */
+  const handed = useRef<ConversionOutcome | null>(null);
+  /** Leaving the screen ends the watch instead of writing into an unmounted tree. */
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -204,10 +207,7 @@ export default function ConvertPage() {
   }, [amount, amountOk, working, stage, net.id, slippageBps]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading...</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   /** Ask the sponsor to open the dollar line, the same repair the other add-money screens do. */
   async function repair() {
@@ -233,66 +233,42 @@ export default function ConvertPage() {
   }
 
   /**
-   * Watch the balance after an answer that decided nothing. This says what LANDED; it never says
-   * where the money is on the strength of a request that was never answered.
+   * Ask the ledger what became of the transaction, after an answer that decided nothing. It is asked
+   * for by its hash (lib/horizon.ts loadSubmitOutcome), and both answers are its own: "landed" is a
+   * record that succeeded, and "Nothing was converted", which unlocks a retry, is only said once the
+   * ledger can no longer include it. Anything else keeps asking, and says so when it gives up.
    */
-  async function watchBalance(before: string) {
-    const handedOver = handed.current;
-    const deadline = watchUntil(handedOver?.retrySafeAfter ?? Date.now(), Date.now());
+  async function watchLedger(handedOver: ConversionOutcome) {
+    const deadline = watchUntil(handedOver.retrySafeAfter, Date.now());
+    const check = { hashes: [handedOver.hash], source: account!.address, sequence: handedOver.sequence, maxTime: handedOver.maxTime };
     setStage("watching");
     setCanRetry(false);
     setDetail("We lost the connection while that was going through. Checking what landed...");
     for (;;) {
       await sleep(WATCH_POLL_MS);
       if (!alive.current) return;
-      let now: string | null = null;
-      try {
-        now = (await loadBalance(account!.address))?.usd ?? null;
-      } catch {
-        /* a failed read is not an answer - ask again until the deadline */
-      }
+      const step = watchStep(await loadSubmitOutcome(check, net), Date.now(), deadline);
       if (!alive.current) return;
-      if (now !== null && toStroops(now) > toStroops(before)) {
-        setUsd(now);
-        setHash(handedOver?.hash ?? "");
+      if (step === "ask-again") continue;
+      void readBalances();
+      if (step === "landed") {
+        setHash(handedOver.hash);
         setStage("done");
-        void readBalances();
         return;
       }
-      if (Date.now() > deadline) {
-        /* "Nothing landed" is a statement about somebody's money, and it unlocks a retry, so it is
-           only ever said on the strength of a read that came back, and that read is the primary's
-           (lib/failover.ts rule 9): a second provider a few ledgers behind still shows the balance
-           from before. A watch that could not reach the primary knows nothing and says so. */
-        let confirmed: string | null = null;
-        try {
-          confirmed = (await loadBalance(account!.address, "primary"))?.usd ?? null;
-        } catch {
-          /* the primary did not answer: this watch knows nothing, and says so */
-        }
-        if (!alive.current) return;
-        if (confirmed !== null && toStroops(confirmed) > toStroops(before)) {
-          setUsd(confirmed);
-          setHash(handedOver?.hash ?? "");
-          setStage("done");
-          void readBalances();
-          return;
-        }
-        const heard = confirmed !== null;
-        setStage("idle");
-        setDetail("");
-        setFailure({
-          kind: "undecided",
-          terminal: false,
-          message: heard
-            ? "Nothing landed. Your XLM is still here."
-            : "We couldn't reach the ledger to check. Open this screen again when you have a connection, before trying anything else.",
-          action: "check-balance",
-        });
-        setCanRetry(retryAllowed(handedOver?.retrySafeAfter ?? 0, Date.now()));
-        void readBalances();
-        return;
-      }
+      setStage("idle");
+      setDetail("");
+      setFailure({
+        kind: "undecided",
+        terminal: false,
+        message:
+          step === "nothing-moved"
+            ? "Nothing was converted. Your XLM is still here."
+            : "We couldn't see what became of it. Open this screen again in a minute, before trying anything else.",
+        action: "check-balance",
+      });
+      setCanRetry(step === "nothing-moved" || retryAllowed(handedOver.retrySafeAfter, Date.now()));
+      return;
     }
   }
 
@@ -303,7 +279,6 @@ export default function ConvertPage() {
     // This attempt's own identity only. A previous attempt's record must never decide what this
     // one is told about where the money is.
     handed.current = null;
-    const before = usd ?? "0";
 
     // A price older than its window is read again before anything is signed. If the floor has
     // moved further than the tolerance, the screen re-renders and waits for a second tap: nobody
@@ -383,9 +358,9 @@ export default function ConvertPage() {
          inside the signer callback, which flow analysis cannot see, so TypeScript would narrow it to
          that null here and treat both branches below as unreachable. At run time it can hold the
          transaction that was handed over, and that is exactly the case these branches exist for. */
-      const handedNow = handed.current as { hash: string; retrySafeAfter: number } | null;
+      const handedNow = handed.current as ConversionOutcome | null;
       if (f.kind === "undecided" && handedNow) {
-        await watchBalance(before);
+        await watchLedger(handedNow);
         return;
       }
       setStage("idle");

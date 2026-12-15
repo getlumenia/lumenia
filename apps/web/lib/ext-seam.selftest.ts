@@ -95,7 +95,12 @@ const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
  *
  * Both are the spec. If this test and v2LinkUrl ever disagree, v2LinkUrl is the one that is wrong; do
  * not edit these to follow it.
+ *
+ * One change to a name since, decided 2026-12-15: the apostrophe and the round brackets are written
+ * in percent form too, in both shapes, because an app may end a link at one of them and cut the key
+ * off a rich one. The old templates stay as they were, and `richUrl` applies it to what they made.
  */
+const signsEncoded = (s: string): string => s.replace(/'/g, "%27").replace(/\(/g, "%28").replace(/\)/g, "%29");
 type RefNet = { isMainnet: boolean };
 
 function oldSingleUrl(
@@ -129,7 +134,7 @@ function oldGroupUrl(
 /** The rich link: the old one with the flag at the end of its query, then `src` if there is one. */
 function richUrl(oldUrl: string, src?: string): string {
   const [query, fragment] = oldUrl.split("#");
-  return `${query}&preview=rich${src !== undefined ? `&src=${src}` : ""}#${fragment}`;
+  return `${signsEncoded(query)}&preview=rich${src !== undefined ? `&src=${src}` : ""}#${fragment}`;
 }
 
 /** The private link, as the D2 contract spells it. */
@@ -153,7 +158,7 @@ function privateUrl(o: {
     .filter(Boolean)
     .join("&");
   const name = o.from.trim();
-  const fragment = `${o.key}${name ? `&s=${encodeURIComponent(name)}` : ""}${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}`;
+  const fragment = `${o.key}${name ? `&s=${signsEncoded(encodeURIComponent(name))}` : ""}${o.slots !== undefined ? `&g=${o.slots}` : ""}${o.locked ? "&p=1" : ""}`;
   return `${o.webOrigin.replace(/\/$/, "")}/v2/c/${o.linkHex}${q ? `?${q}` : ""}#${fragment}`;
 }
 
@@ -356,20 +361,14 @@ async function main() {
   const priv = built.filter((b) => !b.c.rich);
 
   const richPlain = rich.filter((b) => !b.c.src);
-  const richPlainWrong = richPlain.filter((b) => {
-    const [oldQuery, oldFrag] = b.old.split("#");
-    return b.url !== `${oldQuery}&preview=rich#${oldFrag}`;
-  });
+  const richPlainWrong = richPlain.filter((b) => b.url !== richUrl(b.old));
   ok(
     `rich, src absent: ${richPlain.length} links are the old inline templates plus exactly &preview=rich at the end of the query`,
     richPlainWrong.length === 0,
     richPlainWrong[0] ? `${richPlainWrong[0].url}  vs  ${richPlainWrong[0].old}` : "",
   );
   const richSrc = rich.filter((b) => b.c.src);
-  const richSrcWrong = richSrc.filter((b) => {
-    const [oldQuery, oldFrag] = b.old.split("#");
-    return b.url !== `${oldQuery}&preview=rich&src=ext#${oldFrag}`;
-  });
+  const richSrcWrong = richSrc.filter((b) => b.url !== richUrl(b.old, "ext"));
   ok(
     `rich, src "ext": ${richSrc.length} links are the old link plus exactly &preview=rich&src=ext at the end of the query`,
     richSrcWrong.length === 0,
@@ -502,7 +501,7 @@ async function main() {
         !b.url.includes("a=") &&
         !b.url.includes("preview=") &&
         !b.url.slice(0, at).includes("s=") &&
-        b.url.indexOf(`&s=${encodeURIComponent(b.flavor.from.trim())}`) > at
+        b.url.indexOf(`&s=${signsEncoded(encodeURIComponent(b.flavor.from.trim()))}`) > at
       );
     }),
   );
@@ -645,8 +644,8 @@ async function main() {
     ok("  ...retrySafeAfter is unix ms, about the 120 s the transaction stays includable", Math.abs(p1.retrySafeAfter - (Date.now() + 120_000)) < 5_000, String(p1.retrySafeAfter - Date.now()));
     const wire = TransactionBuilder.fromXDR(posted().xdr, testnet.passphrase);
     ok(
-      "  ...innerHash is the hash of the exact signed inner transaction that was POSTed",
-      /^[0-9a-f]{64}$/.test(p1.innerHash) && p1.innerHash === hex(wire.hash()) && wire.signatures.length === 1,
+      "  ...innerHash and sequence are those of the exact signed inner transaction that was POSTed",
+      /^[0-9a-f]{64}$/.test(p1.innerHash) && p1.innerHash === hex(wire.hash()) && p1.sequence === (wire as Transaction).sequence && wire.signatures.length === 1,
       p1.innerHash.slice(0, 16),
     );
 
@@ -831,7 +830,7 @@ async function main() {
       g1.group === true && g1.slots === 3 && g1.amount === "2.50" && g1.total === "7.5000000" && group.total === g1.total,
       `${g1.amount} x ${g1.slots} = ${g1.total}`,
     );
-    ok("  ...expiry and innerHash are the escrowed expiry and the hash of the POSTed transaction", g1.expiry === EXPIRY && g1.innerHash === hex(groupWire.hash()));
+    ok("  ...expiry, innerHash and sequence are the escrowed expiry and those of the POSTed transaction", g1.expiry === EXPIRY && g1.innerHash === hex(groupWire.hash()) && g1.sequence === (groupWire as Transaction).sequence);
     const createDrop = rpcCalls.find((c) => c.fn === "create_drop")!;
     ok(
       "  ...create_drop on the named network, for the whole pot in stroops",
@@ -1139,12 +1138,19 @@ async function main() {
 
     /* ---------------------------------------- [e3] ---------------------------------------- */
     console.log("\n[e3] an answer that decides nothing is settled by the escrow, never read as 'nothing moved'");
-    /* The Worker answers its own refusals as 4xx and 503 before anything is submitted, so a 5xx on
-       /v2-deposit is the platform's (an error page, a resource-limit kill) and can arrive AFTER the
-       deposit was submitted; so can a 408, a reply whose body cannot be read, and a 2xx that names no
-       transaction. Each used to throw a plain error: the screen said "your money hasn't moved, try
-       again", the retry minted a second drop, and the first link was never kept. */
+    /* The Worker answers its own refusals as a 4xx or a 503 with an `error`, before anything is
+       submitted. Every other 5xx is the platform's (an error page, a resource-limit kill) and can
+       arrive AFTER the payment was submitted; so can a 408, a reply whose body cannot be read, and a
+       2xx that names no transaction. Each used to throw a plain error: the screen said "your money
+       hasn't moved, try again", the retry minted a second drop, and the first link was never kept.
+       The 503 was the last of them: a page of Cloudflare's passed for the sponsor's until 2026-12-15. */
     const page = (status: number) => new Response(`<html><body>${status}</body></html>`, { status, headers: { "content-type": "text/html" } });
+    const NOBODYS_WORD = [500, 502, 503, 504, 520, 522, 524, 530, 408];
+    const restarted = () => new Response("Your worker restarted mid-request. Please try sending the request again.", { status: 503 });
+    const answers = await import("./sponsor-answer");
+    ok("an answer decides nothing when it is a 202, a 408, unreadable, or any 5xx that is not the sponsor's", [...NOBODYS_WORD, 202].every((s) => answers.decidesNothing(s, "<html></html>")) && answers.decidesNothing(200, null) && answers.decidesNothing(400, null));
+    ok("  ...a 503 is the sponsor's only as JSON with a sentence in `error`", !answers.decidesNothing(503, '{"error":"sponsor temporarily halted"}') && ["", "null", "[]", "{}", '{"error":""}', '{"error":{"code":1102}}', '{"title":"Error 1102: Worker exceeded resource limits","status":503}', '"error"'].every((t) => answers.decidesNothing(503, t)));
+    ok("  ...and no other 5xx is, whatever it says; a 4xx and a 200 are answers", answers.decidesNothing(500, '{"error":"request failed"}') && [200, 400, 403, 404, 413, 429].every((s) => !answers.decidesNothing(s, "anything")));
     const torn = (status: number) =>
       new Response(
         new ReadableStream({
@@ -1161,12 +1167,20 @@ async function main() {
     const askedNothing = () => !rpcCalls.some((c) => c.fn === "get_drop" || c.fn === "get_pool");
     const onExt = { ...common, net: EXT_NET, sponsorUrl: EXT_NET.sponsorUrl };
 
-    for (const status of [500, 502, 504, 522, 524, 408]) {
+    for (const status of NOBODYS_WORD) {
       reset();
       reply = () => page(status);
       const r = await outcome(lumendrop.createV2Link(onExt));
       ok(`a ${status} error page before the deadline is the uncertain error, after asking get_drop on the named network`, isUncertain(r) && askedDrop() && sent.length === 1);
     }
+    reset();
+    reply = restarted;
+    ok("a Worker replaced mid-request (a 503 in plain text) is the uncertain error too", isUncertain(await outcome(lumendrop.createV2Link(onExt))) && askedDrop());
+    reset();
+    reply = () => page(503);
+    viewAnswer = "held";
+    const landed503 = await outcome(lumendrop.createV2Link(onExt));
+    ok("  ...and a 503 page over a deposit that landed is a link, not 'your money hasn't moved'", "value" in landed503 && landed503.value.hash === "" && landed503.value.link.includes(`/v2/c/${landed503.value.linkHex}`));
     reset();
     reply = () => page(502);
     viewAnswer = "held";
@@ -1220,7 +1234,16 @@ async function main() {
       reset();
       reply = () => json(status, body);
       const r = await outcome(lumendrop.createV2Link(onExt));
-      ok(`a ${status} is still a plain refusal carrying the sponsor's words, and the escrow is not asked`, isPlain(r, new RegExp(`^/v2-deposit \\S+ ${status}: `)) && askedNothing());
+      ok(`a ${status} is still a plain refusal carrying the sponsor's words, once the escrow has said it holds nothing`, isPlain(r, new RegExp(`^/v2-deposit \\S+ ${status}: `)) && askedDrop());
+      reset();
+      reply = () => json(status, body);
+      viewAnswer = "held";
+      const repeated = await outcome(lumendrop.createV2Link(onExt));
+      ok(`  ...and a link, when the escrow holds the drop: what a ${status} refused was the browser's own repeat`, "value" in repeated && repeated.value.hash === "" && repeated.value.link.includes(`/v2/c/${repeated.value.linkHex}`));
+      reset();
+      reply = () => json(status, body);
+      viewAnswer = "unreadable";
+      ok("  ...and still the refusal when the escrow cannot be asked: the sponsor did answer", isPlain(await outcome(lumendrop.createV2Link(onExt)), new RegExp(`^/v2-deposit \\S+ ${status}: `)));
     }
     reset();
     reply = () => json(200, { hash: HASH });
@@ -1233,6 +1256,9 @@ async function main() {
     reply = () => page(504);
     ok("group: a 504 before the deadline is the uncertain error, asked of get_pool", isUncertain(await outcome(lumendrop.createV2GroupLink(onExtGroup))) && askedPool());
     reset();
+    reply = () => page(503);
+    ok("group: so is a 503 page", isUncertain(await outcome(lumendrop.createV2GroupLink(onExtGroup))) && askedPool());
+    reset();
     reply = () => new Response("", { status: 200 });
     viewAnswer = "held";
     const groupEmpty200 = await lumendrop.createV2GroupLink(onExtGroup);
@@ -1242,7 +1268,12 @@ async function main() {
     ok("group: a reply whose body cannot be read is the uncertain error", isUncertain(await outcome(lumendrop.createV2GroupLink(onExtGroup))) && askedPool());
     reset();
     reply = () => json(503, { error: "the relay is busy, try again shortly" });
-    ok("group: a 503 is a plain refusal, and the escrow is not asked", isPlain(await outcome(lumendrop.createV2GroupLink(onExtGroup)), /^\/v2-deposit \S+ 503: /) && askedNothing());
+    ok("group: a 503 is a plain refusal, once get_pool has said it holds nothing", isPlain(await outcome(lumendrop.createV2GroupLink(onExtGroup)), /^\/v2-deposit \S+ 503: /) && askedPool());
+    reset();
+    reply = () => json(503, { error: "the relay is busy, try again shortly" });
+    viewAnswer = "held";
+    const groupRepeated = await outcome(lumendrop.createV2GroupLink(onExtGroup));
+    ok("group: and a link when the pot is there", "value" in groupRepeated && groupRepeated.value.hash === "" && groupRepeated.value.total === "7.5000000" && askedPool());
 
     // --- the v1 sponsored payment (lib/send.ts payToAddress): the same statuses are undecided ---------
     const sendLib = await import("./send");
@@ -1253,15 +1284,25 @@ async function main() {
     }) as typeof Horizon.Server.prototype.loadAccount;
     const sponsorKp = Keypair.random();
     const health = { sponsorPublicKey: sponsorKp.publicKey(), usdcIssuer: network.USDC_ISSUER.testnet, usdcCode: "USDC" };
-    // /health is the first request a payment makes; the answer under test is the second one's.
+    // /health is the first request a payment makes; the answer under test is the second one's. `ledger` is what
+    // Horizon answers about the payment's own hash, nothing by default.
+    let ledger: () => Response = () => json(404, {});
+    const asked = () => sent.filter((s) => s.url.includes("/transactions/")).map((s) => s.url.split("/transactions/")[1]!);
     const answerSendLink = (make: () => Response) => {
-      reply = () => (sent[sent.length - 1]!.url.endsWith("/health") ? json(200, health) : make());
+      reply = () => {
+        const url = sent[sent.length - 1]!.url;
+        return url.endsWith("/health") ? json(200, health) : url.includes("/transactions/") ? ledger() : make();
+      };
+    };
+    const signedHash = () => {
+      const post = sent.find((s) => s.url.endsWith("/send-link") || s.url.endsWith("/payout"))!;
+      return hex(TransactionBuilder.fromXDR((JSON.parse(String(post.init.body)) as { xdr: string }).xdr, testnet.passphrase).hash());
     };
     const pay = () => outcome(sendLib.payToAddress({ sponsorUrl: SPONSOR, signer: sender, amount: "1.00", to: Keypair.random().publicKey() }));
     const isSendUnconfirmed = (r: { value: unknown } | { error: unknown }): r is { error: InstanceType<typeof sendLib.SendUnconfirmedError> } =>
       "error" in r && r.error instanceof sendLib.SendUnconfirmedError && unconfirmedLib.isUnconfirmedSubmit(r.error);
     try {
-      for (const status of [500, 502, 504, 522, 524, 408]) {
+      for (const status of NOBODYS_WORD) {
         reset();
         answerSendLink(() => page(status));
         const r = await pay();
@@ -1286,12 +1327,100 @@ async function main() {
         reset();
         answerSendLink(() => json(status, body));
         const r = await pay();
-        ok(`payToAddress: a ${status} is a plain refusal with the sponsor's words`, "error" in r && !isSendUnconfirmed(r) && r.error instanceof Error && new RegExp(`^/send-link \\S+ ${status}: `).test(r.error.message));
+        ok(`payToAddress: a ${status} is a plain refusal with the sponsor's words, once the ledger has been asked for the payment`, "error" in r && !isSendUnconfirmed(r) && r.error instanceof Error && new RegExp(`^/send-link \\S+ ${status}: `).test(r.error.message) && asked().join() === signedHash());
+        reset();
+        answerSendLink(() => json(status, body));
+        ledger = () => json(200, { successful: true, created_at: "2026-12-15T00:00:00Z" });
+        const repeated = await pay();
+        ok(`  ...and a payment when the ledger has it: what a ${status} refused was the browser's own repeat`, "value" in repeated && repeated.value.hash === signedHash() && /^[0-9a-f]{72}$/.test(repeated.value.balanceId));
+        ledger = () => json(200, { successful: false, created_at: "2026-12-15T00:00:00Z" });
+        ok("  ...but not when the ledger has it as failed", "error" in (await pay()));
+        ledger = () => json(404, {});
       }
+      reset();
+      answerSendLink(() => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
+      ok("payToAddress: a 200 that is not the sponsor's JSON is the unconfirmed error, never a thrown SyntaxError", isSendUnconfirmed(await pay()));
       reset();
       answerSendLink(() => json(200, { hash: HASH, balanceId: "00".repeat(36) }));
       const r200 = await pay();
       ok("payToAddress: a 200 returns the hash and the balance id", "value" in r200 && r200.value.hash === HASH && r200.value.balanceId === "00".repeat(36));
+      {
+        // The hook a screen keeps the payment in: called with what was signed, before anything leaves.
+        const keeping = (onPrepared: (p: import("./send").PreparedPayment) => void | Promise<void>) =>
+          outcome(sendLib.payToAddress({ sponsorUrl: SPONSOR, signer: sender, amount: "1.00", to: Keypair.random().publicKey(), onPrepared }));
+        reset();
+        answerSendLink(() => page(502));
+        let handed: import("./send").PreparedPayment | null = null;
+        let postsThen = -1;
+        const lost = await keeping(async (p) => {
+          await Promise.resolve();
+          handed = p;
+          postsThen = sent.filter((s) => s.url.endsWith("/send-link")).length;
+        });
+        const kept = handed as import("./send").PreparedPayment | null;
+        ok(
+          "payToAddress: what was signed is handed over before the POST, and it is the payment that was posted",
+          postsThen === 0 && kept !== null && kept.signed.innerHash === signedHash() && kept.signed.source === sender.publicKey() && kept.signed.sequence === "101" && kept.signed.maxTime > 0,
+        );
+        ok("  ...with the id the undecided error names too", isSendUnconfirmed(lost) && kept?.balanceId === lost.error.balanceId);
+        reset();
+        answerSendLink(() => json(200, { hash: HASH, balanceId: "00".repeat(36) }));
+        const stopped = await keeping(() => {
+          throw new Error("could not keep it");
+        });
+        ok("  ...a hook that fails stops the payment: nothing is posted", "error" in stopped && (stopped.error as Error).message === "could not keep it" && !sent.some((s) => s.url.endsWith("/send-link")));
+      }
+
+      // --- the cash-out (lib/payout.ts sendOut): the one payment with no way back ------------------------
+      const payoutLib = await import("./payout");
+      const cashOut = () => outcome(payoutLib.sendOut({ sponsorUrl: SPONSOR, signer: sender, amount: "1.00", destination: Keypair.random().publicKey() }));
+      const isPayoutUncertain = (r: { value: unknown } | { error: unknown }) => "error" in r && r.error instanceof payoutLib.PayoutUncertainError && r.error.hash === signedHash();
+      reset();
+      answerSendLink(() => json(200, { hash: HASH }));
+      const out200 = await cashOut();
+      ok("sendOut: a 200 is the sponsor's word, and the ledger is not asked", "value" in out200 && out200.value.hash === HASH && asked().length === 0);
+      for (const [status, body] of [
+        [400, { error: "amount above the cap" }],
+        [400, { error: "that transaction has expired; build and sign it again" }],
+        [429, { error: "too many requests" }],
+        [503, { error: "sponsor temporarily halted" }],
+      ] as [number, { error: string }][]) {
+        reset();
+        answerSendLink(() => json(status, body));
+        const refused = await cashOut();
+        ok(`sendOut: a ${status} (${body.error}) is a plain refusal, once the ledger has been asked for the payment`, "error" in refused && refused.error instanceof Error && !isPayoutUncertain(refused) && refused.error.message.includes(body.error) && asked().join() === signedHash());
+        reset();
+        answerSendLink(() => json(status, body));
+        ledger = () => json(200, { successful: true, created_at: "2026-12-15T00:00:00Z" });
+        const repeated = await cashOut();
+        ok("  ...and a payment when the ledger has it, so nobody is told to pay an exchange twice", "value" in repeated && repeated.value.hash === signedHash());
+        ledger = () => json(404, {});
+      }
+      reset();
+      answerSendLink(() => json(202, { error: "submit unconfirmed", hash: HASH }));
+      ok("sendOut: a 202 the ledger says nothing about yet is the uncertain error, with the payment's own hash", isPayoutUncertain(await cashOut()));
+      for (const status of NOBODYS_WORD) {
+        reset();
+        answerSendLink(() => page(status));
+        ok(`sendOut: a ${status} error page is settled by the ledger, and uncertain until it rules`, isPayoutUncertain(await cashOut()) && asked()[0] === signedHash());
+      }
+      reset();
+      answerSendLink(() => page(503));
+      ledger = () => json(200, { successful: true, created_at: "2026-12-15T00:00:00Z" });
+      const paid503 = await cashOut();
+      ok("  ...and a 503 page over a payment that landed is a payment, so nobody pays the exchange twice", "value" in paid503 && paid503.value.hash === signedHash());
+      ledger = () => json(404, {});
+      reset();
+      answerSendLink(() => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
+      ok("sendOut: a 200 that is not the sponsor's JSON is settled by the ledger too", isPayoutUncertain(await cashOut()));
+      // Last: a ledger that does not answer is turned away for a while (lib/failover.ts), in this process too.
+      ledger = () => json(500, {});
+      for (const [name, run] of [["payToAddress", pay], ["sendOut", cashOut]] as const) {
+        reset();
+        answerSendLink(() => json(400, { error: "amount above the cap" }));
+        const r = await run();
+        ok(`${name}: a refusal stays one when the ledger cannot be asked`, "error" in r && r.error instanceof Error && / 400: .*amount above the cap/.test(r.error.message));
+      }
     } finally {
       Horizon.Server.prototype.loadAccount = realLoadAccount;
     }
@@ -1342,7 +1471,7 @@ async function main() {
     fetched.length = 0;
     await events.sendEvent("claim_opened", "abc", undefined, { net: EXT_NET });
     const noSrc = JSON.parse(String(fetched[0]?.init.body ?? "{}")) as Record<string, unknown>;
-    ok("without src the body has no src", fetched.length === 1 && !("src" in noSrc) && Object.keys(noSrc).sort().join(",") === "cid,event");
+    ok("without src the body has no src", fetched.length === 1 && !("src" in noSrc) && Object.keys(noSrc).sort().join(",") === "cid,event,once");
     fetched.length = 0;
     await events.sendEvent("claim_opened", "abc", undefined, { net: EXT_NET, src: "web" as unknown as "ext" });
     ok("  ...and nothing but the literal ext is ever sent as src", !("src" in (JSON.parse(String(fetched[0]?.init.body ?? "{}")) as object)));
@@ -1401,7 +1530,8 @@ async function main() {
     ok("  ...with the byte-identical body the worker path sends", (await beacons[0]!.data.text()) === body1);
     beacons.length = 0;
     await events.sendEvent("claim_opened", "abc", undefined, { net: EXT_NET });
-    ok("  ...and without src it is the body it has always been", (await beacons[0]!.data.text()) === JSON.stringify({ event: "claim_opened", cid: noSrc.cid }));
+    const website = JSON.parse(await beacons[0]!.data.text()) as Record<string, unknown>;
+    ok("  ...and without src it is the event, the hash, and the number that keeps one message one count", Object.keys(website).join() === "event,cid,once" && website.event === "claim_opened" && website.cid === noSrc.cid && /^[0-9a-f]{16}$/.test(String(website.once)));
 
     // A PAGE without sendBeacon is a browser where it was switched off on purpose (Firefox's
     // beacon.enabled=false). That opt-out stands: the worker's fetch road is not taken from a page.

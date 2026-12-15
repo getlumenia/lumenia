@@ -1,8 +1,8 @@
 /**
  * Thin Horizon helpers shared by the sponsor endpoints and the CLI.
  */
-import { Horizon, xdr } from "@stellar/stellar-sdk";
-import type { FeeCharge } from "./caps.js";
+import { AccountRequiresMemoError, Horizon, xdr } from "@stellar/stellar-sdk";
+import { PublicRefusal, type FeeCharge } from "./caps.js";
 import type { SponsorConfig } from "./config";
 import { failoverHorizon } from "./failover.js";
 
@@ -132,36 +132,46 @@ async function ledgerFeeCharged(
 }
 
 /**
+ * What the sponsor bids for one classic operation, in stroops: ten times the network's minimum.
+ *
+ * A bid is a ceiling, not a price. The ledger charges the minimum (100) while it has room, and what
+ * its cheapest included transaction bid once it is full, so the headroom costs nothing on an
+ * ordinary day and keeps a claim moving on a busy one. Read on 2026-12-14 (getFeeStats, the last ten
+ * ledgers of mainnet): 100 for nine in ten classic transactions, 200 at most.
+ */
+export const CLASSIC_BID_PER_OP_STROOPS = 1000;
+
+/**
  * Settle a fee charge on a DECIDED Horizon refusal (one `outcomeUnknown` says was ruled on). With a
  * result: the whole bid comes back for a validation-only code; for any other code the ledger is
  * asked (`ledgerFeeCharged`): a hash it does not know was never included and gives the bid back, an
  * included one counts what it was charged, and an unreadable answer counts the fee the result names
  * (a nominal figure for a transaction that was not included, which keeps the count high, never low).
- * Without a result: Horizon refused the request itself (a malformed envelope, its own rate limit) or
- * the SEP-29 guard stopped it before the POST, so core never saw it; unless result codes came without
- * their XDR, which names nothing, and the bid stays.
+ * Without a result: Horizon refused the request itself (a malformed envelope, its own rate limit), so
+ * core never saw it; unless result codes came without their XDR, which names nothing, and the bid stays.
+ *
+ * Answers whether the ledger included the transaction, or may have (`FailedOnLedgerError`).
  */
 async function settleRefusal(
   server: Horizon.Server,
   tx: Parameters<Horizon.Server["submitTransaction"]>[0],
   charge: FeeCharge,
   e: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const extras = (e as { response?: { data?: { extras?: { result_xdr?: string; result_codes?: unknown } } } })?.response
     ?.data?.extras;
   if (extras?.result_xdr) {
-    if (refusedWhileValidating(extras.result_xdr)) {
-      await charge.notIncluded();
-      return;
+    const onLedger = refusedWhileValidating(extras.result_xdr) ? null : await ledgerFeeCharged(server, tx);
+    if (onLedger !== null) {
+      await charge.settled(onLedger ?? feeChargedOf(extras.result_xdr));
+      return true;
     }
-    const onLedger = await ledgerFeeCharged(server, tx);
-    if (onLedger === null) await charge.notIncluded();
-    else if (onLedger !== undefined) await charge.settled(onLedger);
-    else await charge.settled(feeChargedOf(extras.result_xdr));
-    return;
+  } else if (extras?.result_codes) {
+    await charge.settled(null);
+    return true;
   }
-  if (extras?.result_codes) await charge.settled(null);
-  else await charge.notIncluded();
+  await charge.notIncluded();
+  return false;
 }
 
 export function horizon(config: SponsorConfig): Horizon.Server {
@@ -195,6 +205,25 @@ export function isSubmitUnconfirmed(e: unknown): boolean {
 }
 
 /**
+ * A refusal of a transaction the ledger INCLUDED and failed, or may have: nothing says that it did
+ * not. It moved nothing, so it is a refusal like any other, and whatever was held for it goes back.
+ * But its fee was paid and its sequence number is used: the same bytes can never land, and each time
+ * they are handed over again they cost another look at the ledger (lib/posted-once.ts).
+ */
+export class FailedOnLedgerError extends Error {
+  readonly failedOnLedger = true;
+  constructor(message: string) {
+    super(message);
+    this.name = "FailedOnLedgerError";
+  }
+}
+
+/** True for a refusal the ledger itself gave, or may have. Reads the brand, not the class. */
+export function isFailedOnLedger(e: unknown): boolean {
+  return (e as { failedOnLedger?: boolean } | null | undefined)?.failedOnLedger === true;
+}
+
+/**
  * Did anything actually DECIDE this transaction? Only two answers are definitive: the ledger's
  * own verdict (Horizon's `extras.result_codes`), and a refusal raised here before the envelope
  * was ever posted. Everything else — a gateway timeout, a 5xx, an answer that never arrived —
@@ -204,8 +233,6 @@ export function isSubmitUnconfirmed(e: unknown): boolean {
  * check and a wait, a wrong "nothing moved" costs them the money twice.
  */
 function outcomeUnknown(e: unknown): boolean {
-  // Horizon's SEP-29 guard runs client-side, BEFORE the POST — nothing was submitted.
-  if ((e as Error | null | undefined)?.name === "AccountRequiresMemoError") return false;
   const res = (e as { response?: { status?: number; data?: { extras?: { result_codes?: unknown } } } })
     ?.response;
   if (res?.data?.extras?.result_codes) return false;
@@ -225,6 +252,24 @@ export function extrasDetail(extras: unknown): string {
   return JSON.stringify(rest);
 }
 
+export const WANTS_MEMO = "that account asks for a memo and the payment carries none; nothing was sent";
+export const PAYEE_UNREAD = "the account that is paid could not be read just now; nothing was sent, try again shortly";
+
+/**
+ * The SDK's memo check (SEP-29), before the submission and not inside it. It reads the account that is
+ * paid, and when that read failed there its error looked like a lost submission: a payment nobody had
+ * posted was answered "undecided", its bid stayed counted and its mark stood for two days. So was one
+ * without the memo its payee asks for: the SDK's error carries no name of its own to know it by. Both
+ * sentences are safe to show on any network.
+ */
+async function refuseMissingMemo(server: Horizon.Server, tx: Parameters<Horizon.Server["submitTransaction"]>[0]): Promise<void> {
+  try {
+    await server.checkMemoRequired(tx);
+  } catch (e) {
+    throw new PublicRefusal(e instanceof AccountRequiresMemoError ? WANTS_MEMO : PAYEE_UNREAD);
+  }
+}
+
 /**
  * Submit a tx, surfacing Horizon's `extras` (the useful part, its result codes) on failure.
  *
@@ -237,9 +282,15 @@ export async function submit(
   tx: Parameters<Horizon.Server["submitTransaction"]>[0],
   charge?: FeeCharge,
 ): Promise<{ hash: string; ledger: number; resultXdr?: string }> {
+  try {
+    await refuseMissingMemo(server, tx);
+  } catch (e) {
+    await charge?.notIncluded();
+    throw e;
+  }
   let res: Awaited<ReturnType<Horizon.Server["submitTransaction"]>>;
   try {
-    res = await server.submitTransaction(tx);
+    res = await server.submitTransaction(tx, { skipMemoRequiredCheck: true });
   } catch (e: unknown) {
     const extras = (e as { response?: { data?: { extras?: unknown } } })?.response?.data?.extras;
     const detail = extras ? extrasDetail(extras) : (e as Error).message;
@@ -252,8 +303,9 @@ export async function submit(
       }
       throw new SubmitUnconfirmedError(detail, hash);
     }
-    if (charge) await settleRefusal(server, tx, charge, e);
-    throw new Error(`submit failed: ${detail}`);
+    const said = `submit failed: ${detail}`;
+    if (charge && (await settleRefusal(server, tx, charge, e))) throw new FailedOnLedgerError(said);
+    throw new Error(said);
   }
   // result_xdr names exactly what THIS tx did (e.g. the created CB id): callers
   // that need an id must read it from here, not from a "newest matching entry"

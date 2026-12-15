@@ -38,6 +38,7 @@ function later<F extends (...args: never[]) => Promise<unknown>>(pick: () => Pro
 
 export const loadBalance = later(async () => (await import("./horizon")).loadBalance);
 export const loadTotalUsd = later(async () => (await import("./horizon")).loadTotalUsd);
+export const holdDollarsAnywhere = later(async () => (await import("./horizon")).holdDollarsAnywhere);
 export const loadXlmBalance = later(async () => (await import("./horizon")).loadXlmBalance);
 export const loadActivity = later(async () => (await import("./horizon")).loadActivity);
 export const loadActivityForAccounts = later(async () => (await import("./horizon")).loadActivityForAccounts);
@@ -54,6 +55,7 @@ export const createV2GroupLink = later(async () => (await import("./lumendrop"))
 export const v2DepositLanded = later(async () => (await import("./lumendrop")).v2DepositLanded);
 export const reclaimV2 = later(async () => (await import("./lumendrop")).reclaimV2);
 export const loadPool = later(async () => (await import("./lumendrop")).loadPool);
+export const loadDrop = later(async () => (await import("./lumendrop")).loadDrop);
 export const loadV2LinkState = later(async () => (await import("./lumendrop")).loadV2LinkState);
 export const escrowSendsLinksHome = later(async () => (await import("./lumendrop")).escrowSendsLinksHome);
 export const loadReclaimableV2 = later(async () => (await import("./lumendrop")).loadReclaimableV2);

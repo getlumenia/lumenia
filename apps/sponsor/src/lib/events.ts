@@ -133,10 +133,12 @@ export function durationBucket(seconds: number): DurationBucket {
   return "120+";
 }
 
-/** A hashed id is 16 lowercase hex characters. Anything else is not one of ours. */
-const HASH_RE = /^[0-9a-f]{1,32}$/;
+/** A hashed id is 16 lowercase hex characters (apps/web/lib/events.ts). Anything else is not one of ours. */
+const HASH_RE = /^[0-9a-f]{16}$/;
 
 const DAY_TTL_SECONDS = 180 * 24 * 60 * 60;
+/** A browser that repeats a message by itself does it within minutes. */
+const ONCE_SECONDS = 600;
 
 export interface EventInput {
   event?: string;
@@ -150,6 +152,8 @@ export interface EventInput {
   dur?: unknown;
   /** Where the event came from. Only the literal `"ext"` (the browser extension) is honoured; anything else is ignored. */
   src?: unknown;
+  /** A random number the page makes for each message: one that comes twice is counted once (`ONCE_SECONDS`). */
+  once?: unknown;
 }
 
 function net(): string {
@@ -256,6 +260,13 @@ export async function recordEvent(input: EventInput): Promise<void> {
   const aid = clean(input.aid);
   const seeded = isSeeded(input.seeded);
   if (aid && excludedAids().has(aid)) return;
+  /* The same message twice. Not told by event and account: two links made by one person are two messages
+     with the same event and the same hashes, and that second one is what `repeat` is there to find. */
+  const once = clean(input.once);
+  if (once) {
+    const first = await kvPipeline([["SET", `ev:${n}:once:${once}`, "1", "NX", "EX", String(ONCE_SECONDS)]]).catch(() => null);
+    if (first && first[0] === null) return; // only a store that answered may turn one away
+  }
 
   const cmds: string[][] = [
     ["INCR", `ev:${n}:d:${day}:${input.event}`],
@@ -345,6 +356,7 @@ export interface EventsSummary {
   organic: {
     claimed: number;
     referral: number;
+    /** `funnel.both` less the seeded ones: accounts that claimed AND did something, not `funnel.acted`. */
     acted: number;
   };
   /**

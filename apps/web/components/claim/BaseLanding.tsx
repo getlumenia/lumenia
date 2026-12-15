@@ -10,15 +10,17 @@
  * screen then follows the transfer through its three steps (sent, confirmed by Circle, arrived on
  * Base) with both public records. Rules and figures: lib/base-landing.ts; calls: lib/base-landing-net.ts.
  *
- * A transfer under way is remembered on this device (lib/base-landing.ts LandingRecord), so a reload
- * shows its progress instead of the form. The option is off for real money unless the build turns it
- * on (baseLandingEnabled), and the mainnet sponsor has its own switch on top.
+ * A transfer is remembered on this device from before it is sent (lib/base-landing.ts LandingRecord),
+ * so a reload shows its progress instead of the form, and one whose answer never came is found on the
+ * ledger by what was signed. The option is off for real money unless the build turns it on
+ * (baseLandingEnabled), and the mainnet sponsor has its own switch on top.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NetworkConfig } from "../../lib/network";
 import {
   BASE_LANDING_PINS,
   baseLandingEnabled,
+  canFollow,
   centsDown,
   centsUp,
   keepReading,
@@ -26,12 +28,13 @@ import {
   parseBaseAddress,
   parseLandingRecord,
   planLanding,
+  statusPathFor,
   usdToStroops,
   type BaseStatusView,
   type LandingPlan,
   type LandingRecord,
 } from "../../lib/base-landing";
-import { LandingError, readDollars, readLandingStatus, readQuote, sendToBase } from "../../lib/base-landing-net";
+import { LandingError, findBurn, readDollars, readLandingStatus, readQuote, sendToBase } from "../../lib/base-landing-net";
 import { unlockPhase1 } from "../../lib/keystore";
 import { localSignerFromSeed } from "../../lib/signer";
 
@@ -66,6 +69,9 @@ function writeRecord(r: LandingRecord | null, account: string): void {
   }
 }
 
+/** Whether a transfer to Base was started from this account on this phone, so a screen can show how it went. */
+export const landingStarted = (account: string): boolean => canFollow(readRecord(account));
+
 function wording(e: unknown): string {
   if (e instanceof LandingError) return e.message;
   return "Something went wrong before anything was sent. Your money stays here; try again.";
@@ -78,6 +84,8 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
   const [address, setAddress] = useState("");
   const [touched, setTouched] = useState(false);
   const [status, setStatus] = useState<BaseStatusView | null>(null);
+  /** The burn never happened: the ledger turned it down, or its time ran out without it. */
+  const [notSent, setNotSent] = useState(false);
   const started = useRef(0);
   /** When this screen first saw the transfer arrived (0 = not yet). */
   const mintedAt = useRef(0);
@@ -86,7 +94,7 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
   useEffect(() => {
     if (!enabled || !account) return;
     const r = readRecord(account);
-    if (r?.burnHash) setView({ kind: "tracking", record: r });
+    if (canFollow(r)) setView({ kind: "tracking", record: r });
   }, [enabled, account]);
 
   const open = useCallback(async () => {
@@ -105,22 +113,35 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
   const confirm = useCallback(async () => {
     if (!account || view.kind !== "form" || !view.plan.ok || !checked.ok) return;
     const plan = view.plan;
+    const transfer = {
+      v: 1 as const,
+      account,
+      network: net.id,
+      address: checked.address,
+      burnStroops: plan.burnStroops.toString(),
+      feeStroops: plan.feeStroops.toString(),
+      forwarded: plan.forwarded,
+    };
     setView({ kind: "sending", phase: "approving" });
     let seed: Uint8Array | null = null;
     try {
       seed = await unlockPhase1(account);
       const signer = localSignerFromSeed(seed);
-      const out = await sendToBase({ net, sponsorUrl, signer, address: checked.address, plan, onPhase: (phase) => setView({ kind: "sending", phase }) });
-      const record: LandingRecord = {
-        v: 1,
-        account,
-        network: net.id,
+      const out = await sendToBase({
+        net,
+        sponsorUrl,
+        signer,
         address: checked.address,
-        burnStroops: plan.burnStroops.toString(),
-        feeStroops: plan.feeStroops.toString(),
-        forwarded: plan.forwarded,
-        burnHash: out.burnHash,
-        statusPath: out.statusPath,
+        plan,
+        onPhase: (phase) => setView({ kind: "sending", phase }),
+        /* Kept BEFORE it leaves: a page that closes now, or an answer that never comes, must not lose
+           sight of a transfer that cannot be called back. */
+        onSigned: (signed) => writeRecord({ ...transfer, signed, at: Date.now() }, account),
+      });
+      const record: LandingRecord = {
+        ...transfer,
+        signed: out.signed,
+        ...(out.burnHash && out.statusPath ? { burnHash: out.burnHash, statusPath: out.statusPath } : {}),
         at: Date.now(),
       };
       writeRecord(record, account);
@@ -128,28 +149,51 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
       mintedAt.current = 0;
       setView({ kind: "tracking", record });
     } catch (e) {
+      // Thrown only when nothing was burned (lib/base-landing-net.ts sendToBase).
+      writeRecord(null, account);
       setView({ kind: "error", message: wording(e) });
     } finally {
       seed?.fill(0);
     }
   }, [account, view, checked, net, sponsorUrl]);
 
-  /* Follow a transfer until it lands on Base (or the burn turns out to have failed). */
+  /* Follow a transfer until it lands on Base (or the burn turns out never to have happened). */
   useEffect(() => {
-    if (view.kind !== "tracking" || !view.record.statusPath) return;
+    if (view.kind !== "tracking" || !canFollow(view.record)) return;
     const record = view.record;
-    const path = record.statusPath as string;
     if (!started.current) started.current = Date.now();
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const neverSent = () => {
+      if (account) writeRecord(null, account);
+      setNotSent(true);
+    };
     const tick = async () => {
       try {
-        const s = await readLandingStatus(sponsorUrl, path);
+        /* Asked of the ledger by what this phone signed: while no answer has named the burn, and
+           again once its time is up and the sponsor still cannot see it. */
+        const look = async () => (record.signed ? await findBurn(net, record.signed) : { state: "open" as const });
+        if (!record.burnHash || !record.statusPath) {
+          const found = await look();
+          if (stop) return;
+          if (found.state === "failed") return neverSent();
+          if (found.state === "landed") {
+            const named = { ...record, burnHash: found.burnHash, statusPath: statusPathFor(found.burnHash) };
+            if (account) writeRecord(named, account);
+            setView({ kind: "tracking", record: named });
+            return;
+          }
+          timer = setTimeout(tick, Date.now() - started.current < FAST_FOR_MS ? POLL_MS : SLOW_POLL_MS);
+          return;
+        }
+        const s = await readLandingStatus(sponsorUrl, record.statusPath);
         if (stop) return;
         setStatus(s);
-        if (s.state === "burn-failed") {
-          if (account) writeRecord(null, account);
-          return;
+        if (s.state === "burn-failed") return neverSent();
+        if (s.state === "not-found" && record.signed && Date.now() / 1000 > record.signed.maxTime) {
+          const found = await look();
+          if (stop) return;
+          if (found.state === "failed") return neverSent();
         }
         /* Arrived: the step is done. The link to the transaction on Base can come a little later
            than the mint itself, so the screen asks for it a while longer (lib/base-landing.ts). */
@@ -165,7 +209,7 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
       stop = true;
       if (timer) clearTimeout(timer);
     };
-  }, [view, sponsorUrl, account]);
+  }, [view, sponsorUrl, account, net]);
 
   if (!enabled || !account) return null;
 
@@ -212,9 +256,8 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
 
   if (view.kind === "tracking") {
     const r = view.record;
-    const steps = status?.steps ?? { burned: true, attested: false, minted: false };
+    const steps = status?.steps ?? { burned: r.burnHash !== undefined, attested: false, minted: false };
     const stellarLink = status?.stellarLink ?? (r.burnHash ? `${pins.stellarExplorerTx}${r.burnHash}` : null);
-    const failed = status?.state === "burn-failed";
     const row = (done: boolean, label: string, link?: { href: string; text: string } | null) => (
       <li className="flex items-start gap-2 text-sm" data-done={done ? "1" : "0"}>
         <span aria-hidden className={done ? "text-money" : "text-ink-soft"}>{done ? "●" : "○"}</span>
@@ -231,7 +274,7 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
         </span>
       </li>
     );
-    if (failed) {
+    if (notSent) {
       return frame(
         <>
           <p className="text-sm text-ink">The send did not go through, so nothing left your account.</p>
@@ -239,6 +282,7 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
             type="button"
             onClick={() => {
               setStatus(null);
+              setNotSent(false);
               void open();
             }}
             className="h-11 w-full rounded-full border border-line text-sm font-semibold text-ink"
@@ -264,9 +308,11 @@ export default function BaseLanding({ account, net, sponsorUrl }: { account: str
         </ol>
         {!steps.minted && (
           <p className="text-xs text-ink-soft">
-            {r.forwarded === false
-              ? "Lumenia finishes the last step on Base for you. Keep this page open, or come back to it later."
-              : "Circle finishes the last step on its own. You can close this page."}
+            {!steps.burned
+              ? "It was handed over, and the public record does not show it yet. This page keeps looking. It is sent only once."
+              : r.forwarded === false
+                ? "Lumenia finishes the last step on Base for you. Keep this page open, or come back to it later."
+                : "Circle finishes the last step on its own. You can close this page."}
           </p>
         )}
       </>,

@@ -46,6 +46,7 @@ import {
 import { assertPasskeyPrf, isPasskeyCapable } from "../../lib/passkey-prf";
 import { prfToBoxId, prfToAliasProof } from "../../lib/recovery";
 import { requestRecoveryOtp } from "../../lib/recovery-api";
+import { dropConnectReturn, takeConnectReturn, type ConnectReturn } from "../../lib/connect-return";
 import { isNeedsPassword } from "../../lib/signer-error";
 import type { Signer } from "../../lib/signer";
 import { MoneyCard } from "./MoneyCard";
@@ -85,7 +86,7 @@ const BLURB: Record<Provider, string> = {
 /** How an account actually comes back on a new phone (the count line says it, every time). */
 const BRING_BACK = "To bring an account back on a new phone, use its backup email and password, or Face ID.";
 
-export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicket?: string; ticketProvider?: string }) {
+export function WaysBackIn() {
   const { account, getSigner } = useWallet();
   const [offered, setOffered] = useState<Provider[]>(["passkey", "email"]);
   const [linked, setLinked] = useState<Provider[] | null>(null);
@@ -97,11 +98,13 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [sealed, setSealed] = useState<Sealed>(null);
-  const [ticketSpent, setTicketSpent] = useState(false);
+  /** The ticket an OAuth return brought, until something spends it (lib/connect-return.ts). */
+  const [returned, setReturned] = useState<ConnectReturn | null>(null);
   const spending = useRef(false);
 
   useEffect(() => {
     void availableProviders().then(setOffered);
+    setReturned(takeConnectReturn());
   }, []);
 
   /**
@@ -114,23 +117,33 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
    * and the card says so in its own sentence. The errand only turns into an error when somebody
    * taps something it stops.
    */
-  const refreshLinks = useCallback(async () => {
-    if (!account) return;
+  const refreshLinks = useCallback(async (): Promise<Provider[] | null> => {
+    if (!account) return null;
     let signer: Signer;
     try {
       signer = await getSigner({ movesMoney: false }); // a signed proof, not a money movement
     } catch (e) {
       setSealed(sealedBy(e, account.phase));
       setLinked(null);
-      return;
+      return null;
     }
     setSealed(null);
-    try {
-      setLinked((await listLinks(signer)).map((l) => l.provider));
-    } catch {
-      setLinked(null);
-    }
+    const now = await listLinks(signer).then((links) => links.map((l) => l.provider), () => null);
+    setLinked(now);
+    return now;
   }, [account, getSigner]);
+
+  /**
+   * A refusal, unless it is already as the person asked: every connect and disconnect works once, so a
+   * first try whose answer was lost makes the second one read "we could not confirm that is yours".
+   */
+  const sayUnless = useCallback(
+    async (done: (now: Provider[]) => boolean, refusal: string): Promise<void> => {
+      const now = await refreshLinks();
+      if (now === null || !done(now)) setError(refusal);
+    },
+    [refreshLinks],
+  );
 
   useEffect(() => {
     void refreshLinks();
@@ -155,9 +168,6 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
     }
   }, [account, getSigner]);
 
-  /** The ticket the OAuth return landed with, until something spends it. */
-  const liveTicket = ticketSpent ? undefined : connectedTicket;
-
   /**
    * Coming back from an OAuth provider. The ticket is single-use and expires quickly, so it is
    * spent immediately on the attach — and the attach is also what surfaces a conflict, which is
@@ -165,12 +175,12 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
    *
    * BUT the attach needs the account's own signature, and the round trip through the provider was a
    * full page load: a password-locked account has no seed in memory any more, every time. So the
-   * signature is obtained FIRST, and a locked account leaves the ticket exactly where it is —
-   * unspent, still in the address bar — and gets sent to /unlock with a `next` that carries it back
-   * here. Spending it into a request that cannot be signed would burn the only ticket there is.
+   * signature is obtained FIRST, and a locked account leaves the ticket unspent: it waits in this tab
+   * while /unlock opens the account and comes back here. Spending it into a request that cannot be
+   * signed would burn the only ticket there is.
    */
   useEffect(() => {
-    if (!liveTicket || !account) return;
+    if (!returned || !account) return;
     let live = true;
     void (async () => {
       const signer = await accountSigner();
@@ -180,24 +190,24 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
       if (spending.current) return;
       spending.current = true;
       try {
-        await attachIdentity({ kind: "ticket", ticket: liveTicket }, account.address, signer);
+        await attachIdentity({ kind: "ticket", ticket: returned.ticket }, account.address, signer);
         if (!live) return;
-        setNote(`${ticketProvider ? PROVIDER_LABEL[ticketProvider as Provider] ?? "That" : "That"} is connected.`);
+        setNote(`${returned.provider ? PROVIDER_LABEL[returned.provider] : "That"} is connected.`);
         await refreshLinks();
       } catch (e) {
-        if (live) setError((e as Error).message);
+        const provider = returned.provider;
+        if (live) await sayUnless((now) => Boolean(provider && now.includes(provider)), (e as Error).message);
       } finally {
-        // Spend the query param either way: a reload must not retry a ticket that is already gone.
-        // Not gated on `live` — the ticket is spent whether or not this card is still on screen —
-        // but the URL is only rewritten while we are still on the page that carried it.
-        setTicketSpent(true);
-        if (window.location.pathname === "/settings") window.history.replaceState({}, "", "/settings");
+        // Dropped either way, and not gated on `live`: a reload must not retry a ticket that is
+        // already gone, whether or not this card is still on screen.
+        dropConnectReturn();
+        setReturned(null);
       }
     })();
     return () => {
       live = false;
     };
-  }, [liveTicket, ticketProvider, account, accountSigner, refreshLinks]);
+  }, [returned, account, accountSigner, refreshLinks, sayUnless]);
 
   const connectPasskey = useCallback(async () => {
     if (!account) return;
@@ -223,16 +233,16 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
       await refreshLinks();
     } catch (e) {
       const message = (e as Error).message;
-      setError(
-        /NotAllowed|abort|not allowed/i.test(message)
-          ? "No Face ID for Lumenia on this phone yet. Back your money up with Face ID first, then connect it here."
-          : message,
-      );
+      if (/NotAllowed|abort|not allowed/i.test(message)) {
+        setError("No Face ID for Lumenia on this phone yet. Back your money up with Face ID first, then connect it here.");
+      } else {
+        await sayUnless((now) => now.includes("passkey"), message);
+      }
     } finally {
       prf?.fill(0);
       setBusy(null);
     }
-  }, [account, accountSigner, refreshLinks]);
+  }, [account, accountSigner, refreshLinks, sayUnless]);
 
   const connectEmail = useCallback(async () => {
     if (!account) return;
@@ -252,11 +262,11 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
       setCode("");
       await refreshLinks();
     } catch (e) {
-      setError((e as Error).message);
+      await sayUnless((now) => now.includes("email"), (e as Error).message);
     } finally {
       setBusy(null);
     }
-  }, [account, accountSigner, email, code, refreshLinks]);
+  }, [account, accountSigner, email, code, refreshLinks, sayUnless]);
 
   const connectOAuth = useCallback(
     async (provider: Provider) => {
@@ -286,12 +296,12 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
         await detachMine(signer, provider);
         await refreshLinks();
       } catch (e) {
-        setError((e as Error).message);
+        await sayUnless((now) => !now.includes(provider), (e as Error).message);
       } finally {
         setBusy(null);
       }
     },
-    [accountSigner, refreshLinks],
+    [accountSigner, refreshLinks, sayUnless],
   );
 
   if (!account) return null;
@@ -300,22 +310,14 @@ export function WaysBackIn({ connectedTicket, ticketProvider }: { connectedTicke
   const count = linked?.length ?? 0;
 
   /**
-   * Where the errand is done. The unlock link carries an unspent OAuth ticket back with it, so
-   * coming back from Google to a locked account costs a password and nothing else — /unlock only
-   * follows a `next` that is a path on this site, and this is one.
+   * Where the errand is done. An unspent OAuth ticket waits in this tab meanwhile, so coming back
+   * from Google to a locked account costs a password and nothing else.
    */
   const errand: { href: string; label: string } | null =
     sealed === "password"
       ? { href: "/account", label: "Set a password" }
       : sealed === "unlock"
-        ? {
-            href: `/unlock?next=${encodeURIComponent(
-              liveTicket
-                ? `/settings?connected=${liveTicket}&provider=${ticketProvider ?? ""}`
-                : "/settings",
-            )}`,
-            label: "Unlock",
-          }
+        ? { href: `/unlock?next=${encodeURIComponent("/settings")}`, label: "Unlock" }
         : null;
 
   /** Tapping something the lock stops names the errand instead of starting a ceremony that cannot end. */

@@ -15,6 +15,7 @@
  *
  * The DOM lib doesn't yet type the `prf` extension, so its inputs/outputs are typed locally.
  */
+import { faceKeyOf, forgetFaceKey, rememberFaceKey } from "./face-keys";
 
 /**
  * A FIXED PRF evaluation salt: the SAME salt must be used at enroll AND at restore so the
@@ -63,10 +64,15 @@ function notSupported(): never {
  * Enroll a NEW discoverable passkey bound to this account and derive its PRF output (to feed
  * wrapWithPrf). Some authenticators return the PRF output on create; others only on get — we
  * handle both. `userId` should be a stable per-account id (e.g. the account's raw public key).
+ *
+ * It REPLACES the passkey this device had for that `userId`, so only facePrf (below) calls it, for
+ * an account that has none. `onCreated` runs as soon as the new one exists, before the
+ * second prompt some devices need for the PRF output, which the person may still cancel.
  */
 export async function enrollPasskeyPrf(opts: {
   userId: Uint8Array;
   userName: string;
+  onCreated?: (credentialId: Uint8Array) => void;
 }): Promise<{ credentialId: Uint8Array; prf: Uint8Array }> {
   if (!isPasskeyCapable()) notSupported();
   const cred = (await navigator.credentials.create({
@@ -84,13 +90,13 @@ export async function enrollPasskeyPrf(opts: {
   })) as PublicKeyCredential | null;
   if (!cred) notSupported();
   const credentialId = new Uint8Array(cred.rawId);
+  opts.onCreated?.(credentialId);
   const ext = cred.getClientExtensionResults() as PrfExtOutput;
   const onCreate = ext.prf?.results?.first;
   if (onCreate) return { credentialId, prf: new Uint8Array(onCreate) };
   // The credential exists but didn't return the PRF on create → one get() derives it.
   if (ext.prf?.enabled === false) notSupported();
-  const prf = await derivePasskeyPrf(credentialId);
-  return { credentialId, prf };
+  return { credentialId, prf: (await assertPasskeyPrf(credentialId)).prf };
 }
 
 export interface PasskeyAssertion {
@@ -159,9 +165,32 @@ export async function assertPasskeyPrf(credentialId?: Uint8Array): Promise<Passk
 }
 
 /**
- * Re-derive just the PRF output from an existing passkey (for unwrapWithPrf on restore /
- * fast-unlock). A thin wrapper over assertPasskeyPrf so existing callers are untouched.
+ * The secret this account's passkey gives for its backup (lib/recovery.ts wrapWithPrf): from the
+ * passkey known here, or from a new one when none is. A new one is recorded the moment it exists,
+ * before anything that can still fail.
+ *
+ * A known passkey that does not answer was either cancelled or deleted from the phone, and the
+ * browser will not say which. It is forgotten, so the next try makes a new one instead of asking for
+ * a key that may be gone.
  */
-export async function derivePasskeyPrf(credentialId?: Uint8Array): Promise<Uint8Array> {
-  return (await assertPasskeyPrf(credentialId)).prf;
+export async function facePrf(
+  address: string,
+  accountKey: Uint8Array,
+  ceremony: { assert: typeof assertPasskeyPrf; enroll: typeof enrollPasskeyPrf } = { assert: assertPasskeyPrf, enroll: enrollPasskeyPrf },
+): Promise<Uint8Array> {
+  const known = faceKeyOf(address);
+  if (!known) {
+    const made = await ceremony.enroll({
+      userId: accountKey,
+      userName: `Lumenia ${address.slice(0, 6)}`,
+      onCreated: (credentialId) => rememberFaceKey(address, credentialId, false),
+    });
+    return made.prf;
+  }
+  try {
+    return (await ceremony.assert(known.credentialId)).prf;
+  } catch (e) {
+    forgetFaceKey(address);
+    throw e;
+  }
 }

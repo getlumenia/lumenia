@@ -46,6 +46,7 @@ import {
   type Horizon,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { KmsSponsorSigner, kmsErrorType, kmsSignerFromEnv, type KmsFetch } from "./lib/kms-signer.js";
 import { isSignerUnavailable } from "./lib/signer-health.js";
 import { loadConfig, makeConfig, resolveSponsorAccountId } from "./lib/config.js";
@@ -58,7 +59,7 @@ import { sweepHandler } from "./lib/sweep.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { relayClaimHandler, relayDepositHandler, relayReclaimHandler, setRelayPollMsForTests, type RelayRpc } from "./lib/soroban-relay.js";
 import { CCTP_TESTNET_FORWARDER } from "./lib/cctp-relay.js";
-import { ChannelManager } from "./lib/channels.js";
+import { ACQUIRE_ANY_SCRIPT, ChannelManager } from "./lib/channels.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
 import { SUBREQUEST_BUDGET, WORKER_SUBREQUEST_LIMIT } from "./lib/subrequests.js";
 import worker from "./worker.js";
@@ -264,6 +265,7 @@ function fakeHorizon(missing: string[] = []) {
       if (missing.includes(pub)) throw Object.assign(new Error("Not Found"), { response: { status: 404 } });
       return new Account(pub, "7");
     },
+    checkMemoRequired: async () => {},
     submitTransaction: async () => {
       throw new Error("offline test: captured, not submitted");
     },
@@ -720,9 +722,29 @@ async function main() {
     awsKms.seen.length = 0;
     delete process.env.SPONSOR_ACCOUNT_ID;
     const bad = await worker.fetch(new Request("https://sponsor.test/health"), {});
-    const badBody = (await bad.json()) as { error?: string };
-    check("KMS mode WITHOUT SPONSOR_ACCOUNT_ID: /health is refused, naming the variable (testnet keeps the text)", bad.status >= 400 && /SPONSOR_ACCOUNT_ID/.test(String(badBody.error)), `${bad.status} ${JSON.stringify(badBody)}`);
+    const badBody = (await bad.json()) as { ok?: boolean; error?: string };
+    check("KMS mode WITHOUT SPONSOR_ACCOUNT_ID: /health is a 503 naming the variable (testnet keeps the text)", bad.status === 503 && badBody.ok === false && /SPONSOR_ACCOUNT_ID/.test(String(badBody.error)), `${bad.status} ${JSON.stringify(badBody)}`);
     check("and KMS was not asked anything for it", awsKms.seen.length === 0);
+    {
+      // The same Worker on mainnet: no variable name in the answer, the reason in the log, and a
+      // value route says it too instead of a bare "request failed".
+      process.env.STELLAR_NETWORK = "mainnet";
+      resetServiceCache();
+      const logged: string[] = [];
+      const realError = console.error;
+      console.error = (...a: unknown[]) => void logged.push(a.map(String).join(" "));
+      const answers = [
+        await worker.fetch(new Request("https://sponsor.test/health"), {}),
+        await worker.fetch(new Request("https://sponsor.test/v2-claim", { method: "POST", body: "{}" }), {}),
+      ];
+      console.error = realError;
+      const said = await Promise.all(answers.map((r) => r.text()));
+      check(
+        "on mainnet /health and a value route are both a 503 that names no variable, and the log does",
+        answers.every((r) => r.status === 503) && said.every((t) => /not configured/.test(t) && !/SPONSOR_ACCOUNT_ID/.test(t)) && logged.some((l) => /SPONSOR_ACCOUNT_ID/.test(l)),
+        `${answers.map((r) => r.status).join("/")} ${said[0]}`,
+      );
+    }
     awsKms.restore();
     resetServiceCache();
     restoreKmsEnv();
@@ -1285,47 +1307,45 @@ async function main() {
         return jsonResponse(200, { Signature: kmsKey.sign(Buffer.from(String(s.body?.Message), "base64")).toString("base64"), SigningAlgorithm: "ED25519_SHA_512" });
       }
       if (u.hostname === "kv.budget.test" && u.pathname === "/pipeline") {
-        const cmds = s.body as unknown as string[][];
-        return plainJson(
-          200,
-          cmds.map((cmd) => {
-            const [op, key, ...rest] = cmd as [string, string, ...string[]];
-            switch (op) {
-              case "GET":
-                return { result: kv.get(key) ?? null };
-              case "SET": {
-                if ((rest.includes("NX") && kv.has(key)) || (rest.includes("XX") && !kv.has(key))) return { result: null };
-                kv.set(key, String(rest[0]));
-                return { result: "OK" };
-              }
-              case "INCR":
-              case "INCRBY":
-              case "DECR": {
-                const delta = op === "INCR" ? 1n : op === "DECR" ? -1n : BigInt(rest[0]!);
-                const next = BigInt(kv.get(key) ?? "0") + delta;
-                kv.set(key, next.toString());
-                return { result: next.toString() };
-              }
-              case "EXPIRE":
-              case "PEXPIRE":
-                return { result: 1 };
-              case "DEL":
-                return { result: kv.delete(key) ? 1 : 0 };
-              case "ZADD":
-                // A relayed deposit listed for its return (lib/return-index.ts): one row, one subrequest.
-                st.listed++;
-                return { result: 1 };
-              case "EVAL": {
-                // `key` is the script here. The channel pool's one-round-trip lease takes on the 6th try.
-                if (key.includes("#KEYS")) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
-                if (key.includes("'del'")) st.leaseReleases++;
-                return { result: 1 };
-              }
-              default:
-                throw new TypeError(`budget store: unexpected command ${op}`);
+        const run = (cmd: string[]): Reply => {
+          const [op, key, ...rest] = cmd as [string, string, ...string[]];
+          switch (op) {
+            case "GET":
+              return { result: kv.get(key) ?? null };
+            case "SET": {
+              if ((rest.includes("NX") && kv.has(key)) || (rest.includes("XX") && !kv.has(key))) return { result: null };
+              kv.set(key, String(rest[0]));
+              return { result: "OK" };
             }
-          }),
-        );
+            case "INCR":
+            case "INCRBY":
+            case "DECR": {
+              const delta = op === "INCR" ? 1n : op === "DECR" ? -1n : BigInt(rest[0]!);
+              const next = BigInt(kv.get(key) ?? "0") + delta;
+              kv.set(key, next.toString());
+              return { result: next.toString() };
+            }
+            case "EXPIRE":
+            case "PEXPIRE":
+              return { result: 1 };
+            case "DEL":
+              return { result: kv.delete(key) ? 1 : 0 };
+            case "ZADD":
+              // A relayed deposit listed for its return (lib/return-index.ts): one row, one subrequest.
+              st.listed++;
+              return { result: 1 };
+            case "EVAL": {
+              // `key` is the script here. The channel pool's one-round-trip lease takes on the 6th try, and what it
+              // took goes back by a script whose one key is the channel's; the others are the service's own counts.
+              if (key === ACQUIRE_ANY_SCRIPT) return { result: ++st.leaseTries % 6 === 0 ? 1 : 0 };
+              if (/^chan:/.test(rest[1]!)) st.leaseReleases++;
+              return answerEval(cmd.slice(1), { get: (k) => kv.get(k) ?? null, run });
+            }
+            default:
+              throw new TypeError(`budget store: unexpected command ${op}`);
+          }
+        };
+        return plainJson(200, (s.body as unknown as string[][]).map(run));
       }
       if (u.hostname === "rpc.budget.test") {
         const call = s.body as { method?: string; params?: Record<string, unknown> } | null;
@@ -1454,9 +1474,9 @@ async function main() {
         `${dep.status} ${JSON.stringify(dep.answer)} after ${dep.polls} polls`,
       );
       check(
-        "/v2-deposit: the window closed with three subrequests free for what an on-ledger FAILED would still need (settle, cap, pilot slot); this undecided deposit spent one of them listing the link for its return",
-        dep.listed === 1 && dep.fetches - dep.listed + 3 <= SUBREQUEST_BUDGET,
-        `${dep.fetches} fetches, ${dep.listed} listing, + 3`,
+        "/v2-deposit: the window closed with three subrequests free for what an on-ledger FAILED would still need (settle, cap and pilot slot)",
+        dep.listed === 1 && dep.fetches + 3 <= SUBREQUEST_BUDGET,
+        `${dep.fetches} fetches, + 3`,
       );
 
       const claim = await call("/v2-claim", { method: "claim", linkHex: "ab".repeat(32), payout: Keypair.random().publicKey(), sigHex: "cd".repeat(64) }, WORST);
@@ -1478,8 +1498,8 @@ async function main() {
 
       const rec = await call("/v2-reclaim", { xdr: reclaimTx().toXDR(), senderPublicKey: sender.publicKey() }, WORST);
       check(
-        `/v2-reclaim, KMS, worst case: ${rec.fetches} subrequests, at most ${SUBREQUEST_BUDGET}, and an undecided 202`,
-        rec.fetches <= SUBREQUEST_BUDGET && rec.status === 202 && rec.answer.confirmed === false && rec.polls < 41,
+        `/v2-reclaim, KMS, worst case: ${rec.fetches} subrequests, one under ${SUBREQUEST_BUDGET} for an on-ledger FAILED (settle), and an undecided 202`,
+        rec.fetches + 1 <= SUBREQUEST_BUDGET && rec.status === 202 && rec.answer.confirmed === false && rec.polls < 41,
         `${rec.fetches} fetches, ${rec.status} after ${rec.polls} polls`,
       );
 

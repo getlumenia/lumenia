@@ -33,7 +33,7 @@ function restoreProblem(code: ErrorCode, message: string): RestoreProblem {
     case "bad-email":
       return { text: "That doesn't look like an email address." };
     case "bad-code":
-      return { text: "That code is wrong or has expired." };
+      return { text: "That code is wrong, has expired, or was used already. Send a new one." };
     case "no-backup":
       return { text: "We couldn't find a backup for that email.", settings: "Make a backup on your account page on getlumenia.com" };
     case "no-password-copy":

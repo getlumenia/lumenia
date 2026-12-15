@@ -36,8 +36,9 @@ import { submitOrConfirm } from "./submit";
 /* The relayer's contract-error tokens are read in exactly one place. A resumed group claim coming
    back "this payout already has a share" is a SUCCESS wearing a failure's clothes, and the classifier
    is what knows the difference. (No cycle: claim-error.ts imports nothing from here.) */
-import { classifyClaimError } from "./claim-error";
+import { claimRuledOut, classifyClaimError } from "./claim-error";
 import { DepositRefusedError } from "./deposit-refusal";
+import { decidesNothing } from "./sponsor-answer";
 
 import { netKey } from "./scoped-store";
 /* What a link carries besides its id is read and written in lib/link-fragment.ts, a pure module the
@@ -49,6 +50,7 @@ import {
   RICH_PREVIEW_PARAM,
   RICH_PREVIEW_VALUE,
   claimFragment,
+  encodeName,
   parseClaimFragment,
 } from "./link-fragment";
 export { MIN_POOL_SLOTS, MAX_POOL_SLOTS, parseSlots } from "./link-fragment";
@@ -57,7 +59,7 @@ export { MIN_POOL_SLOTS, MAX_POOL_SLOTS, parseSlots } from "./link-fragment";
    for this module. */
 import { DepositUncertainError, groupTotal, maxPoolSlots, stroopsToUsdc, usdcStroops } from "./link-facts";
 export { DepositUncertainError, MAINNET_MAX_POOL_SLOTS, errorName, groupTotal, linkOrigin, maxPoolSlots } from "./link-facts";
-import { readClaimLatch, writeClaimLatch, type ClaimLatch } from "./claim-latch";
+import { holderOf, readClaimLatch, writeClaimLatch, type ClaimLatch } from "./claim-latch";
 export { forgetAttemptedClaims, readClaimLatch, type ClaimLatch } from "./claim-latch";
 /**
  * Every v2 call takes an optional network; omitting it means THE NETWORK THIS DEVICE IS ON.
@@ -157,6 +159,8 @@ export interface PreparedDeposit {
   retrySafeAfter: number;
   /** Hex hash of the SIGNED INNER transaction. The sponsor fee-bumps it, so this is the id the ledger can be asked about. */
   innerHash: string;
+  /** The inner transaction's sequence number, as a decimal string: a ledger takes one transaction of `sender` with it. */
+  sequence: string;
   /** Unix seconds the sender's take-back opens at (a group link also stops paying out then). */
   expiry: number;
   /** A pot of shares (create_drop) rather than a one-to-one drop (deposit). */
@@ -246,9 +250,10 @@ function assertLinkSrc(src: unknown): void {
  * RICH, only when the sender explicitly chose it (`preview: "rich"`): the pre-D2 link byte for byte
  * (`a=`, `s=`, then `g`, `p`, `n`, `seeded` in the query, and `<key>[&g=N]` after the '#'), with
  * `preview=rich` inserted before `src`. That flag is what licenses a preview card to name the sender,
- * and the amount on that card is still read from the ledger, never from `a=`. The one difference
- * from the pre-D2 link: a sender with no name gets no `s=` (the old one wrote `s=` empty, or a
- * placeholder the claim page prints anyway).
+ * and the amount on that card is still read from the ledger, never from `a=`. Two differences from
+ * the pre-D2 link: a sender with no name gets no `s=` (the old one wrote `s=` empty, or a placeholder
+ * the claim page prints anyway), and an apostrophe or a round bracket in a name is percent-encoded
+ * too (lib/link-fragment.ts encodeName), so no app ends the link there and takes its key off.
  *
  * What stays where it was, and why:
  *   - `g=` (group only) is the share count, and it rides in the fragment as well as the query: chat
@@ -271,10 +276,10 @@ export function v2LinkUrl(p: V2LinkParts): string {
   const origin = p.webOrigin.replace(/\/$/, "");
   const group = p.slots !== undefined;
   if (p.preview === "rich") {
-    // A name is written as given (the pre-D2 bytes), and only when there is one to write.
+    // A name is written as given, and only when there is one to write.
     const named = (p.from ?? "").trim() !== "";
     const q =
-      `a=${encodeURIComponent(p.amount)}${named ? `&s=${encodeURIComponent(p.from)}` : ""}` +
+      `a=${encodeURIComponent(p.amount)}${named ? `&s=${encodeName(p.from)}` : ""}` +
       `${group ? `&g=${p.slots}` : ""}${p.passwordLocked ? "&p=1" : ""}${p.mainnet ? "&n=public" : ""}` +
       `${p.seeded ? "&seeded=1" : ""}&${RICH_PREVIEW_PARAM}=${RICH_PREVIEW_VALUE}` +
       `${p.src !== undefined ? `&src=${p.src}` : ""}`;
@@ -290,18 +295,6 @@ export function v2LinkUrl(p: V2LinkParts): string {
   const fragment = claimFragment({ key: p.fragment, from: p.from, slots: p.slots, passwordLocked: p.passwordLocked });
   return `${origin}/v2/c/${p.linkHex}${q ? `?${q}` : ""}#${fragment}`;
 }
-
-/**
- * Sponsor answers to /v2-deposit that decide nothing, the set lib/payout.ts reads a cash-out's
- * answer with. The Worker maps its own relay exceptions to 202 (submitted, undecided), 400
- * (refused) and 503 (busy or halted, before anything is submitted), so a 5xx on this route is the
- * platform's: a Cloudflare error page or a resource-limit kill after sendTransaction may already
- * have run; 408 is a timeout the request may have been served through. Each is settled by asking
- * the escrow, exactly as a dropped connection is. Thrown as plain errors they read as "your money
- * hasn't moved, try again", the retry minted a second drop, and the first link was never kept. 503
- * is deliberately absent: the kill-switch and the busy answer come before anything is submitted.
- */
-const UNDECIDED_DEPOSIT_STATUS = new Set([202, 408, 500, 502, 504, 522, 524]);
 
 const TX_HASH = /^[0-9a-f]{64}$/i;
 
@@ -326,12 +319,75 @@ function depositHashOf(text: string | null): string {
 }
 
 /**
- * Whether an answer has to be settled by reading the escrow: an undecided status, a body that could
- * not be read, or a 2xx that names no transaction (an empty body, a proxy's page). The sponsor's 200
- * always names the transaction, so a 2xx without one is not the sponsor's word.
+ * Whether an answer has to be settled by reading the escrow, exactly as a dropped connection is: one
+ * that decides nothing (lib/sponsor-answer.ts), or a 2xx that names no transaction (an empty body, a
+ * proxy's page). The sponsor's 200 always names it, so a 2xx without one is not the sponsor's word.
+ * Thrown as plain errors they read as "your money hasn't moved, try again", the retry minted a second
+ * drop, and the first link was never kept.
  */
 function depositUndecided(status: number, ok: boolean, text: string | null): boolean {
-  return text === null || UNDECIDED_DEPOSIT_STATUS.has(status) || (ok && depositHashOf(text) === "");
+  return decidesNothing(status, text) || (ok && depositHashOf(text) === "");
+}
+
+/**
+ * Hand a signed deposit to the sponsor and come back only when it is in the escrow: with the
+ * sponsor's transaction hash, or "" when the escrow itself had to say so. For a single link and for a
+ * pot alike; which of the two it is decides which view of the escrow is asked (get_drop, get_pool).
+ *
+ * Three outcomes, and conflating them is what lost money.
+ *
+ * 200 with a transaction hash: the sponsor watched it land. Done.
+ *
+ * UNDECIDED: a dropped connection (a phone losing signal mid-flight looks identical to one that never
+ * sent, and the sponsor may have submitted before we lost the reply); the 202, "accepted by the ledger,
+ * not yet observed"; a platform 5xx or a 408, which can arrive after the sponsor submitted; a body that
+ * could not be read; a 2xx that names no transaction (depositUndecided). NOT failures. Ask the escrow
+ * directly; it is the only authority on whether this drop exists. If it does, the send succeeded and
+ * the user gets their link. An empty escrow only means "nothing moved" once the signed tx can no longer
+ * be included; until then it may still be in the queue, and a retry mints a SECOND drop under a fresh
+ * link key, with the whole amount escrowed twice. If we cannot read the escrow either, we say so, and
+ * the caller must not offer a plain "try again".
+ *
+ * A refusal (a 4xx, or the sponsor's 503) is given before anything is submitted: the pilot gate, the
+ * caps, the rate limiter and the anti-drain validator all answer first. So it throws plainly with the
+ * sponsor's words, after one look at the escrow. What was refused is THIS request, and a browser can
+ * send one twice by itself: Chromium repeated a post whose connection had gone quiet, 130 s later, and
+ * handed the page only the second answer, a refusal of a deposit that had landed by the first.
+ */
+async function postDeposit(d: {
+  sponsorUrl: string;
+  signedXdr: string;
+  sender: string;
+  link: string;
+  linkHex: string;
+  retrySafeAfter: number;
+  group: boolean;
+  net: NetworkConfig;
+}): Promise<string> {
+  const ask = () => v2DepositLanded(d.linkHex, d.sender, { group: d.group, net: d.net });
+  /** No answer to go by: the escrow's word, or the uncertain error, or `nothingMoved` once that is proven. */
+  const settle = async (nothingMoved: string): Promise<void> => {
+    const landed = await ask();
+    if (landed === true) return;
+    if (landed === "unknown" || Date.now() < d.retrySafeAfter) throw new DepositUncertainError(d.linkHex, d.link, d.retrySafeAfter);
+    throw new Error(nothingMoved);
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(`${d.sponsorUrl.replace(/\/$/, "")}/v2-deposit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ xdr: d.signedXdr, senderPublicKey: d.sender }),
+    });
+  } catch {
+    await settle("couldn't reach the sponsor");
+    return "";
+  }
+  const text = await answerText(res);
+  if (depositUndecided(res.status, res.ok, text)) await settle(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
+  else if (!res.ok && (await ask()) !== true) throw new Error(`/v2-deposit → ${res.status}: ${text}`);
+  return depositHashOf(text);
 }
 
 /**
@@ -460,59 +516,14 @@ export async function createV2Link(opts: {
     sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
+    sequence: prepared.sequence,
     expiry: Number(expiry),
     group: false,
     amount: opts.amount,
   });
 
-  const base = opts.sponsorUrl.replace(/\/$/, "");
-  let res: Response;
-  try {
-    res = await fetch(`${base}/v2-deposit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ xdr: prepared.toXDR(), senderPublicKey: sender }),
-    });
-  } catch {
-    /* The connection dropped. A rejected fetch cannot tell us whether the request arrived — a phone
-     * losing signal mid-flight looks identical to one that never sent — and the sponsor may have
-     * submitted the deposit before we lost the reply. So we ask the escrow rather than assume the
-     * convenient answer. */
-    const landed = await v2DepositLanded(linkHex, sender, { net });
-    if (landed === true) return { link: url, linkHex, hash: "" };
-    if (landed === "unknown" || Date.now() < retrySafeAfter)
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    throw new Error("couldn't reach the sponsor");
-  }
-  /* Three outcomes, and conflating them is what lost money.
-   *
-   * 200 with a transaction hash: the sponsor watched it land. Done.
-   *
-   * UNDECIDED (depositUndecided): the 202, "accepted by the ledger, not yet observed"; a platform
-   *       5xx or a 408, which can arrive after the sponsor submitted; a body that could not be read;
-   *       a 2xx that names no transaction. NOT failures. Ask the escrow directly; it is the only
-   *       authority on whether this drop exists. If it does, the send succeeded and the user gets
-   *       their link. An empty escrow only means "nothing moved" once the signed tx can no longer
-   *       be included; until then it may still be in the queue, and a retry mints a SECOND drop
-   *       under a fresh link key. If we cannot read the escrow either, we say so, and the caller
-   *       must not offer a plain "try again".
-   *
-   * A refusal (a 4xx, or the sponsor's 503) never reached the ledger, so those still throw plainly
-   * with the sponsor's words: the pilot gate, the caps, the rate limiter and the anti-drain
-   * validator all answer before anything is submitted.
-   */
-  const text = await answerText(res);
-  if (depositUndecided(res.status, res.ok, text)) {
-    const landed = await v2DepositLanded(linkHex, sender, { net });
-    if (landed === "unknown" || (landed === false && Date.now() < retrySafeAfter))
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    if (landed === false) throw new Error(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
-    // landed === true → it did happen; fall through and hand back the link.
-  } else if (!res.ok) {
-    throw new Error(`/v2-deposit → ${res.status}: ${text}`);
-  }
-
-  return { link: url, linkHex, hash: depositHashOf(text) };
+  const hash = await postDeposit({ sponsorUrl: opts.sponsorUrl, signedXdr: prepared.toXDR(), sender, link: url, linkHex, retrySafeAfter, group: false, net });
+  return { link: url, linkHex, hash };
 }
 
 /**
@@ -615,6 +626,7 @@ export async function createV2GroupLink(opts: {
     sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
+    sequence: prepared.sequence,
     expiry: Number(expiry),
     group: true,
     slots: opts.slots,
@@ -622,35 +634,8 @@ export async function createV2GroupLink(opts: {
     total,
   });
 
-  const base = opts.sponsorUrl.replace(/\/$/, "");
-  let res: Response;
-  try {
-    res = await fetch(`${base}/v2-deposit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ xdr: prepared.toXDR(), senderPublicKey: sender }),
-    });
-  } catch {
-    /* Same three-valued answer as the single-link path, asked of get_pool. A retry that mints a
-       SECOND pot escrows the whole amount twice, so "we could not tell" must never become "try
-       again" until the signed transaction can no longer be included. */
-    const landed = await v2DepositLanded(linkHex, sender, { group: true, net });
-    if (landed === true) return { ...made, hash: "" };
-    if (landed === "unknown" || Date.now() < retrySafeAfter)
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    throw new Error("couldn't reach the sponsor");
-  }
-  // The same three outcomes as createV2Link, the undecided ones asked of get_pool.
-  const text = await answerText(res);
-  if (depositUndecided(res.status, res.ok, text)) {
-    const landed = await v2DepositLanded(linkHex, sender, { group: true, net });
-    if (landed === "unknown" || (landed === false && Date.now() < retrySafeAfter))
-      throw new DepositUncertainError(linkHex, url, retrySafeAfter);
-    if (landed === false) throw new Error(`/v2-deposit → not submitted: ${text ?? `${res.status} with no readable body`}`);
-  } else if (!res.ok) {
-    throw new Error(`/v2-deposit → ${res.status}: ${text}`);
-  }
-  return { ...made, hash: depositHashOf(text) };
+  const hash = await postDeposit({ sponsorUrl: opts.sponsorUrl, signedXdr: prepared.toXDR(), sender, link: url, linkHex, retrySafeAfter, group: true, net });
+  return { ...made, hash };
 }
 
 
@@ -805,9 +790,11 @@ export const CLAIM_SETTLE = { timeboundMs: 60_000, marginMs: 20_000, stepMs: 2_0
 export async function settleUnconfirmedClaim(
   hash: string,
   readers: ClaimSettleReaders,
-  opts: { acceptedAt: number; timeboundMs?: number; marginMs?: number; stepMs?: number; useBalance?: boolean },
+  opts: { acceptedAt: number; timeboundMs?: number; marginMs?: number; stepMs?: number; useBalance?: boolean; pays?: bigint },
 ): Promise<"claimed" | "not-landed" | "unknown"> {
   const useBalance = opts.useBalance ?? true;
+  // What the link pays. Less than that in the account is not this claim: anybody can send it a speck.
+  const pays = opts.pays ?? 1n;
   const deadline = opts.acceptedAt + (opts.timeboundMs ?? CLAIM_SETTLE.timeboundMs) + (opts.marginMs ?? CLAIM_SETTLE.marginMs);
   const named = /^[0-9a-f]{64}$/i.test(hash);
   for (;;) {
@@ -827,7 +814,7 @@ export async function settleUnconfirmedClaim(
     if (useBalance) {
       try {
         const held = await readers.payoutStroops();
-        if (held !== null && held > 0n) return "claimed";
+        if (held !== null && held >= pays) return "claimed";
       } catch {
         /* unreadable is not empty */
       }
@@ -860,6 +847,7 @@ function claimSettleReaders(server: rpc.Server, payout: string, net: NetworkConf
 export type V2ClaimOutcome =
   | {
       kind: "claimed";
+      /** The transaction that paid it; "" when only the account could say that the money is there. */
       hash: string;
       publicKey: string;
       /* No seed here. The payout's key is handed to `onAccountReady` once, before the money moves,
@@ -1013,6 +1001,8 @@ async function readClaimState(
 ): Promise<{
   state: "claimable" | "already-claimed" | "no-such-drop" | "expired";
   kind: V2LinkKind;
+  /** claimable only: what the link pays one claimant, in stroops. */
+  pays?: bigint;
   /** expired only: the escrow holding it sends what nobody took home by itself. */
   comesBack?: boolean;
 }> {
@@ -1042,6 +1032,7 @@ async function readClaimState(
           expiry?: bigint | number;
           slots?: number;
           remaining?: bigint;
+          amount?: bigint;
           amount_per?: bigint;
         }>(server, contract, view, linkHex, net);
         if (d == null) continue; // this escrow doesn't hold it => try the next
@@ -1052,7 +1043,7 @@ async function readClaimState(
              takes it back. Asked of THIS escrow: a superseded one keeps its old code. Only a "yes"
              stops the tap here; an escrow we could not ask still gets the claim, and its own answer. */
           if (nowSec >= Number(d.expiry ?? 0) && (await escrowSendsLinksHome(net, contract)) === "yes") return { state: "expired", kind, comesBack: true };
-          return { state: "claimable", kind };
+          return { state: "claimable", kind, pays: d.amount };
         }
         // claim_share is refused once expiry passes, on every version of the escrow.
         // Expiry is checked first because the contract checks it first: past it, an exhausted pool
@@ -1060,7 +1051,7 @@ async function readClaimState(
         if (nowSec >= Number(d.expiry ?? 0)) return { state: "expired", kind, comesBack: (await escrowSendsLinksHome(net, contract)) === "yes" };
         const exhausted =
           Number(d.claimed ?? 0) >= Number(d.slots ?? 0) || (d.remaining ?? 0n) < (d.amount_per ?? 0n);
-        return { state: exhausted ? "already-claimed" : "claimable", kind };
+        return exhausted ? { state: "already-claimed", kind } : { state: "claimable", kind, pays: d.amount_per };
       } catch {
         unread = true; // unreachable escrow => try the next one
       }
@@ -1082,6 +1073,32 @@ export class PriorAttemptUnreadError extends Error {
   constructor() {
     super("An earlier attempt from this phone could not be checked on the ledger. Open the link again in a moment.");
     this.name = "PriorAttemptUnreadError";
+  }
+}
+
+/** How long a spent link's own transaction is looked for: the escrow has shown its effect already. */
+const EARLIER_CLAIM_MS = 6_000;
+
+/**
+ * The transaction that paid a claim this phone asked for earlier, or null when none did or nobody can
+ * say. The relayer remembers what it sent for a link and a payout and answers the very same claim with
+ * it (apps/sponsor/src/lib/claim-lock.ts); the ledger says how that ended. Never a throw: the caller then
+ * says what the escrow said.
+ */
+async function earlierClaim(claim: Parameters<typeof claimV2>[0] & { net: NetworkConfig }, server: rpc.Server): Promise<string | null> {
+  try {
+    const { hash, confirmed } = await claimV2(claim);
+    if (confirmed) return hash;
+    const verdict = await settleUnconfirmedClaim(hash, claimSettleReaders(server, claim.payout, claim.net), {
+      acceptedAt: Date.now(),
+      timeboundMs: 0,
+      marginMs: EARLIER_CLAIM_MS,
+      // Its balance proves nothing here: an account made by an earlier attempt may have been paid since.
+      useBalance: false,
+    });
+    return verdict === "claimed" ? hash : null;
+  } catch {
+    return null;
   }
 }
 
@@ -1129,6 +1146,11 @@ export async function claimV2ToSponsoredAccount(opts: {
    */
   onAccountReady?: (publicKey: string, seed: Uint8Array) => Promise<void> | void;
   /**
+   * Called right before the claim is posted, on a first try and on a resumed one alike: from here on
+   * the money may arrive whether or not an answer does.
+   */
+  onPosting?: () => void;
+  /**
    * Whether this device still holds the key for an account (lib/keystore.ts hasAccountKey). The
    * latch below is a RESUME only while it does; a caller that passes nothing trusts its latch.
    */
@@ -1144,7 +1166,7 @@ export async function claimV2ToSponsoredAccount(opts: {
      a claim resumed into an account whose key is gone pays money to nobody, and every later tap
      would do it again. */
   const latch = readClaimLatch(linkHex);
-  const held = latch !== null && (opts.hasKeyFor ? await opts.hasKeyFor(latch.payout) : true);
+  const held = latch !== null && (opts.hasKeyFor ? await opts.hasKeyFor(holderOf(latch)) : true);
 
   /* A confirmed claim, before any request leaves this phone. `taken` is only ever written after a
      hash came back, so this is a fact about this device, not a guess about the money.
@@ -1157,9 +1179,19 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* Everything below this line spends a sponsor reserve and leaves an account on this device. A
      drop that can never pay out must cost neither, however many times the button is pressed - and
      the answer carries WHICH escrow replied, because that is what the signature is bound to. */
-  const { state, kind, comesBack } = await readClaimState(server, linkHex, Boolean(opts.group), net);
-  if (state === "expired") return { kind: state, link: kind, comesBack };
-  if (state !== "claimable") return { kind: state, link: kind };
+  const { state, kind, comesBack, pays = 1n } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  if (state !== "claimable") {
+    /* SPENT, AND THIS PHONE ASKED FOR IT BEFORE. A claim whose answer was lost is the likeliest reason,
+       and "this link has already been used" was what the person read whose money it was. */
+    if (latch?.state === "attempted" && held && state !== "no-such-drop") {
+      const paid = await earlierClaim({ linkSecret: opts.linkSecret, payout: latch.payout, sponsorUrl: base, net, group: kind === "group" }, server);
+      if (paid !== null) {
+        writeClaimLatch(linkHex, { ...latch, state: "taken", link: kind });
+        return { kind: "claimed", hash: paid, publicKey: latch.payout, link: kind };
+      }
+    }
+    return state === "expired" ? { kind: state, link: kind, comesBack } : { kind: state, link: kind };
+  }
 
   /* RESUME rather than a second claim. Reusing the payout this device already presented makes a
      retry idempotent at the contract: it either lands, or the pool answers "this address already has
@@ -1225,6 +1257,7 @@ export async function claimV2ToSponsoredAccount(opts: {
 
   // The guard goes down BEFORE the relay, because the response is the thing that gets lost.
   writeClaimLatch(linkHex, { state: "attempted", payout: payoutPublic, link: kind, at: Date.now() });
+  opts.onPosting?.();
 
   // 2. claim the v2 drop into the new account via the relayer (walletless + gasless).
   let hash = "";
@@ -1248,6 +1281,7 @@ export async function claimV2ToSponsoredAccount(opts: {
         acceptedAt: Date.now(),
         // The balance means something only for a payout made in this attempt (see the settle).
         useBalance: payout !== null,
+        pays,
       });
       if (verdict === "not-landed") {
         throw new Error(`v2-claim did not go through (tx ${hash}): the network refused it or its window closed`);
@@ -1262,6 +1296,24 @@ export async function claimV2ToSponsoredAccount(opts: {
     if (classifyClaimError(e).kind === "already-yours") {
       writeClaimLatch(linkHex, { state: "taken", payout: payoutPublic, link: kind, at: Date.now() });
       return { kind: "already-yours", publicKey: payoutPublic, link: kind };
+    }
+    /* A refusal answers ONE post, and a line that went dead answers none. The browser may have sent this
+       claim before by itself and kept that answer from us (postDeposit has the story), and then the
+       escrow refuses the second because it paid the first. The payout was made for this claim a moment
+       ago, so what the link pays, sitting in it, is this claim's, whatever the last answer said. Less
+       than that is not: the account is on the ledger for anybody to send a speck of dust to, and a
+       refused claim then read "It's yours". */
+    if (payout !== null) {
+      const usd = await payoutUsdNow(payoutPublic, net);
+      if (usd !== null && usdcStroops(usd) >= pays) {
+        writeClaimLatch(linkHex, { state: "taken", payout: payoutPublic, link: kind, at: Date.now() });
+        return { kind: "claimed", hash, publicKey: payoutPublic, link: kind };
+      }
+      /* Nobody could look, and the escrow has just said that the link is spent: by this very claim, for
+         all anybody knows. "Someone took the last share" is not said on that; opening the link again is. */
+      if (usd === null && claimRuledOut(classifyClaimError(e).kind)) {
+        throw new Error("v2-claim tx NOT_FOUND: the link is spent, and the account this claim was for could not be read");
+      }
     }
     throw e;
   }
@@ -1501,7 +1553,7 @@ export async function readClaimProgress(
   const latch = readClaimLatch(linkHex);
   if (!latch) return { decision: { say: "nothing" }, latch: null };
   const net = opts?.net ?? defaultNet();
-  const held = opts?.hasKeyFor ? await opts.hasKeyFor(latch.payout) : true;
+  const held = opts?.hasKeyFor ? await opts.hasKeyFor(holderOf(latch)) : true;
   // Nothing on the ledger can change what a confirmed claim licenses saying, so nothing is read.
   if (latch.state === "taken") return { decision: resumeDecision({ latch, payoutUsd: null, claimable: null, held }), latch };
   const payoutUsd = await loadPayoutUsd(latch.payout, net);
@@ -1542,6 +1594,17 @@ async function loadPayoutUsd(address: string, net: NetworkConfig): Promise<strin
     return lines.find((b) => b.asset_issuer === USDC_ISSUER[net.id])?.balance ?? "0";
   } catch {
     return null;
+  }
+}
+
+const PAYOUT_AGAIN_MS = 1_500;
+
+/** The same, asked twice more while nobody answers: for the moment when an account that was not read would pass for an empty one. */
+async function payoutUsdNow(address: string, net: NetworkConfig): Promise<string | null> {
+  for (let asked = 1; ; asked++) {
+    const usd = await loadPayoutUsd(address, net);
+    if (usd !== null || asked === 3) return usd;
+    await new Promise((r) => setTimeout(r, PAYOUT_AGAIN_MS));
   }
 }
 
@@ -1915,8 +1978,8 @@ export async function reclaimV2(opts: {
     .build();
   const sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw new Error(`reclaim simulation failed: ${sim.error}`);
-  const prepared = rpc.assembleTransaction(tx, sim).build();
-  await opts.signer.sign(prepared); // sender authorizes (source-account auth); sponsor fee-bumps
+  // The sender authorizes (source-account auth); the sponsor fee-bumps.
+  const prepared = await opts.signer.sign(rpc.assembleTransaction(tx, sim).build());
 
   const base = opts.sponsorUrl.replace(/\/$/, "");
   opts.onPosting?.();

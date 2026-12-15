@@ -46,6 +46,9 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
+import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
+import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
+import { GoHome } from "../../../components/brand/GoHome";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { activeNetwork, explorerTx } from "../../../lib/network";
@@ -112,6 +115,25 @@ function typedKind(kind: MemoKind | undefined): TypedMemoKind {
 
 type Step = "form" | "review" | "done";
 
+/** The undecided payment this device keeps, whichever tab handed it over; null when there is none, or storage is blocked. */
+function heldPayment(): PendingPayout | null {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_KEY()) ?? "null") as PendingPayout | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Let go of the one that was settled, and never of another tab's: that record is all there is to ask the ledger by. */
+function letGo(hash: string | undefined): void {
+  if (!hash || heldPayment()?.hash !== hash) return;
+  try {
+    localStorage.removeItem(PENDING_KEY());
+  } catch {
+    /* storage blocked: nothing was written to remove */
+  }
+}
+
 export default function SendOutPage() {
   const { status, account, getSigner, unlocked } = useWallet();
   const router = useRouter();
@@ -144,6 +166,12 @@ export default function SendOutPage() {
   const [hash, setHash] = useState("");
   const [copiedProof, setCopiedProof] = useState(false);
   const [saved, setSaved] = useState<SavedDestination | null>(null);
+  const [landedLate, setLandedLate] = useState(0);
+  // A payment this screen called refused is on the ledger after all: its words go, and the balance is old.
+  useLandedAfterAll(() => {
+    setError("");
+    setLandedLate((n) => n + 1);
+  });
 
   useEffect(() => {
     if (account)
@@ -151,7 +179,7 @@ export default function SendOutPage() {
         setBalance(b?.usd ?? "0");
         setLegacy(b?.legacyUsd ?? null);
       });
-  }, [account]);
+  }, [account, landedLate]);
 
   // Restore a draft after the unlock detour. Retyping a deposit address is exactly where
   // a typo gets introduced, so losing the form to a password prompt would be its own
@@ -159,17 +187,12 @@ export default function SendOutPage() {
   useEffect(() => {
     // Read first, and on its own: an undecided payment has to reach the screen even if the draft
     // below is unreadable.
-    try {
-      const held = localStorage.getItem(PENDING_KEY());
-      if (held) {
-        const record = JSON.parse(held) as PendingPayout;
-        setPending(record);
-        // A held payment with a hash can be settled by the ledger. Ask straight away: most
-        // reloads land here seconds after the hand-over, when the answer is already on record.
-        void settlePending(record);
-      }
-    } catch {
-      /* storage blocked — nothing to restore */
+    const record = heldPayment();
+    if (record) {
+      setPending(record);
+      // A held payment with a hash can be settled by the ledger. Ask straight away: most
+      // reloads land here seconds after the hand-over, when the answer is already on record.
+      void settlePending(record);
     }
     try {
       const draft = sessionStorage.getItem(DRAFT_KEY());
@@ -275,10 +298,7 @@ export default function SendOutPage() {
      values the effect reads come from state alone, so they compute happily before an account
      exists, and the effect's own `status !== "ready"` check does the gating the returns used to. */
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   const needsTag = Boolean(destination && !destination.muxed);
   // Not a Stellar address? Name the network they actually copied instead of shrugging.
@@ -365,14 +385,11 @@ export default function SendOutPage() {
     try {
       const verdict = await payoutVerdict({ hash: held.hash, retrySafeAfter: held.retrySafeAfter, source: held.source, sequence: held.sequence });
       const clear = () => {
-        try {
-          localStorage.removeItem(PENDING_KEY());
-        } catch {
-          /* nothing to clear */
-        }
+        letGo(held.hash);
         setPending(null);
       };
       if (verdict === "confirmed") {
+        if (held.source && held.sequence) numberIsUsed({ innerHash: held.hash, source: held.source, sequence: held.sequence });
         clear();
         setAmount(held.amount);
         setHash(held.hash);
@@ -398,11 +415,19 @@ export default function SendOutPage() {
 
   async function confirm() {
     if (!destination || sending.current) return;
+    // Handed over and undecided, by this tab or another one: back to that payment, never a second one.
+    const held = heldPayment();
+    if (held) {
+      setPending(held);
+      return void settlePending(held);
+    }
     sending.current = true;
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
     setBusy(true);
+    /** What was signed and handed over, for a refusal that has to be asked about again. */
+    const handed: { payment: PendingPayout | null } = { payment: null };
     try {
       let signer;
       try {
@@ -451,8 +476,10 @@ export default function SendOutPage() {
            behind: the page came back as an empty form while the sponsor was still submitting,
            and the same amount could be paid again. Now the record exists first; if the answer
            never arrives, the mount effect asks the ledger about this hash instead of assuming. */
-        onHandedOver: ({ hash: h, retrySafeAfter, source, sequence }) => {
+        onHandedOver: async ({ hash: h, retrySafeAfter, source, sequence }) => {
+          await clearToPost({ source, sequence }); // a refused try that went through after all stops this one here
           const held: PendingPayout = { amount, at: new Date().toISOString(), hash: h, retrySafeAfter, source, sequence };
+          handed.payment = held;
           try {
             localStorage.setItem(PENDING_KEY(), JSON.stringify(held));
           } catch {
@@ -460,13 +487,10 @@ export default function SendOutPage() {
           }
         },
       });
+      const paid = handed.payment;
+      if (paid?.hash && paid.source && paid.sequence) numberIsUsed({ innerHash: paid.hash, source: paid.source, sequence: paid.sequence });
       void sendEvent("cashout_sent", account!.address, account!.address);
-      try {
-        // The ledger answered: the latch has done its job.
-        localStorage.removeItem(PENDING_KEY());
-      } catch {
-        /* storage blocked — nothing was written to remove */
-      }
+      letGo(paid?.hash); // the ledger answered: the latch has done its job
       try {
         sessionStorage.removeItem(DRAFT_KEY());
         // Only ever save a destination the ledger just accepted.
@@ -518,14 +542,21 @@ export default function SendOutPage() {
         setPending(held);
         return; // deliberately skips setError — this is not an error screen
       }
-      /* Every other failure is decided: a refusal the sponsor gave before submitting, or a verdict
-         the ledger gave afterwards (lib/payout.ts settles the undecided answers itself and only
-         throws a plain error once the record has ruled). The latch written at hand-over must not
-         outlive a decided outcome, or the next visit would show a warning about nothing. */
-      try {
-        localStorage.removeItem(PENDING_KEY());
-      } catch {
-        /* storage blocked — nothing was written */
+      // An earlier try we called refused went through after all, or could not be checked: nothing was posted.
+      if (isEarlierSend(e)) {
+        setError(e.message);
+        return;
+      }
+      /* Every other failure is decided as far as anybody can tell: a refusal the sponsor gave before
+         submitting, or a verdict the ledger gave afterwards (lib/payout.ts settles the undecided
+         answers itself and only throws a plain error once the record has ruled). The latch written at
+         hand-over must not outlive it, or the next visit would show a warning about nothing. The
+         payment is set aside and asked about again, not forgotten (lib/refused-sends.ts). */
+      const p = handed.payment;
+      letGo(p?.hash);
+      if (p?.hash && p.source && p.sequence) {
+        const maxTime = Number.isFinite(p.retrySafeAfter) ? Math.floor(Number(p.retrySafeAfter) / 1000) : 0;
+        setAside({ id: p.hash.slice(-8), amount: p.amount, signed: { innerHash: p.hash, source: p.source, sequence: p.sequence, maxTime } });
       }
       setError(copy.errors.moneySafe);
     } finally {

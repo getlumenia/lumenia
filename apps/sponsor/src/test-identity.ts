@@ -47,6 +47,8 @@ import {
   detachIdentity,
   listLinks,
   availableOAuthProviders,
+  startOAuth,
+  finishOAuth,
   __resetIdentityStore,
 } from "./lib/identity-links.js";
 
@@ -58,6 +60,43 @@ function ok(name: string, cond: boolean, detail = ""): void {
 }
 
 const NET = "testnet" as const;
+
+/** Run `work` with GitHub registered and answering as account 4242, then put everything back. */
+async function withGithub(work: () => Promise<void>): Promise<void> {
+  const env = {
+    OAUTH_GITHUB_CLIENT_ID: "client",
+    OAUTH_GITHUB_CLIENT_SECRET: "secret",
+    OAUTH_REDIRECT_BASE: "https://sponsor.test",
+    WEB_URL: "https://app.test",
+  };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  const realFetch = globalThis.fetch;
+  Object.assign(process.env, env);
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === "https://github.com/login/oauth/access_token") return Response.json({ access_token: "theirs" });
+    if (url === "https://api.github.com/user") return Response.json({ id: 4242, login: "meric" });
+    throw new Error(`this test asks nobody else: ${url}`);
+  }) as typeof fetch;
+  try {
+    await work();
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+/** One full trip to the provider and back: the address the browser is sent to at the end. */
+async function roundTrip(): Promise<string> {
+  const started = await startOAuth("github", undefined, NET);
+  if (!started.ok) throw new Error(started.reason);
+  const done = await finishOAuth("github", "a-code", new URL(started.authUrl).searchParams.get("state"));
+  if (!done.ok) throw new Error(done.reason);
+  return done.redirectTo;
+}
 const alice = Keypair.random();
 const bob = Keypair.random();
 
@@ -229,36 +268,36 @@ async function main(): Promise<void> {
   );
   ok(
     "another account's signature does not authorize it",
-    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(bob))).ok === false,
+    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(bob))).ok === false,
   );
   ok(
     "nor one old enough to have been scraped from somewhere",
-    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(alice, Math.floor(Date.now() / 1000) - 4000)))
+    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(alice, Math.floor(Date.now() / 1000) - 4000)))
       .ok === false,
   );
   ok("and none of that connected anything", (await checkIdentity(emailIdentity, NET)).taken === false);
 
   console.log("\n[9b] connecting, and the warning that makes it useful");
-  const attached = await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(alice));
+  const attached = await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(alice));
   ok("alice connects her email", attached.ok === true);
   const check = await checkIdentity(emailIdentity, NET);
   ok("it now reports as connected", check.taken === true);
   ok("and names the account it opens", check.handle === "meric", check.handle ?? "no handle");
   // Bob signs for his OWN account here — the attach is authorized, and still refused, because the
   // identity already leads somewhere else. Authorization and ownership are separate refusals.
-  const stolen = await attachIdentity(emailIdentity, bob.publicKey(), NET, BOX, undefined, accountProof(bob));
+  const stolen = await attachIdentity(emailIdentity, bob.publicKey(), NET, BOX, accountProof(bob));
   ok("it refuses to re-point at another account", stolen.ok === false);
   ok("and the refusal carries the name", stolen.ok === false && stolen.conflict?.handle === "meric");
   ok(
     "alice's own re-attach still works",
-    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, undefined, accountProof(alice))).ok === true,
+    (await attachIdentity(emailIdentity, alice.publicKey(), NET, BOX, accountProof(alice))).ok === true,
   );
 
   console.log("\n[10] a passkey row is bound to its own PRF proof");
   const passkeyProof = { kind: "passkey" as const, id: hex("c"), proof: hex("9") };
   const pk = await resolveProof(passkeyProof, { verifyEmailOtp: async () => false });
   ok("an unclaimed passkey id resolves", pk?.provider === "passkey");
-  await attachIdentity(pk!, alice.publicKey(), NET, BOX, passkeyProof.proof, accountProof(alice));
+  await attachIdentity(pk!, alice.publicKey(), NET, BOX, accountProof(alice));
   const impostor = await resolveProof({ kind: "passkey", id: hex("c"), proof: hex("8") }, { verifyEmailOtp: async () => false });
   ok("a different proof for the same id is refused", impostor === null);
   const rightful = await resolveProof(passkeyProof, { verifyEmailOtp: async () => false });
@@ -286,6 +325,50 @@ async function main(): Promise<void> {
 
   console.log("\n[12] unregistered providers are not offered");
   ok("no OAuth app configured → nothing offered", availableOAuthProviders().length === 0);
+
+  console.log("\n[12b] coming back from a provider");
+  await withGithub(async () => {
+    const back = new URL(await roundTrip());
+    const answer = new URLSearchParams(back.hash.slice(1));
+    const ticket = answer.get("connected") ?? "";
+    ok("the browser lands on the app's settings page", back.origin + back.pathname === "https://app.test/settings");
+    ok("the ticket is in no part of the address a server sees", back.search === "" && !back.pathname.includes(ticket) && /^[0-9a-f]{48}$/.test(ticket));
+    ok("and the provider's name comes with it", answer.get("provider") === "github");
+    const spend = () => resolveProof({ kind: "ticket", ticket }, { verifyEmailOtp: async () => false });
+    const [first, second] = await Promise.all([spend(), spend()]);
+    const who = first ?? second;
+    ok("the ticket proves the account that signed in there", who?.provider === "github" && who.id === (await identityId("github", "4242")));
+    ok("two requests racing with one ticket: only one of them has it", (first === null) !== (second === null));
+    ok("and a third, later, has nothing", (await spend()) === null);
+  });
+  await withGithub(async () => {
+    const started = await startOAuth("github", undefined, NET);
+    const state = started.ok ? new URL(started.authUrl).searchParams.get("state") : null;
+    const landed = await Promise.all([finishOAuth("github", "a-code", state), finishOAuth("github", "a-code", state)]);
+    ok("one start comes back once, even when the browser is sent twice", landed.filter((r) => r.ok).length === 1);
+  });
+
+  console.log("\n[12c] a store that could not run a write never reads as saved");
+  {
+    const realFetch = globalThis.fetch;
+    process.env.KV_REST_API_URL = "https://fake-kv.test";
+    process.env.KV_REST_API_TOKEN = "t";
+    let answer: (command: string[]) => unknown = () => ({ result: null });
+    // Upstash as it answers a command it refused: HTTP 200, and the error beside the result.
+    globalThis.fetch = (async (_u: string | URL | Request, init?: { body?: string }) =>
+      Response.json((JSON.parse(String(init?.body)) as string[][]).map(answer))) as typeof fetch;
+    const refuses = async (work: () => Promise<unknown>): Promise<boolean> => work().then(() => false, (e: unknown) => /ERR max daily request limit exceeded/.test((e as Error).message));
+    const full = { error: "ERR max daily request limit exceeded" };
+    answer = (c) => (c[0] === "SET" ? full : { result: null });
+    ok("claiming a name fails when the store refused the write", await refuses(() => claimHandle(proofFor(alice, "claim", "storetest"))));
+    const passkey = { provider: "passkey" as const, id: hex("d") };
+    ok("so does connecting a way back in", await refuses(() => attachIdentity(passkey, alice.publicKey(), NET, BOX, accountProof(alice))));
+    answer = () => full;
+    ok("and a read the store refused is an error, not 'nobody has that name'", await refuses(() => lookupHandle("storetest")));
+    globalThis.fetch = realFetch;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+  }
 
   /* The account asking to join real money signs `pilot` over the hash of its email (worker.ts
      /pilot-request). Pinned to the shared contract's golden vector, which the web and the extension

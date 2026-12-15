@@ -12,8 +12,9 @@
  *   [c] practice dollars: a new account is opened (sponsored) before the faucet pays; an account
  *       without the dollar line gets the line; one that has it is paid straight away; real money is
  *       refused; a failure says what happened in words.
- *   [d] "Forget this account" refuses to delete an account that was never backed up unless the
- *       person chose to, and the mirror that scopes the link list is repaired from the keystore.
+ *   [d] "Forget this account" refuses to delete an account that was never backed up, or whose
+ *       backup nobody confirmed as its own, unless the person chose to; and the mirror that scopes
+ *       the link list is repaired from the keystore.
  *
  * And one email per account (LUMENIA ACCOUNT CONTRACT v1, sections 1, 2, 5.4, 5.5 and 6), against a
  * fake recovery host that keeps rows the way the contract says (bound to a key, or not yet; tickets
@@ -61,7 +62,7 @@ run("ACCOUNT", "an account made here: create, back up, practice dollars, forget"
   const account = await import("../src/background/account");
   const router = await import("../src/background/router");
   const core = await import("../src/core");
-  const { ExtError } = await import("../src/lib/errors");
+  const { ExtError, UNCONFIRMED_LOSS } = await import("../src/lib/errors");
   const codeOf = (r: { value: unknown } | { error: unknown }): string => ("error" in r ? (r.error instanceof ExtError ? r.error.code : `other: ${String(r.error)}`) : "returned");
   const consent = () => fake.local.set({ [K.settings]: { net: "testnet", autolockMin: 15, mainnetAck: false, consentAt: 1 } });
   const wipe = async () => {
@@ -211,6 +212,28 @@ run("ACCOUNT", "an account made here: create, back up, practice dollars, forget"
   await fake.local.remove(K.account); // a mirror lost to a write that never finished
   const back = await account.currentAccount();
   ok("the storage.local mirror, if lost, is put back from the keystore", back?.pubkey === third.pubkey && (await fake.local.get<{ pubkey: string }>(K.account))?.pubkey === third.pubkey);
+
+  // A backup was made, but nobody ever confirmed it is this account's own: it may have no other copy.
+  for (const [what, bound] of [
+    ["never confirmed by the server", null],
+    ["said to be tied to no account", false],
+  ] as const) {
+    await wipe();
+    await consent();
+    const held = await account.createAccount(STRONG);
+    await fake.local.remove(K.pendingBackup);
+    await fake.local.set({ [K.backups]: { [held.pubkey]: { email: "ayse@example.com", at: 1, bound } } });
+    ok(`a backup ${what}: the account no longer reads as never backed up`, (await account.backupView()).needed === false);
+    const unsure = await ask({ type: "forget", confirm: "FORGET" });
+    ok("  ...but Forget asks first, and says it could not confirm the backup", unsure.code === "not-backed-up" && unsure.message === UNCONFIRMED_LOSS && (await core.getActive())?.pubkey === held.pubkey, unsure.message);
+    ok("  ...and with 'lose the account' chosen it is done", (await ask({ type: "forget", confirm: "FORGET", loseAccount: true })).ok && !(await core.getActive()));
+  }
+  await wipe();
+  await consent();
+  const sure = await account.createAccount(STRONG);
+  await fake.local.remove(K.pendingBackup);
+  await fake.local.set({ [K.backups]: { [sure.pubkey]: { email: "ayse@example.com", at: 1, bound: true } } });
+  ok("a backup confirmed as this account's own: forgotten without the question", (await ask({ type: "forget", confirm: "FORGET" })).ok && !(await core.getActive()));
 
   /* ===================================== one email, one account ===================================== */
 

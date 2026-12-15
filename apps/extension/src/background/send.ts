@@ -24,7 +24,7 @@
  * does, exactly as the website does. The pilot allowlist and the caps are the sponsor's to enforce;
  * they are checked here only to say so before anything is signed.
  */
-import { claimPasswordProblem, type NetworkConfig, type PreparedDeposit, type ReturnSupport, type Signer, type createV2Link } from "../core";
+import { SENDER_NAME_MAX, claimPasswordProblem, type NetworkConfig, type PreparedDeposit, type ReturnSupport, type Signer, type createV2Link } from "../core";
 import { LINK_TTL_S, SRC, WEB_ORIGIN } from "../config";
 import { exceedsBalance, parseAmount } from "../lib/amount";
 import { ExtError, MESSAGES, fail, judgeDepositFailure, toFailure } from "../lib/errors";
@@ -70,7 +70,7 @@ export async function runSend(deps: SendDeps, req: SendRequest): Promise<SendOut
   const net = deps.netConfig(netId);
   const amount = parseAmount(req.amount, netId);
   if (!req.anyway && unconfirmedSend(await deps.records(), netId, deps.now())) throw fail("open-send");
-  const from = req.from.trim().slice(0, 40);
+  const from = req.from.trim().slice(0, SENDER_NAME_MAX);
   const password = req.password ? req.password : undefined;
   if (password) {
     const problem = claimPasswordProblem(password);

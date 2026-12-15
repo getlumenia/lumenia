@@ -9,8 +9,12 @@
  *
  * RUN: pnpm --filter @lumenia/web test:walletkit   (offline, no keys)
  */
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Account, Asset, BASE_FEE, FeeBumpTransaction, Keypair, Networks, Operation, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import type { NetworkConfig } from "./network";
+import { isWrongWalletAccount } from "./signer-error";
 import { externalWalletSigner, walletsKitEnabled, type SignXdr } from "./wallets-kit";
 
 let passed = 0;
@@ -113,6 +117,19 @@ async function main() {
       "unsigned",
     );
     await throws(
+      "a wallet that signs with another of its accounts is refused, and told which one to use",
+      () => signer(async (xdr, opts) => { const t = parseTx(xdr, opts.networkPassphrase); t.sign(stranger); return { signedTxXdr: t.toXDR() }; }).sign(unsignedTx()),
+      `Switch it to ${wallet.publicKey().slice(0, 6)}...${wallet.publicKey().slice(-6)}`,
+    );
+    const refusal = (fn: SignXdr) => signer(fn).sign(unsignedTx()).then(() => null, (e: unknown) => e);
+    const asAnother = await refusal(async (xdr, opts) => { const t = parseTx(xdr, opts.networkPassphrase); t.sign(stranger); return { signedTxXdr: t.toXDR() }; });
+    ok("...as an error the send screen can tell from the others", isWrongWalletAccount(asAnother) && !isWrongWalletAccount(await refusal(async (xdr) => ({ signedTxXdr: xdr }))) && !isWrongWalletAccount(null));
+    ok("...in a sentence for the person: nothing moved, and what to change", /Your money hasn't moved\. Switch it to G/.test((asAnother as Error).message), (asAnother as Error).message);
+    const send = readFileSync(fileURLToPath(new URL("../app/(app)/send/page.tsx", import.meta.url)), "utf8");
+    ok("...and /send shows it, before the line that only says try again", /if \(isWrongWalletAccount\(e\)\) \{\s*setError\(e\.message\);\s*return;/.test(send) && send.indexOf("isWrongWalletAccount(e)") < send.indexOf("copy.errors.moneySafe)"));
+    const both = await signer(async (xdr, opts) => { const t = parseTx(xdr, opts.networkPassphrase); t.sign(stranger); t.sign(wallet); return { signedTxXdr: t.toXDR() }; }).sign(unsignedTx());
+    ok("a second signature beside the right one is no objection", both.signatures.length === 2);
+    await throws(
       "a wallet that returns a fee-bump envelope is refused",
       () =>
         signer(async (xdr, opts) => {
@@ -133,6 +150,18 @@ async function main() {
       () => signer(async () => { throw new Error("User declined"); }).sign(unsignedTx()),
       "declined",
     );
+  }
+
+  console.log("\n[callers] what is submitted is what the signer returned, never what it was handed");
+  {
+    const lib = fileURLToPath(new URL(".", import.meta.url));
+    const sources = readdirSync(lib)
+      .filter((f) => f.endsWith(".ts") && !/\.(selftest|livetest|tool)\.ts$/.test(f))
+      .map((f) => [f, readFileSync(join(lib, f), "utf8")] as const);
+    const signs = sources.filter(([, text]) => /signer\.sign\(/.test(text)).map(([f]) => f);
+    const drops = sources.filter(([, text]) => /^\s*(await |void )?[\w.]*signer\.sign\(/m.test(text)).map(([f]) => f);
+    ok("the modules that sign were found", signs.length >= 7, signs.join(", "));
+    ok("none of them throws the returned transaction away", drops.length === 0, drops.join(", "));
   }
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} WALLETS KIT ADAPTER SELF-TEST ${passed}/${passed + failed}`);

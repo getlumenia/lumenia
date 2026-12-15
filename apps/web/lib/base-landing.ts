@@ -25,6 +25,7 @@ import { Buffer } from "buffer";
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { getAddress, isAddress } from "viem";
 import type { NetworkConfig, NetworkId } from "./network";
+import type { SignedFacts } from "./unconfirmed";
 
 /* ------------------------------------------- pins ------------------------------------------- */
 
@@ -298,8 +299,10 @@ export function parseQuote(body: unknown): BaseQuote | null {
 
 export interface RelayedStep {
   hash: string;
-  /** False when the sponsor accepted the call but had not seen it land (a 202). */
+  /** False when the sponsor accepted the call but had not seen it land (a 202), or gave no answer to go by. */
   confirmed: boolean;
+  /** True when `hash` is this device's own: the ledger knows the call by it, Circle only by the sponsor's. */
+  own?: boolean;
   /** For the burn: where the sponsor reports Circle's attestation and the mint on Base. */
   statusPath?: string;
 }
@@ -383,13 +386,30 @@ export interface LandingRecord {
   feeStroops: string;
   /** Circle's Forwarding Service mints (true) or the sponsor Worker does (false). */
   forwarded?: boolean;
-  /** The burn's hash, once the sponsor has it. */
+  /** The burn's hash as Circle knows it: the sponsor's, once its answer or the ledger has named it. */
   burnHash?: string;
   statusPath?: string;
+  /** What this device signed for the burn, kept before it is sent: the way to find it when no answer comes. */
+  signed?: SignedFacts;
   at: number;
 }
 
 export const landingKey = (account: string): string => `lumenia:base-landing:${account}`;
+
+const HEX64 = /^[0-9a-f]{64}$/;
+
+function isSignedBurn(v: unknown, account: string): boolean {
+  return (
+    isObj(v) &&
+    typeof v.innerHash === "string" &&
+    HEX64.test(v.innerHash) &&
+    v.source === account &&
+    typeof v.sequence === "string" &&
+    /^\d{1,20}$/.test(v.sequence) &&
+    Number.isSafeInteger(v.maxTime) &&
+    (v.maxTime as number) > 0
+  );
+}
 
 export function parseLandingRecord(raw: string | null, account: string): LandingRecord | null {
   if (!raw) return null;
@@ -399,13 +419,17 @@ export function parseLandingRecord(raw: string | null, account: string): Landing
     if ((r.network !== "testnet" && r.network !== "public") || typeof r.address !== "string" || typeof r.at !== "number") return null;
     if (typeof r.burnStroops !== "string" || typeof r.feeStroops !== "string") return null;
     if (r.forwarded !== undefined && typeof r.forwarded !== "boolean") return null;
-    if (r.burnHash !== undefined && (typeof r.burnHash !== "string" || !/^[0-9a-f]{64}$/.test(r.burnHash))) return null;
+    if (r.burnHash !== undefined && (typeof r.burnHash !== "string" || !HEX64.test(r.burnHash))) return null;
     if (r.statusPath !== undefined && (typeof r.statusPath !== "string" || !/^\/cctp-burn\/status\?/.test(r.statusPath))) return null;
+    if (r.signed !== undefined && !isSignedBurn(r.signed, account)) return null;
     return r as unknown as LandingRecord;
   } catch {
     return null;
   }
 }
+
+/** Whether a record can be followed: it names the burn, or what this device signed for it. */
+export const canFollow = (r: LandingRecord | null): r is LandingRecord => r !== null && ((r.burnHash !== undefined && r.statusPath !== undefined) || r.signed !== undefined);
 
 /** The status path for a burn hash, when the sponsor's answer did not carry one. */
 export const statusPathFor = (burnHash: string): string => `/cctp-burn/status?hash=${burnHash}`;

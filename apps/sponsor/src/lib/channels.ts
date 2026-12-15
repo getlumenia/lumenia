@@ -14,7 +14,7 @@
  * so an in-memory free-list is unsafe under the exact viral load we're fixing. Two
  * isolates could hand out the same channel + sequence. Coordination therefore uses an
  * EXCLUSIVE LEASE in the shared store (the same Upstash Redis the rate-limiter uses):
- * `SET chan:<pub> <token> NX EX <ttl>` is atomic across isolates — exactly one wins.
+ * `SET chan:<network>:<pub> <token> NX EX <ttl>` is atomic across isolates — exactly one wins.
  * The lease value is a per-lease TOKEN so release() is FENCED (compare-and-delete): a
  * slow isolate whose lease already TTL-expired cannot delete a successor's fresh lease.
  *
@@ -69,6 +69,14 @@ if (CHANNEL_TX_TIMEOUT_SECONDS >= CHANNEL_LEASE_TTL_SECONDS) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The lease key of one channel. It names the network, like every other key this service writes, so
+ * two Workers on one store never hold each other's leases.
+ */
+export function leaseKey(publicKey: string, network = process.env.STELLAR_NETWORK ?? "testnet"): string {
+  return `chan:${network}:${publicKey}`;
+}
 
 /** 0..n-1 in a random order (Fisher-Yates). */
 function shuffled(n: number): number[] {
@@ -257,14 +265,14 @@ export class ChannelManager {
         probes++;
         let got: { index: number; token: string } | null;
         try {
-          got = await this.store.acquireAny(order.map((i) => `chan:${this.keypairs[i]!.publicKey()}`), CHANNEL_LEASE_TTL_SECONDS);
+          got = await this.store.acquireAny(order.map((i) => leaseKey(this.keypairs[i]!.publicKey())), CHANNEL_LEASE_TTL_SECONDS);
         } catch (e) {
           console.warn(`[channels] lease store unavailable, falling back: ${(e as Error).message}`);
           return null;
         }
         if (got) {
           const kp = this.keypairs[order[got.index]!]!;
-          const key = `chan:${kp.publicKey()}`;
+          const key = leaseKey(kp.publicKey());
           const t = got.token;
           return { keypair: kp, publicKey: kp.publicKey(), release: () => this.store.release(key, t) };
         }
@@ -275,7 +283,7 @@ export class ChannelManager {
         if (probes >= maxProbes) break;
         probes++;
         const kp = this.keypairs[idx]!;
-        const key = `chan:${kp.publicKey()}`;
+        const key = leaseKey(kp.publicKey());
         let token: string | null;
         try {
           token = await this.store.acquire(key, CHANNEL_LEASE_TTL_SECONDS);

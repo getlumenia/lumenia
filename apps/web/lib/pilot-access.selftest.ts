@@ -434,6 +434,19 @@ async function theAsk(): Promise<void> {
     ok("an ok the status cannot confirm: said as such", !unconfirmed.ok && unconfirmed.message === ask.ASK_UNCONFIRMED);
     const untouched = { ok: true as const, state: "pending" as const, filed: false, already: true };
     ok("a result that has its state is not re-read", (await ask.settleAsk({ host: ask.pilotHost(), pubkey: pk, result: untouched, fetchImpl: down.fetchImpl })) === untouched && down.calls.length === 1);
+
+    // The answer to the first post was lost, and what it carried is spent: the second one is refused.
+    const standing = (state: string, approved = false) => recorder(() => json(200, { pilot: true, state, approved, used: 0, limit: 5, revoked: false }));
+    const refused = (code: "bad-proof" | "bad-code" | "failed" | "email-taken" | "rate-limited") => ({ ok: false as const, code, message: "refused" });
+    const settle = (result: Parameters<typeof ask.settleAsk>[0]["result"], s: ReturnType<typeof recorder>) => ask.settleAsk({ host: ask.pilotHost(), pubkey: pk, result, fetchImpl: s.fetchImpl });
+    for (const code of ["bad-proof", "bad-code", "failed"] as const) {
+      const r2 = await settle(refused(code), standing("pending"));
+      ok(`refused (${code}) over a request that is pending: it was filed, and that is said`, r2.ok && r2.state === "pending" && ask.askView(r2, false) === "already");
+    }
+    ok("a wrong code from an approved account that asks for more sends stays a wrong code", (await settle(refused("bad-code"), standing("approved", true))).ok === false);
+    ok("  ...so does one from an account that never asked, and one the status cannot say anything about", !(await settle(refused("bad-code"), standing("none"))).ok && !(await settle(refused("failed"), recorder(() => json(503, {})))).ok);
+    const taken = standing("pending");
+    ok("a refusal that is about the email or the limit is not looked behind", !(await settle(refused("email-taken"), taken)).ok && !(await settle(refused("rate-limited"), taken)).ok && taken.calls.length === 0);
   }
   {
     const TAKEN = "That email backs up another Lumenia account. Ask with the email that backs up this one.";
@@ -557,7 +570,11 @@ function pagesAndWords(): void {
     ok(`  ...and never says 'still on the list'`, !/still on the list/i.test(code(src)));
   }
   const send = code(source("app", "(app)", "send", "page.tsx"));
-  ok("/send: 'pilot limit reached' becomes the no-sends words, with 'Ask for more sends'", /pilot limit reached/.test(send) && /standingCopy\("no-sends"/.test(send) && /refusedByPilot === "no-sends"/.test(send) && send.includes("Ask for more sends"));
+  for (const [name, src] of [["/send", send], ["/group", code(source("app", "(app)", "group", "page.tsx"))]]) {
+    ok(`${name}: a spent pilot becomes the no-sends words, with 'Ask for more sends'`, /pilotRefusal\(e,/.test(src) && /refusedByPilot === "no-sends"/.test(src) && src.includes("Ask for more sends"));
+    ok(`  ...and the standing is asked again, so /pilot shows the form that goes with it`, /setRefusedByPilot\(pilot\.offer\);\s*recheckPilot\(\);/.test(src));
+  }
+  ok("/send: an outside wallet's refusal names that wallet, and offers nothing about the Lumenia account", /pilotRefusal\(e, external\?\.address \?\? account!\.address/.test(send) && /if \(pilot && !external\)/.test(send));
   ok("/send: 'Ask to join' only for a never-asked account", /pilotStanding === "none" \? \(\s*<Link href="\/pilot"[^>]*>\s*Ask to join\s*<\/Link>/.test(send) && !send.includes("Ask to join the pilot"));
   const activate = code(source("app", "(app)", "activate", "page.tsx"));
   ok("/activate: the pilot step is done for approved, no-sends and open", /const isApproved = standingAllowsRealMoney\(pilotStanding\)/.test(activate));
@@ -604,6 +621,66 @@ function pagesAndWords(): void {
   ok("the website section: the email each account was backed up with", privacy.includes("This browser keeps, for each account on it, the email it was backed up with."));
 }
 
+/** The address bar and the tab's storage, faked: what a ticket leaves behind in each. */
+async function connectReturns(): Promise<void> {
+  console.log("\n[23] coming back from Google, GitHub or X (lib/connect-return.ts)");
+  // Imported here and not at the top: it reaches lib/network.ts, and theAsk() sets that one's host first.
+  const { CONNECT_RETURN_TTL_MS, dropConnectReturn, readConnectReturn, takeConnectReturn } = await import("./connect-return");
+  const card = code(source("components", "brand", "WaysBackIn.tsx"));
+  ok("the card reads the ticket through that module, and puts it in no address of its own", /takeConnectReturn\(\)/.test(card) && !/connected=/.test(card));
+  // Every connect and disconnect works once: the second press after a lost answer is refused over a thing that was done.
+  const handlers = card.slice(card.indexOf("const refreshLinks = useCallback"), card.indexOf("const rows = ORDER"));
+  ok(
+    "no refusal of a connect or a disconnect is shown before the list was read again",
+    (handlers.match(/await sayUnless\(/g) ?? []).length === 4 && /if \(now === null \|\| !done\(now\)\) setError\(refusal\);/.test(handlers) && (handlers.match(/catch \(e\) \{\s*setError\(/g) ?? []).length === 1 && /startConnect\(provider, account\.address\)\);\s*\} catch \(e\) \{\s*setError\(/.test(handlers),
+  );
+  const name = code(source("components", "brand", "HandleCard.tsx"));
+  ok(
+    "nor is one of a name taken or given up: the name this account holds is read first",
+    /const held = await handleOf\(account\.address\)\.catch\(\(\) => null\);\s*if \(held !== null && held === /.test(name) && /const held = await handleOf\(account\.address\)\.catch\(\(\) => name\);\s*if \(held === null\)/.test(name),
+  );
+  const ticket = "ab".repeat(24);
+  const read = readConnectReturn(`https://app.test/settings#connected=${ticket}&provider=github`);
+  ok("the ticket is read from after the #", read?.ticket === ticket && read.provider === "github");
+  ok("an older sponsor's query still works", readConnectReturn(`https://app.test/settings?connected=${ticket}&provider=x`)?.provider === "x");
+  ok("a provider this app does not know is no name to show", readConnectReturn(`https://app.test/settings#connected=${ticket}&provider=constructor`)?.provider === null);
+  ok(
+    "anything not shaped like a ticket is nothing",
+    ["", "#", "#connected=", "#connected=ABC", `#connected=${ticket}%22`, "#send"].every((h) => readConnectReturn(`https://app.test/settings${h}`) === null) &&
+      readConnectReturn("not an address") === null,
+  );
+
+  const kept = new Map<string, string>();
+  const bar = { href: `https://app.test/settings#connected=${ticket}&provider=google` };
+  const scope = globalThis as unknown as { window?: unknown; sessionStorage?: unknown };
+  const before = { window: scope.window, sessionStorage: scope.sessionStorage };
+  scope.window = {
+    location: { get href() { return bar.href; }, pathname: "/settings" },
+    history: { replaceState: (_state: unknown, _title: string, path: string) => { bar.href = `https://app.test${path}`; } },
+  };
+  scope.sessionStorage = {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  try {
+    ok("reading it takes it out of the address bar at once", takeConnectReturn(1_000)?.ticket === ticket && bar.href === "https://app.test/settings");
+    ok("it waits for the account to be unlocked on another page", takeConnectReturn(60_000)?.ticket === ticket);
+    ok("but never longer than the sponsor keeps it", takeConnectReturn(1_000 + CONNECT_RETURN_TTL_MS) === null && kept.size === 0);
+    bar.href = `https://app.test/settings#connected=${ticket}&provider=google`;
+    takeConnectReturn(2_000);
+    dropConnectReturn();
+    ok("a spent one is gone: a reload tries nothing", takeConnectReturn(2_001) === null && kept.size === 0);
+    scope.sessionStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+    bar.href = `https://app.test/settings#connected=${ticket}&provider=google`;
+    const once = takeConnectReturn(3_000);
+    dropConnectReturn();
+    ok("with storage switched off it is used once and nothing breaks", once?.ticket === ticket && takeConnectReturn(3_001) === null);
+  } finally {
+    Object.assign(scope, before);
+  }
+}
+
 async function main(): Promise<void> {
   console.log("============================================================");
   console.log(" SELF-TEST: who may switch to real money (pilot on, pilot retired)");
@@ -634,12 +711,16 @@ async function main(): Promise<void> {
   ok("a pending wallet is invite-only", on("pending", false, 2, true) === "invite-only");
   ok("a wallet that never asked is invite-only", on("none", false, 2, true) === "invite-only");
   ok("no account and no approval is invite-only", on("none", false, null, false) === "invite-only");
+  for (const state of ["none", "pending", "rejected"] as const) {
+    ok(`a device that has been on real money may go back to it (${state}): somebody may have sent it dollars`, mainnetSwitchBlock({ to: "public", mainnetApproved: false, pilotState: state, account: { phase: 1 }, backedUp: false, beenThere: true }) === null);
+  }
 
   console.log("[3] who may switch, with the pilot RETIRED (PILOT_MODE unset)");
   ok("a locked and backed-up wallet may switch, with no approval of its own", on("open", true, 2, true) === null);
   ok("a locked wallet without a backup is sent to back up first", on("open", true, 2, false) === "secure-first");
   ok("an unlocked wallet is sent to lock and back up first", on("open", true, 1, true) === "secure-first");
   ok("an unlocked wallet with no backup likewise", on("open", true, 1, false) === "secure-first");
+  ok("  ...also on a device that has been there: locking and backing up is a step it can take", mainnetSwitchBlock({ to: "public", mainnetApproved: true, pilotState: "open", account: { phase: 1 }, backedUp: false, beenThere: true }) === "secure-first");
   ok("a device with no account yet may switch (the account it makes there moves nothing until it is locked and backed up)", on("open", true, null, false) === null);
   ok(
     "  ...and that holds: such an account is blocked from moving money until it is backed up",
@@ -657,6 +738,7 @@ async function main(): Promise<void> {
   await theAsk();
   smallRules();
   pagesAndWords();
+  await connectReturns();
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} PILOT ACCESS SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);

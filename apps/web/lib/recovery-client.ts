@@ -43,6 +43,8 @@ export const CANNOT_SIGN_BACKUP = "We couldn't sign this backup. Unlock and try 
 /** A ticket that is used up, too old, or for another email (contract 2.2). */
 export const TICKET_EXPIRED = "That took too long. Send a new code and try again.";
 const BAD_CODE = "That code is wrong or has expired.";
+/** For the one request that opens nothing twice: the first try may have used the code and lost its answer. */
+const SPENT_CODE = "That code is wrong, has expired, or was used already. Send a new one.";
 
 /** The email already backs up another account (contract 2.2, 409 "email-taken"). Nothing was written. */
 export class BackupConflict extends Error {
@@ -186,7 +188,7 @@ export async function fetchBox(
   const res = await post(fetchImpl, "/recovery-fetch", { id: await emailId(email), code });
   const body = await readJson(res);
   if (res.status === 404) return null;
-  if (res.status === 401) throw new RecoveryRefusal(BAD_CODE, 401, "bad-code");
+  if (res.status === 401) throw new RecoveryRefusal(SPENT_CODE, 401, "bad-code");
   if (res.status === 429) throw refusalFrom(res, body, "Too many tries for this email. Wait, then ask for a new code.");
   if (!res.ok) throw refusalFrom(res, body, "Couldn't restore your money. Try again.");
   if (!isBox(body.box)) return null;

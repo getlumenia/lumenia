@@ -414,6 +414,8 @@ const base = {
   batchLimited: false,
   /** Which requests the first endpoint (BASE_URL) and the second one (BASE_2_URL) turn away, as Base's own did on 2026-12-14. */
   turnsAway: { first: "none", second: "none" } as Record<"first" | "second", "none" | "all" | "sends" | "some" | "sends-in-a-200">,
+  /** The first endpoint is behind the chain: it answers "no receipt yet" whatever was mined. */
+  firstIsBehind: false,
   /** What each endpoint was asked, request by request: the methods joined, served or not. */
   asked: { first: [] as string[], second: [] as string[] },
   /** A transaction count of its own for an address (lowercase), instead of `latest` and `pending`: a second key. */
@@ -688,6 +690,11 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       return new Response(JSON.stringify(overLimit(1)), { status: 200, headers: { "content-type": "application/json" } });
     }
     try {
+      if (at === "first" && base.firstIsBehind && methods.includes("eth_getTransactionReceipt")) {
+        const answered = (await (await baseHandle(body)).json()) as { id: number } | Array<{ id: number }>;
+        const behind = <R extends { id: number }>(r: R, i: number): R => (methods.split(",")[i] === "eth_getTransactionReceipt" ? { ...r, result: null } : r);
+        return new Response(JSON.stringify(Array.isArray(answered) ? answered.map(behind) : behind(answered, 0)), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (base.turnsAway[at] === "some" && Array.isArray(asked)) {
         // As Base's own endpoint answered a batch that crossed its limit: HTTP 200, the second call refused.
         const rows = (await (await baseHandle(body)).json()) as Array<{ id: number }>;
@@ -749,6 +756,7 @@ function world(): void {
     sendHttpSays: null,
     batchLimited: false,
     turnsAway: { first: "none", second: "none" },
+    firstIsBehind: false,
     asked: { first: [], second: [] },
   });
   base.used.clear();
@@ -2269,7 +2277,7 @@ section("13. the Worker routes and the cron");
   const src = readFileSync(fileURLToPath(new URL("./worker.ts", import.meta.url)), "utf8");
   check(
     "worker.ts: POST /cctp-burn has a plain burn listed for the sweep as soon as it is sent (test-cctp-outbound.ts says when and which)",
-    /relayCctpBurnHandler\(config, signer, \{ xdr: body\.xdr, sourcePublicKey: body\.sourcePublicKey \}, \{\s*onPlainBurnSent: \(hash\) => notePlainBurn\(config\.network, hash\),\s*\}\)/.test(src),
+    /relayCctpBurnHandler\(config, signer, burn, \{ onPlainBurnSent: \(hash\) => notePlainBurn\(config\.network, hash\) \}\)/.test(src),
   );
   check(
     "worker.ts: the status route answers through withWorkerMint and names its live signer's key, the quote answers with workerMintsAvailable",
@@ -2467,6 +2475,35 @@ section("14. Base's endpoint turns the Worker away: the one behind it answers th
       [rows("execution reverted: rate limit exceeded", 3), rows("intrinsic gas too low: gas limit 20000", -32000), rows("execution reverted: daily limit reached", -32000), js([{ id: 1, result: "rate limit" }]), "rate limit, please wait", ""].every((b) => rateLimitIn(b) === null),
     );
   }
+
+  // One batch, two nodes: the count says our slot is taken, the receipt call "none yet". It was OUR mint.
+  world();
+  base.firstIsBehind = true;
+  const n211 = nonceOf(msg({ nonce: 211 }));
+  const unseen = await listening(() => bm.mintOnBase(TESTNET, burn(211), deps({ receiptPolls: 1 })));
+  clockNow += 121_000;
+  const seenAfter = await listening(() => bm.mintOnBase(TESTNET, burn(211), deps()));
+  check(
+    "an endpoint that is behind hides our receipt while our slot reads as taken: the second endpoint has it, so the mint is settled at its real cost, not written off",
+    unseen.kind === "submitted" && seenAfter.kind === "minted" && rec(n211)?.s === "minted" && kv.strings.get(DAY_MINTS) === "1" && kv.strings.get(DAY_WEI) === realCost().toString() && base.sends.length === 1,
+    `${js(unseen)} ${js(seenAfter)} mints=${kv.strings.get(DAY_MINTS)} wei=${kv.strings.get(DAY_WEI)} ${js(base.asked)}`,
+  );
+
+  world();
+  base.send = "lost"; // our transaction never reached a node
+  const n212 = nonceOf(msg({ nonce: 212 }));
+  await listening(() => bm.mintOnBase(TESTNET, burn(212), deps()));
+  base.latest = 8; // and another one took its slot
+  base.pending = 8;
+  clockNow += 121_000;
+  base.asked.first.length = 0;
+  base.asked.second.length = 0;
+  const gone = await listening(() => bm.mintOnBase(TESTNET, burn(212), deps()));
+  check(
+    "a transaction is called dead only after every endpoint was asked for its receipt by itself",
+    gone.kind === "waiting" && rec(n212) === null && kv.strings.get(DAY_MINTS) === "0" && base.asked.first.at(-1) === "eth_getTransactionReceipt" && base.asked.second.join(" ") === "eth_getTransactionReceipt",
+    `${js(gone)} ${js(base.asked)}`,
+  );
 
   world();
   base.send = "unanswered"; // the first endpoint's node takes it, and the connection drops

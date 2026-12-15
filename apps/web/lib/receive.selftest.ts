@@ -11,7 +11,9 @@
  *
  * RUN: pnpm --filter @lumenia/web test:receive   (offline, no keys)
  */
+import { copy } from "./copy";
 import { buildReceiveUri, getTestMoney, moneyOrigin, NETWORK_LABEL, shortAddress } from "./receive";
+import { practiceMoneyWords, sponsorReason } from "./send-refusal";
 import { parsePaymentUri, payoutMemo } from "./payout";
 import { USDC_ISSUER } from "./network";
 import { Account, MuxedAccount, type Memo } from "@stellar/stellar-sdk";
@@ -120,7 +122,7 @@ async function faucetCases(): Promise<void> {
   ok("a 202 whose payment lands a moment later is added", b.ok && b.calls.some((c) => c.endsWith(`/transactions/${HASH}`)));
   const c = await run(reply(202, { error: "submit unconfirmed", hash: HASH }), []);
   ok("a 202 whose payment never shows up is a failure, never 'added'", !c.ok);
-  ok("its message is a plain sentence the screens can show", !c.ok && plain.test(c.message), c.ok ? "" : c.message);
+  ok("what the screens say about it is a plain sentence that asks for another try", !c.ok && plain.test(practiceMoneyWords(new Error(c.message))) && /Try again in a moment/.test(practiceMoneyWords(new Error(c.message))), c.ok ? "" : c.message);
   ok("it looks for a bounded time (4 looks in 9 s at one every 3 s)", c.calls.filter((x) => x.includes("/transactions/")).length === 4, String(c.calls.length));
   const d = await run(reply(202, { error: "submit unconfirmed", hash: HASH }), [reply(200, { successful: false })]);
   ok("a 202 whose payment failed on the ledger is a failure", !d.ok);
@@ -129,7 +131,9 @@ async function faucetCases(): Promise<void> {
   const f = await run(reply(202, { error: "submit unconfirmed", hash: HASH }), ["down", reply(200, { successful: true })]);
   ok("a ledger lookup that cannot connect is asked again", f.ok);
   const g = await run(reply(500, { error: "recipient has no USDC trustline (create the account first)" }), []);
-  ok("a refusal still carries the sponsor's own reason", !g.ok && /trustline/.test(g.message));
+  ok("a refusal still carries the sponsor's own reason, for practiceMoneyWords to read", !g.ok && sponsorReason(new Error(g.message)) === "recipient has no USDC trustline (create the account first)", g.ok ? "" : g.message);
+  const h = await run(new Response("<html>bad gateway</html>", { status: 502 }), []);
+  ok("an answer that is no JSON is a failure with nothing of it on the screen", !h.ok && practiceMoneyWords(new Error(h.message)) === copy.practiceMoney.later, h.ok ? "" : h.message);
 }
 
 void (async () => {

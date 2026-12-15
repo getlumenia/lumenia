@@ -14,13 +14,14 @@
  * not an allowlist. Namespaced by network so a shared store can't let a testnet entry admit
  * a wallet on mainnet.
  *
- * The counter uses the same reserve-then-release pattern as caps: INCR reserves a slot on
- * check, and the caller releases (DECR) if the transaction fails — so only a LEDGER-CONFIRMED
- * value op permanently burns one of the wallet's slots. The canary's two accounts are counted per
- * UTC day instead of for life (`budgetOf`).
+ * The counter uses the same reserve-then-release pattern as caps (lib/reservation.ts): the check
+ * reserves a slot, and the caller releases it if the transaction fails — so only a LEDGER-CONFIRMED
+ * value op permanently burns one of the wallet's slots, also when an answer of the store is lost on
+ * the way. The canary's two accounts are counted per UTC day instead of for life (`budgetOf`).
  */
 import { isCanaryAccount } from "./canary-accounts.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { reserve, type Reservation } from "./reservation.js";
 import { storeFetch } from "./store-fetch.js";
 
 /** True only when the mainnet Worker is running in pilot mode. */
@@ -67,6 +68,14 @@ function timingSafeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * What an approve/decline link signs. It names the network: the two Workers have a secret each, and
+ * if one is ever pasted into both, a practice approval still opens nothing on real money.
+ */
+function approvalMessage(action: "approve" | "reject", pubkey: string, exp: number): string {
+  return `${process.env.STELLAR_NETWORK === "mainnet" ? "mainnet" : "testnet"}:${action}:${pubkey}:${exp}`;
+}
+
 /** `{ token, exp }` for an approve/decline link, or null when no secret is configured. */
 export async function mintApprovalToken(
   action: "approve" | "reject",
@@ -76,7 +85,7 @@ export async function mintApprovalToken(
   const secret = approveSecret();
   if (!secret) return null;
   const exp = Math.floor(nowMs / 1000) + APPROVE_TTL_SEC;
-  return { token: await hmacHex(secret, `${action}:${pubkey}:${exp}`), exp };
+  return { token: await hmacHex(secret, approvalMessage(action, pubkey, exp)), exp };
 }
 
 /** Is this a link we minted, for this action and wallet, that has not expired? */
@@ -91,7 +100,7 @@ export async function verifyApprovalToken(
   if (!secret || !token || !/^[0-9a-f]{64}$/.test(token)) return false;
   const exp = Number.parseInt(rawExp, 10);
   if (!Number.isFinite(exp) || exp * 1000 < nowMs) return false;
-  return timingSafeEqualHex(token, await hmacHex(secret, `${action}:${pubkey}:${exp}`));
+  return timingSafeEqualHex(token, await hmacHex(secret, approvalMessage(action, pubkey, exp)));
 }
 
 function maxTx(): number {
@@ -231,32 +240,23 @@ export async function enforcePilot(pubkey: string, now = Date.now()): Promise<Pi
     return { ok: false, reason: "this wallet is not on the pilot allowlist yet" };
   }
 
-  // Reserve a slot atomically. INCR is the single source of truth against concurrent requests.
+  // Reserve a slot atomically: the new total is the single source of truth against concurrent requests.
   const { key, limit, perDay } = budgetOf(pubkey, now);
-  let used: number;
+  let slot: Reservation;
   try {
-    const [count] = await pipe(kv, [["INCR", key], ...(perDay ? [["EXPIRE", key, CANARY_DAY_KEY_SECONDS]] : [])]);
-    // `NaN > limit` is false: an answer that is not a count must refuse, not admit. (Digits in a
-    // string are a count: that is how some Redis proxies write an integer.)
-    used = typeof count === "string" && /^-?\d+$/.test(count) ? Number(count) : (count as number);
-    if (!Number.isInteger(used)) throw new Error("the store answered without a count");
+    slot = await reserve(kv, [key], 1n, { store: "pilot store", ...(perDay ? { keepSeconds: CANARY_DAY_KEY_SECONDS } : {}) });
   } catch (e) {
     return { ok: false, reason: `pilot counter unavailable (fail-closed): ${(e as Error).message}` };
   }
 
-  if (used > limit) {
+  if (slot.totals[0]! > BigInt(limit)) {
     // Over budget: give the slot back so a rejected request doesn't permanently consume one.
-    await pipe(kv, [["DECR", key]]).catch(() => {});
+    await slot.giveBack();
     return { ok: false, reason: `pilot limit reached: ${limit} transactions used${perDay ? " today" : ""}` };
   }
 
-  return {
-    ok: true,
-    // The counter the slot came from, so a release after midnight does not hand one to the next day.
-    release: async () => {
-      await pipe(kv, [["DECR", key]]).catch(() => {});
-    },
-  };
+  // It goes back to the counter it came from, so a release after midnight does not hand one to the next day.
+  return { ok: true, release: slot.giveBack };
 }
 
 /** The lifecycle of a pilot application. */
@@ -318,6 +318,17 @@ export async function startPilotRequest(
   return { created: true, state: "pending" };
 }
 
+/**
+ * The command that erases an email's latest-wallet marker, when it names this wallet; none otherwise.
+ * A wallet that asks again with another address leaves nothing that ties it to the first one, and one
+ * taken off the pilot leaves nothing at all.
+ */
+async function dropSeenMarker(kv: NonNullable<ReturnType<typeof kvConfigFromEnv>>, email: string, pubkey: string): Promise<(string | number)[][]> {
+  const key = await seenEmailKey(email);
+  const [seen] = await pipe(kv, [["GET", key]]);
+  return seen === pubkey ? [["DEL", key]] : [];
+}
+
 /** Where a signed ask came from. */
 export type PilotSource = "web" | "ext";
 /** How the asker proved the email is theirs: a code mailed to it, or a backup row it protects. */
@@ -367,13 +378,14 @@ export async function filePilotRequest(
   if (!kv) throw new Error("pilot store not configured (KV_REST_API_URL / KV_REST_API_TOKEN)");
   const clean = email.trim().toLowerCase();
   const seenKey = await seenEmailKey(clean);
-  const [st, appr, tx, revoked, seen, mailed] = await pipe(kv, [
+  const [st, appr, tx, revoked, seen, mailed, before] = await pipe(kv, [
     ["GET", statusKey(pubkey)],
     ["GET", apprKey(pubkey)],
     ["GET", txKey(pubkey)],
     ["GET", revokedKey(pubkey)],
     ["GET", seenKey],
     ["GET", mailedKey(pubkey)],
+    ["GET", emailKey(pubkey)],
   ]);
   const now = readState(st, appr, revoked);
   const used = Number(tx ?? 0);
@@ -393,6 +405,7 @@ export async function filePilotRequest(
     ["SET", emailKey(pubkey), clean, "EX", PILOT_EMAIL_RETENTION_SECONDS],
     ["SET", seenKey, pubkey, "EX", PILOT_EMAIL_RETENTION_SECONDS],
     ...(src ? [["SET", srcKey(pubkey), src, "EX", PILOT_EMAIL_RETENTION_SECONDS]] : []),
+    ...(typeof before === "string" && before !== "" && before !== clean ? await dropSeenMarker(kv, before, pubkey) : []),
   ];
   const recentlyMailed = mailed === "1";
   const base = { other, used, limit, inboxProof: opts.inboxProof, ...(src ? { src } : {}) };
@@ -555,12 +568,7 @@ export async function revokePilot(pubkey: string): Promise<void> {
   // address and this wallet are tied together. It is keyed by the email's hash, so read the stored
   // contact first, before it is erased below.
   const [email] = await pipe(kv, [["GET", emailKey(pubkey)]]);
-  let seenDel: (string | number)[][] = [];
-  if (typeof email === "string" && email !== "") {
-    const seenKey = await seenEmailKey(email);
-    const [seen] = await pipe(kv, [["GET", seenKey]]);
-    if (seen === pubkey) seenDel = [["DEL", seenKey]];
-  }
+  const seenDel = typeof email === "string" && email !== "" ? await dropSeenMarker(kv, email, pubkey) : [];
   // The status follows the allowlist: a revoked wallet reads as declined, never as "approved"
   // with no allowlist flag behind it (which told the web "you're approved" for a wallet the value
   // routes refuse). Declined is also a state a fresh request does not reopen by itself. The revoked

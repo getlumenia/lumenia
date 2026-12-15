@@ -8,7 +8,7 @@
  *
  * The private fragment, in this order, each part only when it applies:
  *
- *   #<key>[&s=<encodeURIComponent(name)>][&g=<slots>][&p=1]
+ *   #<key>[&s=<the name, through encodeName>][&g=<slots>][&p=1]
  *
  * The key is ALWAYS first. Base32 secrets and base64url seeds never contain '&' or '=', so splitting
  * on '&' is safe, and a name is percent-encoded, so a hostile one like `Ay&p=1#S` comes back as that
@@ -48,8 +48,8 @@ export function parseSlots(raw: string | string[] | null | undefined): number | 
   return n >= MIN_POOL_SLOTS && n <= MAX_POOL_SLOTS ? n : null;
 }
 
-/** The longest sender name a claim screen prints. */
-const NAME_MAX = 24;
+/** The longest sender name a claim screen prints, so the longest a form should take. */
+export const SENDER_NAME_MAX = 24;
 /* What a name may not carry onto the screen: the bidi controls (the marks, ALM included, the
    embeddings and overrides, the isolates), which can make "Ayse" render as somebody else's name
    or flip the sentence around it, and every C0/C1 control. */
@@ -73,7 +73,7 @@ export function sanitizeSenderName(raw: string | null | undefined): string | nul
   } catch {
     return null; // malformed percent-encoding is not a name
   }
-  name = name.replace(UNSAFE_NAME_CHARS, "").trim().slice(0, NAME_MAX);
+  name = name.replace(UNSAFE_NAME_CHARS, "").trim().slice(0, SENDER_NAME_MAX);
   if (/[\uD800-\uDBFF]$/.test(name)) name = name.slice(0, -1);
   return name || null;
 }
@@ -115,6 +115,15 @@ export function parseClaimFragment(fragment: string): ClaimFragment {
   };
 }
 
+/**
+ * A sender's name as a link carries it: percent-encoded, the apostrophe and the two round brackets
+ * included. encodeURIComponent leaves those three as they are, and an app that ends an address at
+ * one of them cuts the link there: "O'Brien" would take the key off a link that shows its sender.
+ */
+export function encodeName(name: string): string {
+  return encodeURIComponent(name).replace(/['()]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`);
+}
+
 /* What a key is made of: base32 (an S... secret) or `p1.` and base64url (a password link's seed).
    Anything else could be read back as something else, or not read back at all. */
 const FRAGMENT_KEY = /^[A-Za-z0-9._-]+$/;
@@ -133,7 +142,7 @@ export function claimFragment(p: { key: string; from?: string; slots?: number; p
   const name = (p.from ?? "").trim();
   return (
     p.key +
-    (name ? `&s=${encodeURIComponent(name)}` : "") +
+    (name ? `&s=${encodeName(name)}` : "") +
     (p.slots !== undefined ? `&g=${p.slots}` : "") +
     (p.passwordLocked ? "&p=1" : "")
   );

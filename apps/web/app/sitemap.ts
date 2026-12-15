@@ -29,13 +29,13 @@ const MODIFIED: Record<string, string> = {
   "/ledger": "2026-11-12", // the public ledger of practice links, moved here from /near/ledger
   "/tools": "2026-07-16",
   "/tools/verify": "2026-07-16",
-  "/tools/link-check": "2026-10-09", // the take-back line
+  "/tools/link-check": "2026-12-14", // reads every kind of money link, not only the first practice ones
   "/tools/usd-try": "2026-07-18", // live ECB reference rate replaced the stale constant
   "/tools/cost": "2026-07-18", // World Bank citation + copy soften
   "/cash-out": "2026-07-16",
   "/waitlist": "2026-07-16",
   "/brand": "2026-12-14", // the whole brand book on one page
-  "/privacy": "2026-10-09", // T-D2-07 rewrite, then the D3 records and no name by default
+  "/privacy": "2026-12-15", // the ids of signed transactions, the return list and the daily counts
   "/terms": "2026-10-04", // privacy cross-link
   "/safety": "2026-12-11", // SOW 3 D3: the public risk page, read live from the ledger and /health
 };

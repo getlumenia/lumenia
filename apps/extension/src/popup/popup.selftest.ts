@@ -29,11 +29,11 @@ import {
   REAL_MONEY_WARNING,
   disclosureParts,
 } from "../lib/copy";
-import { MESSAGES } from "../lib/errors";
+import { MESSAGES, UNCONFIRMED_LOSS, lossOnLeaving } from "../lib/errors";
 import { maskEmail as maskEmailLib, shortAddress as shortLib } from "../lib/identity";
 import { CHECKING, pilotStanding, standingCopy, standingRefusal, type Standing } from "../lib/standing";
 import type { ErrorCode, LinkRecord, PilotInfo } from "../lib/types";
-import { EMPTY_DRAFT, draftAfterLink, draftName, openRecord, recentReady } from "./flow";
+import { EMPTY_DRAFT, draftAfterLink, draftName, linkPasswordOn, openRecord, recentReady } from "./flow";
 import { accountLine, askResultCopy, centsOf, dayWords, maskEmail, plainSentence, realMoneyTitle, restoredLine, shortAddress } from "./format";
 import { ifNobodyClaims, noteFor } from "./notes";
 import { describeProblem } from "./problems";
@@ -67,6 +67,7 @@ const ALL_CODES = {
   "over-cap": true,
   "link-limit": true,
   "escrow-limit": true,
+  "clock-wrong": true,
   "rate-limited": true,
   halted: true,
   "network-busy": true,
@@ -166,6 +167,8 @@ for (const net of ["testnet", "public"] as const) {
   check(`${net}: the limit on all open links is told apart from it`, all.body === copy.errors.escrowLimit && all.title !== one.title && all.label === "Change the amount", `${all.title} | ${all.body}`);
   check(`${net}: both say the money has not moved, and neither blames the balance`, [one, all].every((p) => /hasn't moved/.test(p.body) && !/balance|more than you have/i.test(p.body)));
 }
+const clock = describeProblem("clock-wrong", "deposit simulation failed: Error(Contract, #12)", "testnet");
+check("a wrong clock says to set it, in the website's words, and never to check the balance", clock.body === copy.errors.clockWrong && MESSAGES["clock-wrong"] === copy.errors.clockWrong && !/balance/i.test(`${clock.title} ${clock.body}`), clock.body);
 check("the worker's sentences for the two limits are the website's too", MESSAGES["link-limit"] === copy.errors.linkLimit && MESSAGES["escrow-limit"] === copy.errors.escrowLimit);
 
 /* ------------------------------ what a link's two screens say ------------------------------ */
@@ -364,11 +367,17 @@ const rec = (o: Partial<LinkRecord>): LinkRecord => ({
   status: "pending",
   ...o,
 });
-check("a link made a minute ago is offered again", recentReady([rec({})], NOW) !== null);
-check("a link made 11 minutes ago is not", recentReady([rec({ createdAt: NOW - 11 * 60_000 })], NOW) === null);
-check("a claimed link is not", recentReady([rec({ status: "claimed" })], NOW) === null);
-check("an uncertain link is not offered as ready", recentReady([rec({ phase: "uncertain", status: undefined })], NOW) === null);
-check("an empty list offers nothing", recentReady([], NOW) === null);
+check("a link made a minute ago is offered again", recentReady([rec({})], NOW, "testnet") !== null);
+check("a link made 11 minutes ago is not", recentReady([rec({ createdAt: NOW - 11 * 60_000 })], NOW, "testnet") === null);
+check("a claimed link is not", recentReady([rec({ status: "claimed" })], NOW, "testnet") === null);
+check("an uncertain link is not offered as ready", recentReady([rec({ phase: "uncertain", status: undefined })], NOW, "testnet") === null);
+check("an empty list offers nothing", recentReady([], NOW, "testnet") === null);
+check("a practice link is never offered as ready under the real-money header, nor the other way round", recentReady([rec({})], NOW, "public") === null && recentReady([rec({ net: "public" })], NOW, "testnet") === null);
+check(
+  "  ...and a newer link on the other money does not hide this money's",
+  recentReady([rec({ net: "public", linkHex: "ef".repeat(32), createdAt: NOW - 1_000 }), rec({})], NOW, "testnet")?.linkHex === "ab".repeat(32),
+);
+check("  ...while the newest one on this money decides: an older ready link is not brought up over it", recentReady([rec({ status: "claimed", createdAt: NOW - 1_000 }), rec({})], NOW, "testnet") === null);
 check("an uncertain link warns before a second send", openRecord([rec({ phase: "uncertain", status: undefined })], NOW, "testnet") !== null);
 check("  ...but not before a send on the other network", openRecord([rec({ phase: "uncertain", status: undefined })], NOW, "public") === null);
 check("a link still being made warns too", openRecord([rec({ phase: "submitted", status: undefined })], NOW, "testnet") !== null);
@@ -407,9 +416,12 @@ for (const net of ["testnet", "public"] as const) {
 /* ------------------------------ the From field of a new link ------------------------------ */
 
 check("a new form's From field is empty (nothing fills it in)", EMPTY_DRAFT.from === null && draftName(EMPTY_DRAFT) === "");
-const sentOne = draftAfterLink({ amount: "5", from: "Ayse", lock: true, password: "a long link password" });
+const sentOne = draftAfterLink({ amount: "5", from: "Ayse", lock: { testnet: true }, password: "a long link password" });
 check("once a link is made, the next one starts with an empty From, no amount and no password", draftName(sentOne) === "" && sentOne.from === null && sentOne.amount === "" && sentOne.password === "");
-check("  ...and the link-password switch stays as the person left it", sentOne.lock === true && draftAfterLink({ ...EMPTY_DRAFT, lock: false }).lock === false);
+check("  ...and the link-password switch stays as the person left it", linkPasswordOn(sentOne, "testnet") && !linkPasswordOn(draftAfterLink({ ...EMPTY_DRAFT, lock: { public: false } }), "public"));
+check("untouched, a link asks for a password on real money and not on practice money", linkPasswordOn(EMPTY_DRAFT, "public") && !linkPasswordOn(EMPTY_DRAFT, "testnet"));
+check("switching it off on practice money leaves it on for real money", linkPasswordOn({ ...EMPTY_DRAFT, lock: { testnet: false } }, "public"));
+check("  ...and each money keeps its own choice", !linkPasswordOn({ ...EMPTY_DRAFT, lock: { testnet: true, public: false } }, "public") && linkPasswordOn({ ...EMPTY_DRAFT, lock: { testnet: true, public: false } }, "testnet"));
 check("a name the sender typed is the From field's text, as typed", draftName({ ...EMPTY_DRAFT, from: "  Ayse " }) === "  Ayse ");
 
 /* --------------------------------- the screens' own words --------------------------------- */
@@ -450,6 +462,12 @@ check(
     settingsSrc.includes("Back this account up first. It lives only in this browser."),
 );
 check("E7 Settings: Change backup email", settingsSrc.includes("Change backup email"));
+// What an account may lose when it leaves this browser: the popup says it before asking, and the worker
+// refuses with the same sentence (router.ts forget, account.ts backupUseExisting), from one rule.
+check("Forget: never backed up, so it is gone for good, whatever the record says", [true, false, null].every((bound) => lossOnLeaving(true, bound) === MESSAGES["not-backed-up"]));
+check("Forget: a backup nobody confirmed (or tied to no account) is said as that", lossOnLeaving(false, null) === UNCONFIRMED_LOSS && lossOnLeaving(false, false) === UNCONFIRMED_LOSS);
+check("Forget: only a confirmed backup goes without the warning", lossOnLeaving(false, true) === null);
+check("Forget: the screen asks again when the worker knows better", settingsSrc.includes("workerLoss ?? lossOnLeaving(ws.backup.needed, bound)") && settingsSrc.includes('if (r.code === "not-backed-up") {'));
 check("E8 Settings: the lock sentence says whose key", settingsSrc.includes("Your key in this extension locks itself after this long without use."));
 check("E3 Settings: copying an address that is not open on real money says so", settingsSrc.includes("Open it on real money first, or dollars sent here can't arrive."));
 check("E1 Settings: the stale 'You're approved' line is gone, the money line says when it was checked", !settingsSrc.includes("<p class=\"fine\">You're approved for real money.</p>") && settingsSrc.includes("Checked {when(info.at)}.") && settingsSrc.includes("Check again"));

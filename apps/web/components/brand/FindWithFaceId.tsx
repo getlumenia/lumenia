@@ -18,7 +18,8 @@
  * 2. The lock step. A Face-ID restore lands at Phase 1, which means anyone holding the phone can
  *    spend — a downgrade from the Phase 2 the account had on the original device. Persisting at
  *    Phase 1 first is deliberate (a closed tab must never lose the restore), so the lock is
- *    offered immediately and skipping it is an explicit choice, not a default.
+ *    offered immediately and skipping it is an explicit choice, not a default. An account that was
+ *    on this phone behind a password all along still is, and is not asked for one.
  * 3. The password it asks for. The backup Face ID opened may also hold a password copy, the one the
  *    email restore opens. The typed password is tried on it first (lib/lock.ts lockPasswordPlan):
  *    if it opens this account's backup it is the person's own existing password and is accepted
@@ -64,6 +65,7 @@ export function FindWithFaceId({
   const [found, setFound] = useState<{
     address: string;
     alreadyHere: boolean;
+    locked: boolean;
     hasPasswordCopy: boolean;
     passwordCopy: PasswordCopy | null;
   } | null>(null);
@@ -86,8 +88,10 @@ export function FindWithFaceId({
     try {
       const r = await findAccountWithFaceId();
       setFound(r);
-      setStep("lock");
+      setLocked(r.locked);
+      setStep(r.locked ? "done" : "lock");
       onFound?.();
+      if (r.locked) onDone?.();
     } catch (e) {
       setError((e as Error).message);
       setStep("idle");

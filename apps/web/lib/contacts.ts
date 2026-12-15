@@ -22,6 +22,7 @@ interface SentRecord {
   at: string;
   toName?: string;
   toAddress?: string;
+  phase?: string;
 }
 
 /** People you've paid via their request, most-recent first, one row per person. */
@@ -35,6 +36,7 @@ export function loadContacts(): Contact[] {
   const byAddress = new Map<string, Contact>();
   for (const rec of Object.values(all)) {
     if (!rec.toAddress || !rec.toName) continue; // only direct pays carry a person + address
+    if (rec.phase === "submitted") continue; // not known to have gone through: nobody was paid yet
     const existing = byAddress.get(rec.toAddress);
     if (!existing) {
       byAddress.set(rec.toAddress, {

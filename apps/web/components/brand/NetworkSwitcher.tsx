@@ -13,9 +13,11 @@
  * account is told so plainly and is never "still on the list"; a check that failed is "we couldn't
  * check", never "not approved", and an earlier answer stays on screen with its age.
  */
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../lib/wallet";
 import { shortAddress } from "../../lib/account-label";
+import { wasOnRealMoney } from "../../lib/network";
 import { checkedAgo, standingCopy } from "../../lib/pilot-access";
 import { MoneyCard } from "./MoneyCard";
 
@@ -26,6 +28,9 @@ const accent = "inline-flex h-10 items-center rounded-full border border-money p
 export function NetworkSwitcher() {
   const { account, network, pilotStanding, pilotUsed, pilotLimit, pilotStale, pilotCheckedAt, recheckPilot, switchNetwork } = useWallet();
   const onMainnet = network === "public";
+  // Read after mount: it lives in this device's storage, which the server's render cannot see.
+  const [beenThere, setBeenThere] = useState(false);
+  useEffect(() => setBeenThere(wasOnRealMoney()), []);
   const short = account ? shortAddress(account.address) : "";
   const left = pilotLimit !== null && pilotUsed !== null ? Math.max(0, pilotLimit - pilotUsed) : null;
   const words = standingCopy(pilotStanding, { short, left, limit: pilotLimit });
@@ -78,6 +83,13 @@ export function NetworkSwitcher() {
             Ask to join
           </Link>
         ) : null}
+        {/* Not on the list, and it has been on real money: somebody sent this phone some. Receiving,
+            cashing out and taking links back need no approval, so the way back is always here. */}
+        {!onMainnet && beenThere && pilotStanding !== "approved" && pilotStanding !== "open" && pilotStanding !== "no-sends" && (
+          <button onClick={() => switchNetwork("public")} className={secondary}>
+            Switch to real money
+          </button>
+        )}
       </div>
     </MoneyCard>
   );

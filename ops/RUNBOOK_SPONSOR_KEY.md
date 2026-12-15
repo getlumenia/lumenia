@@ -283,8 +283,9 @@ each rotation's `SetOptions`, and the drain in step 3.
 - Sponsor float: keep <= a few days of expected fee spend; top up from treasury on a schedule.
   The per-day fee budget (`MAX_DAY_FEE_XLM`, lib/caps.ts) bounds what one day can spend in fees:
   each request counts its bid until the network decides it, then what the ledger charged (nothing
-  for a transaction that never reached a ledger, a failed signature included); the watchdog pages
-  at 80 percent of it.
+  for a transaction that never reached a ledger, a failed signature included). The watchdog pages
+  at 75 percent of it, new links are refused from 80 percent on, and the last fifth is left for
+  claims, take-backs and cash-outs.
 - Channel accounts bound per-channel exposure; the anti-drain validator
   (the full `test-antidrain.ts` suite) bounds what a signed tx can even ask for; the relays
   simulate before they pay and refuse a fee above what the invoke needs; Upstash rate-limit

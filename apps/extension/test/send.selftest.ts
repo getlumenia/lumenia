@@ -155,6 +155,7 @@ async function main() {
         sender: opts.signer.publicKey(),
         retrySafeAfter: clock.now + 120_000,
         innerHash: hexId(idSeq++),
+        sequence: String(idSeq),
         expiry: opts.expiry ?? Math.floor(clock.now / 1000) + 7 * 86400,
         group: false,
         amount: opts.amount,
@@ -333,6 +334,9 @@ async function main() {
     { name: "503 with JSON that carries no error sentence", err: relay(503, '{"ok":false}'), code: "uncertain", phase: "uncertain" },
     { name: "400 on testnet, the day's fee budget (raised before the sponsor signs anything)", err: relay(400, '{"error":"today\'s sponsor fee budget is spent; try again tomorrow"}'), code: "day-limit", phase: "failed", text: /tomorrow/ },
     { name: "400 on real money, the day's fee budget", cfg: MAIN, err: relay(400, '{"error":"today\'s sponsor fee budget is spent; try again tomorrow"}'), code: "day-limit", phase: "failed" },
+    { name: "400 on testnet, a transaction past its own deadline (read before anything else)", err: relay(400, '{"error":"that transaction has expired; build and sign it again"}'), code: "sponsor-refused", phase: "failed", text: /took too long.*hasn't moved.*clock/ },
+    { name: "400 on testnet, one a clock days ahead made valid for days", err: relay(400, '{"error":"that transaction stays valid for too long; check this device\'s date and time, then build and sign it again"}'), code: "clock-wrong", phase: "failed", text: /clock is wrong.*hasn't moved.*automatic/ },
+    { name: "400 on testnet, a transaction the named account did not sign", err: relay(400, '{"error":"that transaction is not signed by the account it names"}'), code: "sponsor-refused", phase: "failed", text: /Nothing moved/ },
     { name: "400 on testnet, the shared daily cap (a stated refusal, before the submit)", err: relay(400, '{"error":"canary cap: daily escrow cap of 50 USDC reached; try again tomorrow"}'), code: "sponsor-refused", phase: "failed", text: /limit for today is reached\. Nothing moved/ },
     { name: "400 on real money, the shared daily cap", cfg: MAIN, err: relay(400, '{"error":"canary cap: daily escrow cap of 50 USDC reached; try again tomorrow"}'), code: "sponsor-refused", phase: "failed", text: /limit for today is reached\. Nothing moved/ },
     { name: "400 on real money, the per-link cap", cfg: MAIN, err: relay(400, '{"error":"canary cap: amount 5.5 USDC exceeds the per-drop cap of 5 USDC"}'), code: "over-cap", phase: "failed" },
@@ -423,6 +427,7 @@ async function main() {
     ["the escrow's limit on one link (#17, LumenDrop 0.4.0)", new Error("deposit simulation failed: HostError: Error(Contract, #17)"), "link-limit"],
     ["the escrow's limit on all open links (#18)", new Error("deposit simulation failed: HostError: Error(Contract, #18)"), "escrow-limit"],
     ["the escrow is paused (#1000)", new Error("deposit simulation failed: HostError: Error(Contract, #1000)"), "halted"],
+    ["a closing time counted from a clock that is wrong (#12)", new Error("deposit simulation failed: HostError: Error(Contract, #12)"), "clock-wrong"],
     // The host prints the event log after the error, and the log repeats other contracts' errors.
     ["the limit, with another contract error further down the log", new Error("deposit simulation failed: HostError: Error(Contract, #17)\nEvent log:\n0: Error(Contract, #10)"), "link-limit"],
     ["a simulation that ran out of balance (#10)", new Error("deposit simulation failed: HostError: Error(Contract, #10)"), "not-enough-money"],
@@ -641,7 +646,7 @@ async function main() {
     ["left empty", "", "", ""],
     ["only spaces", "   ", "", ""],
     ["with spaces around it", "  Ayse  ", "Ayse", "Ayse"],
-    ["sixty characters long", "x".repeat(60), "x".repeat(40), "x".repeat(40)],
+    ["longer than a claim screen prints", "x".repeat(60), "x".repeat(24), "x".repeat(24)],
   ];
   for (const [what, typed, linkName, recordName] of fromRows) {
     const rig = makeRig();
@@ -649,7 +654,7 @@ async function main() {
     const sealedLink = [...rig.sealed.values()][0] ?? "";
     const fragment = sealedLink.split("#")[1] ?? "";
     ok(
-      `a sender name ${what}: createLink gets ${linkName.length > 10 ? "the first forty characters" : JSON.stringify(linkName)}, the record keeps ${recordName ? "the trimmed name" : "nothing"}`,
+      `a sender name ${what}: createLink gets ${linkName.length > 10 ? "the part a claim screen prints" : JSON.stringify(linkName)}, the record keeps ${recordName ? "the trimmed name" : "nothing"}`,
       rig.creates[0]!.from === linkName && rig.puts[0]!.from === recordName,
     );
     ok(
@@ -732,7 +737,7 @@ async function main() {
 
   await fresh();
   const first = await pilot.pilotStatus(PUB, { now: T0 });
-  ok("the first ask goes to the MAINNET sponsor's /pilot-status with the public key, as a plain GET", asks.length === 1 && asks[0]!.url === `${MAIN_URL}/pilot-status?pubkey=${encodeURIComponent(PUB)}` && asks[0]!.init === undefined, asks[0]?.url);
+  ok("the first ask goes to the MAINNET sponsor's /pilot-status with the public key, as a plain GET", asks.length === 1 && asks[0]!.url === `${MAIN_URL}/pilot-status?pubkey=${encodeURIComponent(PUB)}` && same(Object.keys(asks[0]!.init ?? {}), ["signal"]), asks[0]?.url); // the signal is this browser's own time limit
   ok("  ...the answer is read field by field and stamped", same(first, { pilot: true, approved: true, state: "approved", used: 2, limit: 5, revoked: false, at: T0 }));
   ok("  ...and kept in the session under the account's own key", same(await fake.session.get(storage.K.pilot(PUB)), first) && same(await pilot.cachedPilot(PUB), first));
   await pilot.pilotStatus(PUB, { now: T0 + 59_999 });

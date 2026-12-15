@@ -31,11 +31,12 @@ export async function collectIncoming(opts: {
   const server = failoverHorizon(HORIZON_URL);
   const me = opts.signer.publicKey();
   const acc = await server.loadAccount(me);
-  const inner = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
-    .addOperation(Operation.claimClaimableBalance({ balanceId: opts.balanceId }))
-    .setTimeout(180)
-    .build();
-  await opts.signer.sign(inner);
+  const inner = await opts.signer.sign(
+    new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
+      .addOperation(Operation.claimClaimableBalance({ balanceId: opts.balanceId }))
+      .setTimeout(180)
+      .build(),
+  );
 
   const res = await fetch(`${opts.sponsorUrl.replace(/\/$/, "")}/feebump`, {
     method: "POST",

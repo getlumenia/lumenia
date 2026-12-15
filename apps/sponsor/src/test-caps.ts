@@ -22,6 +22,7 @@ import {
   type Transaction,
   xdr,
 } from "@stellar/stellar-sdk";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import * as capsModule from "./lib/caps.js";
 import {
   accountDayKey,
@@ -49,17 +50,23 @@ import {
   type CapVerdict,
   type FeeBudget,
   type OnboardingBudget,
+  valueInFeeBudget,
 } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
 import { makeConfig } from "./lib/config.js";
 import { createAccountHandler } from "./lib/create-account.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { payoutHandler } from "./lib/payout.js";
+import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { sendLinkHandler } from "./lib/send.js";
+import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
-import { setLedgerRecheckMsForTests } from "./lib/stellar.js";
+import { isFailedOnLedger, isSubmitUnconfirmed, setLedgerRecheckMsForTests } from "./lib/stellar.js";
+import { __resetDayCountsForTests, dayCountKey } from "./lib/day-count.js";
+import { MAX_DAY_EXITS_PER_ACCOUNT } from "./lib/exit-budget.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { sweepHandler } from "./lib/sweep.js";
+import worker from "./worker.js";
 
 let pass = 0,
   fail = 0;
@@ -84,15 +91,31 @@ const FAKE_KV_URL = "https://fake-kv.test";
  */
 function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
   const store = new Map<string, bigint | string>();
+  const sets = new Map<string, Set<string>>();
   const calls: string[] = [];
   const pipelines: string[][][] = [];
   process.env.KV_REST_API_URL = FAKE_KV_URL;
   process.env.KV_REST_API_TOKEN = "t";
-  const run = (cmd: string[]): { result: unknown } => {
+  const setAt = (key: string) => sets.get(key) ?? sets.set(key, new Set()).get(key)!;
+  const run = (cmd: string[]): Reply => {
     const [op, key, ...args] = cmd;
     switch (op) {
       case "EXPIRE":
-        return { result: store.has(key!) ? 1 : 0 };
+        return { result: store.has(key!) || sets.has(key!) ? 1 : 0 };
+      case "SADD": {
+        const before = setAt(key!).size;
+        return { result: setAt(key!).add(args[0]!).size - before };
+      }
+      case "SREM":
+        return { result: setAt(key!).delete(args[0]!) ? 1 : 0 };
+      case "SCARD":
+        return { result: setAt(key!).size };
+      case "INCR":
+      case "DECR": {
+        const next = BigInt(store.get(key!) ?? 0n) + (op === "INCR" ? 1n : -1n);
+        store.set(key!, next);
+        return { result: Number(next) };
+      }
       case "INCRBY": {
         const next = BigInt(store.get(key!) ?? 0n) + BigInt(args[0]!);
         store.set(key!, next);
@@ -104,18 +127,9 @@ function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
         store.set(key!, args[0]!);
         return { result: "OK" };
       }
-      case "EVAL": {
-        // The one script caps.ts sends: the fenced release of an onboarding slot (KEYS[1] marker,
-        // KEYS[2] and KEYS[3] the counters, ARGV[1] the releasing request's token).
-        const [, numKeys, ...rest] = cmd.slice(1);
-        const keys = rest.slice(0, Number(numKeys));
-        const argv = rest.slice(Number(numKeys));
-        if (!/redis\.call\('get', KEYS\[1\]\) == ARGV\[1\]/.test(key!) || keys.length !== 3) throw new Error("unexpected EVAL script");
-        if (store.get(keys[0]!) !== argv[0]) return { result: 0 };
-        store.delete(keys[0]!);
-        for (const k of keys.slice(1)) store.set(k, BigInt(store.get(k) ?? 0n) - 1n);
-        return { result: 1 };
-      }
+      case "EVAL":
+        // The scripts, read as they are sent: the release of an onboarding slot, a reservation and its give-back.
+        return answerEval(cmd.slice(1), { get: (k) => (store.has(k) ? String(store.get(k)) : null), run });
       case "GET": {
         const v = store.get(key!);
         return { result: v == null ? null : String(v) };
@@ -161,7 +175,7 @@ function installFakeKv(opts: { fail?: boolean; hang?: boolean } = {}) {
     process.env.KV_REST_API_TOKEN = "t";
     globalThis.fetch = fakeFetch;
   };
-  return { store, calls, pipelines, reinstall, hooks };
+  return { store, sets, calls, pipelines, reinstall, hooks };
 }
 
 function clearKv() {
@@ -251,7 +265,7 @@ async function main() {
     !(await checkCaps(usdc(1), { ...CAPS, failClosed: true })).ok,
   );
 
-  console.log("[5b] a store that accepts the request and never answers: the same split, decided within the store deadline");
+  console.log("[5b] a store that accepts the request and never answers: the same split, decided within the store's deadlines");
   installFakeKv({ hang: true });
   {
     // Node's AbortSignal.timeout timer does not hold the event loop open (a Worker request does).
@@ -272,8 +286,8 @@ async function main() {
     );
     check("the fee-day reading says unreadable rather than zero", fees.spentStroops === null && fees.used === null);
     check(
-      `all three were decided at the deadline (${STORE_TIMEOUT_MS} ms), not before and not at the platform's timeout`,
-      took >= STORE_TIMEOUT_MS - 100 && took < STORE_TIMEOUT_MS + 1_500,
+      `all three were decided after two deadlines at most (${STORE_TIMEOUT_MS} ms for the count, as long again to give it back), not at the platform's timeout`,
+      took >= STORE_TIMEOUT_MS - 100 && took < 2 * STORE_TIMEOUT_MS + 1_500,
       `${took} ms`,
     );
   }
@@ -371,6 +385,12 @@ async function main() {
   check(
     "both refusals read as a deliberate stop, with a time to come back",
     [overSource.reason, fourth.reason].every((r) => /paused/.test(r ?? "") && /try again tomorrow/.test(r ?? "")),
+  );
+  check(
+    "word for word, since that screen tells the two apart by their text",
+    overSource.reason === "new accounts from this connection are paused for today: its limit of 2 is reached; try again tomorrow" &&
+      /^new accounts are paused for today: the limit of \d+ a day is reached; try again tomorrow$/.test(fourth.reason ?? ""),
+    fourth.reason,
   );
   check(
     "A DIFFERENT SOURCE IS STILL SERVED — exhausting one caller refuses nobody else",
@@ -997,7 +1017,7 @@ async function main() {
 
   /* THE PER-SENDER DAY CAP. The day cap is the sponsor's blast radius; this one is fairness inside
      it: one wallet, or one client looping on a bug, cannot take the whole day from everybody else.
-     Reserved in the same pipeline as the day counter, released with it. */
+     Reserved in the same script as the day counter, released with it. */
   console.log("[13] per-sender day cap: one sender at the limit is refused while another is served");
   const SENDER_A = Keypair.random().publicKey();
   const SENDER_B = Keypair.random().publicKey();
@@ -1006,11 +1026,13 @@ async function main() {
   const senderKv = installFakeKv();
   const dayTotal = () => (senderKv.store.get(dayKey(NOW)) as bigint | undefined) ?? 0n;
   const senderTotal = (pk: string) => (senderKv.store.get(senderDayKey(NOW, pk)) as bigint | undefined) ?? 0n;
+  const counts = (c: string[]) => c[1] === RESERVE_SCRIPT;
+  const givesBack = (c: string[]) => c[0] === "EVAL" && !counts(c);
   const a1 = await checkCaps(usdc(20), CAPS_S, NOW, SENDER_A);
   check("sender A's first 20 is reserved on both counters", a1.ok && dayTotal() === usdc(20) && senderTotal(SENDER_A) === usdc(20));
   check(
-    "both counters moved in ONE pipeline (two INCRBY pairs, one round trip)",
-    senderKv.pipelines.at(-1)!.filter((c) => c[0] === "INCRBY").length === 2,
+    "both counters moved in ONE command, a script that names them both",
+    senderKv.pipelines.at(-1)!.length === 1 && counts(senderKv.pipelines.at(-1)![0]!) && [dayKey(NOW), senderDayKey(NOW, SENDER_A)].every((k) => senderKv.pipelines.at(-1)![0]!.includes(k)),
   );
   check("A's 5 fills their 25 and is still allowed", (await checkCaps(usdc(5), CAPS_S, NOW, SENDER_A)).ok);
   const aOver = await checkCaps(usdc(1), CAPS_S, NOW, SENDER_A);
@@ -1025,6 +1047,21 @@ async function main() {
   await a1.release!(); // A's first send failed on-chain
   check("release gives BOTH counters back", dayTotal() === usdc(25) && senderTotal(SENDER_A) === usdc(5));
   check("so A can send again inside their share", (await checkCaps(usdc(20), CAPS_S, NOW, SENDER_A)).ok && senderTotal(SENDER_A) === usdc(25));
+  // The store counts, and its answer is lost on the way back.
+  const before = [dayTotal(), senderTotal(SENDER_C)].join();
+  const loseAnswersTo = (which: (c: string[]) => boolean) => (cmds: string[][]) => {
+    if (cmds.some(which)) throw new Error("connection lost");
+  };
+  senderKv.hooks.afterPipeline = loseAnswersTo(counts);
+  const lost = [await checkCaps(usdc(2), { ...CAPS_S, failClosed: true }, NOW, SENDER_C), await checkCaps(usdc(2), CAPS_S, NOW, SENDER_C)];
+  check("a lost answer refuses where the caps fail closed and allows where they fail open", !lost[0]!.ok && lost[1]!.ok, lost[0]!.reason);
+  check("and neither leaves its dollars in the day or in the sender's share", [dayTotal(), senderTotal(SENDER_C)].join() === before, `${[dayTotal(), senderTotal(SENDER_C)].join()}, was ${before}`);
+  senderKv.hooks.afterPipeline = undefined;
+  const c2 = await checkCaps(usdc(2), CAPS_S, NOW, SENDER_C);
+  senderKv.hooks.afterPipeline = loseAnswersTo(givesBack);
+  await c2.release!();
+  senderKv.hooks.afterPipeline = undefined;
+  check("a release whose answer is lost is made once, not twice", [dayTotal(), senderTotal(SENDER_C)].join() === before, `${[dayTotal(), senderTotal(SENDER_C)].join()}, was ${before}`);
   const cOver = await checkCaps(usdc(10), CAPS_S, NOW, SENDER_C);
   check("the day cap still binds a sender under their own limit (55 of 50)", !cOver.ok && /daily escrow cap/.test(cOver.reason ?? ""), cOver.reason);
   check("and that refusal gave both counters back too", dayTotal() === usdc(45) && senderTotal(SENDER_C) === 0n);
@@ -1116,13 +1153,16 @@ async function main() {
     },
   };
   const noHorizon = {} as unknown as Horizon.Server;
-  const buildTx = (sourcePub: string, ops: xdr.Operation[]): Transaction => {
-    const b = new TransactionBuilder(new Account(sourcePub, "123456789"), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET });
+  /** Signed by its source, as every client sends it: an unsigned one is refused first (lib/client-signed.ts). */
+  const buildTx = (source: Keypair, ops: xdr.Operation[], sequence = 123456789): Transaction => {
+    const b = new TransactionBuilder(new Account(source.publicKey(), String(sequence)), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET });
     for (const op of ops) b.addOperation(op);
-    return b.setTimeout(180).build();
+    const tx = b.setTimeout(180).build();
+    tx.sign(source);
+    return tx;
   };
-  const claimXdr = buildTx(recipient.publicKey(), [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
-  const sendXdr = buildTx(sender.publicKey(), [
+  const claimTx = (n = 0) => buildTx(recipient, [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })], n).toXDR();
+  const sendXdr = buildTx(sender, [
     Operation.beginSponsoringFutureReserves({ sponsoredId: sender.publicKey(), source: sponsor.publicKey() }),
     Operation.createClaimableBalance({
       asset: USDC,
@@ -1135,14 +1175,18 @@ async function main() {
     }),
     Operation.endSponsoringFutureReserves({ source: sender.publicKey() }),
   ]).toXDR();
-  const payoutXdr = buildTx(sender.publicKey(), [
-    Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: sender.publicKey() }),
-  ]).toXDR();
-  const sweepXdr = buildTx(throwaway.publicKey(), [
-    Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "3", source: throwaway.publicKey() }),
-    Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
-    Operation.accountMerge({ destination: home.publicKey(), source: throwaway.publicKey() }),
-  ]).toXDR();
+  const payoutTx = (n = 0) =>
+    buildTx(sender, [Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: sender.publicKey() })], n).toXDR();
+  const sweepTx = (n = 0) =>
+    buildTx(
+      throwaway,
+      [
+        Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "3", source: throwaway.publicKey() }),
+        Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
+        Operation.accountMerge({ destination: home.publicKey(), source: throwaway.publicKey() }),
+      ],
+      n,
+    ).toXDR();
   /** Horizon as /create-account sees it: the recipient does not exist (404), everyone else does. */
   const horizonFor = (seen: string[]) =>
     ({
@@ -1152,12 +1196,15 @@ async function main() {
         return new Account(pub, "7");
       },
     }) as unknown as Horizon.Server;
+  const claim = (envelope: string) => feebumpHandler(noHorizon, config, stubSigner, { xdr: envelope, recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID });
+  const payout = (envelope: string) => payoutHandler(noHorizon, config, stubSigner, { xdr: envelope, senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" });
+  const sweep = (envelope: string) => sweepHandler(noHorizon, config, stubSigner, { xdr: envelope, throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" });
   const routes: Array<{ name: string; bid: bigint; run: () => Promise<unknown> }> = [
-    { name: "/feebump", bid: 2000n, run: () => feebumpHandler(noHorizon, config, stubSigner, { xdr: claimXdr, recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID }) },
+    { name: "/feebump", bid: 2000n, run: () => claim(claimTx()) },
     { name: "/send-link", bid: 4000n, run: () => sendLinkHandler(noHorizon, config, stubSigner, { xdr: sendXdr, senderPublicKey: sender.publicKey() }) },
-    { name: "/payout", bid: 2000n, run: () => payoutHandler(noHorizon, config, stubSigner, { xdr: payoutXdr, senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" }) },
-    { name: "/sweep", bid: 4000n, run: () => sweepHandler(noHorizon, config, stubSigner, { xdr: sweepXdr, throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }) },
-    { name: "/create-account (sponsor path)", bid: 400n, run: () => createAccountHandler(horizonFor([]), config, stubSigner, { recipientPublicKey: recipient.publicKey() }) },
+    { name: "/payout", bid: 2000n, run: () => payout(payoutTx()) },
+    { name: "/sweep", bid: 4000n, run: () => sweep(sweepTx()) },
+    { name: "/create-account (sponsor path)", bid: 4000n, run: () => createAccountHandler(horizonFor([]), config, stubSigner, { recipientPublicKey: recipient.publicKey() }) },
   ];
   const outcome = async (run: () => Promise<unknown>): Promise<string> => {
     try {
@@ -1196,6 +1243,52 @@ async function main() {
     check(`${route.name}: the signer threw, nothing was signed, so the bid came back`, (openKv.store.get(todayFeeKey) ?? 0n) === 0n, `${openKv.store.get(todayFeeKey)}`);
   }
   storeAtSign = null;
+  /* The last fifth of the day is kept for getting money out: at four fifths a new link is refused
+     and every route that gives people their money still runs. */
+  const fourFifths = (testnetBudget * 4n) / 5n;
+  for (const route of routes) {
+    const kv = installFakeKv();
+    kv.store.set(todayFeeKey, fourFifths);
+    const got = await outcome(route.run);
+    const expected = route.name === "/send-link" ? "fee-refused" : "signed";
+    check(`${route.name}: with four fifths of the day spent, ${expected === "signed" ? "still runs: money out" : "refused: money in"}`, got === expected, got);
+  }
+  /* One account's own share of the day, on the three ways out that are open to everybody. It counts
+     signed transactions, not requests: a landed one is public, and whoever posts copies of it must
+     not be able to close the account's way out. */
+  const exits: Array<{ name: string; account: string; tx: (n: number) => string; post: (envelope: string) => Promise<unknown> }> = [
+    { name: "/feebump", account: recipient.publicKey(), tx: claimTx, post: claim },
+    { name: "/payout", account: sender.publicKey(), tx: payoutTx, post: payout },
+    { name: "/sweep", account: throwaway.publicKey(), tx: sweepTx, post: sweep },
+  ];
+  for (const { name, account, tx, post } of exits) {
+    const sentence = `other: this account has used today's ${MAX_DAY_EXITS_PER_ACCOUNT} free transactions; try again tomorrow`;
+    const key = dayCountKey("exits", Date.now(), account);
+    /** The account's day, posted through the route: what each of these transactions was answered. */
+    const spend = async (from: number, to: number): Promise<string[]> => {
+      const answers: string[] = [];
+      for (let n = from; n < to; n++) answers.push(await outcome(() => post(tx(n))));
+      return answers;
+    };
+    const kv = installFakeKv();
+    const landed = tx(0);
+    const copies: string[] = [];
+    for (let i = 0; i <= MAX_DAY_EXITS_PER_ACCOUNT; i++) copies.push(await outcome(() => post(landed)));
+    check(`${name}: ${copies.length} copies of one transaction take one place of the account's day`, copies.every((c) => c === "signed") && kv.sets.get(key)?.size === 1, `${kv.sets.get(key)?.size} counted`);
+    const rest = await spend(1, MAX_DAY_EXITS_PER_ACCOUNT);
+    const feesBefore = kv.store.get(todayFeeKey) ?? 0n;
+    const [over] = await spend(MAX_DAY_EXITS_PER_ACCOUNT, MAX_DAY_EXITS_PER_ACCOUNT + 1);
+    check(`${name}: ${MAX_DAY_EXITS_PER_ACCOUNT} different ones run, and the next is refused in words`, rest.every((a) => a === "signed") && over === sentence, `${rest.filter((a) => a !== "signed").length} refused early, then ${over}`);
+    check(`${name}: the refused one charged no fee and is not counted`, (kv.store.get(todayFeeKey) ?? 0n) === feesBefore && kv.sets.get(key)?.size === MAX_DAY_EXITS_PER_ACCOUNT);
+    check(`${name}: on a full day, one that already has its place is not refused`, (await outcome(() => post(landed))) === "signed");
+    __resetDayCountsForTests();
+    installFakeKv({ fail: true });
+    check(`${name}: a counter that cannot be read never closes the way out`, (await outcome(() => post(landed))) === "signed");
+    await outcome(() => post(landed));
+    const alone = await spend(1, MAX_DAY_EXITS_PER_ACCOUNT + 1);
+    check(`${name}: and the isolate's own count reads copies the same way`, alone.slice(0, -1).every((a) => a === "signed") && alone.at(-1) === sentence, `${alone.filter((a) => a === "signed").length} of ${alone.length} ran, then ${alone.at(-1)}`);
+  }
+  check("four fifths of mainnet's 15 XLM is 12", valueInFeeBudget(feeBudgetFromEnv("mainnet")).maxDayFeeStroops === 120_000_000n);
   // /send-link also reserves escrow: a fee refusal is a pre-submit fault, so that reservation goes back.
   const sendKv = installFakeKv();
   sendKv.store.set(todayFeeKey, testnetBudget);
@@ -1209,13 +1302,14 @@ async function main() {
   );
   // A transaction the guard refuses never reaches the charge: the counter stays empty.
   const guardKv = installFakeKv();
-  const badClaim = await outcome(() => feebumpHandler(noHorizon, config, stubSigner, { xdr: claimXdr, recipientPublicKey: recipient.publicKey(), balanceId: "00000000" + "cd".repeat(32) }));
+  const badClaim = await outcome(() => feebumpHandler(noHorizon, config, stubSigner, { xdr: claimTx(), recipientPublicKey: recipient.publicKey(), balanceId: "00000000" + "cd".repeat(32) }));
   check("a transaction the anti-drain guard refuses is never charged", /other: anti-drain/.test(badClaim) && !guardKv.store.has(todayFeeKey), badClaim);
   // The channel path: charged before ANY signature; a refusal is a refusal, not a channel fault.
   const seen: string[] = [];
   let leaseReleases = 0;
   const channels = {
     enabled: true,
+    publicKeys: () => [channel.publicKey()],
     lease: async () => ({ publicKey: channel.publicKey(), keypair: channel, release: async () => void leaseReleases++ }),
   } as unknown as ChannelManager;
   const chanKv = installFakeKv();
@@ -1240,12 +1334,12 @@ async function main() {
   const chanSigned = await outcome(() => createAccountHandler(horizonFor([]), config, recordingSigner, { recipientPublicKey: recipient.publicKey() }, channels));
   check(
     "/create-account (channel path): the sandwich fee is in the counter BEFORE the sponsor is asked to sign",
-    chanSigned === "signed" && feeAtSign[0] === 400n,
+    chanSigned === "signed" && feeAtSign[0] === 4000n,
     `${chanSigned}, ${feeAtSign.join("/")}`,
   );
   check(
     "a signer failure on the channel path gives that charge back before the sponsor path charges its own: one onboarding, counted once",
-    feeAtSign.length === 2 && feeAtSign[1] === 400n && (chanOpenKv.store.get(todayFeeKey) ?? 0n) === 0n,
+    feeAtSign.length === 2 && feeAtSign[1] === 4000n && (chanOpenKv.store.get(todayFeeKey) ?? 0n) === 0n,
     `${feeAtSign.join("/")}, counter ${chanOpenKv.store.get(todayFeeKey)}`,
   );
 
@@ -1282,6 +1376,7 @@ async function main() {
     let lookups = 0;
     const horizonAnswering = (answer: () => unknown, lookup?: () => unknown) =>
       ({
+        checkMemoRequired: async () => {},
         submitTransaction: async () => answer(),
         transactions: () => ({
           transaction: () => ({
@@ -1308,29 +1403,33 @@ async function main() {
       });
     };
     const claim = (h: Horizon.Server) =>
-      feebumpHandler(h, config, realSigner, { xdr: claimXdr, recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID });
-    const cases: Array<{ name: string; answer: () => unknown; lookup?: () => unknown; counted: bigint; unconfirmed?: boolean }> = [
+      feebumpHandler(h, config, realSigner, { xdr: claimTx(), recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID });
+    /** `onLedger`: the refusal says that the transaction was included, or may have been (FailedOnLedgerError). */
+    const cases: Array<{ name: string; answer: () => unknown; lookup?: () => unknown; counted: bigint; unconfirmed?: boolean; onLedger?: boolean }> = [
       { name: "SUCCESS: counted at the ledger's fee_charged (200 of the 2000 bid)", answer: () => ({ hash: "ab".repeat(32), ledger: 7, result_xdr: result("txSuccess", 200) }), counted: 200n },
       { name: "refused while validating (txBadSeq): the whole bid comes back", answer: rejected(400, result("txBadSeq", 100)), counted: 0n },
       { name: "a fee-bump whose INNER was refused while validating (inner txBadSeq): the whole bid comes back", answer: rejected(400, result("innerBadSeq", 200)), counted: 0n },
-      { name: "txFailed and the ledger unreadable: counted at the result's fee, never below it", answer: rejected(400, result("txFailed", 300)), counted: 300n },
-      { name: "a fee-bump whose inner FAILED, ledger unreadable: counted at the result's fee", answer: rejected(400, result("innerFailed", 250)), counted: 250n },
+      { name: "txFailed and the ledger unreadable: counted at the result's fee, never below it", answer: rejected(400, result("txFailed", 300)), counted: 300n, onLedger: true },
+      { name: "a fee-bump whose inner FAILED, ledger unreadable: counted at the result's fee", answer: rejected(400, result("innerFailed", 250)), counted: 250n, onLedger: true },
       { name: "txFailed that the ledger does NOT know (core refused a malformed op while validating): the whole bid comes back", answer: rejected(400, result("txFailed", 300)), lookup: notFound, counted: 0n },
-      { name: "txFailed that the ledger DID include: counted at the ledger's fee_charged", answer: rejected(400, result("txFailed", 300)), lookup: () => ({ fee_charged: "200" }), counted: 200n },
-      { name: "txFailed whose FIRST lookup 404s (an instance a ledger behind), the second finds it: counted at the ledger's fee", answer: rejected(400, result("txFailed", 300)), lookup: lagging(), counted: 200n },
+      { name: "txFailed that the ledger DID include: counted at the ledger's fee_charged", answer: rejected(400, result("txFailed", 300)), lookup: () => ({ fee_charged: "200" }), counted: 200n, onLedger: true },
+      { name: "txFailed whose FIRST lookup 404s (an instance a ledger behind), the second finds it: counted at the ledger's fee", answer: rejected(400, result("txFailed", 300)), lookup: lagging(), counted: 200n, onLedger: true },
       { name: "a Horizon 400 with no result at all (it never reached core): the whole bid comes back", answer: rejected(400), counted: 0n },
       { name: "a 504 (undecided): the whole bid stays, and the answer is an unconfirmed submit", answer: rejected(504), counted: 2000n, unconfirmed: true },
     ];
     for (const c of cases) {
       const kvH = installFakeKv();
       let unconfirmed = false;
+      let onLedger = false;
       lookups = 0;
       try {
         await claim(horizonAnswering(c.answer, c.lookup));
       } catch (e) {
-        unconfirmed = (e as { submitUnconfirmed?: boolean }).submitUnconfirmed === true;
+        unconfirmed = isSubmitUnconfirmed(e);
+        onLedger = isFailedOnLedger(e);
       }
       check(`/feebump ${c.name}`, (kvH.store.get(todayFeeKey) ?? 0n) === c.counted && unconfirmed === (c.unconfirmed ?? false), `${kvH.store.get(todayFeeKey)}`);
+      check(`  and the error ${c.onLedger ? "says that the ledger may have it" : "does not say that the ledger has it"}`, onLedger === (c.onLedger ?? false));
       if (c.lookup === notFound) check("  and 'never included' took TWO 404s, one ledger apart, never one", lookups === 2, `${lookups} lookups`);
     }
     // The sweep junk of the review: a never-funded throwaway is refused while validating
@@ -1347,20 +1446,20 @@ async function main() {
       ext: new xdr.TransactionResultExt(0),
     }).toXDR("base64");
     for (let i = 0; i < 25; i++) {
-      await sweepHandler(horizonAnswering(rejected(400, noAccount)), config, realSigner, { xdr: sweepXdr, throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }).catch(() => {});
+      await sweepHandler(horizonAnswering(rejected(400, noAccount)), config, realSigner, { xdr: sweepTx(), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }).catch(() => {});
     }
     check("25 junk /sweep posts from a never-funded account leave the fee counter at 0 (was 100,000)", (junkKv.store.get(todayFeeKey) ?? 0n) === 0n, `${junkKv.store.get(todayFeeKey)}`);
     // The review's sweep junk: a sweep INTO ITSELF (and a zero payment) is malformed, refused by core
     // while validating with txFAILED; it never reaches the charge now, and nothing is counted.
     const selfKv = installFakeKv();
-    const selfSweep = buildTx(throwaway.publicKey(), [
+    const selfSweep = buildTx(throwaway, [
       Operation.payment({ destination: throwaway.publicKey(), asset: USDC, amount: "3", source: throwaway.publicKey() }),
       Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
       Operation.accountMerge({ destination: throwaway.publicKey(), source: throwaway.publicKey() }),
     ]).toXDR();
     const intoSelf = await outcome(() => sweepHandler(horizonAnswering(rejected(400, result("txFailed", 400))), config, realSigner, { xdr: selfSweep, throwawayPublicKey: throwaway.publicKey(), homePublicKey: throwaway.publicKey(), amount: "3" }));
     check("a sweep into itself is refused by the validator before any charge", /home must differ from the throwaway/.test(intoSelf) && !selfKv.store.has(todayFeeKey), intoSelf);
-    const zeroSweep = buildTx(throwaway.publicKey(), [
+    const zeroSweep = buildTx(throwaway, [
       Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "0.0000001", source: throwaway.publicKey() }),
       Operation.changeTrust({ asset: USDC, limit: "0", source: throwaway.publicKey() }),
       Operation.accountMerge({ destination: home.publicKey(), source: throwaway.publicKey() }),
@@ -1378,16 +1477,19 @@ async function main() {
        (base x (ops + 1) + R) and the anti-drain policy never reads that field, so a claim declaring
        14 XLM had the sponsor bid 140,002,000 stroops (a review did). Every classic route now refuses
        a bid other than its own nominal one, before the charge and the signature; a negative R too. */
-    const declaringR = (xdrStr: string, r: number): string => {
+    const declaringR = (xdrStr: string, r: number, source: Keypair): string => {
       const env = xdr.TransactionEnvelope.fromXDR(xdrStr, "base64");
       env.v1().tx().ext(new xdr.TransactionExt(1, new SorobanDataBuilder().setResourceFee(r).build()));
-      return env.toXDR("base64");
+      env.v1().signatures([]);
+      const tx = TransactionBuilder.fromXDR(env.toXDR("base64"), Networks.TESTNET) as Transaction;
+      tx.sign(source); // the declaration is the client's own, so its signature covers it
+      return tx.toXDR();
     };
     for (const r of [140_000_000, -1_000]) {
       const routes: Array<{ name: string; run: (signer: SponsorSigner) => Promise<unknown> }> = [
-        { name: "/feebump", run: (s) => feebumpHandler(noHorizon, config, s, { xdr: declaringR(claimXdr, r), recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID }) },
-        { name: "/payout", run: (s) => payoutHandler(noHorizon, config, s, { xdr: declaringR(payoutXdr, r), senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" }) },
-        { name: "/sweep", run: (s) => sweepHandler(noHorizon, config, s, { xdr: declaringR(sweepXdr, r), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }) },
+        { name: "/feebump", run: (s) => feebumpHandler(noHorizon, config, s, { xdr: declaringR(claimTx(), r, recipient), recipientPublicKey: recipient.publicKey(), balanceId: BALANCE_ID }) },
+        { name: "/payout", run: (s) => payoutHandler(noHorizon, config, s, { xdr: declaringR(payoutTx(), r, sender), senderPublicKey: sender.publicKey(), destination: exchange.publicKey(), amount: "5" }) },
+        { name: "/sweep", run: (s) => sweepHandler(noHorizon, config, s, { xdr: declaringR(sweepTx(), r, throwaway), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home.publicKey(), amount: "3" }) },
       ];
       for (const route of routes) {
         const rKv = installFakeKv();
@@ -1414,7 +1516,33 @@ async function main() {
     installFakeKv();
     const asRecipient = await outcome(() => createAccountHandler(horizonFor([]), split, kmsSigner, { recipientPublicKey: kmsKey.publicKey() }));
     check("/create-account refuses the signing key's address as the recipient", /recipient must differ from the sponsor/.test(asRecipient), asRecipient);
-    const kmsSend = buildTx(kmsKey.publicKey(), [
+    // A leased channel signs as the source, so a sandwich for that channel would need nobody else.
+    leaseReleases = 0;
+    const asChannel = await outcome(() => createAccountHandler(horizonFor([]), config, stubSigner, { recipientPublicKey: channel.publicKey() }, channels));
+    check("and a channel's address, before any channel is leased", /recipient must differ from the sponsor/.test(asChannel) && leaseReleases === 0, asChannel);
+    {
+      const slotsKv = installFakeKv();
+      Object.assign(process.env, { SPONSOR_SECRET: sponsor.secret(), USDC_ISSUER: issuer.publicKey(), CHANNEL_SECRETS: channel.secret() });
+      resetServiceCache();
+      const res = await worker.fetch(
+        new Request("https://sponsor.test/create-account", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.17" },
+          body: JSON.stringify({ recipientPublicKey: channel.publicKey() }),
+        }),
+        {},
+      );
+      const said = String(((await res.json()) as { error?: unknown }).error);
+      check(
+        "through the Worker it is refused before one of the day's accounts is reserved",
+        res.status === 400 && /recipient must differ from the sponsor/.test(said) && ![...slotsKv.store.keys()].some((k) => k.includes(":accounts:")),
+        `${res.status} ${said}; ${[...slotsKv.store.keys()].join(", ") || "no key written"}`,
+      );
+      for (const name of ["SPONSOR_SECRET", "USDC_ISSUER", "CHANNEL_SECRETS"]) delete process.env[name];
+      resetServiceCache();
+      installFakeKv();
+    }
+    const kmsSend = buildTx(kmsKey, [
       Operation.beginSponsoringFutureReserves({ sponsoredId: kmsKey.publicKey(), source: sponsor.publicKey() }),
       Operation.createClaimableBalance({
         asset: USDC,
@@ -1429,17 +1557,17 @@ async function main() {
     ]).toXDR();
     const asSender = await outcome(() => sendLinkHandler(noHorizon, split, kmsSigner, { xdr: kmsSend, senderPublicKey: kmsKey.publicKey() }));
     check("/send-link refuses the signing key's address as the sender (it would move USDC held there)", /sponsor's signing key/.test(asSender), asSender);
-    const kmsPayout = buildTx(kmsKey.publicKey(), [Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: kmsKey.publicKey() })]).toXDR();
+    const kmsPayout = buildTx(kmsKey, [Operation.payment({ destination: exchange.publicKey(), asset: USDC, amount: "5", source: kmsKey.publicKey() })]).toXDR();
     const asPayer = await outcome(() => payoutHandler(noHorizon, split, kmsSigner, { xdr: kmsPayout, senderPublicKey: kmsKey.publicKey(), destination: exchange.publicKey(), amount: "5" }));
     check("/payout refuses it as the sender", /sponsor's signing key/.test(asPayer), asPayer);
-    const kmsSweep = buildTx(kmsKey.publicKey(), [
+    const kmsSweep = buildTx(kmsKey, [
       Operation.payment({ destination: home.publicKey(), asset: USDC, amount: "3", source: kmsKey.publicKey() }),
       Operation.changeTrust({ asset: USDC, limit: "0", source: kmsKey.publicKey() }),
       Operation.accountMerge({ destination: home.publicKey(), source: kmsKey.publicKey() }),
     ]).toXDR();
     const asThrowaway = await outcome(() => sweepHandler(noHorizon, split, kmsSigner, { xdr: kmsSweep, throwawayPublicKey: kmsKey.publicKey(), homePublicKey: home.publicKey(), amount: "3" }));
     check("/sweep refuses it as the throwaway", /sponsor's signing key/.test(asThrowaway), asThrowaway);
-    const kmsClaim = buildTx(kmsKey.publicKey(), [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
+    const kmsClaim = buildTx(kmsKey, [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]).toXDR();
     const asClaimer = await outcome(() => feebumpHandler(noHorizon, split, kmsSigner, { xdr: kmsClaim, recipientPublicKey: kmsKey.publicKey(), balanceId: BALANCE_ID }));
     check("/feebump refuses it as the recipient", /sponsor's signing key/.test(asClaimer), asClaimer);
     // Before the cutover the signer IS the account, and nothing changes for an ordinary sender.

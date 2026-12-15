@@ -40,6 +40,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { failoverFetch } from "./failover";
 import { failoverHorizon } from "./failover-clients";
+import type { SubmitOutcome } from "./horizon";
 import { USDC_ISSUER, type NetworkConfig, type NetworkId } from "./network";
 import type { Signer } from "./signer";
 import { pinnedUsdcIssuer } from "./tx-guard";
@@ -159,12 +160,23 @@ export function retryAllowed(retrySafeAfter: number, now: number): boolean {
 }
 
 /**
- * How long to keep watching the balance after an answer that decided nothing: past the moment the
- * signed transaction dies, plus a few seconds for the ledger to close, and never less than fifty
- * seconds so a short timebound does not end the watch before anything could have landed.
+ * How long to keep asking the ledger after an answer that decided nothing: past the moment the
+ * signed transaction dies, plus the minute lib/horizon.ts loadSubmitOutcome waits before it calls
+ * one dead, plus a few ledgers; and never less than fifty seconds from now.
  */
 export function watchUntil(retrySafeAfter: number, now: number): number {
-  return Math.max(retrySafeAfter + 5_000, now + 50_000);
+  return Math.max(retrySafeAfter + 75_000, now + 50_000);
+}
+
+/**
+ * What the screen does with the ledger's answer about the one transaction it handed over. The answer
+ * is about that transaction and nothing else: money that somebody else sent in the same minute raises
+ * the balance too, and used to be announced as this conversion.
+ */
+export function watchStep(outcome: SubmitOutcome, now: number, deadline: number): "landed" | "nothing-moved" | "ask-again" | "give-up" {
+  if (outcome === "landed") return "landed";
+  if (outcome === "failed") return "nothing-moved";
+  return now > deadline ? "give-up" : "ask-again";
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -428,7 +440,7 @@ export type SwapFailureKind =
   | "crossed-self"
   /**
    * The ledger did not rule, so neither do we. This is the only kind a screen answers by LOOKING
-   * (watch the balance) rather than by saying; never reported as either success or failure.
+   * (ask for the transaction) rather than by saying; never reported as either success or failure.
    */
   | "undecided"
   /** A result code we do not know. Terminal, and never rendered as success. */
@@ -516,7 +528,7 @@ export function classifySwapFailure(err: unknown): SwapFailure {
     return { kind: "expired", terminal: false, message: "That took too long and expired. Nothing moved. Try again." };
   }
   // No result code at all means no verdict: a dropped request, a dead edge, a timeout. The
-  // transaction may still be landing, so this is answered by watching the balance, never by a
+  // transaction may still be landing, so this is answered by asking the ledger for it, never by a
   // sentence that says where the money is.
   if (!/result_codes|op_[a-z_]+|tx_[a-z_]+/i.test(blob)) {
     return {
@@ -533,9 +545,14 @@ export function classifySwapFailure(err: unknown): SwapFailure {
  * The one path that submits.
  * ------------------------------------------------------------------------------------------ */
 
+/** Everything loadSubmitOutcome needs to ask the ledger about exactly this transaction. */
 export interface ConversionOutcome {
   hash: string;
   retrySafeAfter: number;
+  /** The account's sequence number the transaction spends. */
+  sequence: string;
+  /** The last ledger time it can be included at, Unix seconds. */
+  maxTime: number;
 }
 
 export interface ConversionInput {
@@ -570,9 +587,14 @@ export async function runConversion(input: ConversionInput): Promise<ConversionO
   const signed = await signer.sign(built.tx);
   assertIsOwnConversion(signed, { self, net: net.id, bound, kind });
 
-  const outcome = { hash: signed.hash().toString("hex"), retrySafeAfter: built.retrySafeAfter };
+  const outcome: ConversionOutcome = {
+    hash: signed.hash().toString("hex"),
+    retrySafeAfter: built.retrySafeAfter,
+    sequence: signed.sequence,
+    maxTime: Number(signed.timeBounds?.maxTime ?? 0),
+  };
   input.onHandedOver?.(outcome);
 
   const res = await server.submitTransaction(signed);
-  return { hash: (res as { hash: string }).hash, retrySafeAfter: built.retrySafeAfter };
+  return { ...outcome, hash: (res as { hash: string }).hash };
 }

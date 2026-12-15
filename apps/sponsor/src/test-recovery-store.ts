@@ -419,24 +419,26 @@ async function registryChecks(): Promise<void> {
   const realFetch = globalThis.fetch;
   process.env.KV_REST_API_URL = "https://kv.test";
   process.env.KV_REST_API_TOKEN = "t";
-  globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
-    const u = new URL(String(url));
-    const reply = (result: unknown) => ({ ok: true, status: 200, json: async () => result }) as unknown as Response;
-    if (u.pathname.startsWith("/set/")) {
-      const ex = u.searchParams.get("EX");
-      kvStore.set(decodeURIComponent(u.pathname.slice("/set/".length)), { value: String(init?.body ?? ""), ...(ex ? { ex: Number(ex) } : {}) });
-      return reply({ result: "OK" });
-    }
-    const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
-    return reply(
-      cmds.map(([op, key]) => {
-        if (op !== "GETDEL") throw new Error(`unexpected ${op}`);
+  /** Runs once, just before the next SET: what another request wrote in the meantime. */
+  let meanwhile: (() => void) | null = null;
+  globalThis.fetch = (async (_url: string | URL, init?: { body?: string }) =>
+    Response.json(
+      (JSON.parse(String(init?.body ?? "[]")) as string[][]).map(([op, key, value, ...opts]) => {
         const hit = kvStore.get(key!);
-        kvStore.delete(key!);
-        return { result: hit?.value ?? null };
+        if (op === "GET") return { result: hit?.value ?? null };
+        if (op === "GETDEL") {
+          kvStore.delete(key!);
+          return { result: hit?.value ?? null };
+        }
+        if (op !== "SET") throw new Error(`unexpected ${op}`);
+        meanwhile?.();
+        meanwhile = null;
+        if (opts.includes("NX") && kvStore.has(key!)) return { result: null };
+        const ex = opts[opts.indexOf("EX") + 1];
+        kvStore.set(key!, { value: value!, ...(opts.includes("EX") ? { ex: Number(ex) } : {}) });
+        return { result: "OK" };
       }),
-    );
-  }) as typeof fetch;
+    )) as typeof fetch;
   try {
     const k1 = await mintRecoveryTicket(UNBOUND);
     const row = kvStore.get(`lumenia:recovery-ticket:${k1}`);
@@ -445,6 +447,14 @@ async function registryChecks(): Promise<void> {
     const k2 = await mintRecoveryTicket(UNBOUND);
     ok("for its own id it is accepted once", (await consumeRecoveryTicket(k2, UNBOUND)) === true);
     ok("and only once", (await consumeRecoveryTicket(k2, UNBOUND)) === false);
+
+    // Two first backups of one email at once. Both read "no row", and the second used to paint over the first.
+    const RACE = hex("7");
+    meanwhile = () => void kvStore.set(`lumenia:recovery:${RACE}`, { value: JSON.stringify({ box: BOX, ownerHash: "alice's" }) });
+    const second = await putBox(RACE, OTHER_BOX, ownerProof(mallory, RACE)).then(() => null, (e: unknown) => e);
+    ok("the second of two first backups is refused, and told the email is taken", second instanceof BackupConflict && second.unbound === false, String(second));
+    ok("and the first one's copy is still there", JSON.stringify((await getBox(RACE))?.copies) === JSON.stringify(BOX.copies));
+    ok("a first backup with nobody else around is stored", (await putBox(hex("8"), BOX, ownerProof(alice, hex("8")))).bound === true && (await getBox(hex("8"))) !== null);
   } finally {
     globalThis.fetch = realFetch;
     delete process.env.KV_REST_API_URL;

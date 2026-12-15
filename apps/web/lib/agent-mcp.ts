@@ -45,9 +45,11 @@
  *     pnpm --filter @lumenia/web agent-mcp                                                # both rails
  *   claude mcp add lumenia -e LUMENIA_AGENT_SECRET=S... -e LUMENIA_NEAR_FUNDER_ID=... -e LUMENIA_NEAR_FUNDER_KEY_FILE=... -- pnpm --filter @lumenia/web agent-mcp
  * Env, Stellar: LUMENIA_AGENT_SECRET (required; the agent's own testnet key holding Circle USDC and
- * a trustline; the sponsor pays fees), NEXT_PUBLIC_SPONSOR_URL (testnet sponsor by default). Testnet
- * unless the deployment's network env says otherwise; the link carries `?n=public` on mainnet as
- * always.
+ * a trustline; the sponsor pays fees), NEXT_PUBLIC_SPONSOR_URL (testnet sponsor by default),
+ * LUMENIA_AGENT_DAILY_BUDGET_USDC (50 dollars in any 24 hours) and LUMENIA_AGENT_DATA_DIR
+ * (~/.lumenia-agent, where what was sent is counted; lib/agent-budget.ts). Testnet unless
+ * NEXT_PUBLIC_STELLAR_NETWORK=mainnet, which needs the mainnet escrow and sponsor variables too
+ * (lib/network.ts) and never falls back to the testnet sponsor; the link carries `?n=public` there.
  * Env, NEAR (all optional; the rail is on when LUMENIA_NEAR_FUNDER_ID is set, testnet only):
  *   LUMENIA_NEAR_FUNDER_ID         the NEAR testnet account that pays (e.g. lumenia-funder.testnet)
  *   LUMENIA_NEAR_FUNDER_SECRET     its key, ed25519:<base58> (read at signing time, never written)
@@ -57,6 +59,8 @@
  *   when both point at the same directory: one writer at a time)   -- the names @lumenia/near reads
  * Shared: LUMENIA_WEB_ORIGIN (default https://getlumenia.com) is the origin of every link on both rails.
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -77,9 +81,11 @@ import {
   type LumeniaDeps,
   type Receipt,
 } from "@lumenia/near";
+import { fileBudget, type DayBudget } from "./agent-budget";
 import { depositRefusalWords } from "./deposit-refusal";
+import { SENDER_NAME_MAX } from "./link-fragment";
 import { createV2Link, DepositUncertainError, loadReclaimableV2, reclaimV2, type PreparedDeposit, type ReclaimableV2, type V2Link } from "./lumendrop";
-import { activeNetwork } from "./network";
+import { activeNetwork, MAINNET_CONFIGURED } from "./network";
 import { loadBalance } from "./horizon";
 import { localSignerFromSeed, type Signer } from "./signer";
 
@@ -89,6 +95,10 @@ export interface AgentDeps {
   sponsorUrl: string;
   webOrigin: string;
   networkLabel: string;
+  /** The network this agent signs for, in the word the sponsor's /health uses for its own. */
+  network: "testnet" | "mainnet";
+  /** What this agent may send in a day (lib/agent-budget.ts). */
+  budget: DayBudget;
   createLink: (o: {
     signer: Signer;
     amount: string;
@@ -121,6 +131,11 @@ export type NearSeam = { ok: true; lumenia: Lumenia } | { ok: false; reason: str
 const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
 /** Above this the sponsor refuses anyway (MAX_DROP_USDC, 5 on mainnet); the check here just says so first. */
 const MAX_AMOUNT = 100;
+/** What an agent may send in any 24 hours when the operator names no limit of their own. */
+const DEFAULT_DAILY_BUDGET = 50;
+/** On every tool that pays: money leaves the account, so a host asks its person before running it. */
+const PAYS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } as const;
+const READS = { readOnlyHint: true, openWorldHint: true } as const;
 const DEFAULT_EXPIRY_HOURS = 7 * 24;
 
 /** The Lumenia claim route for a NEAR link; the package alone would build its standalone page's `/c`. */
@@ -144,9 +159,20 @@ export function depsFromEnv(): AgentDeps {
   }
   const kp = Keypair.fromSecret(secret);
   const net = activeNetwork();
-  const sponsorUrl = (process.env.NEXT_PUBLIC_SPONSOR_URL ?? net.sponsorUrl ?? "https://lumenia-sponsor.avakit.workers.dev").replace(/\/$/, "");
+  if (net.isMainnet && !MAINNET_CONFIGURED) {
+    throw new Error("mainnet needs NEXT_PUBLIC_LUMENDROP_CONTRACT_MAINNET and NEXT_PUBLIC_SPONSOR_URL_MAINNET");
+  }
+  /* The sponsor of the network that is signed for, and no other. NEXT_PUBLIC_SPONSOR_URL names the
+     testnet one (lib/network.ts reads it there); taking it first sent a mainnet agent to testnet. */
+  const sponsorUrl = net.sponsorUrl.replace(/\/$/, "");
+  const network = net.isMainnet ? "mainnet" : "testnet";
+  const limit = Number(process.env.LUMENIA_AGENT_DAILY_BUDGET_USDC?.trim() || DEFAULT_DAILY_BUDGET);
+  if (!Number.isFinite(limit) || limit < 0) throw new Error("LUMENIA_AGENT_DAILY_BUDGET_USDC must be an amount in dollars, like 50");
+  const dataDir = process.env.LUMENIA_AGENT_DATA_DIR?.trim() || join(homedir(), ".lumenia-agent");
   return {
     signer: localSignerFromSeed(kp.rawSecretKey()),
+    network,
+    budget: fileBudget(join(dataDir, `${network}-${kp.publicKey()}.json`), limit),
     sponsorUrl,
     webOrigin: webOriginFromEnv(process.env),
     networkLabel: net.isMainnet ? "mainnet (real money, capped pilot)" : "testnet (practice money)",
@@ -257,11 +283,13 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       description:
         "Put USDC from this agent's own Stellar account into Lumenia's on-ledger escrow behind a fresh link and return the link. " +
         "Send the link to the person you are paying; they need no wallet, no app and no XLM to claim it, and they pay no network fee. " +
-        "The link's #fragment is the bearer key: whoever holds the link can claim. Unclaimed money can be taken back after the expiry with reclaim_link (not automatic). " +
-        "Amounts are USD with at most two decimals; the sponsor's caps apply (5 per link on mainnet).",
+        "The link's #fragment is the bearer key: whoever holds the link can claim. What nobody claims goes back to this account by itself after the expiry, where the escrow does that (LumenDrop 0.4.0 and later); on an older escrow nothing is automatic, and reclaim_link takes it back. " +
+        `Amounts are USD with at most two decimals; the sponsor's caps apply (5 per link on mainnet), and this agent may send ${deps.budget.limit.toFixed(2)} in any 24 hours. ` +
+        "This moves money and cannot be undone before the link expires: unless the person you work for named this amount and this recipient, ask them first.",
+      annotations: PAYS,
       inputSchema: {
         amount: z.string().describe('Dollars to send, e.g. "2.00"'),
-        note: z.string().max(40).optional().describe("Who the link is from, shown to the recipient (default: the agent's name)"),
+        note: z.string().max(SENDER_NAME_MAX).optional().describe("Who the link is from, shown to the recipient (default: the agent's name)"),
         expiryHours: z.number().int().min(1).max(7 * 24).optional().describe("Hours until the sender may take unclaimed money back (default and maximum 168 = 7 days, the escrow's expiry horizon)"),
       },
     },
@@ -272,8 +300,26 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       if (amt > MAX_AMOUNT) return refuse(`amount above ${MAX_AMOUNT} is refused here; the sponsor's per-link cap is lower still`);
       const hours = expiryHours ?? DEFAULT_EXPIRY_HOURS;
       const expiry = Math.floor(Date.now() / 1000) + hours * 3600;
-      const from = (note?.trim() || "An agent").slice(0, 40);
+      const from = note?.trim() || "An agent";
       const expiresAt = new Date(expiry * 1000).toISOString();
+      const health = await deps.sponsorHealth();
+      if (!health) return refuse(`the sponsor that pays the fee (${deps.sponsorUrl}) did not answer. Nothing was sent.`);
+      if (health.network !== deps.network) {
+        return refuse(`the sponsor at ${deps.sponsorUrl} serves ${health.network ?? "a network it does not name"} and this agent sends on ${deps.network}. Nothing was sent.`);
+      }
+      /* Counted before the payment is built, and given back only when it certainly never left. */
+      let giveBack: (() => void) | null;
+      try {
+        giveBack = deps.budget.take(amt);
+        if (!giveBack) {
+          return refuse(
+            `this agent may send ${deps.budget.limit.toFixed(2)} USDC in any 24 hours and has ${deps.budget.left().toFixed(2)} left. ` +
+              "Nothing was sent. Only the operator can raise it (LUMENIA_AGENT_DAILY_BUDGET_USDC).",
+          );
+        }
+      } catch (e) {
+        return refuse(`${e instanceof Error ? e.message : String(e)}. Nothing was sent.`);
+      }
       /* The link is kept HERE, before the POST (onPrepared), in this call's own memory: the sponsor
          can submit the deposit and the reply be lost, and until now that lost the link, its id and
          the agent's money with it. Never logged (see the header); it is returned to the agent. */
@@ -298,6 +344,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
            refusal after it (a status and the sponsor's words) never reached the ledger either. */
         if (!p || refusedBySponsor(e)) {
           if (p) made.delete(p.linkHex);
+          giveBack();
           return refuse(depositRefusalWords(e) ?? (e instanceof Error ? e.message : String(e)));
         }
         /* Anything else after the POST is undecided: the relay's 202 settled as "not yet", an escrow
@@ -344,6 +391,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       description:
         "Links this agent funded that were not claimed before their expiry. Each can be taken back with reclaim_link. " +
         "This server remembers only the links it made since it started: name the ids of earlier ones in linkHexes.",
+      annotations: READS,
       inputSchema: {
         linkHexes: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(50).optional().describe("Ids (linkHex) of links made before this server started, to ask about as well"),
       },
@@ -364,6 +412,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
     {
       title: "Take unclaimed money back",
       description: "Return the escrowed USDC of an expired, unclaimed link to this agent's account. Refused by the escrow before the expiry.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: { linkHex: z.string().regex(/^[0-9a-f]{64}$/).describe("The link id from create_payment_link or list_reclaimable") },
     },
     async ({ linkHex }) => {
@@ -394,13 +443,21 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
     "agent_status",
     {
       title: "This agent's Lumenia standing",
-      description: "The agent's Stellar address, network, USDC balance and whether the sponsor that pays fees is reachable.",
+      description: "The agent's Stellar address, network, USDC balance, what it may still send today and whether the sponsor that pays fees is reachable.",
+      annotations: READS,
       inputSchema: {},
     },
     async () => {
       const [usd, health] = await Promise.all([deps.usdcBalance(address), deps.sponsorHealth()]);
-      const text = `Address ${address} on ${deps.networkLabel}. USDC ${usd ?? "unknown"}. Sponsor ${health?.ok ? `reachable (${health.network ?? "?"})` : "unreachable"}: it pays the fees, never moves the money.`;
-      return { content: [{ type: "text", text }], structuredContent: { address, network: deps.networkLabel, usdc: usd, sponsorOk: Boolean(health?.ok) } };
+      let left: string | null;
+      try {
+        left = deps.budget.left().toFixed(2);
+      } catch {
+        left = null;
+      }
+      const allowance = left === null ? "What it may still send today could not be read" : `It may send ${left} more today, of ${deps.budget.limit.toFixed(2)}`;
+      const text = `Address ${address} on ${deps.networkLabel}. USDC ${usd ?? "unknown"}. ${allowance}. Sponsor ${health?.ok ? `reachable (${health.network ?? "?"})` : "unreachable"}: it pays the fees, never moves the money.`;
+      return { content: [{ type: "text", text }], structuredContent: { address, network: deps.networkLabel, usdc: usd, leftToday: left, sponsorOk: Boolean(health?.ok) } };
     },
   );
 
@@ -477,7 +534,7 @@ function registerNearTools(server: McpServer, seam: NearSeam): void {
         reference: referenceSchema,
         allowDuplicate: z.boolean().optional().describe("Set true to knowingly create a second identical payment (same amount and memo) within 2 minutes of the first"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: PAYS,
     },
     async ({ amountUsdc, expiresHours, memo, reference, allowDuplicate }) => {
       try {
@@ -522,7 +579,7 @@ function registerNearTools(server: McpServer, seam: NearSeam): void {
         expiresHours: expiresSchema,
         reference: referenceSchema,
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: PAYS,
     },
     async ({ payouts, expiresHours, reference }) => {
       try {
@@ -555,7 +612,7 @@ function registerNearTools(server: McpServer, seam: NearSeam): void {
       inputSchema: {
         linkOrPublicKey: z.string().min(8).describe(`The link (https://.../claim#ed25519:...) or the drop's public key (ed25519:...)`),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: READS,
     },
     async ({ linkOrPublicKey }) => {
       try {
@@ -597,7 +654,7 @@ function registerNearTools(server: McpServer, seam: NearSeam): void {
         `The NEAR funder account's NEAR and USDC balances on testnet, whether it is registered on the USDC contract, and how much of the ` +
         `${dailyBudget} USDC daily budget is left (per-link cap ${maxLink} USDC). Read-only.`,
       inputSchema: {},
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: READS,
     },
     async () => {
       try {
@@ -627,7 +684,7 @@ function registerNearTools(server: McpServer, seam: NearSeam): void {
         destination: z.enum(["stellar", "base"]).describe("Destination chain for the USDC"),
         recipient: z.string().min(8).optional().describe("Optional destination address; a documented placeholder is used otherwise"),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: READS,
     },
     async ({ amountUsdc, destination, recipient }) => {
       try {
@@ -656,7 +713,7 @@ function registerNearTools(server: McpServer, seam: NearSeam): void {
         refresh: z.boolean().optional().describe("Re-read Open/Expired/Submitting receipts from the chain before listing"),
         limit: z.number().int().min(1).max(1000).optional().describe("Return at most this many receipts"),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: READS,
     },
     async ({ since, refresh, limit }) => {
       try {

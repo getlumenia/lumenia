@@ -31,6 +31,7 @@ import {
   type FeeBumpTransaction,
 } from "@stellar/stellar-sdk";
 import { wranglerVar } from "./cli/deployment.js";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { FEE_BUDGET_REFUSAL, isPublicRefusal } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
 import { CLAIM_LOCK_SECONDS } from "./lib/claim-lock.js";
@@ -51,7 +52,7 @@ import {
   type RelayDeps,
   type RelayRpc,
 } from "./lib/soroban-relay.js";
-import { extrasDetail, isSubmitUnconfirmed } from "./lib/stellar.js";
+import { extrasDetail, isFailedOnLedger, isSubmitUnconfirmed } from "./lib/stellar.js";
 import { resetServiceCache } from "./lib/service.js";
 import { subrequestsUsed, withSubrequestMeter } from "./lib/subrequests.js";
 import worker from "./worker.js";
@@ -115,7 +116,8 @@ function depositArgs(amountStroops: bigint): xdr.ScVal[] {
 /**
  * Build a sender-sourced invoke, in memory, with a fake sequence: nothing is ever submitted. With
  * `resourceFee` the envelope carries Soroban data declaring it, and the builder adds it on top of
- * `fee` (the inclusion fee), exactly as an assembled transaction looks.
+ * `fee` (the inclusion fee), exactly as an assembled transaction looks. Signed by the sender, as
+ * every client sends it: an unsigned one is refused before anything else (lib/client-signed.ts).
  */
 function buildInvoke(
   opts: {
@@ -149,7 +151,12 @@ function buildInvoke(
           }),
     );
   }
-  return b.setTimeout(180).build();
+  return signed(b.setTimeout(180).build(), sender);
+}
+
+function signed(tx: Transaction, by: Keypair): Transaction {
+  tx.sign(by);
+  return tx;
 }
 
 /** The call `new Contract(c).call(fn, ...args)` makes, as the value an authorization entry names too. */
@@ -224,12 +231,25 @@ function resultCharging(feeCharged: number): xdr.TransactionResult {
 }
 
 function fakeRpc(
-  plan: { sim?: SimPlan; send?: SendPlan; get?: GetPlan[]; failedEvents?: xdr.DiagnosticEvent[]; charged?: number } = {},
+  plan: {
+    sim?: SimPlan;
+    send?: SendPlan;
+    get?: GetPlan[];
+    /** What became of a transaction sent earlier, by its hash; `get` answers for every other one. */
+    earlier?: Record<string, GetPlan>;
+    /** What `getAccount` waits for: a relay that has its turn and has not sent yet. */
+    account?: Promise<void>;
+    /** The sequence number it answers with: another one makes another transaction of the same claim. */
+    sequence?: string;
+    failedEvents?: xdr.DiagnosticEvent[];
+    charged?: number;
+  } = {},
 ) {
   const calls = { simulate: 0, send: 0, get: 0 };
   const factory = (_url: string): RelayRpc => ({
     async getAccount(address: string) {
-      return new Account(address, "1");
+      await plan.account;
+      return new Account(address, plan.sequence ?? "1");
     },
     async simulateTransaction() {
       calls.simulate++;
@@ -272,8 +292,9 @@ function fakeRpc(
       } as unknown as rpc.Api.SendTransactionResponse;
     },
     async getTransaction(hash: string) {
-      const i = calls.get++;
-      const seq = plan.get ?? ["SUCCESS"];
+      const known = plan.earlier?.[hash];
+      const i = known ? 0 : calls.get++;
+      const seq = known ? [known] : (plan.get ?? ["SUCCESS"]);
       const st = seq[Math.min(i, seq.length - 1)]!;
       if (st === "THROW") throw new Error("the rpc went away");
       return {
@@ -312,40 +333,60 @@ function installFakeKv() {
   /** The claim locks (lib/claim-lock.ts), each with the TTL it was given, and how many were taken. */
   const locks = new Map<string, { value: string; ttl: number }>();
   let locksTaken = 0;
+  /** What a reservation is given back by (lib/reservation.ts). */
+  const receipts = new Map<string, string>();
+  /** The transactions each claim went out in, the newest first (lib/claim-lock.ts). */
+  const lists = new Map<string, string[]>();
+  let readOnly = false;
+  const run = (cmd: string[]): Reply => {
+    const [op, key = "", arg = ""] = cmd;
+    const lock = locks.get(key);
+    if (readOnly && op !== "GET" && op !== "LRANGE") return { error: "READONLY You can't write against a read only replica." };
+    if (op === "LPUSH") {
+      lists.set(key, [arg, ...(lists.get(key) ?? [])]);
+      return { result: lists.get(key)!.length };
+    }
+    if (op === "LTRIM") {
+      lists.set(key, (lists.get(key) ?? []).slice(Number(arg), Number(cmd[3]) + 1));
+      return { result: "OK" };
+    }
+    if (op === "LRANGE") return { result: (lists.get(key) ?? []).slice(Number(arg), Number(cmd[3]) + 1) } as unknown as Reply;
+    if (op === "EXPIRE") {
+      if (lock) lock.ttl = Number(arg);
+      return { result: 1 };
+    }
+    if (op === "ZADD") {
+      listed.push(cmd);
+      return { result: 1 };
+    }
+    // A lock is taken with NX, and the script that keeps its hash writes over it; a receipt is neither.
+    if (op === "SET" && cmd.includes("NX")) {
+      if (lock) return { result: null };
+      locksTaken++;
+      locks.set(key, { value: arg, ttl: Number(cmd[5]) });
+      return { result: "OK" };
+    }
+    if (op === "SET") {
+      if (lock) lock.value = arg;
+      else receipts.set(key, arg);
+      return { result: "OK" };
+    }
+    if (op === "GET") return { result: lock?.value ?? receipts.get(key) ?? null };
+    if (op === "DEL") return { result: locks.delete(key) || receipts.delete(key) ? 1 : 0 };
+    if (op === "EVAL") return answerEval(cmd.slice(1), { get: (k) => locks.get(k)?.value ?? receipts.get(k) ?? null, run });
+    if (op !== "INCRBY") throw new Error(`unexpected command ${op}`);
+    const delta = BigInt(arg);
+    const next = (store.get(key) ?? 0n) + delta;
+    store.set(key, next);
+    log.push({ key, delta });
+    return { result: next.toString() };
+  };
   process.env.KV_REST_API_URL = "https://fake-kv.test";
   process.env.KV_REST_API_TOKEN = "t";
   globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
     const u = String(url);
     if (u.endsWith("/pipeline")) {
-      const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
-      const results = cmds.map(([op, key, arg], i) => {
-        if (op === "EXPIRE") return { result: 1 };
-        if (op === "ZADD") {
-          listed.push(cmds[i]!);
-          return { result: 1 };
-        }
-        // SET <key> <value> NX EX <ttl>, GET, and EVAL <script> 1 <key> <held> [<next> <ttl>]: all the lock uses.
-        if (op === "SET") {
-          if (locks.has(key!)) return { result: null };
-          locksTaken++;
-          locks.set(key!, { value: arg!, ttl: Number(cmds[i]![5]) });
-          return { result: "OK" };
-        }
-        if (op === "GET") return { result: locks.get(key!)?.value ?? null };
-        if (op === "EVAL") {
-          const [name, held, next, ttl] = cmds[i]!.slice(3);
-          if (locks.get(name!)?.value !== held) return { result: 0 };
-          if (next === undefined) locks.delete(name!);
-          else locks.set(name!, { value: next, ttl: Number(ttl) });
-          return { result: 1 };
-        }
-        if (op !== "INCRBY") throw new Error(`unexpected command ${op}`);
-        const delta = BigInt(arg!);
-        const next = (store.get(key!) ?? 0n) + delta;
-        store.set(key!, next);
-        log.push({ key: key!, delta });
-        return { result: next.toString() };
-      });
+      const results = (JSON.parse(String(init?.body ?? "[]")) as string[][]).map(run);
       return { ok: true, status: 200, json: async () => results } as unknown as Response;
     }
     const got = u.match(/\/get\/(.+)$/);
@@ -369,8 +410,13 @@ function installFakeKv() {
       listed.length = 0;
       locks.clear();
       locksTaken = 0;
+      receipts.clear();
+      lists.clear();
     },
     locks,
+    lists,
+    /** A store that answers reads and refuses writes, inside an HTTP 200 as Upstash does. */
+    refuseWrites: (refuse: boolean) => void (readOnly = refuse),
     locksTaken: () => locksTaken,
     /** The return-index rows written since the last reset, each as its ZADD command. */
     listed: () => listed,
@@ -465,6 +511,7 @@ interface Outcome {
   message: string;
   publicRefusal: boolean;
   unconfirmed: boolean;
+  failedOnLedger?: boolean;
   busy: boolean;
   hash?: string;
 }
@@ -477,6 +524,7 @@ async function outcomeOf(run: () => Promise<{ hash: string; confirmed: boolean }
       message: (e as Error).message,
       publicRefusal: isPublicRefusal(e),
       unconfirmed: isSubmitUnconfirmed(e),
+      failedOnLedger: isFailedOnLedger(e),
       busy: isRelayBusy(e),
       hash: (e as { hash?: string }).hash,
     };
@@ -809,7 +857,7 @@ async function main() {
   }
   {
     const { o } = await dep({ send: "PENDING", get: ["NOT_FOUND", "FAILED"], charged: 31_000 });
-    check("on-ledger FAILED: the handler throws", /tx FAILED/.test(o.message), o.message);
+    check("on-ledger FAILED: the handler throws, and says that the ledger has it, so its mark stays", /tx FAILED/.test(o.message) && o.failedOnLedger === true, o.message);
     check("on-ledger FAILED: the day's budget is released exactly once (it used to be twice)", kv.dayReleases() === 1, `${kv.dayReleases()} released`);
     check("on-ledger FAILED: the fee is NOT given back whole, it is trued down to what the ledger charged", kv.feeTotal() === 31_000n, `${kv.feeTotal()} counted`);
     check("on-ledger FAILED: the row written at the send stays (the sweep's first look finds no such link and drops it)", kv.listed().length === 1);
@@ -914,6 +962,17 @@ async function main() {
     );
   }
 
+  {
+    // The last fifth of the day is kept for getting money out (lib/caps.ts, valueInFeeBudget).
+    kv.reset();
+    kv.spendFees(16_000_000_000n); // four fifths of the 2,000 XLM testnet day
+    const deposited = await relayDeposit(TESTNET, deposit("1000000"), undefined, depsFor().deps);
+    check("at four fifths of the day a new link is refused with the public sentence", !deposited.accepted && deposited.message === FEE_BUDGET_REFUSAL, deposited.message);
+    const claimed = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, claimInput(), undefined, depsFor({ get: ["SUCCESS"] }).deps));
+    check("and a claim still lands", !!claimed.returned && claimed.returned.confirmed === true, claimed.message);
+    kv.reset();
+  }
+
   console.log("[10] /v2-claim: the assembled fee is bounded, and an undecided submit is reported as one (items a, g)");
   {
     kv.reset();
@@ -990,7 +1049,9 @@ async function main() {
     const over = await reclaim("3000001", { sim: { minResourceFee: 500_000 } });
     check("a reclaim fee one stroop over sim + 0.25 XLM is refused", /exceeds what the reclaim needs \(3000000\)/.test(over.message), over.message);
     const broken = await reclaim("1000000", { sim: { error: "not expired" } });
-    check("a reclaim the contract would reject is refused by the simulation, no fee spent", /would fail/.test(broken.message), broken.message);
+    check("a reclaim the contract would reject is refused by the simulation, no fee spent", /would fail/.test(broken.message) && !broken.failedOnLedger, broken.message);
+    const failedThere = await reclaim("1000000", { get: ["FAILED"] });
+    check("a reclaim the ledger included and failed says so, as a deposit does", /tx FAILED/.test(failedThere.message) && failedThere.failedOnLedger === true, failedThere.message);
     kv.reset();
     const ok = await reclaim("3000000", { get: ["SUCCESS"] });
     check("a reclaim at exactly the bound is relayed and returns {confirmed:true}", !!ok.returned && ok.returned.confirmed === true, ok.message);
@@ -1064,7 +1125,8 @@ async function main() {
       // The builder adds R on top of the fee and needs it non-negative; a hand-made envelope need not.
       (env.v1().tx().ext().value() as xdr.SorobanTransactionData).resourceFee(xdr.Int64.fromString(String(resourceFee)));
       env.v1().tx().fee(fee);
-      return TransactionBuilder.fromXDR(env.toXDR("base64"), Networks.TESTNET) as Transaction;
+      env.v1().signatures([]);
+      return signed(TransactionBuilder.fromXDR(env.toXDR("base64"), Networks.TESTNET) as Transaction, sender);
     };
     let threw = "";
     try {
@@ -1399,6 +1461,7 @@ async function main() {
         .addOperation(new Contract(CONTRACT).call("deposit", Address.fromString(from.publicKey()).toScVal(), link(), i128(usdc(5)), expiry))
         .setTimeout(180)
         .build();
+      signed(depTx, from);
       const dep = await post("/v2-deposit", { xdr: depTx.toXDR(), senderPublicKey: from.publicKey() });
       check("/v2-deposit refused at simulation: the caller gets a reference only", dep.status === 400 && dep.body.error === "request failed" && typeof dep.body.ref === "string", JSON.stringify(dep.body));
       check("and the log line is one line with the first line of the HostError, nothing of its event log", clean(dep.logged, [from.publicKey()]) && /\/v2-deposit: v2-deposit would fail: HostError: Error\(Contract, #13\)$/.test(dep.logged), dep.logged);
@@ -1407,11 +1470,12 @@ async function main() {
       const claim = await post("/v2-claim", { ...claimInput(), payout: payee });
       check("/v2-claim refused at simulation: one clean line (no payout address)", claim.status === 400 && clean(claim.logged, [payee]), claim.logged);
 
-      // /payout and /sweep: anti-drain refusals, logged before any network call.
+      // /payout and /sweep: anti-drain refusals of signed transactions, logged before any network call.
       const payoutTx = new TransactionBuilder(new Account(from.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.PUBLIC })
         .addOperation(Operation.payment({ destination: payee, asset: new Asset("USDC", issuer.publicKey()), amount: "4.9876543", source: from.publicKey() }))
         .setTimeout(180)
         .build();
+      signed(payoutTx, from);
       const payout = await post("/payout", { xdr: payoutTx.toXDR(), senderPublicKey: from.publicKey(), destination: payee, amount: "1.2345678" });
       check(
         "/payout with an amount that is not the declared one: one line naming the rule, neither amount, no full address",
@@ -1430,6 +1494,7 @@ async function main() {
         .addOperation(Operation.accountMerge({ destination: home, source: throwaway.publicKey() }))
         .setTimeout(180)
         .build();
+      signed(sweepTx, throwaway);
       const sweep = await post("/sweep", { xdr: sweepTx.toXDR(), throwawayPublicKey: throwaway.publicKey(), homePublicKey: home, amount: "2.2222222" });
       check(
         "/sweep with an amount that is not the expected one: one line naming the rule, neither amount, no full address",
@@ -1537,6 +1602,7 @@ async function main() {
         .addOperation(new Contract(CONTRACT).call("reclaim", ...reclaimArgs))
         .setTimeout(180)
         .build();
+      signed(inner, thief);
       try {
         const res = await worker.fetch(
           new Request("https://sponsor.test/v2-reclaim", {
@@ -1623,6 +1689,107 @@ async function main() {
       await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, refused, undefined, depsFor(refusal).deps));
     }
     check("a claim refused, never queued or failed on the ledger frees it at once", kv.locksTaken() === 5 && ![...kv.locks.keys()].some((k) => k.endsWith(refused.linkHex)), `${kv.locksTaken()} locks taken`);
+
+    // The browser's own repeat, or a tap after a lost answer: by then the escrow has paid the first one.
+    kv.reset();
+    for (const [method, refusal] of [["claim", "HostError: Error(Contract, #3)"], ["claim_share", "HostError: Error(Contract, #7)"], ["claim", "HostError: Error(Contract, #9)"]] as const) {
+      const paid = signedClaim(Keypair.random(), mine, method);
+      const won = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ get: ["SUCCESS"] }).deps));
+      const refusing = depsFor({ sim: { error: refusal }, get: ["SUCCESS"] });
+      const repeat = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, refusing.deps));
+      const word = `${method}, ${refusal.slice(-3, -1)}`;
+      check(`${word}: the repeat of a claim that paid is answered with its transaction, and sends nothing`, won.returned?.confirmed === true && repeat.returned?.confirmed === true && repeat.hash === won.hash && refusing.calls.send === 0, repeat.message);
+      const unseen = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ sim: { error: refusal }, get: ["NOT_FOUND"] }).deps));
+      check(`${word}: while the ledger does not show it, undecided, with its hash`, unseen.returned?.confirmed === false && unseen.hash === won.hash, unseen.message);
+      const failedThere = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ sim: { error: refusal }, get: ["FAILED"] }).deps));
+      check(`${word}: one that failed on the ledger paid nobody, so the refusal is what is said`, !failedThere.returned && failedThere.hash === undefined && failedThere.message.length > 0, failedThere.message);
+      const stranger = signedClaim(Keypair.random(), theirs, method);
+      const foreign = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, { ...stranger, linkHex: paid.linkHex }, undefined, depsFor({ sim: { error: refusal } }).deps));
+      check(`${word}: whoever did not sign with the link's key hears the refusal, and no hash`, !foreign.returned && foreign.hash === undefined && foreign.message.length > 0, foreign.message);
+    }
+    {
+      const link = Keypair.random();
+      await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(link, mine), undefined, depsFor({ get: ["SUCCESS"] }).deps));
+      const rival = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(link, theirs), undefined, depsFor({ sim: { error: "HostError: Error(Contract, #3)" } }).deps));
+      check("another payout on the same link hears that it was claimed, and is never shown the other one's transaction", !rival.returned && rival.hash === undefined && /#3/.test(rival.message), rival.message);
+      const never = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(Keypair.random(), mine), undefined, depsFor({ sim: { error: "HostError: Error(Contract, #3)" } }).deps));
+      check("a claim nobody sent before is refused as ever", !never.returned && /#3/.test(never.message), never.message);
+    }
+
+    /* A claim that paid, its answer lost, and the person's next tap: the server it simulates on has not seen
+       the first one land, so a second transaction goes out and fails on the ledger. */
+    for (const method of ["claim", "claim_share"] as const) {
+      kv.reset();
+      const claimed = signedClaim(Keypair.random(), mine, method);
+      const paid = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, claimed, undefined, depsFor({ get: ["SUCCESS"] }).deps));
+      const behind = depsFor({ sequence: "2", get: ["FAILED"], earlier: { [paid.hash!]: "SUCCESS" } });
+      const second = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, claimed, undefined, behind.deps));
+      check(`${method}: a second transaction that failed because the first had paid is answered with the first`, behind.calls.send === 1 && second.returned?.confirmed === true && second.hash === paid.hash, second.message || JSON.stringify(second.returned));
+      const [list] = kv.lists.values();
+      const failedOne = list?.[0] ?? "";
+      const third = await outcomeOf(() =>
+        relayClaimHandler(TESTNET, realSigner, claimed, undefined, depsFor({ sim: { error: "HostError: Error(Contract, #3)" }, earlier: { [paid.hash!]: "SUCCESS", [failedOne]: "FAILED" } }).deps),
+      );
+      check("  ...and so is the repeat after it: the failed one has not taken its place", list?.length === 2 && failedOne !== paid.hash && third.hash === paid.hash && third.returned?.confirmed === true, third.message);
+    }
+    {
+      kv.reset();
+      const loser = signedClaim(Keypair.random(), mine, "claim_share");
+      const raced = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, loser, undefined, depsFor({ get: ["FAILED"] }).deps));
+      const told = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, loser, undefined, depsFor({ sim: { error: "HostError: Error(Contract, #7)" }, get: ["FAILED"] }).deps));
+      check("somebody else took the last share: the repeat of the claim that lost says so, and not 'undecided'", !raced.returned && !told.returned && /drop-empty/.test(told.message), told.message);
+      for (let i = 2; i < 8; i++) await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, loser, undefined, depsFor({ sequence: String(i), get: ["FAILED"] }).deps));
+      check("the newest four transactions of a claim are remembered", [...kv.lists.values()][0]?.length === 4);
+    }
+
+    /* The browser's own repeat can come in the same second, before the first post has sent anything. */
+    {
+      kv.reset();
+      let go = () => {};
+      const asked: Parameters<typeof fakeRpc>[0] = { get: ["SUCCESS"], account: new Promise<void>((r) => (go = r)) };
+      const slow = fakeRpc(asked);
+      const twin = signedClaim(Keypair.random(), mine);
+      const deps: RelayDeps = { rpc: slow.factory, pollMs: 5, maxPolls: 2 };
+      const ahead = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, twin, undefined, deps));
+      void ahead.then(() => (asked.sim = { error: "HostError: Error(Contract, #3)" })); // paid: the escrow says so from here on
+      await until(() => kv.locks.size === 1);
+      const copy = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, twin, undefined, deps));
+      const stranger = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, { ...signedClaim(Keypair.random(), theirs), linkHex: twin.linkHex }, undefined, depsFor({ sim: { error: "HostError: Error(Contract, #4)" } }).deps));
+      setTimeout(go, 12);
+      const [one, two] = await Promise.all([ahead, copy]);
+      check("the same claim again while the first is still being made: it waits, and is given that one's transaction", one.returned?.confirmed === true && two.hash === one.hash && slow.calls.send === 1, two.message || JSON.stringify(two.returned));
+      check("  ...whoever did not sign with the link's key waits for nothing and learns nothing", stranger.hash === undefined, JSON.stringify(stranger));
+
+      kv.reset();
+      let open = () => {};
+      const refusing = fakeRpc({ sim: { error: "HostError: Error(Contract, #4)" }, account: new Promise<void>((r) => (open = r)) });
+      const denied = signedClaim(Keypair.random(), mine);
+      const firstOne = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, denied, undefined, { rpc: refusing.factory, pollMs: 5, maxPolls: 2 }));
+      await until(() => kv.locks.size === 1);
+      const nextOne = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, denied, undefined, { rpc: refusing.factory, pollMs: 5, maxPolls: 2 }));
+      setTimeout(open, 12);
+      const said = await Promise.all([firstOne, nextOne]);
+      check("  ...and when the first was refused, the copy takes its own turn and hears the refusal itself", said.every((r) => /#4/.test(r.message)) && kv.locksTaken() === 2, said.map((r) => r.message).join(" / "));
+
+      kv.reset();
+      const stuck = fakeRpc({ account: new Promise<void>(() => {}) });
+      const held = signedClaim(Keypair.random(), mine);
+      void outcomeOf(() => relayClaimHandler(TESTNET, realSigner, held, undefined, { rpc: stuck.factory, pollMs: 1, maxPolls: 2 }));
+      await until(() => kv.locks.size === 1);
+      const gaveUp = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, held, undefined, { rpc: stuck.factory, pollMs: 1, maxPolls: 2 }));
+      check("  ...but not for ever", gaveUp.busy && /try again shortly/.test(gaveUp.message), gaveUp.message);
+    }
+
+    /* A store that answers reads and refuses writes: no lock, and the memory all the same. */
+    {
+      kv.reset();
+      const known = signedClaim(Keypair.random(), mine);
+      const paid = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, known, undefined, depsFor({ get: ["SUCCESS"] }).deps));
+      kv.refuseWrites(true);
+      const repeat = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, known, undefined, depsFor({ sim: { error: "HostError: Error(Contract, #3)" }, earlier: { [paid.hash!]: "SUCCESS" } }).deps));
+      kv.refuseWrites(false);
+      check("a store that takes no writes still says what paid this claim", repeat.hash === paid.hash && repeat.returned?.confirmed === true, repeat.message);
+    }
 
     globalThis.fetch = (async () => {
       throw new TypeError("fetch failed");

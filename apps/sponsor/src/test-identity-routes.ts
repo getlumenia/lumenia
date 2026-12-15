@@ -57,7 +57,7 @@ async function call(
   method: string,
   path: string,
   body?: unknown,
-): Promise<{ status: number; json: Record<string, unknown> }> {
+): Promise<{ status: number; json: Record<string, unknown>; origin: string | null }> {
   const request = new Request(`${BASE}${path}`, {
     method,
     ...(body === undefined
@@ -72,7 +72,7 @@ async function call(
   } catch {
     json = { raw: text.slice(0, 120) };
   }
-  return { status: res.status, json };
+  return { status: res.status, json, origin: res.headers.get("access-control-allow-origin") };
 }
 
 /** The account's own authorization for an attach — the `links` proof, over the literal `attach`. */
@@ -175,6 +175,11 @@ async function main(): Promise<void> {
   ok("account → name", fedId.status === 200 && fedId.json.stellar_address === "meric*getlumenia.com");
   ok("an unknown name 404s", (await call("GET", "/federation?q=nobody*getlumenia.com&type=name")).status === 404);
   ok("an unsupported type 404s", (await call("GET", "/federation?q=x&type=txid")).status === 404);
+  /* SEP-0002: a wallet on another site reads this answer from its own page. The other routes keep
+     answering the one origin the deployment names (ENV.ALLOWED_ORIGIN above). */
+  ok("every origin may read a federation answer", (await call("GET", "/federation?q=meric*getlumenia.com&type=name")).origin === "*");
+  ok("a refusal too", (await call("GET", "/federation?q=x&type=txid")).origin === "*");
+  ok("the other routes still name one origin", (await call("GET", "/handle-of?pubkey=junk")).origin === "https://getlumenia.com");
 
   console.log("\n[3] ways back in over HTTP");
   const providers = await call("GET", "/identity-providers");
@@ -214,7 +219,6 @@ async function main(): Promise<void> {
   const attach = await call("POST", "/identity-attach", {
     proof: { kind: "passkey", id: hex("c"), proof: hex("9") },
     address: alice.publicKey(),
-    passkeyProof: hex("9"),
     accountProof: accountProof(alice),
   });
   ok(
@@ -226,6 +230,8 @@ async function main(): Promise<void> {
   const check = await call("POST", "/identity-check", { proof: { kind: "passkey", id: hex("c"), proof: hex("9") } });
   ok("checking it reports connected", check.status === 200 && check.json.taken === true);
   ok("and names the account by handle", check.json.handle === "meric", String(check.json.handle));
+  const impostor = await call("POST", "/identity-check", { proof: { kind: "passkey", id: hex("c"), proof: hex("8") } });
+  ok("another proof for the same passkey is refused: the attach bound the row to the one it checked", impostor.status === 401, String(impostor.status));
 
   // Bob signs for his OWN account, so this gets past the authorization gate and reaches the case
   // that matters: an identity already leading somewhere is not re-pointed. `conflict.handle` is
@@ -363,6 +369,25 @@ async function main(): Promise<void> {
     ok("/federation type=id with a malformed account is not found, read nowhere", badFedId.status === 404 && badFedId.json.detail === "not found");
     const badType = await call("GET", "/federation?q=x&type=txid");
     ok("/federation with an unsupported type says so", badType.status === 404 && /unsupported/.test(String(badType.json.detail)));
+    // A store that is down. The lookup used to throw out of the Worker: a platform error page, which
+    // another wallet's page cannot read either.
+    const realFetch = globalThis.fetch;
+    const realError = console.error;
+    try {
+      resetLookupCache();
+      console.error = () => {};
+      globalThis.fetch = (async () => new Response("down", { status: 500 })) as typeof fetch;
+      Object.assign(process.env, { KV_REST_API_URL: "https://store.test", KV_REST_API_TOKEN: "t" });
+      const down = await worker.fetch(new Request(`${BASE}/federation?q=meric*getlumenia.com&type=name`), ENV);
+      const said = (await down.json()) as { detail?: unknown };
+      ok("/federation with the store down answers 503 in JSON, readable from every origin", down.status === 503 && /try again/.test(String(said.detail)) && down.headers.get("access-control-allow-origin") === "*", `${down.status} ${JSON.stringify(said)}`);
+    } finally {
+      globalThis.fetch = realFetch;
+      console.error = realError;
+      delete process.env.KV_REST_API_URL;
+      delete process.env.KV_REST_API_TOKEN;
+      resetLookupCache();
+    }
     const provider = OAUTH_PROVIDERS[0]!;
     const badState = await worker.fetch(new Request(`${BASE}/oauth/${provider}/callback?code=abc&state=not-hex`), ENV);
     ok("the OAuth callback with a malformed state is 400 before the store", badState.status === 400);
@@ -425,6 +450,24 @@ async function main(): Promise<void> {
       sigHex: "cd".repeat(64),
     });
     ok("/v2-claim still takes a C... contract as the payout (refused later, not for its shape)", contractPayout.status !== 400 || !/must be a G/.test(String(contractPayout.json.error)), `${contractPayout.status} ${String(contractPayout.json.error).slice(0, 60)}`);
+  }
+
+  /* ------------------------- a body that is not a JSON object ------------------------- */
+  console.log("\n[body] a body that is not a JSON object is called that, not a missing field");
+  {
+    const send = async (path: string, body: string) => {
+      const res = await worker.fetch(new Request(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body }), ENV);
+      return { status: res.status, error: String(((await res.json()) as { error?: unknown }).error) };
+    };
+    const NOT_JSON = "the request body must be a JSON object";
+    for (const [what, body] of [["a missing quote", '{"recipientPublicKey: "G"}'], ["a list", "[1]"], ["a bare word", '"hello"'], ["null", "null"]] as const) {
+      const r = await send("/create-account", body);
+      ok(`${what}: 400, and the sentence says what is wrong`, r.status === 400 && r.error === NOT_JSON, `${r.status} ${r.error}`);
+    }
+    const none = await send("/create-account", "");
+    ok("an empty body still hears which field is needed", none.status === 400 && none.error === "recipientPublicKey is required", `${none.status} ${none.error}`);
+    const beacon = await send("/events", "{oops");
+    ok("a broken beacon is still answered as received: it is fire and forget", beacon.status === 200, String(beacon.status));
   }
 
   /* ------------------------- mail: budgeted, and never a silent 200 ------------------------- */

@@ -19,6 +19,7 @@ import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { unlockPhase2 } from "../../../lib/keystore";
 import { isPlatformAuthenticatorAvailable } from "../../../lib/passkey-prf";
+import { GoHome } from "../../../components/brand/GoHome";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { RecoveryFlow } from "../../../components/brand/RecoveryFlow";
 import { passwordStrength } from "../../../lib/password-strength";
@@ -47,10 +48,7 @@ export default function UnlockPage() {
     return <p className="py-10 text-center text-ink-soft">Loading…</p>;
   }
   // Nothing to unlock (no account, or not password-locked) → the app root.
-  if (!account || (account.phase !== 2 && renew === null)) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account || (account.phase !== 2 && renew === null)) return <GoHome />;
 
   /**
    * Where to land after unlocking. `startsWith("/")` is not enough: `//evil.com` and `/\evil.com`

@@ -7,19 +7,17 @@
  * A faucet drain is bounded by its own pre-minted USDC balance; it can never touch
  * the sponsor's reserve or the issuer.
  */
-import {
-  BASE_FEE,
-  Operation,
-  StrKey,
-  TransactionBuilder,
-  type Horizon,
-} from "@stellar/stellar-sdk";
+import { Operation, StrKey, type Horizon } from "@stellar/stellar-sdk";
 import type { SponsorConfig } from "./config.js";
+import { chargeFaucetTap } from "./faucet-budget.js";
+import { submitPracticeTx } from "./practice-tx.js";
 import type { SponsorSigner } from "./signer.js";
-import { submit } from "./stellar.js";
+import { isSubmitUnconfirmed } from "./stellar.js";
 
 export interface FaucetInput {
   recipientPublicKey: string;
+  /** The caller's address, for the day's count (lib/faucet-budget.ts). */
+  caller: string;
 }
 
 export interface FaucetResult {
@@ -61,17 +59,15 @@ export async function faucetHandler(
   );
   if (!hasTrustline) throw new Error("recipient has no USDC trustline (create the account first)");
 
-  const faucetAccount = await server.loadAccount(faucet.publicKey());
-  const tx = new TransactionBuilder(faucetAccount, {
-    fee: BASE_FEE,
-    networkPassphrase: config.networkPassphrase,
-  })
-    .addOperation(
+  const tap = await chargeFaucetTap(input.recipientPublicKey, input.caller);
+  try {
+    const { hash, ledger } = await submitPracticeTx(server, config, faucet, [
       Operation.payment({ destination: input.recipientPublicKey, asset: config.usdc, amount: FAUCET_AMOUNT }),
-    )
-    .setTimeout(180)
-    .build();
-  await faucet.sign(tx);
-  const { hash, ledger } = await submit(server, tx);
-  return { hash, ledger, amount: FAUCET_AMOUNT };
+    ]);
+    return { hash, ledger, amount: FAUCET_AMOUNT };
+  } catch (e) {
+    // A payment nobody has ruled on may still land, so its tap stays counted.
+    if (!isSubmitUnconfirmed(e)) await tap.release();
+    throw e;
+  }
 }

@@ -780,7 +780,7 @@ async function main() {
     ok("  and nothing was sent", nothingWasSent(e400));
     const e429 = await fail(429, { reason: "one practice link every 30 s from one connection: try again in 17 s", code: "cooldown", retryAfterS: 17 });
     eq("429 cooldown says how long to wait", describePracticeError(e429), "One practice link every 30 seconds. Try again in 17 s.");
-    ok("  and nothing was sent", nothingWasSent(e429));
+    ok("  and is no proof that nothing was sent: the link it waits for may be this one", !nothingWasSent(e429));
     const e429h = await fail(429, { reason: "wait", code: "cooldown" }, { "retry-after": "9" });
     eq("  the wait read from Retry-After when the body has none", (e429h as PracticeRequestError).retryAfterS, 9);
     eq("429 ip_daily", describePracticeError(await fail(429, { reason: "x", code: "ip_daily", retryAfterS: 3600 })), "This connection has made today's practice links. Try again tomorrow, or use your own account key.");
@@ -864,14 +864,19 @@ async function main() {
     const back = await runPracticeLink(link, sad.deps);
     ok("an escrow refund is reported with its reason, the record kept with the error", back.kind === "refunded" && back.reason === "drop refused: the escrow is paused" && /refunded: drop refused/.test(sad.store.get(key.publicKey)?.createError ?? ""));
 
+    const full = fakes(async () => {
+      throw new PracticeRequestError(429, "ip_daily", "today's share is used", 0);
+    });
+    const fullR = await runPracticeLink(link, full.deps);
+    eq("a refusal that sent nothing drops the FRESH record again", full.order, ["save", "request", "remove"]);
+    ok("  so no ghost link is left behind", fullR.kind === "refused" && fullR.removed && !full.store.has(key.publicKey));
     const cool = fakes(async () => {
       throw new PracticeRequestError(429, "cooldown", "wait", 12);
     });
     const coolR = await runPracticeLink(link, cool.deps);
-    eq("a refusal that sent nothing drops the FRESH record again", cool.order, ["save", "request", "remove"]);
-    ok("  so no ghost link is left behind, and the reason is said", coolR.kind === "refused" && coolR.removed && !cool.store.has(key.publicKey) && coolR.message === "One practice link every 30 seconds. Try again in 12 s.");
+    ok("a cooldown keeps the record and its key: the link it waits for may be this very one, sent twice by the browser", coolR.kind === "unknown" && cool.store.has(key.publicKey) && !cool.order.includes("remove") && /One practice link every 30 seconds\. Try again in 12 s\./.test(JSON.stringify(coolR)), JSON.stringify(coolR));
     const coolRetry = fakes(async () => {
-      throw new PracticeRequestError(429, "cooldown", "wait", 5);
+      throw new PracticeRequestError(429, "ip_daily", "today's share is used", 5);
     });
     const coolRetryR = await runPracticeLink(link, coolRetry.deps, { retry: true });
     ok("on a RETRY the record is never dropped (an earlier attempt may have landed)", coolRetryR.kind === "refused" && !coolRetryR.removed && coolRetry.store.has(key.publicKey) && coolRetry.order.join(",") === "save,request,update");

@@ -107,13 +107,25 @@ export function defaultSorobanRpc(network: StellarNetwork): string {
   return network === "mainnet" ? "https://mainnet.sorobanrpc.com" : "https://soroban-testnet.stellar.org";
 }
 
-/** Parse a comma/whitespace-separated list of channel secrets (empty ⇒ []). */
+/** The bad positions already reported, so an isolate logs them once and not on every request. */
+let reportedBadChannels = "";
+
+/**
+ * Parse a comma/whitespace-separated list of channel secrets (empty gives an empty list).
+ *
+ * An entry that is not a secret key is left out, and its POSITION is logged, never its text. It used
+ * to reach `Keypair.fromSecret` in the pool's constructor, which runs for every request: one bad
+ * paste in this one variable answered every route with an error, the claim of money already in
+ * escrow included. A smaller pool costs some concurrency and nothing else.
+ */
 export function parseChannelSecrets(raw: string | undefined): string[] {
-  if (!raw) return [];
-  return raw
-    .split(/[,\s]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  const entries = (raw ?? "").split(/[,\s]+/).filter((s) => s.length > 0);
+  const bad = entries.flatMap((s, i) => (StrKey.isValidEd25519SecretSeed(s) ? [] : [i + 1])).join(", ");
+  if (bad !== reportedBadChannels) {
+    reportedBadChannels = bad;
+    if (bad) console.error(`[channels] CHANNEL_SECRETS has ${entries.length} entries and these are not secret keys, so they are left out: ${bad}`);
+  }
+  return entries.filter((s) => StrKey.isValidEd25519SecretSeed(s));
 }
 
 /** Build a config from explicit parts (used by the CLI when bootstrapping a demo). */

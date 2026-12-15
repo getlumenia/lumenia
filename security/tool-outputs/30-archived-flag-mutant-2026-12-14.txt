@@ -1,0 +1,44 @@
+# Raw output, recorded 2026-12-14 for security/TOOL_OUTPUTS.md. Local paths are redacted: <repo> = the repository root, <scratch> = a temporary directory outside it, ~ = the home directory. Nothing else was edited.
+# The repository is untouched: this is a copy of the crate in which claim_share keeps its per-payout flag (DataKey::PoolClaimed) in temporary storage instead of persistent.
+# command: cargo test --quiet --no-fail-fast
+# cwd: <scratch>/mut
+# started: 2026-12-14T17:12:54Z
+
+
+running 64 tests
+i...............................................i...............
+test result: ok. 62 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.30s
+
+
+running 3 tests
+.. 2/3
+an_archived_group_link_remembers_who_was_paid --- FAILED
+
+failures:
+
+---- an_archived_group_link_remembers_who_was_paid stdout ----
+
+thread 'an_archived_group_link_remembers_who_was_paid' (14156856) panicked at tests/archived_links.rs:145:5:
+assertion `left == right` failed
+  left: Ok(Ok(()))
+ right: Err(Ok(AlreadyClaimedThis))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    an_archived_group_link_remembers_who_was_paid
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--test archived_links`
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `--test archived_links`
+
+# finished: 2026-12-14T17:13:00Z
+# exit code: 101
+# wall time: 6 s

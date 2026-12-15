@@ -308,6 +308,8 @@ export default function ClaimButton({
         return copy.claim.errNetworkBusyBody;
       case "day-limit":
         return copy.claim.errDayLimitBody;
+      case "connection-limit":
+        return copy.claim.errConnectionLimitBody;
       case "paused":
         return copy.claim.errPausedBody;
       case "uncertain":
@@ -337,10 +339,12 @@ export default function ClaimButton({
           <p className="text-base font-semibold text-ink">{copy.claim.reloadedTitle}</p>
           <p className="text-sm text-ink-soft">{copy.claim.reloadedBody}</p>
         </div>
+      ) : badKey ? (
+        /* Before "no key": development runs the mount effect twice, and the second run finds the
+           address bar already emptied by the first. */
+        <p className="text-sm text-ink-soft">{copy.claim.errLinkBody}</p>
       ) : noKey ? (
         <p className="text-sm text-ink-soft">Open your original link to claim this money.</p>
-      ) : badKey ? (
-        <p className="text-sm text-ink-soft">{copy.claim.errLinkBody}</p>
       ) : (
         // A failure we know cannot succeed on retry gets no button — offering one is an invitation
         // to fail again.

@@ -101,7 +101,8 @@
  *     balance's operations, payments, effects, transactions or trades, and the network-wide lists
  *     other than the newest ledgers. A provider with a shorter history answers 200 with a shorter
  *     list, and nothing in the answer says so. Such a read makes one attempt, at the primary,
- *     cooling down or not, within PRIMARY_ONLY_TIMEOUT_MS.
+ *     cooling down or not, within PRIMARY_ONLY_TIMEOUT_MS. One caller lifts it (historyFromAny): it
+ *     looks for a single record and takes "not in the list" for no answer.
  *  9. "NOTHING HAPPENED" IS THE PRIMARY'S TO SAY. A caller that reads it off an answer that is not
  *     a 404 (a sequence number that has not moved, a balance that has not grown, an escrow view
  *     that is empty) asks the primary alone: failoverFetch's primaryOnly, primaryRpc,
@@ -516,6 +517,8 @@ interface Plan<R> {
   attemptTimeoutMs?: number;
   /** Rule 9: the caller wants the primary's word alone. */
   primaryOnly?: boolean;
+  /** Rule 8 does not apply: the caller acts on a record that is in the list, never on one that is not. */
+  historyFromAny?: boolean;
   attempt: (url: string, timeoutMs: number | undefined) => Promise<R>;
   judgeValue: (value: R, asked: Asked) => Verdict;
   /** Let go of a value the loop walks away from (a Response body). */
@@ -528,7 +531,7 @@ async function runFailover<R>(plan: Plan<R>): Promise<R> {
   const head = plan.list[0];
   const read = !plan.send;
   // Rules 8 and 9: asked of the primary alone, cooling down or not.
-  const primaryAlone = plan.primaryOnly === true || (read && isHistoryList(plan.suffix));
+  const primaryAlone = plan.primaryOnly === true || (read && !plan.historyFromAny && isHistoryList(plan.suffix));
   const { open, allCooling } = primaryAlone ? { open: [head], allCooling: false } : candidates(plan.list);
   const asked = new Set<string>();
   const held: R[] = [];
@@ -707,6 +710,11 @@ export interface FailoverFetchOptions {
   attemptTimeoutMs?: number;
   /** Rule 9: ask the primary alone, cooling down or not, within PRIMARY_ONLY_TIMEOUT_MS unless bounded above. */
   primaryOnly?: boolean;
+  /**
+   * Lifts rule 8 for a caller that looks for ONE record in a list and takes its absence for no answer
+   * (lib/horizon.ts loadSubmitOutcome): a shorter history can hide a record, never invent one.
+   */
+  historyFromAny?: boolean;
 }
 
 /**
@@ -764,6 +772,7 @@ export function failoverFetch(input: string | URL | Request, init?: RequestInit,
     callerSignal: init?.signal ?? null,
     attemptTimeoutMs: bound,
     primaryOnly: opts.primaryOnly,
+    historyFromAny: opts.historyFromAny,
     attempt: once,
     judgeValue: (res, asked) => judgeStatus(res.status, asked),
     release: (res) => {

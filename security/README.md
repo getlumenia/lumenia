@@ -15,7 +15,7 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | File | What it holds |
 |---|---|
 | [THREAT_MODEL.md](THREAT_MODEL.md) | STRIDE threat model, in the Stellar docs' STRIDE template, with the data-flow diagram. Covers threats, mitigations with file references, and residual risk. |
-| MONITORING_PLAN.md (not in the repository yet) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. It is held back from the public repository until the owner decides how it ships (see the known limits below), so the other files name it without a link. |
+| MONITORING_PLAN.md (not in the repository) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. The template advises keeping a filled-in plan out of public view, so it goes to the chapter lead and to reviewers on request, and the other files name it without a link. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
 | [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22) and again on 2026-12-14 (row 23). |
 | [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-14), with its fix and status. Open findings are stated as open. |
@@ -44,8 +44,12 @@ Out of scope: listed in THREAT_MODEL.md, section 1.5.
 
 ## The frozen tag
 
-The package is frozen at the tag **`lumen-drop-v0.4.0`**. The owner cuts that tag. When this was
-written, on 2026-12-11:
+The package is frozen at the tag **`lumen-drop-v0.4.0`**, pushed on 2026-12-14 on the commit `2e3a8e8`,
+after the merge of pull request #72. The release workflow ran for it and for `lumen-drop-v0.3.0`
+(`27215e0`) that evening: runs 49367060377 and 49366643393 built the pinned hashes, attested them and
+published the two files. What was corrected after the tag is on `main`, and REMEDIATION_LOG.md dates it.
+
+When the package was first written, on 2026-12-11:
 
 - no `lumen-drop-v*` tag existed;
 - the 0.4.0 source, the release workflow, `release-pins.txt` and this package were uncommitted, on
@@ -74,7 +78,7 @@ Commits are named here as they are since 2026-12-14 at 14:19 UTC, when the branc
 were cut into small ones with the same trees. Next to a CI run or a Worker version stands the earlier
 name; [commit-map.md](../evidence/sow3/commit-map.md) has both.
 
-When the tag is pushed, `.github/workflows/contract-release.yml` does the following:
+On a `lumen-drop-v<version>` tag `.github/workflows/contract-release.yml` does the following:
 
 1. It checks that the tag names the crate's version.
 2. It builds with the sha256-checked stellar-cli 30.0.1 release binary and rustc 1.96.0, on
@@ -152,12 +156,13 @@ sha256sum target/wasm32v1-none/release/lumen_drop.wasm
 stellar contract info meta --wasm target/wasm32v1-none/release/lumen_drop.wasm
 ```
 
-### The attestation, once the tag exists
+### The attestation
 
 ```bash
 gh attestation verify lumen_drop-0.4.0.wasm --repo getlumenia/lumenia
 # or by hash, without the file:
 # https://api.github.com/repos/getlumenia/lumenia/attestations/sha256:f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc
+# the file itself: https://github.com/getlumenia/lumenia/releases/tag/lumen-drop-v0.4.0
 ```
 
 ### What the networks run
@@ -218,9 +223,10 @@ All commands run in `contracts/lumen-drop`:
   what was changed on 2026-12-12. The source hashes above pin the contract; for the sponsor and
   the web client, the tag is the reference.
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
-  a filled-in plan internal. The owner decides before the tag whether MONITORING_PLAN.md ships
-  publicly or goes to reviewers on request. Until then it is not in the repository.
-- **Open findings are open.** REMEDIATION_LOG.md has 167 rows; 25 are open and 15 partly fixed.
+  a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
+  goes to the chapter lead and to reviewers on request.
+- **Open findings are open.** REMEDIATION_LOG.md has 217 rows: 3 are open, 15 partly fixed, and 10 wait
+  for a step of the owner's. Each of those rows says what is left and why.
 
 ## Reporting a vulnerability
 

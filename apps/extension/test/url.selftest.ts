@@ -42,8 +42,11 @@ import { BUILD_ENV, hex, installBuildEnv, jsonResponse, ok, outcome, run, same, 
 const WEB = "https://getlumenia.com";
 const HASH = "ab".repeat(32);
 const PASSWORD = "correct horse battery";
-/** A sender name written to break a link: a second src, a network switch, a lock flag, a fragment, non-ASCII. */
-const HOSTILE = "Ay\u015fe&n=public&src=web&p=1#S";
+/**
+ * A sender name written to break a link: a second src, a network switch, a lock flag, a fragment,
+ * non-ASCII. Exactly as long as a name may be (SENDER_NAME_MAX), so all of it reaches the link.
+ */
+const HOSTILE = "A\u015fe&n=public&src=w&p=1#S";
 
 /** What the shipped config says, written out by hand so a drift in config.ts or the env cannot hide. */
 const EXPECT = {
@@ -219,22 +222,21 @@ async function main() {
     net: NetId;
     /** what the From field held: "" is the default, a name only when the sender typed one */
     from: string;
-    /** the name the claim screen prints for it (the website's sanitiser cuts it at 24 characters), or null for none */
+    /** the name the claim screen prints for it, or null for none */
     shown: string | null;
     password?: string;
   }
-  const HOSTILE_SHOWN = "Ay\u015fe&n=public&src=web&p=";
   const runs: RunCfg[] = [
     { label: "practice money, no name (the default)", net: "testnet", from: "", shown: null },
     { label: "practice money, no name, password-locked", net: "testnet", from: "", shown: null, password: PASSWORD },
     { label: "practice money, a typed name", net: "testnet", from: "Ayse", shown: "Ayse" },
     { label: "practice money, a typed name, password-locked", net: "testnet", from: "Ayse", shown: "Ayse", password: PASSWORD },
-    { label: "practice money, a hostile typed name", net: "testnet", from: HOSTILE, shown: HOSTILE_SHOWN },
+    { label: "practice money, a hostile typed name", net: "testnet", from: HOSTILE, shown: HOSTILE },
     { label: "real money, no name (the default)", net: "public", from: "", shown: null },
     { label: "real money, no name, password-locked", net: "public", from: "", shown: null, password: PASSWORD },
     { label: "real money, a typed name", net: "public", from: "Ayse", shown: "Ayse" },
     { label: "real money, a typed name, password-locked", net: "public", from: "Ayse", shown: "Ayse", password: PASSWORD },
-    { label: "real money, a hostile typed name", net: "public", from: HOSTILE, shown: HOSTILE_SHOWN },
+    { label: "real money, a hostile typed name", net: "public", from: HOSTILE, shown: HOSTILE },
   ];
 
   for (const cfg of runs) {
@@ -499,7 +501,7 @@ async function main() {
   section("d", "the settle loop, wired as the router wires it, reads each record on its own network");
   const pending = (netId: NetId, id: number, phase: "submitted" | "confirmed") => {
     const r = links.fromPrepared(
-      { link: "", linkHex: id.toString(16).padStart(64, "0"), sender: PUB, retrySafeAfter: Date.now() + 120_000, innerHash: id.toString(16).padStart(64, "f"), expiry: Math.floor(Date.now() / 1000) + 7 * 86400, group: false, amount: "2.50" },
+      { link: "", linkHex: id.toString(16).padStart(64, "0"), sender: PUB, retrySafeAfter: Date.now() + 120_000, innerHash: id.toString(16).padStart(64, "f"), sequence: String(id), expiry: Math.floor(Date.now() / 1000) + 7 * 86400, group: false, amount: "2.50" },
       { net: netId, sender: PUB, from: "Ayse", locked: false, now: Date.now() - 5 * 60_000 },
     );
     return phase === "submitted" ? r : links.confirm(r, HASH, Date.now() - 5 * 60_000);

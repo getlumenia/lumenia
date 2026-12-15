@@ -24,6 +24,8 @@ import { netKey } from "./scoped-store";
  * divider below for why a link's record is written before its deposit is posted.
  */
 import type { PreparedDeposit } from "./lumendrop";
+import type { PreparedPayment } from "./send";
+import type { SignedFacts } from "./unconfirmed";
 
 const DB_NAME = "lumenia-links";
 const DB_VERSION = 1;
@@ -159,7 +161,8 @@ export async function forgetAllLinks(): Promise<void> {
 
 /* ------------------------------- the record half: `lumenia.sent` -------------------------------
  * The metadata half of every send, in plain localStorage under the network key (lib/scoped-store.ts),
- * one entry per record id: the last eight characters of the drop id or of the claimable balance id.
+ * one entry per record id: the last eight characters of the drop id, of a classic link's claimable
+ * balance id, or of what was signed for a payment to a person (`payIdOf`).
  * /send and /group write it; /sent/[id], /notifications, lib/contacts.ts, lib/notifications.ts,
  * loadReclaimableV2 and the forget-this-device warning read it. None of them holds the link itself:
  * that is the encrypted store above, keyed by the same id, and `hasLink` is the record's only word
@@ -174,6 +177,13 @@ export async function forgetAllLinks(): Promise<void> {
  * React state, and the Send pill, "See my activity" and a reload all came back to a blank form with
  * a second deposit of the same money one tap away. A record without a phase was written before the
  * distinction existed and is a confirmed one.
+ *
+ * A DIRECT PAY's record is written twice too, since 2026-12-15, for the same reason: its undecided
+ * state lived in React alone, so the back button or a second tap on the request link showed the form
+ * again, with the same amount, and paying it signed a second payment.
+ *
+ * What settles an undecided record is the transaction itself (lib/open-send.ts), so it carries what was
+ * `signed` until it is confirmed.
  */
 
 export type SentPhase = "submitted" | "confirmed";
@@ -214,6 +224,10 @@ export interface SentRecord {
   expiry?: number;
   /** The recipient needs a password (or the group's word) before the money moves. */
   locked?: boolean;
+  /** Submitted only: what this device signed, so the ledger can be asked what became of it. Absent on a link written before 2026-12-15. */
+  signed?: SignedFacts;
+  /** Submitted only: the request it answers, which counts as paid when it is found, and whose screen may show it as its own. */
+  nonce?: string;
 }
 
 /**
@@ -248,6 +262,15 @@ export function sendersUnknown(records: Record<string, SentRecord> = readSentRec
 }
 
 /**
+ * The account to ask the escrow from about one send: the one that paid for it, which the ledger knows
+ * for certain. This device's own account (`own`) may not be open yet when an outside wallet paid, and
+ * a read made from an account the ledger does not know fails every time.
+ */
+export function askFrom(rec: Pick<SentRecord, "fromAddress"> | null, own: string): string {
+  return rec?.fromAddress || own;
+}
+
+/**
  * Write what the ledger said about who funded one record: the account, or "" when nothing of the
  * send can come back to anyone. Read, changed and written in one step, so a record another screen
  * updated meanwhile keeps that update; a record that already names its funding account is left alone.
@@ -267,6 +290,17 @@ export function setSender(id: string, fromAddress: string): void {
 /** The record id of a link: the last eight characters of its drop id (the same for a classic balance id). */
 export function sentIdOf(balanceId: string): string {
   return balanceId.slice(-8);
+}
+
+/**
+ * The record id of a payment straight to somebody's account: the last eight characters of what was
+ * SIGNED, never of the balance the payment makes. A claimable balance's id is made from the payer and
+ * its sequence number, and a payment signed before the one in front of it has been seen carries the
+ * same number: kept under the balance's id, the second record took the first one's place and left with
+ * it when the ledger refused the second, so a payment that had gone through was known to nobody.
+ */
+export function payIdOf(signed: Pick<SignedFacts, "innerHash">): string {
+  return signed.innerHash.slice(-8);
 }
 
 /** Every record on this network, or none when storage is blocked or holds something else. */
@@ -290,6 +324,11 @@ export function saveSent(id: string, rec: SentRecord): void {
   }
 }
 
+/** What the ledger is asked by about a deposit, from what createV2Link and createV2GroupLink hand over. */
+export function depositFacts(p: Pick<PreparedDeposit, "innerHash" | "sender" | "sequence" | "retrySafeAfter">): SignedFacts {
+  return { innerHash: p.innerHash, source: p.sender, sequence: p.sequence, maxTime: Number.isFinite(p.retrySafeAfter) ? Math.floor(p.retrySafeAfter / 1000) : 0 };
+}
+
 /**
  * The record written in a deposit's `onPrepared` hook: signed, about to be posted, not yet seen.
  * Never the link. A deposit without an upper time bound stores no deadline at all (JSON would turn
@@ -298,7 +337,7 @@ export function saveSent(id: string, rec: SentRecord): void {
  */
 export function pendingSentRecord(
   p: PreparedDeposit,
-  ctx: { from: string; locked: boolean; now: number; /** What rememberLink answered for this link. */ stored?: boolean },
+  ctx: { from: string; locked: boolean; now: number; /** What rememberLink answered for this link. */ stored?: boolean; nonce?: string },
 ): SentRecord {
   return {
     balanceId: p.linkHex,
@@ -309,29 +348,50 @@ export function pendingSentRecord(
     at: new Date(ctx.now).toISOString(),
     ...(p.group ? { slots: p.slots, perShare: p.amount } : {}),
     phase: "submitted",
+    signed: depositFacts(p),
     ...(Number.isFinite(p.retrySafeAfter) ? { retrySafeAfter: p.retrySafeAfter } : {}),
     expiry: p.expiry,
     locked: ctx.locked,
+    ...(ctx.nonce ? { nonce: ctx.nonce } : {}),
   };
 }
 
-/** The same record once the sponsor's 200, or the escrow, has said the money is there. */
+/** A direct pay's record, written in `payToAddress`'s hook: signed, about to be posted, not yet seen. */
+export function pendingPayRecord(
+  p: PreparedPayment,
+  ctx: { amount: string; toName: string; toAddress: string; nonce: string; now: number },
+): SentRecord {
+  return {
+    balanceId: p.balanceId,
+    hasLink: false, // there is no link: the money is the other person's to collect
+    amount: ctx.amount,
+    from: "",
+    // The account that funded it: the balance's take-back claimant, which /home must never close.
+    fromAddress: p.signed.source,
+    at: new Date(ctx.now).toISOString(),
+    toName: ctx.toName,
+    toAddress: ctx.toAddress,
+    phase: "submitted",
+    signed: p.signed,
+    ...(ctx.nonce ? { nonce: ctx.nonce } : {}),
+  };
+}
+
+/** The same record once the sponsor's 200, or the ledger, has said the money is there. */
 export function confirmedSentRecord(rec: SentRecord): SentRecord {
-  const { retrySafeAfter: _deadline, ...rest } = rec;
+  const { retrySafeAfter: _deadline, signed: _signed, nonce: _nonce, ...rest } = rec;
   return { ...rest, phase: "confirmed" };
 }
 
-/** Confirm a stored record in place; nothing happens when there is none (storage was blocked when it was written). */
-export function markSentConfirmed(id: string): void {
-  const rec = readSentRecords()[id];
-  if (rec) saveSent(id, confirmedSentRecord(rec));
-}
-
-/** Remove a record whose deposit provably never moved: refused before submission, or read empty past its deadline. */
+/**
+ * Remove a record whose send provably never moved: refused before submission, or ruled out by the ledger
+ * (lib/open-send.ts). Only an undecided one: a verdict on a send must never take away what is known to
+ * have gone through.
+ */
 export function forgetSent(id: string): void {
   try {
     const all = JSON.parse(localStorage.getItem(netKey("lumenia.sent")) ?? "{}") as Record<string, SentRecord>;
-    if (!(id in all)) return;
+    if (all[id]?.phase !== "submitted") return;
     delete all[id];
     localStorage.setItem(netKey("lumenia.sent"), JSON.stringify(all));
   } catch {
@@ -370,9 +430,22 @@ export const UNCONFIRMED_SEND_WINDOW_MS = 6 * 60 * 60_000;
  * state, so it holds across a navigation, a reload and a tab the Send pill opens fresh.
  */
 export function openSend(all: Record<string, SentRecord>, now: number): { id: string; rec: SentRecord } | null {
+  return newestOpen(all, now, (rec) => !rec.toAddress);
+}
+
+/**
+ * The same for a payment straight to somebody's account. Apart from the links, because what settles
+ * it is its transaction and not the escrow, and because only paying again is the danger: an undecided
+ * payment to a person is no reason to refuse a pot.
+ */
+export function openPay(all: Record<string, SentRecord>, now: number): { id: string; rec: SentRecord & { signed: SignedFacts } } | null {
+  return newestOpen(all, now, (rec) => Boolean(rec.toAddress && rec.signed)) as ReturnType<typeof openPay>;
+}
+
+function newestOpen(all: Record<string, SentRecord>, now: number, wanted: (rec: SentRecord) => boolean): { id: string; rec: SentRecord } | null {
   let open: { id: string; rec: SentRecord; at: number } | null = null;
   for (const [id, rec] of Object.entries(all)) {
-    if (!rec || rec.phase !== "submitted") continue;
+    if (!rec || rec.phase !== "submitted" || !wanted(rec)) continue;
     const at = Date.parse(rec.at);
     if (!Number.isFinite(at) || now - at >= UNCONFIRMED_SEND_WINDOW_MS) continue;
     if (!open || at > open.at) open = { id, rec, at };

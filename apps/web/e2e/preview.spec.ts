@@ -31,7 +31,7 @@ const BOTS = [
   "Twitterbot/1.0",
 ];
 /** What a beacon body may carry (apps/web/lib/events.ts). Anything else is a new channel. */
-const BEACON_KEYS = new Set(["event", "cid", "aid", "seeded", "dur", "src"]);
+const BEACON_KEYS = new Set(["event", "cid", "aid", "seeded", "dur", "src", "once"]);
 
 /**
  * A local run builds the web against the LIVE sponsor origin, whose CORS allowlist pins the deployed
@@ -175,8 +175,10 @@ test("a private link: bots see no amount and no name, the page shows the ledger'
     expect(body.length, "a beacon body the test could read").toBeGreaterThan(0);
     const parsed = JSON.parse(body) as Record<string, unknown>;
     expect(Object.keys(parsed).every((k) => BEACON_KEYS.has(k)), `beacon keys: ${body}`).toBe(true);
+    // The hashes and the once-number are hex, and any three digits can turn up in those.
+    const said = body.replace(/"[0-9a-f]{16}"/g, '""');
     for (const leak of ["http", "#", NAME, "Mallory", "999", ONWARD, "0.2"]) {
-      expect(body.includes(leak), `beacon carries "${leak}": ${body}`).toBe(false);
+      expect(said.includes(leak), `beacon carries "${leak}": ${body}`).toBe(false);
     }
   }
   await recipient.close();

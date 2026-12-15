@@ -10,6 +10,7 @@
  */
 import { PILOT_CACHE_MS } from "../config";
 import { mainnetConfig } from "../core";
+import { askServer } from "../lib/ask-server";
 import { fail } from "../lib/errors";
 import { pilotStanding } from "../lib/standing";
 import { K, session } from "../lib/storage";
@@ -39,7 +40,7 @@ export async function pilotStatus(pubkey: string, opts: { force?: boolean; now?:
   const fallback = cached && now - cached.at <= PILOT_STALE_MAX_MS ? cached : null;
   let res: Response;
   try {
-    res = await fetch(`${mainnet.sponsorUrl.replace(/\/$/, "")}/pilot-status?pubkey=${encodeURIComponent(pubkey)}`);
+    res = await askServer(`${mainnet.sponsorUrl.replace(/\/$/, "")}/pilot-status?pubkey=${encodeURIComponent(pubkey)}`);
   } catch {
     if (fallback) return fallback;
     throw fail("pilot-unknown");

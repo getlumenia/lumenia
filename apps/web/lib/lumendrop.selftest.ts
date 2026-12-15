@@ -29,6 +29,7 @@
 import { Account, Keypair, Networks, rpc, xdr } from "@stellar/stellar-sdk";
 import { readFileSync } from "node:fs";
 import { makeLinkSeed, parseLinkFragment, passwordFragment } from "./claim-password";
+import { loadContacts } from "./contacts";
 import { testnetConfig, type NetworkConfig } from "./network";
 import {
   CLAIM_SETTLE,
@@ -51,10 +52,13 @@ import {
 } from "./lumendrop";
 import {
   UNCONFIRMED_SEND_WINDOW_MS,
+  askFrom,
   confirmedSentRecord,
   forgetSent,
-  markSentConfirmed,
+  openPay,
   openSend,
+  payIdOf,
+  pendingPayRecord,
   pendingSentRecord,
   readSentRecords,
   saveSent,
@@ -62,6 +66,7 @@ import {
   type SentRecord,
   shownStatus,
 } from "./sent-links";
+import { confirmSend } from "./refused-sends";
 
 let passed = 0;
 let failed = 0;
@@ -290,6 +295,7 @@ function sentRecords(): void {
     sender: funder,
     retrySafeAfter: t + 120_000,
     innerHash: "cd".repeat(32),
+    sequence: "101",
     expiry: now + 7 * 24 * HOUR,
     group: false,
     amount: "2.50",
@@ -319,14 +325,16 @@ function sentRecords(): void {
   );
   const unbounded = pendingSentRecord({ ...single, retrySafeAfter: Number.POSITIVE_INFINITY }, { from: "", locked: false, now: t });
   ok("a deposit with no upper time bound stores no deadline, rather than one JSON would turn into null", !("retrySafeAfter" in unbounded) && unbounded.phase === "submitted");
+  ok("what was signed is kept with it, so the ledger can be asked by it and not by this phone's clock", pending.signed?.innerHash === single.innerHash && pending.signed.source === funder && pending.signed.sequence === single.sequence && pending.signed.maxTime * 1000 === single.retrySafeAfter && unbounded.signed?.maxTime === 0);
 
   const confirmed = confirmedSentRecord(pending);
   ok(
     "confirmed: the phase flips, the deadline goes, everything else stays (the date it was first written included)",
-    confirmed.phase === "confirmed" && !("retrySafeAfter" in confirmed) && confirmed.balanceId === linkHex && confirmed.at === pending.at && confirmed.locked === true && confirmed.expiry === pending.expiry,
+    confirmed.phase === "confirmed" && !("retrySafeAfter" in confirmed) && !("signed" in confirmed) && confirmed.balanceId === linkHex && confirmed.at === pending.at && confirmed.locked === true && confirmed.expiry === pending.expiry,
   );
   ok("  ...and the pending record is untouched by it", pending.phase === "submitted" && pending.retrySafeAfter === single.retrySafeAfter);
   ok("the record id is the last eight characters of the drop id", sentIdOf(linkHex) === "abababab" && sentIdOf("00".repeat(36)) === "00000000");
+  ok("  ...and of a payment to a person, of what was signed: two payments with one number make one balance id", payIdOf({ innerHash: `${"0".repeat(56)}12345678` }) === "12345678");
 
   // --- the refusal: a submitted record younger than the window is the open send -------------------
   const legacy: SentRecord = { balanceId: "ef".repeat(32), hasLink: true, amount: "1.00", from: "", at: new Date(t).toISOString() };
@@ -343,7 +351,26 @@ function sentRecords(): void {
   ok("two open sends: the newest is the one shown", openSend({ old: older, fresh: pending }, t + 1000)?.id === "fresh" && openSend({ fresh: pending, old: older }, t + 1000)?.id === "fresh");
   ok("a record with an unreadable date never blocks", openSend({ a1: { ...pending, at: "garbage" } }, t) === null);
   ok("a hole in the store never throws", openSend({ a1: null as unknown as SentRecord, a2: pending }, t)?.id === "a2");
+
+  // --- a payment straight to somebody's account: kept before its POST too, settled by its transaction ---
+  const payId = "00000000" + "5a".repeat(32);
+  const signed = { innerHash: "12".repeat(32), source: funder, sequence: "101", maxTime: now + 180 };
+  const paying = pendingPayRecord({ balanceId: payId, signed }, { amount: "5.00", toName: "Ana", toAddress: "GASKER", nonce: "req7", now: t });
+  ok(
+    "a direct pay's pending record: whom, how much, from which account, and what was signed, so the ledger can be asked after a reload",
+    paying.phase === "submitted" && paying.balanceId === payId && paying.amount === "5.00" && paying.toName === "Ana" && paying.toAddress === "GASKER" && paying.fromAddress === funder && paying.hasLink === false && paying.signed?.innerHash === signed.innerHash && paying.nonce === "req7",
+  );
+  ok("  ...a contact's payment answers no request, and its record names none", !("nonce" in pendingPayRecord({ balanceId: payId, signed }, { amount: "5.00", toName: "Ana", toAddress: "GASKER", nonce: "", now: t })));
+  ok("  ...confirmed, it is the plain record of a payment: nothing signed, no request left on it", ["signed", "nonce", "retrySafeAfter"].every((k) => !(k in confirmedSentRecord(paying))) && confirmedSentRecord(paying).toAddress === "GASKER" && confirmedSentRecord(paying).phase === "confirmed");
+  ok("an undecided payment is the open payment, not an open link", openPay({ p: paying }, t + 1)?.id === "p" && openPay({ p: paying }, t + 1)?.rec.signed.sequence === "101" && openSend({ p: paying }, t + 1) === null);
+  ok("  ...and an undecided link is no open payment", openPay({ a1: pending, p1: pendingPot }, t + 1) === null);
+  ok("  ...confirmed, or older than the window, it stops being one", openPay({ p: confirmedSentRecord(paying) }, t + 1) === null && openPay({ p: paying }, t + UNCONFIRMED_SEND_WINDOW_MS) === null);
+  ok("  ...and beside a link each is found as what it is", openPay({ a1: pending, p: paying }, t + 1)?.id === "p" && openSend({ a1: pending, p: paying }, t + 1)?.id === "a1");
+
   // /sent/[id]: what a submitted record shows, given the ledger reader's answer
+  ok("the escrow is asked from the account that paid, whoever it was", askFrom({ fromAddress: "GOUTSIDEWALLET" }, "GMINE") === "GOUTSIDEWALLET");
+  ok("  ...and from this device's own when the record does not name one", askFrom({}, "GMINE") === "GMINE" && askFrom({ fromAddress: "" }, "GMINE") === "GMINE" && askFrom(null, "GMINE") === "GMINE");
+
   ok("a submitted record and an escrow that holds the drop: pending, and the deposit is known to have landed", shownStatus(pending, "pending").status === "pending" && shownStatus(pending, "pending").landed === true);
   ok("a submitted record and an empty escrow: not confirmed yet, never settled", shownStatus(pending, "settled").status === "unconfirmed" && shownStatus(pending, "settled").landed === false);
   ok("a submitted record and a read that failed: unknown, nothing confirmed", shownStatus(pending, "unknown").status === "unknown" && shownStatus(pending, "unknown").landed === false);
@@ -363,14 +390,20 @@ function sentRecords(): void {
     saveSent("a1", pending);
     ok("saved as submitted, it is read back as the open send, from the network-scoped key", openSend(readSentRecords(), t)?.id === "a1" && [...store.keys()].every((k) => k.startsWith("lumenia.sent.")));
     ok("  ...and the stored text never holds the link", ![...store.values()].some((v) => v.includes("SECRETKEY")));
-    markSentConfirmed("a1");
+    confirmSend("a1");
     ok("marked confirmed in place: no open send, the record still there with its first date", openSend(readSentRecords(), t) === null && readSentRecords().a1?.phase === "confirmed" && readSentRecords().a1?.at === pending.at);
     saveSent("b2", pendingPot);
     forgetSent("b2");
     ok("forgotten: gone, the others untouched", readSentRecords().b2 === undefined && readSentRecords().a1?.phase === "confirmed");
-    markSentConfirmed("zz");
+    saveSent("p3", paying);
+    ok("an undecided payment has paid nobody yet, so it makes no contact", loadContacts().length === 0);
+    confirmSend("p3");
+    ok("  ...and once it is confirmed it does", loadContacts().map((c) => `${c.name} ${c.address} ${c.lastAmount}`).join() === "Ana GASKER 5.00");
+    forgetSent("p3");
+    ok("a confirmed payment is never forgotten: only an undecided one can turn out not to have moved", readSentRecords().p3?.phase === "confirmed");
+    confirmSend("zz");
     forgetSent("zz");
-    ok("confirming or forgetting an id that is not there changes nothing", Object.keys(readSentRecords()).join() === "a1");
+    ok("confirming or forgetting an id that is not there changes nothing", Object.keys(readSentRecords()).join() === "a1,p3");
     store.set([...store.keys()][0]!, "[1,2]");
     ok("a store holding something else reads as no records", Object.keys(readSentRecords()).length === 0);
     store.set([...store.keys()][0]!, "{not json");

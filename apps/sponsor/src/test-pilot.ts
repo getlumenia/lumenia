@@ -15,6 +15,7 @@ import {
   revokePilot,
   pilotStatus,
   pilotEnabled,
+  filePilotRequest,
   mintApprovalToken,
   verifyApprovalToken,
   startPilotRequest,
@@ -27,15 +28,17 @@ import {
   PILOT_MAILED_SECONDS,
 } from "./lib/pilot.js";
 import { notifyPilotApproved, notifyPilotRejected } from "./lib/pilot-request.js";
-import { ipBucket, rateLimitKeys, checkRateLimit, checkRateLimitDurable } from "./lib/rate-limit.js";
+import { checkRateLimit, checkRateLimitDurable, ipBucket, makeBucketStore, MAX_BUCKETS, rateLimitKeys } from "./lib/rate-limit.js";
 import { SubmitUnconfirmedError } from "./lib/stellar.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
+import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { resetServiceCache } from "./lib/service.js";
 import { STORE_TIMEOUT_MS } from "./lib/store-fetch.js";
 import { handleProofMessage, proofNonce } from "./lib/handles.js";
 import { idForEmail } from "./lib/recovery-otp.js";
 import { putBox } from "./lib/recovery-store.js";
-import { saveContact, listContacts } from "./lib/waitlist.js";
+import { saveContact, listContacts, MAX_PER_LIST, NEW_PER_CONNECTION } from "./lib/waitlist.js";
+import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { pilotListLines, pilotStatusLines, waitlistLines } from "./lib/pilot-report.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import worker, { resetHealthCache, withPilotSlot } from "./worker.js";
@@ -49,9 +52,9 @@ const check = (n: string, ok: boolean, d = "") => {
 
 /**
  * In-memory stand-in for the Upstash REST API the pilot, recovery and limiter modules talk to:
- * the pipeline (GET/SET/DEL/INCR/DECR/SCAN/EXPIRE/PEXPIRE/SMEMBERS/GETDEL, and EVAL of the code
- * module's two fenced scripts) and the single-command
- * paths (`/get/<key>`, `/set/<key>?EX=` with the value as the body, `/del/<key>`, `/sadd/<key>/<m>`).
+ * the pipeline (GET/SET/DEL/INCR/INCRBY/DECR/SCAN/EXPIRE/PEXPIRE/SADD/SREM/SCARD/SISMEMBER/SMEMBERS/GETDEL/RPUSH/LTRIM,
+ * and EVAL of the service's scripts, read by cli/fenced-script.ts) and the single-command paths (`/get/<key>`,
+ * `/set/<key>?EX=` with the value as the body, `/del/<key>`).
  * `ttls` records the `EX` seconds of a SET and the seconds of an EXPIRE, so a test can prove a key was
  * written with an expiry: an unbounded write and a bounded one look the same from the outside.
  *
@@ -68,7 +71,11 @@ function installFakeKv(
   opts: {
     failGets?: () => boolean;
     hang?: () => boolean;
-    /** How INCR's answer is written. Unset: the number, as Upstash writes it. */
+    /** One request that fails: "refused" before it was carried out, "lost" after. */
+    fault?: (cmds: string[][]) => "refused" | "lost" | undefined;
+    /** The error a command is answered with, in a row of a request that is itself 200. */
+    commandError?: (cmd: string[]) => string | undefined;
+    /** How a counter's answer is written. Unset: the number, as Upstash writes it. */
     counter?: () => "no field" | "null" | "digits" | undefined;
     mailStatus?: () => number;
     mailThrows?: () => boolean;
@@ -77,7 +84,9 @@ function installFakeKv(
   const store = new Map<string, string>();
   const ttls = new Map<string, number>();
   const sets = new Map<string, Set<string>>();
+  const lists = new Map<string, string[]>();
   const mails: SentMail[] = [];
+  const commands: string[][] = [];
   process.env.KV_REST_API_URL = "https://fake-kv.test";
   process.env.KV_REST_API_TOKEN = "t";
   const ok = (result: unknown) => ({ ok: true, status: 200, json: async () => result }) as unknown as Response;
@@ -117,80 +126,95 @@ function installFakeKv(
       ttls.delete(key);
       return ok({ result: had ? 1 : 0 });
     }
-    if (cmd === "sadd" && key && member !== undefined) {
-      const set = sets.get(key) ?? new Set<string>();
-      const added = !set.has(member);
-      set.add(member);
-      sets.set(key, set);
-      return ok({ result: added ? 1 : 0 });
-    }
     const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
-    const results = cmds.map((c) => {
-      const [op, k, arg] = c;
-      switch (op) {
-        case "GET":
-          return { result: store.has(k!) ? store.get(k!) : null };
-        case "GETDEL": {
-          const v = store.has(k!) ? store.get(k!) : null;
-          store.delete(k!);
-          ttls.delete(k!);
-          return { result: v };
-        }
-        case "SET": {
-          if (c.includes("NX") && store.has(k!)) return { result: null };
-          const ex = c.indexOf("EX");
-          setValue(k!, String(arg), ex > 0 && c[ex + 1] !== undefined ? Number(c[ex + 1]) : undefined);
-          return { result: "OK" };
-        }
-        case "DEL": {
-          const had = store.delete(k!);
-          ttls.delete(k!);
-          return { result: had ? 1 : 0 };
-        }
-        case "EVAL": {
-          // lib/recovery-otp.ts: act on KEYS[1] only while it still holds ARGV[1].
-          const [, script, , key2, held, next] = c;
-          if (!/^if redis\.call\('get', KEYS\[1\]\) == ARGV\[1\] then /.test(script!)) throw new Error("unexpected script");
-          if (store.get(key2!) !== held) return { result: 0 };
-          if (next === undefined) store.delete(key2!);
-          else store.set(key2!, next);
-          return { result: 1 };
-        }
-        case "INCR": {
-          const form = opts.counter?.();
-          if (form === "no field") return {};
-          if (form === "null") return { result: null };
-          const n = Number(store.get(k!) ?? "0") + 1;
-          store.set(k!, String(n));
-          return { result: form === "digits" ? String(n) : n };
-        }
-        case "DECR": {
-          const n = Number(store.get(k!) ?? "0") - 1;
-          store.set(k!, String(n));
-          return { result: n };
-        }
-        case "EXPIRE":
-          if (store.has(k!)) ttls.set(k!, Number(arg));
-          return { result: store.has(k!) ? 1 : 0 };
-        case "PEXPIRE":
-          // The windows of the limiter and the code budgets. Time does not pass in this fake.
-          return { result: store.has(k!) ? 1 : 0 };
-        case "SMEMBERS":
-          return { result: [...(sets.get(k!) ?? new Set<string>())] };
-        case "SCAN": {
-          // SCAN <cursor> MATCH <glob> COUNT <n>: one page holds everything, the cursor comes back "0".
-          const at = c.indexOf("MATCH");
-          const glob = at > 0 ? String(c[at + 1]) : "*";
-          const re = new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
-          return { result: ["0", [...store.keys()].filter((key2) => re.test(key2))] };
-        }
-        default:
-          throw new Error(`unexpected command ${op}`);
-      }
-    });
+    commands.push(...cmds);
+    const fault = opts.fault?.(cmds);
+    if (fault === "refused") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
+    const results = cmds.map(run);
+    if (fault === "lost") return { ok: false, status: 500, json: async () => [] } as unknown as Response;
     return ok(results);
   }) as typeof fetch;
-  return { store, ttls, sets, mails };
+  return { store, ttls, sets, lists, mails, commands };
+
+  /** One command, as Upstash answers it. */
+  function run(c: string[]): Reply {
+    const [op, k, arg] = c;
+    const error = opts.commandError?.(c);
+    if (error) return { error };
+    const add = (amount: number): Reply => {
+      const form = opts.counter?.();
+      if (form === "no field") return {} as Reply;
+      if (form === "null") return { result: null };
+      const n = Number(store.get(k!) ?? "0") + amount;
+      store.set(k!, String(n));
+      return { result: form === "digits" ? String(n) : n };
+    };
+    switch (op) {
+      case "GET":
+        return { result: store.has(k!) ? store.get(k!) : null };
+      case "GETDEL": {
+        const v = store.has(k!) ? store.get(k!) : null;
+        store.delete(k!);
+        ttls.delete(k!);
+        return { result: v };
+      }
+      case "SET": {
+        if (c.includes("NX") && store.has(k!)) return { result: null };
+        const ex = c.indexOf("EX");
+        setValue(k!, String(arg), ex > 0 && c[ex + 1] !== undefined ? Number(c[ex + 1]) : undefined);
+        return { result: "OK" };
+      }
+      case "DEL": {
+        const had = store.delete(k!);
+        ttls.delete(k!);
+        return { result: had ? 1 : 0 };
+      }
+      case "EVAL":
+        return answerEval(c.slice(1), { get: (key) => store.get(key) ?? null, run });
+      case "INCR":
+        return add(1);
+      case "DECR":
+        return add(-1);
+      case "INCRBY":
+        return add(Number(arg));
+      case "EXPIRE":
+        if (store.has(k!)) ttls.set(k!, Number(arg));
+        return { result: store.has(k!) ? 1 : 0 };
+      case "PEXPIRE":
+        // The windows of the limiter and the code budgets. Time does not pass in this fake.
+        return { result: store.has(k!) ? 1 : 0 };
+      case "SADD": {
+        const set = sets.get(k!) ?? new Set<string>();
+        const added = set.has(arg!) ? 0 : 1;
+        sets.set(k!, set.add(arg!));
+        return { result: added };
+      }
+      case "SREM":
+        return { result: sets.get(k!)?.delete(arg!) ? 1 : 0 };
+      case "SCARD":
+        return { result: sets.get(k!)?.size ?? 0 };
+      case "SISMEMBER":
+        return { result: sets.get(k!)?.has(arg!) ? 1 : 0 };
+      case "SMEMBERS":
+        return { result: [...(sets.get(k!) ?? new Set<string>())] };
+      case "RPUSH":
+        lists.set(k!, [...(lists.get(k!) ?? []), arg!]);
+        return { result: lists.get(k!)!.length };
+      case "LTRIM":
+        // LTRIM <key> -<n> -1: the newest n stay.
+        lists.set(k!, (lists.get(k!) ?? []).slice(Number(arg)));
+        return { result: "OK" };
+      case "SCAN": {
+        // SCAN <cursor> MATCH <glob> COUNT <n>: one page holds everything, the cursor comes back "0".
+        const at = c.indexOf("MATCH");
+        const glob = at > 0 ? String(c[at + 1]) : "*";
+        const re = new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+        return { result: ["0", [...store.keys()].filter((key2) => re.test(key2))] };
+      }
+      default:
+        throw new Error(`unexpected command ${op}`);
+    }
+  }
 }
 function clearKv() {
   delete process.env.KV_REST_API_URL;
@@ -397,12 +421,41 @@ async function main() {
     for (const countless of ["no field", "null"] as const) {
       form = countless;
       const odd = await enforcePilot(W);
-      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): the store answered without a count/.test(odd.reason ?? ""), odd.reason);
+      check(`an answer that is no count (${countless}) refuses: \`NaN > limit\` is false, so it used to admit`, !odd.ok && /counter unavailable \(fail-closed\): pilot store error: the store answered without a count/.test(odd.reason ?? ""), odd.reason);
     }
     form = "digits";
     let admitted = 0;
     for (let i = 0; i < 6; i++) if ((await enforcePilot(W)).ok) admitted++;
     check("digits in a string are a count: five admitted, the sixth refused", admitted === 5, `${admitted}/6`);
+  }
+
+  console.log("[7d] an answer of the store that is lost on the way keeps no place");
+  {
+    const counted = (cmds: string[][]) => cmds.some((c) => c[1] === RESERVE_SCRIPT);
+    const givenBack = (cmds: string[][]) => cmds.some((c) => c[0] === "EVAL" && c[1] !== RESERVE_SCRIPT);
+    let lose: (cmds: string[][]) => boolean = () => false;
+    const { store } = installFakeKv({ fault: (cmds) => (lose(cmds) ? "lost" : undefined) });
+    await approvePilot(W);
+    const held = () => Number(store.get(`pilot:testnet:tx:${W}`) ?? "0");
+    lose = counted;
+    const refused = [];
+    for (let i = 0; i < 5; i++) refused.push((await enforcePilot(W)).ok);
+    check("five counts whose answer was lost: five refusals", refused.every((ok) => !ok), refused.join());
+    check("and no place of the five is held by them", held() === 0, `${held()} held`);
+    lose = () => false;
+    let admitted = 0;
+    const slots = [];
+    for (let i = 0; i < 6; i++) {
+      const p = await enforcePilot(W);
+      if (p.ok) admitted++, slots.push(p);
+    }
+    check("the wallet still has its five, and no sixth", admitted === 5 && held() === 5, `${admitted}/6, ${held()} held`);
+    lose = givenBack;
+    await slots[0]!.release?.();
+    check("a place given back whose answer was lost is given back once, not twice", held() === 4, `${held()} held`);
+    lose = () => false;
+    await slots[0]!.release?.();
+    check("and asking again for the same one changes nothing", held() === 4, `${held()} held`);
   }
 
   console.log("[8] the allowlist is namespaced per network");
@@ -605,6 +658,14 @@ async function main() {
     !(await verifyApprovalToken("approve", W, minted.token, String(minted.exp + 3600), NOW)),
   );
   check("a garbage token is refused", !(await verifyApprovalToken("approve", W, "nope", String(minted.exp), NOW)));
+  {
+    const net = process.env.STELLAR_NETWORK;
+    process.env.STELLAR_NETWORK = net === "mainnet" ? "testnet" : "mainnet";
+    check("a link minted on one network is refused on the other, with the same secret in both", !(await verifyApprovalToken("approve", W, minted.token, String(minted.exp), NOW)));
+    if (net === undefined) delete process.env.STELLAR_NETWORK;
+    else process.env.STELLAR_NETWORK = net;
+    check("and still works where it was minted", await verifyApprovalToken("approve", W, minted.token, String(minted.exp), NOW));
+  }
   check(
     "the raw shared secret is NOT itself a valid token (the old scheme is gone)",
     !(await verifyApprovalToken("approve", W, "test-owner-secret", String(minted.exp), NOW)),
@@ -623,7 +684,8 @@ async function main() {
   );
   check("the elided :: form collapses the same as the expanded one",
     ipBucket("2a02:db8:1234:5678::1") === ipBucket("2a02:db8:1234:5678:0:0:0:2"));
-  check("IPv4 is untouched", ipBucket("203.0.113.9") === "203.0.113.9");
+  check("IPv4 is untouched", ipBucket("203.0.113.9") === "203.0.113.9" && ipBucket("203.0.113.9", 48) === "203.0.113.9");
+  check("a count that asks for the /48 sees one customer's whole block as one caller", ipBucket("2a02:db8:1234:5678::1", 48) === "2a02:db8:1234::/48" && ipBucket("2a02:db8:1234:ffff::9", 48) === "2a02:db8:1234::/48");
   // A route's own buckets are named AFTER the address is bucketed. Prepended to the address, the
   // prefix used to parse as the first IPv6 group, so "rec:" kept a /48 instead of a /64.
   check(
@@ -646,6 +708,18 @@ async function main() {
   {
     const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 5, accountWindowMs: 60_000 };
     const t = Date.now();
+    {
+      // One bucket per address would grow with every address a flood sends from, for as long as the isolate lives.
+      const limited = makeBucketStore();
+      for (let i = 0; i < 3; i++) limited("a", 3, 60_000, t);
+      for (let i = 0; i < MAX_BUCKETS * 3; i++) limited(`flood-${i}`, 3, 60_000, t + 1);
+      check("a flood from thirty thousand addresses does not throw, and the address that comes next is limited as ever", [1, 2, 3, 4].map(() => limited("b", 3, 60_000, t + 2)).join() === "false,false,false,true");
+      const quiet = makeBucketStore();
+      for (let i = 0; i < 4; i++) quiet("spent", 3, 60_000, t + 59_000);
+      for (let i = 0; i < MAX_BUCKETS - 1; i++) quiet(`old-${i}`, 3, 60_000, t);
+      quiet("one more", 3, 60_000, t + 61_000);
+      check("room is made out of the addresses that were quiet for a whole window, and one that spent its window stays spent", quiet("spent", 3, 60_000, t + 61_000) === true);
+    }
     const v6 = (ip: string) => checkRateLimit(ip, undefined, cfg, t, { ipPrefix: "v6test:" }).limited;
     const firstTwo = [v6("2a02:db8:1:2::1"), v6("2a02:db8:1:2:ffff:ffff:ffff:ffff")];
     check("with a prefix, two addresses in one /64 share one bucket (the third ask is limited)", firstTwo.every((l) => !l) && v6("2a02:db8:1:2:aaaa::7"));
@@ -812,6 +886,7 @@ async function main() {
   }
 
   await ownerMailOutcomeChecks();
+  await reportStoreChecks();
   await pilotStatusChecks();
   await limiterWindowChecks();
   await signedProofChecks();
@@ -819,6 +894,7 @@ async function main() {
   await legacyPathChecks();
   await answerMailChecks();
   await ownerCliChecks();
+  await notifyListChecks();
 
   console.log("\n============================================================");
   console.log(fail === 0 ? ` ✅ PILOT GUARD TESTS PASS (${pass}/${pass})` : ` ❌ ${fail} FAILURES (${pass} passed)`);
@@ -870,6 +946,54 @@ async function ownerMailOutcomeChecks(): Promise<void> {
   const code = await post("/recovery-otp", { email: "someone@example.test" });
   check("nor does a refused mail to a user (that route answers 503 itself)", code.status === 503 && (await last())?.accepted === true, `${code.status} ${JSON.stringify(await last())}`);
   delete process.env.FEEDBACK_NOTIFY_TO;
+  clearMainnetEnv();
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [14c] A problem report is kept whatever the store does (lib/feedback.ts).
+ * ------------------------------------------------------------------------------------------ */
+async function reportStoreChecks(): Promise<void> {
+  console.log("[14c] a problem report is on the list, or in the log, and never nowhere");
+  let error: string | undefined;
+  let unreachable: string | undefined;
+  const { lists } = installFakeKv({
+    commandError: ([op]) => (op === "RPUSH" ? error : undefined),
+    fault: (cmds) => {
+      if (cmds[0]![0] === unreachable) throw new Error("connection refused");
+      return undefined;
+    },
+  });
+  mainnetEnv();
+  const LIST = "lumenia:feedback:v1";
+  const said = () => (lists.get(LIST) ?? []).map((row) => (JSON.parse(row) as { message: string }).message);
+  const report = async (message: string) => {
+    const lines: string[] = [];
+    const real = console.log;
+    console.log = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+    try {
+      const { status } = await post("/feedback", { category: "site", message });
+      return { status, logged: lines.filter((l) => l.startsWith("[feedback:site] ") && l.includes(message)) };
+    } finally {
+      console.log = real;
+    }
+  };
+
+  const first = await report("the button is blue / 100% of the time?");
+  check("the list has it, word for word, and the log does not", first.status === 200 && said().join() === "the button is blue / 100% of the time?" && first.logged.length === 0, said().join(" | "));
+  error = "ERR max daily request limit exceeded";
+  const full = await report("told to a store over its limit");
+  check("a store that refuses inside an HTTP 200: the log has it, with the reason", full.status === 200 && said().length === 1 && full.logged.length === 1 && /feedback store error: ERR max daily request limit exceeded/.test(full.logged[0]!), full.logged.join(" | "));
+  error = undefined;
+  unreachable = "RPUSH";
+  const gone = await report("told to a store nobody reaches");
+  check("a store that cannot be reached: the log has it, and the visitor is still thanked", gone.status === 200 && gone.logged.length === 1 && /connection refused/.test(gone.logged[0]!), `${gone.status} ${gone.logged.join(" | ")}`);
+  unreachable = "LTRIM";
+  const kept = await report("stored, and then not trimmed");
+  check("one the list took is not put in the log as well when the trim fails", kept.status === 200 && said().at(-1) === "stored, and then not trimmed" && kept.logged.length === 0, kept.logged.join(" | "));
+  unreachable = undefined;
+  lists.set(LIST, Array.from({ length: 2_000 }, (_, i) => JSON.stringify({ message: `report ${i}` })));
+  await report("the newest one");
+  check("the list keeps the newest two thousand", said().length === 2_000 && said()[0] === "report 1" && said().at(-1) === "the newest one", `${said().length}, from ${said()[0]}`);
   clearMainnetEnv();
 }
 
@@ -1394,6 +1518,23 @@ async function legacyPathChecks(): Promise<void> {
   check("revoking a wallet deletes the email marker that names it", !store.has(seenKey));
   await revokePilot(Keypair.random().publicKey());
   check("and a revoke of some other wallet leaves another email's marker alone", store.get(keepKey) === L3);
+
+  // A wallet that asks again with another address: the first one no longer leads to it.
+  const L4 = Keypair.random().publicKey();
+  const [FIRST, SECOND] = ["first@example.test", "second@example.test"];
+  const firstKey = `pilot:mainnet:seen:${await idForEmail(FIRST)}`;
+  const secondKey = `pilot:mainnet:seen:${await idForEmail(SECOND)}`;
+  await filePilotRequest(L4, FIRST, "web", { inboxProof: "code" });
+  await filePilotRequest(L4, SECOND, "web", { inboxProof: "code" });
+  check("asking again with another email erases the first one's marker", !store.has(firstKey) && store.get(secondKey) === L4);
+  await filePilotRequest(L4, SECOND, "web", { inboxProof: "code" });
+  check("asking again with the same email keeps it", store.get(secondKey) === L4);
+  await filePilotRequest(L3, FIRST, "web", { inboxProof: "code" });
+  await filePilotRequest(L4, FIRST, "web", { inboxProof: "code" });
+  await filePilotRequest(L3, SECOND, "web", { inboxProof: "code" });
+  check("a marker that meanwhile names another wallet is left alone", store.get(firstKey) === L4 && store.get(secondKey) === L3);
+  await revokePilot(L4);
+  check("and a revoke then leaves nothing that ties an address to the wallet", ![...store].some(([k, v]) => k.startsWith("pilot:mainnet:seen:") && v === L4));
   clearMainnetEnv();
 }
 
@@ -1546,6 +1687,110 @@ async function ownerCliChecks(): Promise<void> {
   check("and an approved extension wallet reads revoked false, src ext", sa.includes("  revoked:  false") && sa.includes("  src:      ext"), sa.join(" | "));
   delete process.env.STELLAR_NETWORK;
   clearKv();
+}
+
+/* ------------------------------------------------------------------------------------------
+ * [21] The notify-me lists (lib/waitlist.ts). Anybody can post an address, so a list has an end, one
+ * connection has a share of the day, and an address that was not kept is never said to be.
+ * ------------------------------------------------------------------------------------------ */
+async function notifyListChecks(): Promise<void> {
+  console.log("[21] the notify-me lists: their end, one connection's share of a day, a store that fails half way, and the owner's mail");
+  let fault: ((cmds: string[][]) => "refused" | "lost" | undefined) | undefined;
+  let mailStatus = 200;
+  const { store, ttls, sets, mails, commands } = installFakeKv({ fault: (cmds) => fault?.(cmds), mailStatus: () => mailStatus });
+  mainnetEnv();
+  const FULL = "lumenia:cashout";
+  const ask = (list: string, email: string, ip: string) => post("/waitlist", { list, email }, ip);
+  const on = (list: string, email: string) => sets.get(`lumenia:${list}`)?.has(email) === true;
+  const ownerMails = (subject: RegExp) => mails.filter((m) => m.to?.[0] === OWNER && subject.test(m.subject ?? ""));
+  const opOn = (cmds: string[][], op: string, key: string) => cmds.some((c) => c[0] === op && c[1] === key);
+
+  await saveContact("pilot", "amy@example.test");
+  const twice = await saveContact("pilot", "AMY@example.test ");
+  check("the same address twice is on the list once, and is no news the second time", twice.ok && !twice.added, JSON.stringify(twice));
+
+  // The end of a list, and the owner's mail about it: first one that the mail provider refuses.
+  sets.set(FULL, new Set(Array.from({ length: MAX_PER_LIST }, (_, i) => `${i}@example.test`)));
+  mailStatus = 429;
+  const full = await ask("cashout", "one-more@example.test", "203.0.113.90");
+  check(
+    "a full list takes nobody else, and says so with a 503",
+    full.status === 503 && full.json.error === "This list is full right now." && sets.get(FULL)!.size === MAX_PER_LIST && !on("cashout", "one-more@example.test"),
+    JSON.stringify(full),
+  );
+  const already = await ask("cashout", "42@example.test", "203.0.113.90");
+  check("somebody who is on the full list is told so, not turned away", already.status === 200, JSON.stringify(already));
+  await ask("cashout", "and-another@example.test", "203.0.113.90");
+  check("a mail the provider refused keeps the next try back for a quarter of an hour, not for a day", ownerMails(/list is full/).length === 1 && ttls.get(`${FULL}:full`) === 900, `${ownerMails(/list is full/).length} tried, ${ttls.get(`${FULL}:full`)} s`);
+  mailStatus = 200;
+  store.delete(`${FULL}:full`); // the quarter of an hour is over
+  await ask("cashout", "third@example.test", "203.0.113.90");
+  await ask("cashout", "fourth@example.test", "203.0.113.90");
+  const told = ownerMails(/list is full/);
+  check("one that it takes is the only one that day", told.length === 2 && ttls.get(`${FULL}:full`) === 86_400, `${told.length} tried, ${ttls.get(`${FULL}:full`)} s`);
+  check("and it carries no address from the list", /lumenia:cashout/.test(told[1]!.text ?? "") && !/@example/.test(told[1]!.text ?? ""));
+  const both = await Promise.all([0, 1].map(() => ask("cashout", "twice@example.test", "203.0.113.90")));
+  check("the same new address twice at once on a full list: neither is told that it is on it", both.every((a) => a.status === 503) && !on("cashout", "twice@example.test"), both.map((a) => a.status).join(" "));
+  const other = await ask("waitlist", "new@example.test", "203.0.113.91");
+  check("...while the other lists go on", other.status === 200 && on("waitlist", "new@example.test"), String(other.status));
+
+  // One connection cannot fill a list by itself: the bound of a day is on NEW addresses.
+  const flood = (n: number, ip: string) => ask("waitlist", `flood-${n}@example.test`, ip);
+  const answers: number[] = [];
+  for (let n = 0; n < NEW_PER_CONNECTION; n++) answers.push((await flood(n, `2001:db8:7:${n.toString(16)}::1`)).status);
+  const before = sets.get("lumenia:waitlist")!.size;
+  const over = await flood(NEW_PER_CONNECTION, "2001:db8:7:ffff::1");
+  check(
+    `one connection adds ${NEW_PER_CONNECTION} new addresses a day, an IPv6 /48 counted as one, and the next is not kept`,
+    answers.every((st) => st === 200) && over.status === 429 && /from this connection today/.test(String(over.json.error)) && sets.get("lumenia:waitlist")!.size === before,
+    JSON.stringify(over),
+  );
+  const onIt = await flood(0, "2001:db8:7:7::1");
+  const elsewhere = await flood(NEW_PER_CONNECTION, "203.0.113.92");
+  check("an address it already left is still answered, and another connection is not touched", onIt.status === 200 && elsewhere.status === 200, `${onIt.status} ${elsewhere.status}`);
+  process.env.STELLAR_NETWORK = "testnet";
+  const otherWorker = await saveContact("waitlist", "from-testnet@example.test", "2001:db8:7:1::1");
+  process.env.STELLAR_NETWORK = "mainnet";
+  check("both Workers keep one set of lists, and one count with them", !otherWorker.ok && otherWorker.status === 429 && !on("waitlist", "from-testnet@example.test"), JSON.stringify(otherWorker));
+  const [spent, hers] = await Promise.all([ask("waitlist", "victim@example.test", "2001:db8:7:2::1"), ask("waitlist", "victim@example.test", "203.0.113.93")]);
+  check(
+    "a connection at its end cannot take off a list what somebody else puts on it in the same moment",
+    spent.status === 429 && hers.status === 200 && on("waitlist", "victim@example.test") && !commands.some((c) => c[0] === "SREM" && /^lumenia:(waitlist|cashout|pilot)$/.test(c[1]!)),
+    `${spent.status} ${hers.status}`,
+  );
+
+  // A store that fails half way: nobody is told "not saved" about an address that stayed on the list.
+  const PILOT = "lumenia:pilot";
+  const interest = () => mails.filter((m) => m.to?.[0] === OWNER && /(cleo|dora|finn)@example\.test/.test(`${m.subject} ${m.text} ${m.html}`)).length;
+  fault = (cmds) => (opOn(cmds, "SCARD", PILOT) ? "refused" : undefined);
+  const half = await ask("pilot", "cleo@example.test", "203.0.113.94");
+  check("the list's size cannot be read: not saved, and not on the list either", half.status === 503 && !on("pilot", "cleo@example.test"), JSON.stringify(half));
+  fault = undefined;
+  const again = await ask("pilot", "cleo@example.test", "203.0.113.94");
+  check("...so the next try is the new one, and the owner hears of it", again.status === 200 && on("pilot", "cleo@example.test") && interest() === 1, `${again.status}, ${interest()} mail(s)`);
+  fault = (cmds) => (opOn(cmds, "SADD", PILOT) ? "lost" : undefined);
+  const lost = await ask("pilot", "dora@example.test", "203.0.113.94");
+  check("the write landed and its answer was lost: saved, and the owner hears of it", lost.status === 200 && on("pilot", "dora@example.test") && interest() === 2, `${lost.status}, ${interest()} mail(s)`);
+  const dayKey = [...store.keys()].find((k) => k.startsWith("contacts:") && k.endsWith("203.0.113.94"))!;
+  const counted = store.get(dayKey);
+  fault = (cmds) => (opOn(cmds, "SADD", PILOT) ? "refused" : undefined);
+  const refused = await ask("pilot", "eve@example.test", "203.0.113.94");
+  check("the write was refused: not saved, and the day's place is given back", refused.status === 503 && !on("pilot", "eve@example.test") && store.get(dayKey) === counted, `${refused.status}, ${counted} then ${store.get(dayKey)}`);
+  // The write lands, its answer is lost, and the store stays silent for the look too.
+  let silent = false;
+  fault = (cmds) => {
+    if (silent) return "refused";
+    if (!opOn(cmds, "SADD", PILOT)) return undefined;
+    silent = true;
+    return "lost";
+  };
+  const unsaid = await ask("pilot", "finn@example.test", "203.0.113.94");
+  fault = undefined;
+  check("nobody can say whether it was kept: not answered as saved, and the owner hears of it all the same", unsaid.status === 503 && on("pilot", "finn@example.test") && interest() === 3, `${unsaid.status}, ${interest()} mail(s)`);
+  check("  ...the day's place stays counted, because the address may be on the list", store.get(dayKey) === String(Number(counted) + 1), `${counted} then ${store.get(dayKey)}`);
+  const asked = await ask("pilot", "finn@example.test", "203.0.113.94");
+  check("  ...and asking again, as they were told to, is answered as kept and is no second mail", asked.status === 200 && interest() === 3, `${asked.status}, ${interest()} mail(s)`);
+  clearMainnetEnv();
 }
 
 main().catch((e) => {

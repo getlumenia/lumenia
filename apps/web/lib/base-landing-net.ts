@@ -6,6 +6,10 @@
  * by the sponsor (POST /cctp-burn): the allowance first, then the burn. After the burn the screen asks
  * the sponsor (GET /cctp-burn/status) for Circle's attestation and the mint on Base.
  *
+ * A burn cannot be undone, so it is posted once and never again on a guess. When no answer comes, or
+ * one that is not the sponsor's word (lib/sponsor-answer.ts), the burn may be on its way: what this
+ * device signed is enough to find it on the ledger (findBurn), and the screen follows it from there.
+ *
  * Every rule and every figure lives in lib/base-landing.ts; this file only moves bytes. Each network
  * step sits behind `LandingIo` so test:base-landing can play the sponsor, the RPC and Horizon.
  */
@@ -14,7 +18,10 @@ import type { Signer } from "./signer";
 import { USDC_ISSUER, type NetworkConfig } from "./network";
 import { failoverFetch } from "./failover";
 import { failoverRpc } from "./failover-clients";
+import { loadSubmitOutcome, type SubmitOutcome } from "./horizon";
 import { readRelayReply } from "./lumendrop";
+import { decidesNothing } from "./sponsor-answer";
+import { signedFacts, type SignedFacts } from "./unconfirmed";
 import {
   APPROVE_LEDGERS,
   APPROVE_METHOD,
@@ -42,6 +49,8 @@ const MAX_POLLS = 45;
 export interface LandingIo {
   fetch: typeof fetch;
   rpc(net: NetworkConfig): Pick<rpc.Server, "getAccount" | "simulateTransaction" | "getLatestLedger" | "getTransaction">;
+  /** What became of a transaction this device signed, by the ledger's own clock (lib/horizon.ts). */
+  outcome(net: NetworkConfig, signed: SignedFacts): Promise<SubmitOutcome>;
   sleep(ms: number): Promise<void>;
 }
 
@@ -53,6 +62,7 @@ export interface LandingIo {
 export const defaultIo: LandingIo = {
   fetch: (...a) => failoverFetch(...a),
   rpc: (net) => failoverRpc(net.rpcUrl),
+  outcome: (net, s) => loadSubmitOutcome({ hashes: [s.innerHash], source: s.source, sequence: s.sequence, maxTime: s.maxTime }, net),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
@@ -119,20 +129,32 @@ async function signedCall(
   return signer.sign(prepared);
 }
 
-async function relay(sponsorUrl: string, tx: Transaction, source: string, kind: "approve" | "burn", io: LandingIo): Promise<RelayedStep> {
-  const res = await io.fetch(`${base(sponsorUrl)}/cctp-burn`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ xdr: tx.toXDR(), sourcePublicKey: source }),
-  });
-  const text = await res.text();
-  const undecided = readRelayReply(res.status, text);
-  if (undecided) {
-    if (!undecided.hash) throw new LandingError("The transfer was handed over but not confirmed yet. Check again in a minute.", "unknown");
-    return { hash: undecided.hash, confirmed: false, ...(kind === "burn" ? { statusPath: statusPathFor(undecided.hash) } : {}) };
+async function relay(net: NetworkConfig, sponsorUrl: string, tx: Transaction, source: string, kind: "approve" | "burn", io: LandingIo): Promise<RelayedStep> {
+  const own = tx.hash().toString("hex");
+  /** Handed over, and no answer says what became of it: the ledger knows it by the hash signed here. */
+  const open: RelayedStep = { hash: own, confirmed: false, own: true };
+  let status: number;
+  let text: string;
+  try {
+    const res = await io.fetch(`${base(sponsorUrl)}/cctp-burn`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ xdr: tx.toXDR(), sourcePublicKey: source }),
+    });
+    status = res.status;
+    text = await res.text();
+  } catch {
+    return open; // a connection that drops after the sponsor took the call looks like one that never left
   }
-  if (!res.ok) {
-    const said = sponsorWords(res.status, text);
+  const undecided = readRelayReply(status, text);
+  if (undecided?.hash) return { hash: undecided.hash, confirmed: false, ...(kind === "burn" ? { statusPath: statusPathFor(undecided.hash) } : {}) };
+  if (undecided || decidesNothing(status, text)) return open;
+  if (status < 200 || status >= 300) {
+    /* Refused, and then one look all the same: the browser may have sent this call before by itself
+       and kept that answer from us (lib/lumendrop.ts, postDeposit). */
+    const got = await io.rpc(net).getTransaction(own).catch(() => null);
+    if (got?.status === rpc.Api.GetTransactionStatus.SUCCESS) return kind === "approve" ? { ...open, confirmed: true } : open;
+    const said = sponsorWords(status, text);
     throw new LandingError(said ? `Not sent: ${said}.` : "Not sent: the service refused this transfer right now. Your money stays here.", "refused");
   }
   let body: unknown = null;
@@ -142,9 +164,35 @@ async function relay(sponsorUrl: string, tx: Transaction, source: string, kind: 
     /* handled below */
   }
   const step = parseRelayed(body, kind);
-  if (!step) throw new LandingError("The service gave an answer this page cannot read. Check again in a minute.", "unknown");
+  if (!step) return open; // a 200 that is not the sponsor's (a proxy's page)
   if (kind === "burn" && !step.statusPath) step.statusPath = statusPathFor(step.hash);
   return step;
+}
+
+const HEX64 = /^[0-9a-f]{64}$/i;
+
+/** A burn looked up by what this device signed: where it landed, that it never will, or still open. */
+export type FoundBurn = { state: "landed"; burnHash: string } | { state: "failed" } | { state: "open" };
+
+/**
+ * Ask the ledger about a burn no answer named. Circle knows a burn by the hash of the sponsor's
+ * envelope and not by the one signed here (asked on 2026-12-14: its API answers 404 to the inner
+ * hash), and Horizon's record names both. "failed" is final: the ledger has it as failed, or its
+ * time ran out without it (loadSubmitOutcome), so nothing left the account. Never throws.
+ */
+export async function findBurn(net: NetworkConfig, signed: SignedFacts, io: LandingIo = defaultIo): Promise<FoundBurn> {
+  try {
+    const res = await io.fetch(`${base(net.horizonUrl)}/transactions/${signed.innerHash}`, { headers: { accept: "application/json" } });
+    if (res.ok) {
+      const tx = (await res.json()) as { successful?: unknown; fee_bump_transaction?: { hash?: unknown } };
+      if (tx.successful === false) return { state: "failed" };
+      const paid = tx.fee_bump_transaction?.hash;
+      if (tx.successful === true) return { state: "landed", burnHash: (typeof paid === "string" && HEX64.test(paid) ? paid : signed.innerHash).toLowerCase() };
+    }
+    return { state: (await io.outcome(net, signed)) === "failed" ? "failed" : "open" };
+  } catch {
+    return { state: "open" };
+  }
 }
 
 /** Wait until the ledger shows the transaction: SUCCESS returns, FAILED throws, silence throws "unknown". */
@@ -170,16 +218,27 @@ export interface SendToBaseOptions {
   plan: Extract<LandingPlan, { ok: true }>;
   /** Called as each phase starts, so the screen can say what is happening. */
   onPhase?: (phase: "approving" | "sending") => void;
+  /** Called with the signed burn's facts BEFORE it is sent. Keep them: a page that closes mid-request finds the burn by them. */
+  onSigned?: (signed: SignedFacts) => void;
   io?: LandingIo;
 }
 
+export interface SentToBase {
+  /** What this device signed for the burn. */
+  signed: SignedFacts;
+  /** The burn's hash as Circle knows it; null when no answer named it, and findBurn has to. */
+  burnHash: string | null;
+  statusPath: string | null;
+}
+
 /**
- * Approve, then burn. Returns the burn's hash and where its status is read.
+ * Approve, then burn. Returns the burn's hash and where its status is read, or what it was signed
+ * with when nobody named it. Throws only when nothing was burned.
  *
  * The allowance is idempotent (a second approve replaces the first), so a failure before the burn is
  * safe to retry. The burn is not: it is posted once, and anything after it is read, never redone.
  */
-export async function sendToBase(o: SendToBaseOptions): Promise<{ burnHash: string; statusPath: string }> {
+export async function sendToBase(o: SendToBaseOptions): Promise<SentToBase> {
   const io = o.io ?? defaultIo;
   const pins = BASE_LANDING_PINS[o.net.id];
   const source = o.signer.publicKey();
@@ -187,7 +246,7 @@ export async function sendToBase(o: SendToBaseOptions): Promise<{ burnHash: stri
   o.onPhase?.("approving");
   const latest = (await io.rpc(o.net).getLatestLedger()).sequence;
   const approveTx = await signedCall(o.net, o.signer, pins.usdcSac, APPROVE_METHOD, approveArgs(source, pins, o.plan.burnStroops, latest + APPROVE_LEDGERS), io);
-  const approved = await relay(o.sponsorUrl, approveTx, source, "approve", io);
+  const approved = await relay(o.net, o.sponsorUrl, approveTx, source, "approve", io);
   if (!approved.confirmed) await landed(o.net, approved.hash, io);
 
   o.onPhase?.("sending");
@@ -199,8 +258,11 @@ export async function sendToBase(o: SendToBaseOptions): Promise<{ burnHash: stri
     burnArgs(source, pins, o.plan.burnStroops, o.address, o.plan.feeStroops, o.plan.forwarded),
     io,
   );
-  const burned = await relay(o.sponsorUrl, burnTx, source, "burn", io);
-  return { burnHash: burned.hash, statusPath: burned.statusPath ?? statusPathFor(burned.hash) };
+  const signed = signedFacts(burnTx);
+  o.onSigned?.(signed);
+  const burned = await relay(o.net, o.sponsorUrl, burnTx, source, "burn", io);
+  if (burned.own) return { signed, burnHash: null, statusPath: null };
+  return { signed, burnHash: burned.hash, statusPath: burned.statusPath ?? statusPathFor(burned.hash) };
 }
 
 /** GET /cctp-burn/status for a burn: Circle's attestation and the mint on Base. */

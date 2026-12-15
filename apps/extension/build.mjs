@@ -251,7 +251,7 @@ function zipDir(target) {
   const out = path.join(DIST, `lumenia-${target}-${VERSION}.zip`);
   execFileSync("rm", ["-f", out]);
   // -X: no extra file attributes, -r: recursive, -q: quiet. Sorted input keeps the entry order stable.
-  const files = execFileSync("find", [".", "-type", "f"], { cwd: dir, encoding: "utf8" })
+  const files = execFileSync("find", [".", "-type", "f", "-not", "-name", ".DS_Store"], { cwd: dir, encoding: "utf8" })
     .split("\n")
     .filter(Boolean)
     .sort();
@@ -263,7 +263,7 @@ async function sourcesZip() {
   const out = path.join(DIST, `lumenia-extension-sources-${VERSION}.zip`);
   execFileSync("rm", ["-f", out]);
   const rel = (p) => path.relative(REPO, p);
-  const extFiles = execFileSync("find", [".", "-type", "f", "-not", "-path", "./node_modules/*", "-not", "-path", "./dist/*", "-not", "-name", ".env*"], {
+  const extFiles = execFileSync("find", [".", "-type", "f", "-not", "-path", "./node_modules/*", "-not", "-path", "./dist/*", "-not", "-name", ".env*", "-not", "-name", ".DS_Store"], {
     cwd: ROOT,
     encoding: "utf8",
   })

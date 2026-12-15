@@ -12,6 +12,8 @@
  *   - with the right token, TEN REQUESTS AT ONCE: exactly one may act, and every counter the script
  *     moves must have moved once.
  *
+ * The two scripts that hold no token, the channel lease and a reservation, are asked by themselves.
+ *
  * It writes only keys under `scratch:scripts:<random>:`, each with a two-minute expiry, and deletes
  * them at the end. The store's address and token are never printed.
  *
@@ -20,6 +22,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
+import { GIVE_BACK_TWO, RESERVE_SCRIPT } from "../lib/reservation.js";
 import { loadStoreEnv, storeFileArg, storeFromEnv } from "./store-env.js";
 
 const TTL = "120";
@@ -95,6 +98,26 @@ async function main(): Promise<void> {
   const leases = await Promise.all(Array.from({ length: AT_ONCE }, (_, i) => run([["EVAL", ACQUIRE_ANY_SCRIPT, chans.length, ...chans, `tok${i}`, TTL]])));
   const got = leases.map(([a]) => Number(a?.result)).filter((x) => x > 0).sort();
   check(`${AT_ONCE} leases at once on three channels: three are given, each channel once`, got.join() === "1,2,3", got.join());
+
+  console.log("a reservation (lib/reservation.ts)");
+  const [day, share] = [k("day"), k("share")];
+  const receipts = Array.from({ length: AT_ONCE }, (_, i) => k(`receipt:${i}`));
+  const reserve = (receipt: string) => run([["EVAL", RESERVE_SCRIPT, 3, receipt, day, share, "held", TTL, "7", TTL]]);
+  const taken = (await Promise.all(receipts.map(reserve))).map(([a]) => a?.result as number[]);
+  const ladder = Array.from({ length: AT_ONCE }, (_, i) => (i + 1) * 7).join();
+  const totalsOf = (counter: number) => taken.map((t) => Number(t?.[counter])).sort((a, b) => a - b).join();
+  check(`${AT_ONCE} reservations at once: each is told both totals with itself in them`, totalsOf(0) === ladder && totalsOf(1) === ladder, JSON.stringify(taken));
+  const expiries = (await run([day, share, receipts[0]!].map((key) => ["TTL", key]))).map((a) => Number(a.result));
+  check("...and its receipt and both counters carry their expiry", expiries.every((left) => left > 0 && left <= Number(TTL)), expiries.join());
+  await Promise.all(receipts.flatMap((receipt) => [0, 1].map(() => run([["EVAL", GIVE_BACK_TWO, 3, receipt, day, share, "held", "-7"]]))));
+  const backAtNought = await get(day, share);
+  check("...and all of them given back, each one twice, leave both counters at 0", backAtNought.join() === "0,0", backAtNought.join());
+  // The one way a script stops half way: the second counter holds no number. What it moved must come back with its receipt.
+  await run([["SET", share, "a word", "EX", TTL]]);
+  const [halfWay] = await reserve(receipts[0]!);
+  await run([["EVAL", GIVE_BACK_TWO, 3, receipts[0]!, day, share, "held", "-7"]]);
+  const afterHalf = await get(day, share, receipts[0]!);
+  check("a counter that holds no number refuses the whole, and its give-back leaves the other one where it stood", Boolean(halfWay?.error) && JSON.stringify(afterHalf) === JSON.stringify(["0", "a word", null]), JSON.stringify({ halfWay, afterHalf }));
 
   console.log("the shapes the mint on Base relies on");
   const lock = k("lock");

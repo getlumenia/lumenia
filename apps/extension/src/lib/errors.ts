@@ -52,6 +52,7 @@ export const MESSAGES: Record<ErrorCode, string> = {
   // The escrow's own limits, in the sentences the website uses for them.
   "link-limit": copy.errors.linkLimit,
   "escrow-limit": copy.errors.escrowLimit,
+  "clock-wrong": copy.errors.clockWrong,
   "rate-limited": "Too many tries in a minute. Wait a moment, then try again.",
   halted: "Sending is paused right now. Your money hasn't moved. Try again later.",
   "network-busy": "The network is busy right now. Your money hasn't moved. Try again in a moment.",
@@ -92,6 +93,15 @@ export const MESSAGES: Record<ErrorCode, string> = {
  */
 export const UNCONFIRMED_LOSS =
   "We can't confirm a backup that opens this account. If it has none, it and any money in it are gone for good once it leaves this browser.";
+
+/**
+ * What an account may lose when it leaves this browser, or null when its backup is confirmed as its
+ * own. One rule for the popup, which says it before asking, and the worker, which refuses with it.
+ */
+export function lossOnLeaving(backupNeeded: boolean, bound: boolean | null): string | null {
+  if (backupNeeded) return MESSAGES["not-backed-up"];
+  return bound === true ? null : UNCONFIRMED_LOSS;
+}
 
 /**
  * "Forget this account" while links are open: what is at stake, in words. The worker refuses with
@@ -163,11 +173,11 @@ export const REDACTED = "request failed";
 /**
  * A 400 that is one of the sponsor's stated refusals, all raised before the submit: on mainnet any
  * words but the redaction; on testnet, where every reason is shown, only the deposit refusals we
- * know (apps/sponsor/src/lib/soroban-relay.ts, PublicRefusal).
+ * know (apps/sponsor/src/lib/soroban-relay.ts and client-signed.ts, PublicRefusal).
  */
 function isStatedRefusal(reason: string, mainnet: boolean): boolean {
   if (!reason || reason === REDACTED) return false;
-  return mainnet || /^(canary cap:|a group link|each share is below|today's sponsor fee budget is spent)/i.test(reason);
+  return mainnet || /^(canary cap:|a group link|each share is below|today's sponsor fee budget is spent|that transaction (is not signed|has expired|stays valid for too long))/i.test(reason);
 }
 
 /**
@@ -187,6 +197,8 @@ function statedRefusal(reason: string): { code: ErrorCode; message: string } {
   const wait = sponsorWait(why);
   if (wait) return wait;
   if (/fail-closed/i.test(why)) return { code: "halted", message: MESSAGES.halted };
+  if (/has expired; build and sign/i.test(why)) return { code: "sponsor-refused", message: copy.sendRefusals.tooLate };
+  if (/stays valid for too long/i.test(why)) return { code: "clock-wrong", message: MESSAGES["clock-wrong"] };
   if (/per-drop cap/i.test(why)) return { code: "over-cap", message: MESSAGES["over-cap"] };
   // One sender's share of the day (MAX_DAY_USDC_PER_SENDER): a smaller amount may still fit today.
   if (/per-sender limit/i.test(why)) return { code: "over-cap", message: senderDayRefusal(why) };
@@ -242,6 +254,7 @@ export function judgePreSubmitError(e: unknown): { code: ErrorCode; message: str
     const refusal = depositRefusalOf(msg);
     if (refusal === "link-limit" || refusal === "escrow-limit") return { code: refusal, message: MESSAGES[refusal] };
     if (refusal === "paused") return { code: "halted", message: MESSAGES.halted };
+    if (refusal === "clock") return { code: "clock-wrong", message: MESSAGES["clock-wrong"] };
     // The Stellar Asset Contract's own codes: #10 = not enough balance, #13 = no trustline for it.
     if (/Error\(Contract, #10\)/.test(msg) || /insufficient|balance is not sufficient/i.test(msg)) {
       return { code: "not-enough-money", message: MESSAGES["not-enough-money"] };

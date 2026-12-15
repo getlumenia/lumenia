@@ -13,7 +13,10 @@ import { Keypair, type Transaction } from "@stellar/stellar-sdk";
 export interface Signer {
   /** Stellar public key (G...) of the account this signer controls. */
   publicKey(): string;
-  /** Sign a transaction and return it (mutated/clone) ready to submit. */
+  /**
+   * Sign a transaction. Submit what this RETURNS: a wallet outside this app signs a copy, and the
+   * object passed in may still be unsigned (lib/wallets-kit.selftest.ts holds every caller to it).
+   */
   sign(tx: Transaction): Promise<Transaction>;
   /**
    * Sign arbitrary bytes with the account key — NOT a transaction, and never used to move money.

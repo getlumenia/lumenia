@@ -306,13 +306,30 @@ async function accountsOnOneDevice(): Promise<void> {
     const wallet = source("lib", "wallet.tsx");
     ok("the wallet pins before a new account becomes active", /await pinActiveAsUser\(\);\s*const \{ address \} = await createUserAccount\(/.test(wallet));
     ok("  ...before a switch moves the pointer", /await pinActiveAsUser\(\);[\s\S]{0,200}await setActive\(address\);/.test(wallet));
-    ok("  ...before a restore is adopted", /const adoptRestored = useCallback\(async \(pub: string\): Promise<void> => \{[\s\S]{0,400}await pinActiveAsUser\(\)/.test(wallet));
+    ok("  ...before a restore is adopted", /const adoptRestored = useCallback\(\s*async \(pub: string\): Promise<void> => \{[\s\S]{0,400}await pinActiveAsUser\(\)/.test(wallet));
     ok("  ...and once after the first read of the keystore", /refresh\(\)\.then\(\(\) => pinActiveAsUser\(\)/.test(wallet));
     const claim = source("app", "v2", "c", "[linkHex]", "V2ClaimButton.tsx");
     ok(
       "a v2 claim keeps its account through keepClaimKey, with the device's home lookup and savePhase1",
       /await keepClaimKey\(publicKey, seed, \{\s*save: savePhase1,\s*hasHome: async \(\) => \(await getHome\(\)\) !== null,?\s*\}\)/.test(claim),
     );
+  }
+
+  console.log("\n[f2] an account Face ID opens keeps the lock it has here (keepFaceIdAccount)");
+  {
+    const { keepFaceIdAccount } = await import("./user-accounts");
+    await ks.clearKeystore();
+    const back = Keypair.random();
+    const fresh = await keepFaceIdAccount(back.publicKey(), seedOf(back));
+    ok("new to this device: kept as a deliberate account, with no password yet, so the lock is offered", !fresh.alreadyHere && !fresh.locked && (await ks.listAccounts())[0]?.phase === 1 && (await ks.listAccounts())[0]?.kind === "user");
+    await ks.savePhase2(back.publicKey(), seedOf(back), PW, FAST);
+    const again = await keepFaceIdAccount(back.publicKey(), seedOf(back));
+    const rec = (await ks.listAccounts())[0];
+    ok("already here behind a password: the password stays on it", again.alreadyHere && again.locked && rec?.phase === 2 && rec.kind === "user");
+    ok("  ...and is still the one that opens it", Keypair.fromRawEd25519Seed(Buffer.from((await ks.unlockPhase2(PW, back.publicKey())).seed)).publicKey() === back.publicKey());
+    const wallet = source("lib", "wallet.tsx");
+    ok("both ways back with Face ID go through it, and the wallet writes no unlocked record itself", (wallet.match(/await keepFaceIdAccount\(pub, seed\)/g) ?? []).length === 2 && !/savePhase1/.test(wallet));
+    ok("a find records that a backup exists, with the email unknown", /markBackedUp\(pub, null, null\)/.test(wallet));
   }
 
   console.log("\n[g] the per-device limit");
@@ -366,7 +383,7 @@ async function refusedOpening(ks: Keystore): Promise<void> {
 
   await ks.clearKeystore();
   let sentFor = "";
-  const third = await throwsWith(() =>
+  const unanswered = () =>
     createUserAccount({
       sponsorUrl,
       open: async ({ signer, onSubmitting }) => {
@@ -374,10 +391,13 @@ async function refusedOpening(ks: Keystore): Promise<void> {
         onSubmitting?.();
         throw lost;
       },
-    }),
-  );
+    });
+  const third = await unanswered();
   const held = await ks.listAccounts();
-  ok("an answer lost AFTER it was sent keeps the key: that account may be on the ledger", third === lost && held.length === 1 && held[0]!.pubkey === sentFor && (await ks.getHome())?.pubkey === sentFor);
+  ok("an answer lost AFTER it was sent keeps the key: that account may be on the ledger", held.length === 1 && held[0]!.pubkey === sentFor && (await ks.getHome())?.pubkey === sentFor);
+  ok("  ...and is no failure to the person, who would press again and open a second one", third.address === sentFor && third.hash === undefined);
+  const beside = await unanswered();
+  ok("  ...the same for an account added beside another: it becomes the one in use", beside.address === sentFor && (await ks.listAccounts()).length === 2 && (await ks.getHome())?.pubkey === sentFor);
 
   /* The only key of an account nobody has backed up yet lives in this storage. */
   const asked: string[] = [];
@@ -408,7 +428,7 @@ async function refusedOpening(ks: Keystore): Promise<void> {
 
   const sponsor = source("lib", "sponsor.ts");
   ok("prepareAccount says so just before it sends, after its checks and the signature",
-    /await signer\.sign\(sandwich\);\s*onSubmitting\?\.\(\);\s*const \{ hash \} = await submitOrConfirm\(server, sandwich, net\);/.test(sponsor));
+    /const signed = await signer\.sign\(sandwich\);\s*onSubmitting\?\.\(\);\s*const \{ hash \} = await submitOrConfirm\(server, signed, net\);/.test(sponsor));
   const shell = source("components", "brand", "AppShell.tsx");
   ok("the app shell opens an account that is not there on practice money too",
     /function KeepAccountReceivable\(\) \{[\s\S]{0,160}if \(!account\) return;\s*\/\/[^\n]*\n\s*void ensureCanReceive\(account\.address,/.test(shell));
@@ -465,7 +485,7 @@ async function claimedWithNoHome(ks: Keystore): Promise<void> {
   ok("  ...and a ledger that could not be read throws, so it is never shown as no money", unread?.message === "horizon 503");
 
   const first = await openHomeForClaimedMoney(deps);
-  ok("a refused try says which refusal it was (the day's limit), and keeps nothing", !first.opened && first.why.kind === "day-limit" && (await ks.getHome()) === null && (await ks.listAccounts()).length === 1, JSON.stringify(first));
+  ok("a refused try says which refusal it was (this connection's share), and keeps nothing", !first.opened && first.why.kind === "connection-limit" && (await ks.getHome()) === null && (await ks.listAccounts()).length === 1, JSON.stringify(first));
 
   refuse = false;
   const before = asked.length;
@@ -910,8 +930,8 @@ async function secretsDropped(ks: Keystore): Promise<void> {
       /const sendersSettled = \(await settleSenders\(\)\)\.unknown === 0;\s*for \(const other of sendersSettled \? others : \[\]\) \{/.test(page));
     const links = source("lib", "sent-links.ts");
     const sendPage = source("app", "(app)", "send", "page.tsx");
-    ok("every record is written with its funding account: a link's from the signed deposit, a direct pay's from the signer or the signed source",
-      /from: ctx\.from,\s*fromAddress: p\.sender,/.test(links) && /fromAddress: signer\.publicKey\(\),/.test(sendPage) && /fromAddress: p\.signed\.source,/.test(sendPage));
+    ok("every record is written with its funding account: a link's from the signed deposit, a direct pay's from the signed payment",
+      /from: ctx\.from,\s*fromAddress: p\.sender,/.test(links) && /fromAddress: p\.signed\.source,/.test(links) && /pendingPayRecord\(p, \{/.test(sendPage));
     ok("both link creators hand the signer's own account to onPrepared as the sender",
       (drop.match(/await opts\.onPrepared\?\.\(\{\s*link: url,\s*linkHex,\s*sender,/g) ?? []).length === 2 && (drop.match(/const sender = opts\.signer\.publicKey\(\);/g) ?? []).length >= 2);
   }
@@ -954,7 +974,7 @@ async function linksOnThisDevice(): Promise<void> {
   const moved = JSON.parse(store.get(KEY) ?? "{}");
   ok("the next visit moves it: encrypted, recallable, and out of plain text", !("link" in moved.dddddddd) && moved.dddddddd.hasLink === true && (await recallLink("dddddddd")) === URL_A);
 
-  const prepared = { link: URL_A, linkHex: "ab".repeat(32), sender: "G", retrySafeAfter: 1, innerHash: "", expiry: 1, group: false, amount: "1" } as Parameters<typeof pendingSentRecord>[0];
+  const prepared = { link: URL_A, linkHex: "ab".repeat(32), sender: "G", retrySafeAfter: 1, innerHash: "", sequence: "1", expiry: 1, group: false, amount: "1" } as Parameters<typeof pendingSentRecord>[0];
   ok("a record says whether its link was kept", pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: false }).hasLink === false && pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: true }).hasLink === true);
 
   const leave = source("components", "brand", "DisconnectButton.tsx");

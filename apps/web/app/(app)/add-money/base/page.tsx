@@ -39,6 +39,7 @@ import {
   keptBurn,
   parseUsdc6,
 } from "../../../../lib/cctp";
+import { GoHome } from "../../../../components/brand/GoHome";
 import { MoneyCard } from "../../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
 import type { Hex, PublicClient, WalletClient } from "viem";
@@ -91,10 +92,7 @@ export default function BringFromBasePage() {
   }, [address, practice]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   function provider(): Eip1193 | null {
     return typeof window !== "undefined" ? ((window as unknown as { ethereum?: Eip1193 }).ethereum ?? null) : null;

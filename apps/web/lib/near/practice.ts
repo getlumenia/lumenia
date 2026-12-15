@@ -95,10 +95,12 @@ export async function requestPracticeLink(base: string, body: PracticeLinkBody, 
  * The refusals the Worker gives BEFORE it signs anything, by status and code: nothing was sent. Any
  * other failure (a 502 after the caps were spent, an answer that never arrived, an unknown 5xx) may
  * have put a transaction on the network, so its link record is kept and the retry asks the chain first.
+ * The cooldown is one of those: a browser can send one request twice by itself, and then it is the first
+ * one, the one that opened the link, that the second is told to wait for.
  */
 const NOTHING_SENT: Record<number, readonly string[]> = {
   400: ["bad_request", "public_key", "amount", "expiry", "memo"],
-  429: ["cooldown", "ip_daily", "global_daily"],
+  429: ["ip_daily", "global_daily"],
   503: ["store_unavailable", "practice_empty", "near_not_configured", "practice_off", "halted"],
 };
 

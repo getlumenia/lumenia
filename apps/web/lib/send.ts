@@ -24,22 +24,15 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Signer } from "./signer";
 import { failoverHorizon } from "./failover-clients";
+import { loadTransfer } from "./horizon";
 import { activeNetwork } from "./network";
 import { claimFragment } from "./link-fragment";
+import { decidesNothing } from "./sponsor-answer";
 import { assertHealthMatchesPin, pinnedUsdcIssuer } from "./tx-guard";
 import { SendUnconfirmedError, UnconfirmedSubmitError, isUnconfirmedSubmit, signedFacts, throwIfUnconfirmed, type SignedFacts } from "./unconfirmed";
 export { SendUnconfirmedError };
 
 const RECLAIM_AFTER_SECONDS = (7 * 24 * 60 * 60).toString(); // money comes back after 7 days
-
-/**
- * Statuses that decide nothing about a signed payment, the set lib/payout.ts reads a cash-out's
- * answer with (the 202 is lib/unconfirmed.ts's own). The Worker answers its own refusals as 4xx
- * and 503 before anything is submitted, so a 5xx on a value route is the platform's answer after
- * the payment may already be on the network, and a 408 is a timeout the request may have been
- * served through. 503 is deliberately absent: the kill-switch and the busy answer come first.
- */
-const UNDECIDED_STATUS = new Set([408, 500, 502, 504, 522, 524]);
 
 export interface SendResult {
   link: string;
@@ -72,11 +65,27 @@ async function postJson(url: string, body: unknown, signed?: SignedFacts): Promi
     throw e;
   }
   throwIfUnconfirmed(res.status, text, route, signed ?? null);
-  /* A platform 5xx or a 408 on a route carrying a signed payment can arrive AFTER the sponsor
-     submitted it, so it is the ledger's to settle, like the 202, and never "nothing moved". */
-  if (signed && UNDECIDED_STATUS.has(res.status)) throw new UnconfirmedSubmitError(route, "", signed);
+  /* An answer that is not the sponsor's word (lib/sponsor-answer.ts) can arrive AFTER it submitted
+     the payment, so it is the ledger's to settle, like the 202, and never "nothing moved". */
+  if (signed && decidesNothing(res.status, text)) throw new UnconfirmedSubmitError(route, "", signed);
   if (!res.ok) throw new Error(`${new URL(url).pathname} → ${res.status}: ${text}`);
-  return JSON.parse(text) as Record<string, unknown>;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch (e) {
+    /* A 2xx that is not the sponsor's JSON (a proxy's page) is not its word either way. */
+    if (signed) throw new UnconfirmedSubmitError(route, "", signed);
+    throw e;
+  }
+}
+
+/**
+ * A payment that is signed and about to be posted. Keep it before the request leaves: the sponsor may
+ * submit the payment and its answer never arrive, and then this is all there is to ask the ledger with.
+ */
+export interface PreparedPayment {
+  /** the id of the claimable balance this payment creates, if it lands */
+  balanceId: string;
+  signed: SignedFacts;
 }
 
 /**
@@ -90,6 +99,7 @@ async function submitSponsoredCB(opts: {
   signer: Signer;
   amount: string;
   claimantDestination: string;
+  onPrepared?: (p: PreparedPayment) => void | Promise<void>;
 }): Promise<{ hash: string; balanceId: string; usdcIssuer: string }> {
   const net = activeNetwork();
   const { horizonUrl: HORIZON_URL, passphrase: NETWORK } = net;
@@ -112,27 +122,35 @@ async function submitSponsoredCB(opts: {
     new Claimant(opts.claimantDestination, Claimant.predicateUnconditional()),
     new Claimant(sender, Claimant.predicateNot(Claimant.predicateBeforeRelativeTime(RECLAIM_AFTER_SECONDS))),
   ];
-  const inner = new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
-    .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: sender, source: health.sponsorPublicKey }))
-    .addOperation(Operation.createClaimableBalance({ asset: USDC, amount: opts.amount, claimants, source: sender }))
-    .addOperation(Operation.endSponsoringFutureReserves({ source: sender }))
-    .setTimeout(180)
-    .build();
-  await opts.signer.sign(inner); // sender signs create + end
+  // The sender signs the middle and the end; the sponsor adds its own signature for the beginning.
+  const inner = await opts.signer.sign(
+    new TransactionBuilder(acc, { fee: BASE_FEE, networkPassphrase: NETWORK })
+      .addOperation(Operation.beginSponsoringFutureReserves({ sponsoredId: sender, source: health.sponsorPublicKey }))
+      .addOperation(Operation.createClaimableBalance({ asset: USDC, amount: opts.amount, claimants, source: sender }))
+      .addOperation(Operation.endSponsoringFutureReserves({ source: sender }))
+      .setTimeout(180)
+      .build(),
+  );
 
   // Fixed by the transaction itself, so it is known before the reply (see SendUnconfirmedError).
   // Index 1 is the createClaimableBalance op, the shape the sponsor's send policy pins.
   const expectedId = inner.getClaimableBalanceId(1);
+  const signed = signedFacts(inner);
+  await opts.onPrepared?.({ balanceId: expectedId, signed });
   let res: { hash: string; balanceId: string };
   try {
     res = (await postJson(
       `${base}/send-link`,
       { xdr: inner.toXDR(), senderPublicKey: sender },
-      signedFacts(inner),
+      signed,
     )) as { hash: string; balanceId: string };
   } catch (e) {
     if (isUnconfirmedSubmit(e)) throw new SendUnconfirmedError(e, expectedId);
-    throw e;
+    /* Refused, and then one look all the same: the browser may have sent this payment before by itself
+       and kept that answer from us (lib/lumendrop.ts, postDeposit). Horizon finds it by our own hash. */
+    const landed = (await loadTransfer(signed.innerHash).catch(() => null))?.successful === true;
+    if (!landed) throw e;
+    res = { hash: signed.innerHash, balanceId: expectedId };
   }
 
   return { hash: res.hash, balanceId: res.balanceId || expectedId, usdcIssuer: issuer };
@@ -180,12 +198,15 @@ export async function payToAddress(opts: {
   amount: string;
   /** the asker's account address (the request link's `to` param, validated). */
   to: string;
+  /** Awaited after the payment is signed and before anything is sent; if it throws, nothing is posted. */
+  onPrepared?: (p: PreparedPayment) => void | Promise<void>;
 }): Promise<PayResult> {
   const res = await submitSponsoredCB({
     sponsorUrl: opts.sponsorUrl,
     signer: opts.signer,
     amount: opts.amount,
     claimantDestination: opts.to,
+    onPrepared: opts.onPrepared,
   });
   return { balanceId: res.balanceId, hash: res.hash };
 }

@@ -18,4 +18,20 @@ What the run cannot see: the Worker's secrets and the store. The mail settings a
 `/health` (`alerting.configured`). The fee counter, the parked returns and the list of channel
 accounts live in the store and read as empty here; the channel account above was found on the ledger.
 
-Run it again right before the deploy: the ledger moves, this file does not.
+Repeated on 2026-12-14 at 21:35 UTC with the tree of `2358a45`, the follow-up branch: ten checks now (the
+key on Base is new), the same answer. 1.50 USDC in the escrow, 55 days of rent left on its code, nothing to
+page, no halt. Run it again right before the deploy: the ledger moves, this file does not.
+
+On the day of the deploy there is one thing more to read: who is waiting for an answer. From this
+release on an approve or decline link names its network in its signature, so a link mailed before the
+deploy opens nothing after it. The people still waiting are listed by
+
+```bash
+STELLAR_NETWORK=mainnet pnpm -C apps/sponsor pilot list pending --store <the mainnet store's file>
+```
+
+and `pilot approve` or `pilot reject`, with the same two settings, answers them.
+
+The answer goes out by mail only when the shell also holds `RESEND_API_KEY` and `RESEND_FROM`, and for
+an approval `MAX_DROP_USDC=5`, the limit the mail names. Have them there the first time: an approval
+whose mail did not go can be sent again with `pilot notify`, but a second decline mails nobody.

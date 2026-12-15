@@ -493,6 +493,7 @@ async function main(): Promise<void> {
     check("GET /near/relay is 405", (await call("/near/relay")).status === 405);
     const pre = await worker.fetch(new Request("https://sponsor.test/near/relay", { method: "OPTIONS" }), ENV);
     check("OPTIONS /near/relay is the Worker's CORS preflight (204, allow-origin set)", pre.status === 204 && pre.headers.get("access-control-allow-origin") === "https://getlumenia.com");
+    check("and a browser may keep that answer for two hours", pre.headers.get("access-control-max-age") === "7200");
   }
 
   console.log("\n[health] GET /near/health");
@@ -534,6 +535,7 @@ async function main(): Promise<void> {
     fresh();
     check("a body that is not JSON is 400", (await call("/near/relay", { rawBody: "{not json" })).status === 400);
     check("a JSON body without signedDelegate is 400 bad_request", (await call("/near/relay", { body: { nope: 1 } })).json.code === "bad_request");
+    check("and so is a body that is not JSON", (await call("/near/relay", { method: "POST", rawBody: "{not json" })).json.code === "bad_request");
     check("an empty signedDelegate is 400", (await relay("")).status === 400);
     const garbage = await relay("QUJD");
     check("bytes that are not a borsh SignedDelegate are 400 undecodable", garbage.status === 400 && garbage.json.code === "undecodable", JSON.stringify(garbage.json));

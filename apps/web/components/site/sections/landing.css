@@ -227,6 +227,9 @@
 .faq-acc-trigger:focus-visible{outline:none;border-color:var(--pw-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--pw-accent) 50%,transparent)}
 .faq-acc-chevron{flex:none;width:16px;height:16px;margin-top:.2em;color:var(--pw-muted);transition:transform .25s cubic-bezier(.2,.7,.2,1)}
 .faq-acc-item[open] .faq-acc-chevron{transform:rotate(180deg)}
+/* The same link treatment as the editorial pages (editorial.css .ed-prose a). */
+.trust-card-body a{color:var(--pw-accent);font-weight:600;text-decoration:none}
+.trust-card-body a:hover{text-decoration:underline;text-underline-offset:3px}
 .faq-acc-content{font-family:"Switzer","Switzer Fallback",ui-sans-serif,sans-serif;color:var(--pw-muted);font-size:clamp(15px,1.7vw,17px);line-height:1.62;max-width:64ch;padding-bottom:22px}
 /* The height of an answer animates where the browser can animate to "auto"; elsewhere it just opens. */
 @supports (interpolate-size:allow-keywords){

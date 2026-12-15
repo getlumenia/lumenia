@@ -890,7 +890,7 @@ async function checkSponsorAccount(
       title: "Sponsor onboarding capacity below the floor",
       detail:
         `Only ${recipientsLeft} more recipients can be onboarded (floor ${capFloor}). ${xlm} XLM held, ` +
-        `but ${minimum} is locked as the minimum balance for ${sponsoring} sponsored entries — ` +
+        `but ${minimum} is locked as the minimum balance for ${sponsoring} sponsored entries. ` +
         `${available.toFixed(4)} XLM is actually spendable, at ${RESERVE_PER_RECIPIENT_XLM} XLM per ` +
         `recipient. Top up before /create-account starts failing; the raw balance will still look ` +
         `healthy when it does.`,
@@ -1961,7 +1961,7 @@ async function checkWasmHash(
     alerts.push({
       severity: "page",
       title: "Escrow contract instance not found",
-      detail: `No instance entry for ${config.lumendropContract} — it may have been archived, or the id is wrong.`,
+      detail: `No instance entry for ${config.lumendropContract}: it may have been archived, or the id is wrong.`,
     });
     return true; // a finding about the escrow, reported: the check itself did its job
   }
@@ -2205,9 +2205,9 @@ async function checkOwner(
 }
 
 /**
- * The day's sponsor fee budget (lib/caps.ts, SOW 2 D3 item b): a page at 80 percent, so a top-up
- * or a look at who is spending it happens before the value routes start refusing with "today's
- * sponsor fee budget is spent". The title carries no number (the cooldown keys off the title).
+ * The day's sponsor fee budget (lib/caps.ts, SOW 2 D3 item b): a page at 75 percent, so a top-up
+ * or a look at who is spending it happens before new links are refused (from 80 percent on) and,
+ * at the whole of it, every value route, with "today's sponsor fee budget is spent". The title carries no number (the cooldown keys off the title).
  */
 async function checkFeeBudget(alerts: Alert[], run: Run): Promise<boolean> {
   const reading = await readSponsorFeeDay(feeBudgetFromEnv(run.network), run.now);
@@ -2221,13 +2221,16 @@ async function checkFeeBudget(alerts: Alert[], run: Run): Promise<boolean> {
   }
   const spent = stroopsToXlm(reading.spentStroops);
   const max = stroopsToXlm(reading.maxStroops);
-  if ((reading.used ?? 0) >= 0.8) {
+  // Below the four fifths at which new links are refused (lib/caps.ts, valueInFeeBudget): the page
+  // has to come before people are turned away, not after.
+  if ((reading.used ?? 0) >= 0.75) {
     alerts.push({
       severity: "page",
       title: "Sponsor fee budget nearly spent",
       detail:
         `${spent} of ${max} XLM in fee bids used on ${reading.day} (${Math.round((reading.used ?? 0) * 100)} percent). ` +
-        `Past the budget every value route refuses until UTC midnight. Raise MAX_DAY_FEE_XLM only if the spend is honest; ` +
+        `From four fifths on new links are refused, and at the whole of it every value route, until UTC midnight. ` +
+        `Raise MAX_DAY_FEE_XLM only if the spend is honest; ` +
         `otherwise find who is spending it (the rate limiter and the halt switch are the stops).`,
     });
     return true;
@@ -3080,8 +3083,8 @@ export async function runWatchdog(
       severity: "page",
       title: "Watchdog cannot deliver alerts",
       detail:
-        `${alerting.missing.join(" and ")} unset, so every alert on this run — including any above ` +
-        `— exists only in \`wrangler tail\`. Set them (wrangler secret put) or the sponsor is ` +
+        `${alerting.missing.join(" and ")} unset, so every alert on this run, including any above, ` +
+        `exists only in \`wrangler tail\`. Set them (wrangler secret put) or the sponsor is ` +
         `running unmonitored.`,
     });
   }

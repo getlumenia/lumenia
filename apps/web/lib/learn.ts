@@ -13,12 +13,13 @@ export interface Guide {
 /**
  * REAL content dates for the guide set (all guides shipped in one commit:
  * a71741e, 2026-07-12; the take-back sentence was corrected on 2026-10-09: unclaimed
- * money never comes back by itself). Used by the Article JSON-LD and the
+ * money never comes back by itself; on 2026-12-14 what a claim needs, and that the escrow's
+ * code can still be changed). Used by the Article JSON-LD and the
  * sitemap. When a guide's copy meaningfully changes, bump GUIDES_UPDATED (or
  * promote these to per-guide fields) — never fabricate freshness.
  */
 export const GUIDES_PUBLISHED = "2026-07-12";
-export const GUIDES_UPDATED = "2026-10-09";
+export const GUIDES_UPDATED = "2026-12-14";
 
 export const GUIDES: Guide[] = [
   {
@@ -27,7 +28,7 @@ export const GUIDES: Guide[] = [
     summary: "The whole idea in three sentences.",
     body: [
       "You choose an amount and get a link. You share that link on WhatsApp, just like you'd share anything else. That's the transfer. No forms, no account numbers.",
-      "Your recipient taps the link and sees the money right away, before creating anything. Then they claim it in their browser with their face or a password they choose.",
+      "Your recipient taps the link and sees the money right away, before creating anything. One more tap and it's theirs, in their browser. Afterwards they can lock it to their phone with their face or a password they choose.",
       "The exact amount arrives, held in dollars. Receiving is free. If nobody claims the link within 7 days, you can take it back from the browser or extension you sent it from. It does not happen by itself: until you take it back, whoever holds the link can still claim it.",
     ],
   },
@@ -37,7 +38,8 @@ export const GUIDES: Guide[] = [
     summary: "Not with us, and that's the whole point.",
     body: [
       "The moment you send, your money moves into escrow on a public ledger, a shared record no single company controls. Lumenia never holds it, so we can't lend it, invest it, or lose it.",
-      "Only two people can move it: your recipient, who can claim it any time, and you, who can take it back if it isn't claimed within 7 days. Nobody else, including us.",
+      "Only two people can move it: your recipient, who can claim it any time, and you, who can take it back if it isn't claimed within 7 days. The rules it waits under give nobody else a way in, us included.",
+      "Those rules can still be changed, because the product is young and fixes need a way in. Our safety page, getlumenia.com/safety, shows who can change them and how much notice it takes.",
       "Every transfer produces a public record you can check yourself. You don't have to trust a page; you can verify it.",
     ],
   },
@@ -57,7 +59,7 @@ export const GUIDES: Guide[] = [
     summary: "Banks hold your money. We never do.",
     body: [
       "Lumenia is not a bank and doesn't want to be one. We don't take deposits, we don't pay interest, and your money is never sitting in an account with our name on it.",
-      "Because we never hold your money, there's nothing for us to freeze, lose, or lend. If Lumenia disappeared tomorrow, your money wouldn't. It lives on a public ledger under your recipient's control, or yours for unclaimed links.",
+      "Because we never hold your money, there's nothing for us to freeze, lose, or lend. It stays on a public ledger, under your recipient's key once they claim it and under yours until then.",
       "We're a way to move money from you to someone you love, and then we get out of the way.",
     ],
   },

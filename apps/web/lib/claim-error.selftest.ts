@@ -29,12 +29,19 @@
  *   - the /try page's mint reply (lib/demo-link.ts): a 202 is a sentence, never a TypeError
  *   - three waits, three kinds: a busy network (retry soon), a spent day limit (tomorrow, no
  *     button) and the operator's halt are told apart by the sponsor's sentence
+ *   - one connection's share of the day is told apart from the day's total: another connection works
+ *     now, so it keeps its button
+ *   - the same causes when an account could not be opened (lib/open-account-failure.ts), one sentence
+ *     each, on all four screens that open accounts
  *   - an unrecognised error falls back to retryable (safe advice when we do not know)
  *   - the classifier never throws, whatever it is handed
  *   - the detail string never leaks a bearer key
  *
  * RUN: pnpm --filter @lumenia/web test:claimerr   (offline, no keys, no network)
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   Account,
   Asset,
@@ -48,6 +55,9 @@ import {
   type Transaction,
 } from "@stellar/stellar-sdk";
 import { classifyClaimError } from "./claim-error";
+import { copy } from "./copy";
+import { NOT_LOADED } from "./on-demand";
+import { openAccountFailure } from "./open-account-failure";
 import { assertSponsoredOnboarding, pinnedUsdcIssuer } from "./tx-guard";
 import { runClaim } from "./sponsor";
 import { collectIncoming } from "./claim";
@@ -57,6 +67,9 @@ import { isUnconfirmedSubmit, UnconfirmedSubmitError } from "./unconfirmed";
 import { readDemoLinkReply } from "./demo-link";
 import { localSignerFromSeed } from "./signer";
 import { testnetConfig } from "./network";
+
+/** apps/web, to read which screens say the words tested below. */
+const WEB = fileURLToPath(new URL("..", import.meta.url));
 
 let passed = 0;
 let failed = 0;
@@ -468,6 +481,20 @@ async function main() {
     sponsorError("/create-account", 400, '{"error":"new accounts are paused for today - the limit of 40 a day is reached; try again tomorrow"}'),
   );
   ok("the day's new-account limit is a day limit too, not a pause", onboardingBudget.kind === "day-limit" && onboardingBudget.retryable === false);
+  // One connection's share of that limit (a venue's Wi-Fi): the sponsor's own sentence for it.
+  const oneConnection = classifyClaimError(
+    sponsorError(
+      "/create-account",
+      400,
+      '{"error":"new accounts from this connection are paused for today: its limit of 120 is reached; try again tomorrow"}',
+    ),
+  );
+  ok("this connection's share is its own kind, with a button: another connection works now", oneConnection.kind === "connection-limit" && oneConnection.retryable === true);
+  ok("  ...in the sponsor's own words", /its limit of 120 is reached/.test(oneConnection.detail));
+  const oneKey = classifyClaimError(
+    sponsorError("/create-account", 400, '{"error":"new account requests for this key are paused for today: it was already set up and asked 10 more times; try again tomorrow"}'),
+  );
+  ok("  ...and a key's own repeats stay a day limit (another connection changes nothing)", oneKey.kind === "day-limit" && oneKey.retryable === false);
   // The relay's 503 when the RPC declined to queue: a short wait that IS worth a button.
   const busyRelay = classifyClaimError(sponsorError("/v2-claim", 503, '{"error":"the network is busy; try again shortly"}'));
   ok("a busy network (the relay's 503) reads as network-busy, and IS retryable", busyRelay.kind === "network-busy" && busyRelay.retryable === true);
@@ -475,6 +502,43 @@ async function main() {
   const operatorHalt = classifyClaimError(sponsorError("/v2-claim", 503, '{"error":"sponsor temporarily halted"}'));
   ok("the operator's halt reads as paused, with no button", operatorHalt.kind === "paused" && operatorHalt.retryable === false);
   ok("  ...and the three waits are three different kinds", new Set([feeBudget.kind, busyRelay.kind, operatorHalt.kind]).size === 3);
+  // A pause is the sponsor's to announce. The same status from the platform in front of it, or from
+  // Horizon, is nobody pausing anything, and a tap in a moment works.
+  const busyHorizon = Object.assign(new Error("Request failed with status code 503"), { response: { status: 503, data: { title: "Service Unavailable", status: 503 } } });
+  for (const [what, cause] of [
+    ["Cloudflare's page for a Worker out of its resources", sponsorError("/v2-claim", 503, "<html><title>Worker exceeded resource limits | Cloudflare</title>error code: 1102</html>")],
+    ["a proxy's 'Service Temporarily Unavailable'", sponsorError("/feebump", 503, "<html><h1>503 Service Temporarily Unavailable</h1></html>")],
+    ["a Worker replaced mid-request", sponsorError("/v2-claim", 503, "Your worker restarted mid-request. Please try sending the request again.")],
+    ["Horizon's own 503", busyHorizon],
+  ] as [string, unknown][]) {
+    const said = classifyClaimError(cause);
+    ok(`${what} is not read as a pause, and keeps its button`, said.kind === "unknown" && said.retryable === true);
+  }
+
+  // --- the same causes when an account could not be OPENED (lib/open-account-failure.ts) ------
+  const w = copy.openAccount;
+  const said: [string, unknown, string][] = [
+    ["this connection's share", sponsorError("/create-account", 400, '{"error":"new accounts from this connection are paused for today: its limit of 120 is reached; try again tomorrow"}'), w.connectionLimit],
+    ["the day's total", sponsorError("/create-account", 400, '{"error":"new accounts are paused for today: the limit of 600 a day is reached; try again tomorrow"}'), w.dayLimit],
+    ["the day's fee budget", sponsorError("/create-account", 400, '{"error":"today\'s sponsor fee budget is spent; try again tomorrow"}'), w.dayLimit],
+    ["the rate limit", sponsorError("/create-account", 429, '{"error":"rate limit exceeded"}'), w.busy],
+    ["a busy network", sponsorError("/create-account", 503, '{"error":"the network is busy; try again shortly"}'), w.networkBusy],
+    ["the operator's halt", sponsorError("/create-account", 503, '{"error":"sponsor temporarily halted"}'), w.paused],
+    ["an answer this phone would not sign", new Error("The server returned a transaction this app did not ask for, so nothing was signed."), w.refused],
+    ["no connection", new TypeError("Failed to fetch"), w.offline],
+    ["a server error", sponsorError("/create-account", 500, '{"error":"request failed"}'), w.unknown],
+    ["a 503 page of the platform's", sponsorError("/create-account", 503, "<html><h1>503 Service Temporarily Unavailable</h1></html>"), w.unknown],
+    ["nothing at all", undefined, w.unknown],
+  ];
+  for (const [what, cause, words] of said) ok(`opening an account, ${what}: its own sentence`, openAccountFailure(cause) === words);
+  ok("  ...none of them blames the connection but the one that is about it", said.filter(([, , words]) => /check your connection/i.test(words)).length === 1);
+  ok("  ...none prints a path, a status code or the server's JSON", said.every(([, cause]) => !/\/create-account|\b[45]\d\d\b|[{}]/.test(openAccountFailure(cause))));
+  const full = new Error("You already have 5 accounts on this phone.");
+  ok("  ...and what the phone itself refuses is passed on as it is", openAccountFailure(full) === full.message && openAccountFailure(new Error(NOT_LOADED)) === NOT_LOADED);
+  for (const screen of ["app/(app)/start/page.tsx", "app/(app)/welcome/page.tsx", "app/(app)/send/page.tsx", "components/brand/AccountsCard.tsx"]) {
+    const src = readFileSync(join(WEB, screen), "utf8");
+    ok(`  ...said by ${screen}`, /createAccount\(\)/.test(src) && /openAccountFailure/.test(src.split("createAccount()").slice(1).join("")));
+  }
 
   // --- the fallback --------------------------------------------------------------------------
   const weird = classifyClaimError(new Error("something nobody has seen before"));

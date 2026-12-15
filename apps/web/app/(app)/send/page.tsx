@@ -23,21 +23,23 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
-import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
+import { isNeedsBackup, isNeedsPassword, isWrongWalletAccount } from "../../../lib/signer-error";
 import {
   createV2Link,
   loadBalance,
-  loadSubmitOutcome,
   loadTotalUsd,
   payToAddress,
-  v2DepositLanded,
   warmLedger,
 } from "../../../lib/on-demand";
 import { connectExternalWallet, disconnectExternalWallet, externalWalletSigner, walletsKitEnabled } from "../../../lib/wallets-kit";
 import type { Signer } from "../../../lib/signer";
 import { SendUnconfirmedError, submitHashes, type SignedFacts } from "../../../lib/unconfirmed";
 import { claimPasswordProblem, DepositUncertainError, errorName, linkOrigin } from "../../../lib/link-facts";
+import { SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { depositRefusalWords } from "../../../lib/deposit-refusal";
+import { pilotRefusal, practiceMoneyWords, sendRefusalWords } from "../../../lib/send-refusal";
+import { openAccountFailure } from "../../../lib/open-account-failure";
+import { getTestMoney } from "../../../lib/receive";
 import { isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
@@ -47,10 +49,13 @@ import { shortAddress } from "../../../lib/account-label";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
-  confirmedSentRecord,
+  askFrom,
+  depositFacts,
   forgetSent,
-  markSentConfirmed,
+  openPay,
   openSend,
+  payIdOf,
+  pendingPayRecord,
   pendingSentRecord,
   readSentRecords,
   recallLink,
@@ -64,6 +69,9 @@ import { AmountDisplay } from "../../../components/brand/AmountDisplay";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
+import { clearToPost, confirmSend, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { askAboutLink, askAboutPayment, ruledBy } from "../../../lib/open-send";
+import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 
 /**
  * The sponsor for the network this device is ACTUALLY on.
@@ -101,8 +109,8 @@ function retrySafeAt(e: DepositUncertainError): number {
 
 /** The wait is the only answer a re-check inside the window has. A transaction built with no
  *  upper bound carries an infinite one, so this must survive a wait it cannot name. */
-function waitHint(safeAt: number): string {
-  const left = safeAt - Date.now();
+function waitHint(until: number): string {
+  const left = until - Date.now();
   if (!Number.isFinite(left) || left <= 0) return "Check again in a moment.";
   const mins = Math.ceil(left / 60_000);
   return `We'll know for sure in about ${mins === 1 ? "a minute" : `${mins} minutes`}.`;
@@ -114,20 +122,39 @@ function sponsorUrl(): string {
 
 /**
  * A direct payment the sponsor accepted and never saw decided (its 202, or a reply that never came).
- * Everything the re-check needs travels here; the payment itself is already signed and may land.
+ * Everything the re-check needs travels here; the payment itself is already signed and may land. Its
+ * record is on disk as "submitted" (lib/sent-links.ts), written before the POST; `id` is that record's.
  */
 interface PayUncertain {
+  id: string;
   amount: string;
   toName: string;
-  toAddress: string;
-  /** the claimable balance this payment creates, if it lands (lib/send.ts SendUnconfirmedError) */
-  balanceId: string;
   hashes: string[];
   signed: SignedFacts;
+  /** the request it answers, "" when it answers none */
+  nonce: string;
+  /** see `answersThisScreen` */
+  own: boolean;
 }
 
-/** The ledger-time margin lib/horizon.ts loadSubmitOutcome waits past a time bound, as a device-clock hint. */
-const PAY_SETTLE_MARGIN_MS = 60_000;
+/**
+ * Is this earlier send the answer to what the screen was opened for? With no request in the address every
+ * send is the screen's own. With one, only a send made for that very request: what became of another
+ * one is told on its own page, with its amount and its person. A $50 link whose answer had been lost
+ * came back under a $3 request as "Done. Now send this link back to Can". Read off the address, because
+ * the request reaches this screen's state in an effect of its own.
+ */
+function answersThisScreen(rec: Pick<SentRecord, "nonce">): boolean {
+  const q = new URLSearchParams(window.location.search);
+  const nonce = q.get("req") ?? "";
+  if (!q.get("reqName")?.trim() || !(nonce || q.get("to"))) return true;
+  return nonce !== "" && rec.nonce === nonce;
+}
+
+/** A direct payment's undecided screen, from its record; `hashes` when the answer named more than our own. */
+function undecidedPay(id: string, rec: SentRecord & { signed: SignedFacts }, own: boolean, hashes = [rec.signed.innerHash]): PayUncertain {
+  return { id, amount: rec.amount, toName: rec.toName ?? "", hashes, signed: rec.signed, nonce: rec.nonce ?? "", own };
+}
 
 /* The metadata half of a send, never the link itself, is lib/sent-links.ts SentRecord: a link's
    record is written there before its deposit is posted, and confirmed after. */
@@ -143,7 +170,8 @@ interface RequestCtx {
 type Ready =
   /** `onlyHere`: this browser could not keep the link, so this screen is the only place it shows. */
   | { kind: "link"; link: string; balanceId: string; locked: boolean; seeded: boolean; expiry?: number; onlyHere?: boolean }
-  | { kind: "direct"; balanceId: string; toName: string };
+  /** `id`: its record, which /sent shows. */
+  | { kind: "direct"; id: string; toName: string };
 
 /** First name, capped — the submit button is nowrap and must survive 40-char names. */
 function shortName(name: string): string {
@@ -155,7 +183,7 @@ function shortName(name: string): string {
 warmLedger();
 
 export default function SendPage() {
-  const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot, network } =
+  const { status, account, accounts, getSigner, createAccount, pilotStanding, pilotUsed, pilotLimit, recheckPilot, network, onItsMoney } =
     useWallet();
   const router = useRouter();
   const [balance, setBalance] = useState<string | null>(null);
@@ -197,13 +225,21 @@ export default function SendPage() {
     link: string | null;
     /** a pot /group made: asked of get_pool, and handed to /sent/[id] rather than drawn here. */
     group: boolean;
+    /** the account that paid: the escrow is asked from it (lib/sent-links.ts askFrom). */
+    payer: string;
     amount: string;
+    /** what was signed for it, which the ledger is asked by; absent on a record older than that. */
+    signed?: SignedFacts;
     /** before this, an empty escrow is not yet evidence; see RETRY_SAFE_AFTER_MS. */
     safeAt: number;
     /** carried so a drop that turns up later is still described as the one that was made. */
     locked: boolean;
     /** This browser could not keep the link (see `Ready`). */
     onlyHere?: boolean;
+    /** see `answersThisScreen` */
+    own: boolean;
+    /** the request it answers, when its record names one. */
+    nonce?: string;
   } | null>(null);
   const [rechecking, setRechecking] = useState(false);
   // Whether this network's escrow sends unclaimed links home (LumenDrop 0.4.0): it decides which
@@ -230,8 +266,16 @@ export default function SendPage() {
   const [external, setExternal] = useState<{ address: string; usd: string | null } | null>(null);
   const [connecting, setConnecting] = useState(false);
 
-  async function connectWallet() {
+  /** What the last try was told belongs to it: it goes with the next try, and when another account pays. */
+  function clearAnswer() {
     setError("");
+    setRefusedByPilot(null);
+    setNeedsPassword(false);
+    setNeedsBackup(false);
+  }
+
+  async function connectWallet() {
+    clearAnswer();
     setConnecting(true);
     try {
       const { address } = await connectExternalWallet(activeNetwork());
@@ -248,6 +292,7 @@ export default function SendPage() {
   }
 
   async function switchToLumeniaAccount() {
+    clearAnswer();
     setExternal(null);
     await disconnectExternalWallet();
   }
@@ -259,6 +304,12 @@ export default function SendPage() {
      money. And reading EVERY account counted another deliberate account's dollars as spendable from
      this one, which it cannot sign for. Also survives a failed read instead of reporting zero. */
   const totalKey = account ? accountsForTotal(account.address, accounts).join(",") : "";
+  const [landedLate, setLandedLate] = useState(0);
+  // A try this screen called refused is on the ledger after all: its words go, and the total is old.
+  useLandedAfterAll(() => {
+    clearAnswer();
+    setLandedLate((n) => n + 1);
+  });
   useEffect(() => {
     if (!totalKey) return;
     let alive = true;
@@ -270,7 +321,7 @@ export default function SendPage() {
     return () => {
       alive = false;
     };
-  }, [totalKey]);
+  }, [totalKey, landedLate]);
 
   // Prefill from a request hand-off (/r → /send). Read once on mount.
   useEffect(() => {
@@ -329,7 +380,7 @@ export default function SendPage() {
     if (Number.parseFloat(balance) > 0) return;
     toppedUp.current = true;
     // Kept, not discarded: a send pressed before this lands must wait for it, not fail.
-    topUp.current = getTestMoney();
+    topUp.current = refill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, balance, faucetBusy]);
 
@@ -378,7 +429,7 @@ export default function SendPage() {
     // The param has done its job; leaving it would re-arm this on a reload after a failure.
     window.history.replaceState({}, "", "/send");
     void createAccount()
-      .catch((e) => setError((e as Error).message))
+      .catch((e) => setError(openAccountFailure(e)))
       .finally(() => setStarting(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, account]);
@@ -420,21 +471,17 @@ export default function SendPage() {
     );
   }
 
-  async function getTestMoney(): Promise<string | null> {
+  /** Practice money for a sender with none. The balance it leaves, or null when it did not come. */
+  async function refill(): Promise<string | null> {
     setFaucetBusy(true);
     setError("");
     try {
-      const res = await fetch(`${sponsorUrl()}/faucet`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ recipientPublicKey: account!.address }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error ?? "faucet unavailable");
+      await getTestMoney(sponsorUrl(), account!.address);
       const t = await loadTotalUsd(accountsForTotal(account!.address, accounts));
       setBalance(t.usd);
       return t.usd;
     } catch (e) {
-      setError((e as Error).message);
+      setError(practiceMoneyWords(e));
       return null;
     } finally {
       setFaucetBusy(false);
@@ -455,10 +502,8 @@ export default function SendPage() {
   }
 
   async function sendOnce() {
-    setError("");
-    setRefusedByPilot(null);
-    setNeedsPassword(false);
-    setNeedsBackup(false);
+    if (!onItsMoney()) return; // another tab switched networks: this page is being drawn again
+    clearAnswer();
     // Validate the ROUNDED amount — "0.001" parses > 0 but formats to "0.00",
     // which the ledger (and /r's parser) rejects. The guard must see what ships.
     const amt = Math.round(Number.parseFloat(amount) * 100) / 100;
@@ -502,7 +547,7 @@ export default function SendPage() {
         amt > Number.parseFloat(known)
       ) {
         toppedUp.current = true;
-        known = await getTestMoney();
+        known = await refill();
       }
       if (known !== null && amt > Number.parseFloat(known)) return setError("That's more than you have.");
     }
@@ -535,7 +580,7 @@ export default function SendPage() {
     /* What the deposit wrote before its POST, for the catch below: a failure after this ran is
        judged differently from one before it. An object rather than a let, because the hook assigns
        it inside a closure and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
+    const kept: { id: string; record: SentRecord | null; signed: SignedFacts | null; stored: boolean } = { id: "", record: null, signed: null, stored: true };
     try {
       let signer: Signer;
       if (external) {
@@ -579,25 +624,25 @@ export default function SendPage() {
       void sendEvent("send_started", senderAid, senderAid);
 
       if (directTo) {
-        const result = await payToAddress({
+        await payToAddress({
           sponsorUrl: sponsorUrl(),
           signer,
           amount: amt.toFixed(2),
           to: directTo,
+          /* BEFORE THE POST, as for a link: the record as "submitted", with what was signed. The
+             undecided screen lived in React alone, and a reload brought back the form with the same
+             amount and nothing to say that it may have been paid already. */
+          onPrepared: async (p) => {
+            kept.signed = p.signed;
+            await clearToPost(kept.signed); // a refused try that went through after all stops this one here
+            kept.id = payIdOf(p.signed);
+            kept.record = pendingPayRecord(p, { amount: amt.toFixed(2), toName: request!.name, toAddress: directTo, nonce: request!.nonce, now: Date.now() });
+            saveSent(kept.id, kept.record);
+          },
         });
-        saveSent(result.balanceId.slice(-8), {
-          balanceId: result.balanceId,
-          hasLink: false, // no bearer link exists — the money is already the asker's to collect
-          amount: amt.toFixed(2),
-          from: "",
-          // The account that funded it: the balance's reclaim claimant, which /home must never close.
-          fromAddress: signer.publicKey(),
-          toName: request!.name,
-          toAddress: directTo,
-          at: new Date().toISOString(),
-        });
+        if (kept.record) confirmSend(kept.id, kept.record);
         if (request!.nonce) void sendEvent("request_paid", request!.nonce); // no nonce = paying a contact, not a request
-        setReady({ kind: "direct", balanceId: result.balanceId, toName: request!.name });
+        setReady({ kind: "direct", id: kept.id, toName: request!.name });
         return;
       }
 
@@ -617,14 +662,16 @@ export default function SendPage() {
            The POST is the point of no return: the sponsor can submit the deposit and the reply be
            lost with the tab, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
+          kept.signed = depositFacts(p);
+          await clearToPost(kept.signed); // a refused try that went through after all stops this one here
           kept.id = sentIdOf(p.linkHex);
           kept.stored = await rememberLink(kept.id, p.link);
-          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored });
+          kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored, nonce: request?.nonce });
           saveSent(kept.id, kept.record);
         },
       });
       // The sponsor's 200, or the escrow holding it: the record is confirmed; the link is already kept.
-      if (kept.record) saveSent(kept.id, confirmedSentRecord(kept.record));
+      if (kept.record) confirmSend(kept.id, kept.record);
       // The sponsor has always allowed this one; nothing ever fired it. Paired with send_started it
       // is the only way to see the send flow's own drop-off — how many people who begin a send end
       // up with a link they can share.
@@ -646,11 +693,9 @@ export default function SendPage() {
       // Technical reasons (status codes, ledger result codes) must never reach a money surface
       // (vocabulary law); a rejected inner tx means nothing moved.
       //
-      // The 403s are the exception, and refusing them cost people real time. The sponsor's pilot
-      // gate answers in plain, already-human sentences — "pilot limit reached: 5 transactions
-      // used", "this wallet is not on the pilot allowlist yet" — and burying those under "try
-      // again" invited exactly the retry that can never work. A wall the user could act on read
-      // as a glitch.
+      // The pilot gate's 403s are the exception (lib/send-refusal.ts pilotRefusal): an account with no
+      // sends left, or one that was never let in, told only to "try again", goes on doing exactly
+      // what can never work. A wall the user could act on read as a glitch.
       /* Only the failure's class and the record id reach the console (lib/lumendrop.ts errorName):
          the uncertain error carries the whole claim URL, bearer key included. */
       console.warn("[send] failed:", errorName(e), kept.id || "-");
@@ -671,64 +716,63 @@ export default function SendPage() {
           linkHex: e.linkHex,
           link: e.link,
           group: false,
+          payer: askFrom(kept.record, external?.address ?? account!.address),
           amount: amt.toFixed(2),
+          signed: kept.signed ?? undefined,
           safeAt: retrySafeAt(e),
           locked: Boolean(lockWith),
           onlyHere: !kept.stored,
+          own: true,
         });
         return; // deliberately skips setError: this is not an error screen
       }
-      /* Anything else after the record was written is a refusal before submission (a status and
-         the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
-         record goes, or /sent would list a link that holds nothing. */
-      if (kept.record) forgetSent(kept.id);
-
       /* The direct payment's own undecided outcome (lib/send.ts). It used to crash on the 202's
          missing balance id and fall into "Your money hasn't moved. Try again.", and paying again
          could make both payments land. Same treatment as a deposit: the truth, a re-check against
-         the ledger, and no way to pay again until the ledger has answered. */
-      if (e instanceof SendUnconfirmedError && e.signed && request?.to) {
+         the ledger, and no second payment until the ledger has answered or the person insists. */
+      if (e instanceof SendUnconfirmedError && kept.record?.signed) {
         setNotYet("");
-        setPayUncertain({
-          amount: amt.toFixed(2),
-          toName: request.name,
-          toAddress: request.to,
-          balanceId: e.balanceId,
-          hashes: submitHashes(e),
-          signed: e.signed,
-        });
+        setPayUncertain(undecidedPay(kept.id, { ...kept.record, signed: kept.record.signed }, true, submitHashes(e)));
+        return;
+      }
+      // An earlier try we called refused went through after all, or could not be checked: nothing was posted.
+      if (isEarlierSend(e)) {
+        setError(e.message);
+        return;
+      }
+      /* Anything else after the record was written is a refusal before submission (a status and
+         the sponsor's words) or an escrow read empty past the deadline: as far as anybody can tell
+         nothing moved, so the record leaves the list, or /sent would show a link that holds
+         nothing. It is set aside and asked about again (lib/refused-sends.ts), not forgotten. */
+      if (kept.record && kept.signed) setAside({ id: kept.id, amount: kept.record.amount, signed: kept.signed, record: kept.record });
+
+      // An outside wallet signed as somebody else: only its message says what to change.
+      if (isWrongWalletAccount(e)) {
+        setError(e.message);
         return;
       }
 
       /* The escrow's own answer to this amount, read before anything was signed: the most one link
          may hold, the most all of them may hold together, or its pause (LumenDrop 0.4.0). "Try
-         again" would be false for the first, so each says what can be done about it. */
-      const refused = depositRefusalWords(e);
+         again" would be false for the first, so each says what can be done about it. Then the
+         service's: a day's limit, a busy network, a pause (lib/send-refusal.ts). */
+      const refused = depositRefusalWords(e) ?? sendRefusalWords(e);
       if (refused) {
         setError(refused);
         return;
       }
 
-      const msg = (e as Error).message ?? "";
-      const pilotReason = /403/.test(msg) ? msg.slice(msg.indexOf("{")) : "";
-      const reason = pilotReason.match(/"error"\s*:\s*"([^"]+)"/)?.[1];
-      /* A refusal from the pilot gate is the one error with an answer, so it carries the answer.
-         Without this the sponsor's "this wallet is not on the pilot allowlist yet" was a sentence
-         and nothing else: a closed door with no handle, on the screen where somebody was trying to
-         send real money. "pilot limit reached" is the no-sends standing, said in its own words
-         (contract 5.1), and offers more sends rather than a join this account already has. */
-      const limitReached = reason ? /pilot limit reached/i.exec(reason) : null;
-      if (limitReached) {
-        const limit = Number(/(\d+)/.exec(reason!)?.[1] ?? pilotLimit ?? 0);
-        const w = standingCopy("no-sends", { short: shortAddress(account!.address), limit });
-        setError(`${w.title} ${w.line}`);
-        setRefusedByPilot("no-sends");
-      } else {
-        setError(reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.` : copy.errors.moneySafe);
-        setRefusedByPilot(reason ? "not-approved" : null);
+      /* A refusal from the pilot gate is the one error with an answer, so it carries the answer:
+         without it, this was a closed door with no handle on the screen where somebody was trying
+         to send real money. The offers lead to /pilot, which is about the Lumenia account, so they
+         come only when that account was to pay; an outside wallet has "Use my Lumenia account
+         instead" above. What the screens show of the standing may be stale by now: ask again. */
+      const pilot = pilotRefusal(e, external?.address ?? account!.address, external ? null : pilotLimit);
+      setError(pilot?.words ?? copy.errors.moneySafe);
+      if (pilot && !external) {
+        setRefusedByPilot(pilot.offer);
+        recheckPilot();
       }
-      // The answer the screens show may be stale: ask again.
-      if (reason) recheckPilot();
     } finally {
       setBusy(false);
     }
@@ -738,9 +782,18 @@ export default function SendPage() {
    * The open send's screen, from its record (lib/sent-links.ts openSend): the link is recalled from
    * the encrypted store and the escrow is asked once straight away. True when there is one. A
    * record another screen wrote (a pot from /group), or a link this device could not recall, is
-   * re-checked here all the same and handed to /sent/[id] once it lands.
+   * re-checked here all the same and handed to /sent/[id] once it lands. An undecided payment
+   * straight to somebody's account comes first: paying that again is what this screen offers.
    */
   async function restoreOpenSend(): Promise<boolean> {
+    const pay = openPay(readSentRecords(), Date.now());
+    if (pay) {
+      const p = undecidedPay(pay.id, pay.rec, answersThisScreen(pay.rec));
+      setNotYet("");
+      setPayUncertain(p);
+      void recheckPay(p);
+      return true;
+    }
     const open = openSend(readSentRecords(), Date.now());
     if (!open) return false;
     const link = open.rec.hasLink ? await recallLink(open.id) : null;
@@ -749,9 +802,13 @@ export default function SendPage() {
       linkHex: open.rec.balanceId,
       link,
       group: typeof open.rec.slots === "number",
+      payer: askFrom(open.rec, account!.address),
       amount: open.rec.amount,
+      signed: open.rec.signed,
       safeAt: open.rec.retrySafeAfter ?? Number.POSITIVE_INFINITY,
       locked: Boolean(open.rec.locked),
+      own: answersThisScreen(open.rec),
+      nonce: open.rec.nonce,
     };
     setNotYet("");
     setUncertain(u);
@@ -759,37 +816,68 @@ export default function SendPage() {
     return true;
   }
 
-  /* The escrow's answer for an unconfirmed deposit: landed, and this becomes the ordinary link
-     screen with the record confirmed; can no longer land, and it says so, drops the record and lets
-     them send again; anything else, and it stays exactly here. */
+  /* The ledger's answer for an unconfirmed deposit (lib/open-send.ts): landed, and this becomes the
+     ordinary link screen with the record confirmed; can no longer land, and it says so, drops the
+     record and lets them send again; anything else, and it stays exactly here. */
   async function recheck(u: NonNullable<typeof uncertain>) {
     setRechecking(true);
     setNotYet("");
     try {
-      const landed = await v2DepositLanded(u.linkHex, account!.address, { group: u.group });
-      if (landed === true) {
-        markSentConfirmed(u.id);
-        if (!u.group && u.link) {
+      const verdict = await askAboutLink(u);
+      if (verdict === "landed") {
+        confirmSend(u.id);
+        if (u.nonce) void sendEvent("request_paid", u.nonce);
+        if (!u.group && u.link && u.own) {
           setReady({ kind: "link", link: u.link, balanceId: u.linkHex, locked: u.locked, seeded, onlyHere: u.onlyHere });
           setUncertain(null);
         } else {
-          // A pot, or a link this device could not recall: /sent/[id] draws both from the record.
+          // A pot, a link this device could not recall, or one that answers another request: /sent/[id] draws them from the record.
           router.push(`/sent/${u.id}`);
         }
-      } else if (landed === false && Date.now() >= u.safeAt) {
+      } else if (verdict === "gone") {
         // Nothing there, and nothing can reach it any more: sending again is safe, so let them.
         forgetSent(u.id);
         setUncertain(null);
         setError("That one didn't go through. Nothing left your account, so you can try again.");
       } else {
-        /* "unknown", or an empty escrow the money could still land in: stay exactly here. Claiming
-           either verdict would be inventing an answer; saying nothing at all left the tap
-           indistinguishable from a screen that had stopped working, which is why the wait gets
-           named instead. */
+        /* Nobody could say, or the money can still land: stay exactly here. Claiming either verdict
+           would be inventing an answer; saying nothing at all left the tap indistinguishable from a
+           screen that had stopped working, which is why the wait gets named instead. */
         setNotYet(
-          landed === "unknown"
+          verdict === "unknown"
             ? "We couldn't check just now. Nothing has changed, try again in a moment."
-            : `It hasn't arrived yet, and it can still get there. ${waitHint(u.safeAt)}`,
+            : `It hasn't arrived yet, and it can still get there. ${waitHint(ruledBy(u))}`,
+        );
+      }
+    } finally {
+      setRechecking(false);
+    }
+  }
+
+  /* The same for an undecided payment to a person: landed, and this becomes the ordinary "paid"
+     screen with the record confirmed; can no longer land, and it says so, drops the record and lets
+     them pay again; anything else, and it stays here. */
+  async function recheckPay(p: PayUncertain) {
+    setRechecking(true);
+    setNotYet("");
+    try {
+      const verdict = await askAboutPayment(p.signed, p.hashes);
+      if (verdict === "landed") {
+        confirmSend(p.id);
+        if (p.nonce) void sendEvent("request_paid", p.nonce);
+        if (!p.own) return router.push(`/sent/${p.id}`);
+        setReady({ kind: "direct", id: p.id, toName: p.toName });
+        setPayUncertain(null);
+      } else if (verdict === "gone") {
+        // Applied and refused, or past the point any ledger could include it: nothing moved.
+        forgetSent(p.id);
+        setPayUncertain(null);
+        setError("That one didn't go through. Nothing left your account, so you can pay again.");
+      } else {
+        setNotYet(
+          verdict === "unknown"
+            ? "We couldn't check just now. Nothing has changed. Try again in a moment."
+            : `It hasn't arrived yet, and it can still get there. ${waitHint(ruledBy({ signed: p.signed, safeAt: 0 }))}`,
         );
       }
     } finally {
@@ -802,6 +890,7 @@ export default function SendPage() {
     anyway.current = true;
     setNotYet("");
     setUncertain(null);
+    setPayUncertain(null);
   }
 
   /* Submitted, unconfirmed. The screen's whole job is to stop a second send: it states what is
@@ -849,50 +938,9 @@ export default function SendPage() {
     );
   }
 
-  /* A direct payment submitted and not confirmed. The ledger decides (lib/horizon.ts
-     loadSubmitOutcome): landed, and this becomes the ordinary "paid" screen; can no longer land,
-     and it says so and lets them pay again; anything else, and it stays here, with no path that
-     pays a second time. */
+  /* A direct payment submitted and not confirmed: the same screen, settled by its transaction
+     (recheckPay), and the same one way past it. */
   if (payUncertain) {
-    async function recheckPay() {
-      const p = payUncertain!;
-      setRechecking(true);
-      setNotYet("");
-      try {
-        const outcome = await loadSubmitOutcome(
-          { hashes: p.hashes, source: p.signed.source, sequence: p.signed.sequence, maxTime: p.signed.maxTime },
-          activeNetwork(),
-        );
-        if (outcome === "landed") {
-          saveSent(p.balanceId.slice(-8), {
-            balanceId: p.balanceId,
-            hasLink: false,
-            amount: p.amount,
-            from: "",
-            fromAddress: p.signed.source,
-            toName: p.toName,
-            toAddress: p.toAddress,
-            at: new Date().toISOString(),
-          });
-          if (request?.nonce) void sendEvent("request_paid", request.nonce);
-          setReady({ kind: "direct", balanceId: p.balanceId, toName: p.toName });
-          setPayUncertain(null);
-        } else if (outcome === "failed") {
-          // Applied and refused, or past the point any ledger could include it: nothing moved.
-          setPayUncertain(null);
-          setError("That one didn't go through. Nothing left your account, so you can pay again.");
-        } else {
-          setNotYet(
-            outcome === "unknown"
-              ? "We couldn't check just now. Nothing has changed. Try again in a moment."
-              : `It hasn't arrived yet, and it can still get there. ${waitHint(p.signed.maxTime * 1000 + PAY_SETTLE_MARGIN_MS)}`,
-          );
-        }
-      } finally {
-        setRechecking(false);
-      }
-    }
-
     return (
       <div className="flex flex-col gap-4 py-4">
         <h1 className="text-xl font-bold text-ink">We couldn&apos;t confirm this one</h1>
@@ -908,10 +956,20 @@ export default function SendPage() {
           </p>
           {notYet && <p className="mt-3 text-sm font-medium text-ink">{notYet}</p>}
           <div className="mt-4">
-            <PrimaryButton loading={rechecking} loadingLabel="Checking..." onClick={recheckPay}>
+            <PrimaryButton loading={rechecking} loadingLabel="Checking..." onClick={() => void recheckPay(payUncertain)}>
               Check again
             </PrimaryButton>
           </div>
+          <button
+            type="button"
+            onClick={startAnyway}
+            className="mt-4 text-sm text-ink-soft underline-offset-2 hover:underline"
+          >
+            Start a new one anyway
+          </button>
+          <p className="mt-1 text-xs text-ink-soft">
+            Only if you&apos;re sure. If this one did go through, paying again sends the money twice.
+          </p>
         </MoneyCard>
         <Link href="/activity" className="text-sm text-ink-soft underline-offset-2 hover:underline">
           See my activity
@@ -926,7 +984,7 @@ export default function SendPage() {
         <h1 className="text-xl font-bold text-ink">{copy.pay.paidDirectTitle}</h1>
         <p className="text-ink-soft">{copy.pay.paidDirectBody(ready.toName)}</p>
         <Link
-          href={`/sent/${ready.balanceId.slice(-8)}`}
+          href={`/sent/${ready.id}`}
           className="text-sm font-semibold text-money underline-offset-2 hover:underline"
         >
           Track it →
@@ -1153,6 +1211,7 @@ export default function SendPage() {
               <input
                 value={from}
                 onChange={(e) => setFrom(e.target.value)}
+                maxLength={SENDER_NAME_MAX}
                 placeholder="e.g. Alex"
                 aria-label="Your name"
                 className="mt-2 w-full rounded-[14px] border border-line bg-surface px-3 py-3 text-ink"

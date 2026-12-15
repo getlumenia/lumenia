@@ -11,7 +11,8 @@
  *   - the RETURN SWEEP, three minutes after it, on both networks: expired v2 links go back to the
  *     accounts that funded them (lib/return-sweep.ts);
  *   - the NEAR PRACTICE SWEEP, seven minutes after the watchdog, testnet only
- *     (lib/near-practice-sweep.ts);
+ *     (lib/near-practice-sweep.ts), and before it in the same invocation the DEMO LINK SWEEP, which
+ *     takes old demo links back for about four requests (lib/demo-sweep.ts);
  *   - the STATE-EXPIRY KEEPER, four times a day on both networks (lib/expiry-keeper.ts). It needs no
  *     trigger of its own: at 48 minutes past 03, 09, 15 and 21 UTC it takes the return sweep's slot
  *     over, and the sweep runs again fifteen minutes later. Its reads, simulation and payment get an

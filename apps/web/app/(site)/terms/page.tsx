@@ -59,10 +59,12 @@ export default function Terms() {
           </p>
           <p>
             <strong>We are not a bank or a money-transfer business.</strong> Lumenia doesn&apos;t hold
-            your money and cannot move it. It sits on a public ledger, released by a signature only
-            you or the person holding your link can make. We provide the software that sets up
-            accounts and covers network costs. We never take custody, we never touch cash or bank
-            transfers, and we charge nothing.
+            your money, and no key of ours can move it. It sits on a public ledger, released by a
+            signature only you or the person holding your link can make. While a link waits, that
+            rule is kept by a contract whose code can still be changed; the{" "}
+            <Link href="/safety">safety page</Link> shows who can do that and how much notice it
+            takes. We provide the software that sets up accounts and covers network costs. We never
+            take custody, we never touch cash or bank transfers, and we charge nothing.
           </p>
           <p>
             <strong>A money link is like cash.</strong> Whoever holds the link can claim it. Keep it

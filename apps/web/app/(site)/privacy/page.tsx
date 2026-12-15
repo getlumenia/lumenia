@@ -82,7 +82,7 @@ export default function Privacy() {
             and keep.
           </p>
           <p>
-            Last updated: <time dateTime="2026-12-14">14 December 2026</time>.
+            Last updated: <time dateTime="2026-12-15">15 December 2026</time>.
           </p>
 
           <h2 id="link">What a link carries</h2>
@@ -191,7 +191,7 @@ export default function Privacy() {
               later, if the recipient already had a home account, the move from that new account into
               it. Both hops are public.
             </li>
-            <li>if nobody claims it and the sender takes it back: that return, too.</li>
+            <li>if nobody claims it and the money goes back to its sender: that return, too.</li>
           </ul>
           <p>
             The link&apos;s id is written next to both the sender and the account that claimed it, so
@@ -231,13 +231,40 @@ export default function Privacy() {
               sponsor sees what that transaction names.
             </li>
             <li>
+              <strong>So that a copy is never paid for:</strong> the id of every transaction you sign
+              and your app hands to the sponsor, whether it makes a link, pays an account, takes a link
+              back, collects a payment, moves money home or sends it out. It is kept for two days at
+              the most, with nothing beside it, so that nobody can hand in a copy of it and use up your
+              limits. The ledger shows the same id, next to your account.
+            </li>
+            <li>
+              <strong>So that unclaimed money can go back:</strong> the id of a link you sent and the date
+              it ends, until the link is settled. After that, for 90 days, only what became of it: sent
+              back, and by which transaction, or nothing left to send back. No name, amount or account is
+              kept beside it, and the ledger shows all of it too.
+            </li>
+            <li>
+              <strong>Daily counts for your account:</strong> how many payments it asked the sponsor to
+              pay for that day, how often it collected a payment sent straight to it, moved money home
+              or sent money out, and how often it took practice dollars. Collecting, moving home and
+              sending out are counted by the id of their transaction, which the ledger shows too, so
+              that the same one never counts twice. Opening a money link is not counted for your
+              account. Practice dollars are also counted for your IP address, or the block it belongs
+              to. These keep one person from using up what everybody shares, and each is deleted two
+              days after the last thing it counted.
+            </li>
+            <li>
               <strong>When someone claims:</strong> the link&apos;s id and the brand-new account that
               receives the money. The ledger already shows anyone which account claimed which link, so
               the sponsor learns nothing new about who claimed what, apart from the IP address of the
               moment. Each time it opens a new account, for a claim or for anyone starting out, it keeps
               that account&apos;s address for two days as a marker that the account was already opened,
-              so a retry costs nothing. Beyond those markers and the hashed counters below, it keeps no
-              record of claims.
+              so a retry costs nothing. While a claim is on its way, for 90 seconds at the most, it
+              also holds the link&apos;s id, the account and the transaction&apos;s id, so that one link
+              is not claimed twice at once. For a day it remembers which transaction the claim went out
+              in, so that a phone that lost its signal is told that the money arrived and not that the
+              link was used. Beyond that, those markers, the transaction ids above and the hashed
+              counters below, it keeps no record of claims.
             </li>
             <li>
               <strong>When your app moves money home</strong> (see Fresh accounts below): the claim
@@ -249,10 +276,24 @@ export default function Privacy() {
               ledgers show your Base address and your Lumenia account.
             </li>
             <li>
+              <strong>Sending dollars to Base</strong> (practice money only): the transaction you signed,
+              with your account, the Base address you typed and the amount. The sponsor pays the fee, asks
+              Circle for its attestation and finishes the transfer on Base. For a week it keeps the ids of
+              the two transactions and how far the transfer got, and for two days how many such transfers
+              your account made. Both public ledgers show both addresses.
+            </li>
+            <li>
+              <strong>The answer to a request that works once,</strong> such as taking a @name, storing a
+              backup or asking to join real money: for ten minutes, filed under a digest of the whole
+              request, so that a browser that sends it twice by itself hears the same answer twice. The
+              request is not kept.
+            </li>
+            <li>
               <strong>Counters:</strong> a few named events, such as &quot;claim succeeded&quot; or
               &quot;link created&quot;. Each carries short one-way hashes (SHA-256, cut to 8 bytes, made
-              on your device) of the link, account or request involved, and the public markers above
-              (team-funded, made in the extension). A finished claim also sends how many seconds it took,
+              on your device) of the link, account or request involved, the public markers above
+              (team-funded, made in the extension), and from this website a random number that is new
+              every time, kept ten minutes so that one message is counted once. A finished claim also sends how many seconds it took,
               which we keep only as a rough band. Never a web address, and never a link&apos;s key. A
               hash is no disguise from someone who already knows the address: they can compute the same
               hash. Daily counts are kept for 180 days. All-time totals, and the sets of hashed accounts
@@ -313,7 +354,9 @@ export default function Privacy() {
             <li>
               <strong>The waitlist:</strong> if you ask us to tell you when real money or cash-out opens,
               your email address, on its own list, never next to a wallet or any money. It has no end date
-              and no remove button yet: ask us through Report a problem and we will take it off. If you
+              and no remove button yet: ask us through Report a problem and we will take it off. So that
+              nobody can fill a list alone, we count how many new addresses came from your IP address,
+              or the block it belongs to, that day: the number only, deleted after two days. If you
               ask for real money before you have an account, we also email that address to ourselves, or
               write it into our log if that email cannot be sent.
             </li>
@@ -328,7 +371,8 @@ export default function Privacy() {
               the server that failed, with a short reference and the reason. The reason is one line,
               every account or contract address in it is cut to its first four characters, and a refused
               deposit, claim, take-back, payout or sweep is logged without its amount. If the database cannot be
-              reached, a waitlist sign-up or a report goes into the log instead, so it is not lost.
+              reached, a report goes into the log instead, so it is not lost. A waitlist sign-up is not
+              taken then, and has to be sent again.
               Cloudflare, which runs these servers, stores log lines only if its log storage (Workers
               Logs) is switched on for them, and then deletes them after 3 days, or 7 on a paid plan.
             </li>
@@ -506,14 +550,18 @@ export default function Privacy() {
             With it, whether our server confirmed that backup belongs to the account. It is there so every
             screen can say which email opens which account, and so asking to join real money can use it.
             It leaves this browser only when you use it, to ask to join real money or to back up again,
-            and it goes when you remove that account from this browser.
+            and it goes when you remove that account from this browser. If you added Face ID, this browser
+            also keeps the id of the passkey that opens the backup, so that backing up again uses the same
+            one. That id never leaves this browser, and it goes with the account too.
           </p>
           <p>
             <strong>The links you send are listed only in the browser you sent them from.</strong> The
             list (amount, name and link id) sits in that browser&apos;s storage, and each full link, key
             included, is kept there encrypted, so the page can show it again. Removing your account from
-            that browser deletes the full links and leaves the list. Nothing of it is on our servers.
-            Your backup brings back your account, not that list: if nobody claims a link in 7
+            that browser deletes the full links and leaves the list. A payment our service turned down is
+            kept beside the list until the ledger has shown what became of it. The list itself is not on our
+            servers: what our sponsor keeps about a link is its id and its end date, and later what
+            became of it (see What our sponsor sees above). Your backup brings back your account, not that list: if nobody claims a link in 7
             days, take it back from the browser you sent it from. It does not come back by itself.
           </p>
           <p>

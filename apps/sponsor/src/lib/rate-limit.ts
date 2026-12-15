@@ -21,10 +21,22 @@ interface Bucket {
   ts: number;
 }
 
+/** The most buckets one isolate keeps: about 2 MB. One IPv6 block alone can send from 65,536 addresses. */
+export const MAX_BUCKETS = 10_000;
+
 /** A token-bucket keyed store: `true` = this request is over the limit. */
-function makeBucketStore() {
+export function makeBucketStore() {
   const buckets = new Map<string, Bucket>();
+  /** A key that was quiet for a whole window has a full bucket, which is what no bucket means. Then the oldest go. */
+  const makeRoom = (windowMs: number, now: number) => {
+    for (const [key, b] of buckets) if (now - b.ts >= windowMs) buckets.delete(key);
+    for (const key of buckets.keys()) {
+      if (buckets.size <= MAX_BUCKETS * 0.9) return;
+      buckets.delete(key);
+    }
+  };
   return function limited(key: string, cap: number, windowMs: number, now: number): boolean {
+    if (buckets.size >= MAX_BUCKETS && !buckets.has(key)) makeRoom(windowMs, now);
     const b = buckets.get(key) ?? { tokens: cap, ts: now };
     const refill = ((now - b.ts) / windowMs) * cap;
     b.tokens = Math.min(cap, b.tokens + refill);
@@ -142,8 +154,11 @@ interface KvConfig {
  * address let one attacker present a fresh "IP" per request, which quietly turned every per-IP cap
  * in this service into no cap at all (and that is what made the OTP and free-account limits worth
  * attacking). IPv4 is already one address per host, so it passes through unchanged.
+ *
+ * A provider may give one customer more than a /64: a /56 or a /48 is the advice (RIPE-690). A count
+ * that a few neighbours can share without harm asks for the /48.
  */
-export function ipBucket(ip: string): string {
+export function ipBucket(ip: string, prefix: 48 | 64 = 64): string {
   if (!ip.includes(":")) return ip; // IPv4, or "unknown"
   const addr = ip.split("%")[0]!.toLowerCase(); // drop any zone index
   const [head, tail] = addr.includes("::") ? addr.split("::") : [addr, undefined];
@@ -151,7 +166,7 @@ export function ipBucket(ip: string): string {
   const tailGroups = tail ? tail.split(":").filter(Boolean) : [];
   const missing = 8 - headGroups.length - tailGroups.length;
   const full = [...headGroups, ...Array(Math.max(0, missing)).fill("0"), ...tailGroups];
-  return `${full.slice(0, 4).join(":")}::/64`;
+  return `${full.slice(0, prefix / 16).join(":")}::/${prefix}`;
 }
 
 /** Vercel KV exposes the Upstash REST pair under KV_*; plain Upstash under UPSTASH_*. */

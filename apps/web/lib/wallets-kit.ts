@@ -95,7 +95,8 @@ async function kitSign(xdr: string, opts: { networkPassphrase: string; address: 
  * passed in is never mutated. Callers must therefore use the transaction this returns, not the one
  * they passed (lib/lumendrop.ts::createV2Link does). The returned envelope is re-parsed with this
  * app's SDK against the expected passphrase and checked to be the same transaction (same hash
- * before signatures), so a wallet that swapped the envelope is refused here rather than relayed
+ * before signatures) signed by the address that was connected, so a wallet that swapped the envelope,
+ * or signed with another of its accounts, is refused here rather than relayed
  * (lib/wallets-kit-envelope.ts, fetched before the wallet is asked to sign).
  *
  * No `signMessage`: an external wallet's message signing is not the raw-Ed25519 shape the
@@ -109,7 +110,7 @@ export function externalWalletSigner(address: string, net: NetworkConfig, signXd
       const { readSignedEnvelope } = await import("./wallets-kit-envelope");
       const expectedHash = tx.hash().toString("hex");
       const { signedTxXdr } = await signXdr(tx.toXDR(), { networkPassphrase: net.passphrase, address });
-      return readSignedEnvelope(signedTxXdr, net.passphrase, expectedHash);
+      return readSignedEnvelope(signedTxXdr, net.passphrase, expectedHash, address);
     },
   };
 }

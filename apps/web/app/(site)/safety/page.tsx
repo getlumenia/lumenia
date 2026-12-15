@@ -1367,6 +1367,11 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             service&apos;s own fee money, which the daily fee budget limits.
           </li>
           <li>
+            <strong>Your key lives in the browser your account was opened in.</strong> A backup brings it back on another
+            phone, through this site. There is no way yet to carry it into another app, so if this site went away the money
+            would stay on the ledger and your key would be hard to reach.
+          </li>
+          <li>
             <strong>A pause stops new links only.</strong> Claims and returns of existing links cannot be paused, by design, so
             money can always leave the escrow.
           </li>

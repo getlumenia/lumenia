@@ -261,7 +261,7 @@ const httpServer = createServer(async (req, res) => {
       if (!body.recipientPublicKey) return send(res, 400, { error: "recipientPublicKey is required" });
       const rl = await enforceRateLimit(clientIp(req), body.recipientPublicKey);
       if (rl.limited) return send(res, 429, { error: rl.reason });
-      const result = await faucetHandler(server, config, faucet, { recipientPublicKey: body.recipientPublicKey });
+      const result = await faucetHandler(server, config, faucet, { recipientPublicKey: body.recipientPublicKey, caller: clientIp(req) });
       return send(res, 200, result);
     }
 
@@ -278,8 +278,8 @@ const httpServer = createServer(async (req, res) => {
       if (rl.limited) return send(res, 429, { error: rl.reason });
       const body = (await readJson(req)) as { list?: string; email?: string };
       if (!body.list || !body.email) return send(res, 400, { error: "list and email are required" });
-      await saveContact(body.list, body.email);
-      return send(res, 200, { ok: true });
+      const saved = await saveContact(body.list, body.email);
+      return saved.ok ? send(res, 200, { ok: true }) : send(res, 503, { error: saved.reason });
     }
 
     if (method === "POST" && url === "/feedback") {

@@ -17,6 +17,7 @@
  *   [w2]  a backup the email already holds for another account comes back as a conflict carrying
  *         that box (a ticket only for an unbound row), never as an overwrite; tickets, fetch,
  *         check; the conflict plan; the per-account record, the old list included;
+ *   [face] a second backup uses the passkey that is already there, and never replaces it;
  *   [w3]  the account's name everywhere: short address, masked email, the account line;
  *   [w5]  leaving the device is one tap only when every account here is confirmed backed up;
  *   [w14] changing the backup email releases the old one, signed, and the record follows.
@@ -380,6 +381,8 @@ async function accountContract(): Promise<void> {
     ok("429 otp-budget surfaces the server's sentence and code", r instanceof rc.RecoveryRefusal && r.message === BUDGET && r.code === "otp-budget");
     const f = await throwsWith(() => rc.fetchBox(GOLDEN.email, "123456", { fetchImpl: b.fetchImpl }));
     ok("  ...on a fetch too", f instanceof rc.RecoveryRefusal && f.message === BUDGET);
+    const u = await throwsWith(() => rc.fetchBox(GOLDEN.email, "123456", { fetchImpl: s.fetchImpl }));
+    ok("a restore's code may have been used by a try whose answer was lost, and the words say so", u instanceof rc.RecoveryRefusal && /was used already\. Send a new one\.$/.test(u.message) && u.code === "bad-code");
   }
 
   console.log("\n[w2] fetch and check (contract 2.3, 2.4)");
@@ -393,6 +396,12 @@ async function accountContract(): Promise<void> {
     ok("an older server: bound null (unknown), never false", old !== null && old.bound === null && old.ticket === undefined);
     ok("  ...asked with the email's id and the code, at /recovery-fetch", s.calls[0]!.url === `${RECOVERY_URL}/recovery-fetch` && s.calls[0]!.body.id === id && s.calls[0]!.body.code === "123456");
     ok("404: no backup (null)", (await rc.fetchBox(GOLDEN.email, "123456", { fetchImpl: fakeSponsor(() => json(404, { error: "not found" })).fetchImpl })) === null);
+    const codeRefused = (opts: { code?: string; ticket?: string }) =>
+      rc.storeBox({ email: GOLDEN.email, box: stored, signer, ...opts, fetchImpl: fakeSponsor(() => json(401, { error: "invalid or expired code" })).fetchImpl }).then(() => null, (e: unknown) => e as InstanceType<typeof rc.RecoveryRefusal>);
+    const wrong = await codeRefused({ code: "123456" });
+    const late = await codeRefused({ ticket: TICKET });
+    ok("a wrong code and a ticket that ran out are two refusals, each with its own words", wrong?.code === "bad-code" && late?.code === "ticket-expired" && wrong.message !== late.message);
+    ok("  ...and the backup form tells them apart", /e instanceof RecoveryRefusal && e\.code === "ticket-expired"/.test(source("components", "brand", "RecoveryFlow.tsx")));
   }
   {
     const s = fakeSponsor(() => json(200, { mine: true }));
@@ -474,6 +483,58 @@ async function accountContract(): Promise<void> {
     ok("an unreadable record reads as none, never throws", rec.backupRecord(pk) === null && Object.keys(rec.backupRecords()).length === 0);
     rec.forgetAllBackupRecords();
     ok("leaving the browser forgets every record", storage.getItem("lumenia.backups") === null && storage.getItem("lumenia.backedup") === null);
+  }
+
+  console.log("\n[face] a second backup uses the passkey that is already there (lib/face-keys.ts)");
+  {
+    const keys = await import("./face-keys");
+    const { facePrf } = await import("./passkey-prf");
+    storage.clear();
+    const accountKey = Uint8Array.from(Keypair.fromPublicKey(pk).rawPublicKey());
+    const first = Uint8Array.of(0, 1, 254, 255);
+    const second = Uint8Array.of(9, 9, 9);
+    const prfOf = (id: Uint8Array) => new Uint8Array(32).fill(id[1]!);
+    const seen: string[] = [];
+    let next = first;
+    let recordedAtOnce = false;
+    const phone = {
+      enroll: async (o: { userId: Uint8Array; userName: string; onCreated?: (id: Uint8Array) => void }) => {
+        seen.push("made");
+        o.onCreated?.(next);
+        recordedAtOnce = keys.faceKeyOf(pk)?.stored === false;
+        return { credentialId: next, prf: prfOf(next) };
+      },
+      assert: async (id?: Uint8Array) => {
+        seen.push(`asked ${id}`);
+        return { prf: prfOf(id!), userHandle: accountKey, credentialId: id! };
+      },
+    };
+    const prf1 = await facePrf(pk, accountKey, phone);
+    ok("an account with no passkey gets one, recorded the moment it exists and not yet stored", seen.join() === "made" && recordedAtOnce && keys.faceKeyOf(pk)?.stored === false);
+    const again = await facePrf(pk, accountKey, phone);
+    ok("after a backup that stopped half way, the next one asks for the SAME passkey and makes none", seen.join() === `made,asked ${first}` && eq(prf1, again));
+    keys.markFaceKeyStored(pk);
+    ok("once a backup under it has landed, it is stored", keys.faceKeyOf(pk)?.stored === true);
+    await facePrf(pk, accountKey, phone);
+    ok("so backing up again leaves the passkey, and the backup found by it, as they were", seen.filter((s) => s === "made").length === 1 && keys.faceKeyOf(pk)?.stored === true && eq(keys.faceKeyOf(pk)!.credentialId, first));
+    await rejects("a passkey that does not answer ends that try", () => facePrf(pk, accountKey, { ...phone, assert: async () => Promise.reject(new Error("Face ID didn't go through.")) }));
+    next = second;
+    await facePrf(pk, accountKey, phone);
+    ok("  ...and the next try makes a new one, because the old one may be gone", seen.at(-1) === "made" && eq(keys.faceKeyOf(pk)!.credentialId, second) && keys.faceKeyOf(pk)?.stored === false);
+    rec.forgetBackupRecord(pk);
+    ok("removing the account forgets its passkey", keys.faceKeyOf(pk) === null && storage.getItem("lumenia.facekeys") === null);
+    keys.rememberFaceKey(pk, first, true);
+    rec.forgetAllBackupRecords();
+    ok("leaving the browser forgets every one", keys.faceKeyOf(pk) === null);
+    storage.setItem("lumenia.facekeys", JSON.stringify({ [pk]: { id: "zz", stored: true } }));
+    ok("an unreadable record is no passkey", keys.faceKeyOf(pk) === null);
+    storage.clear();
+    ok("the record imports nothing: the extension, which only forgets a passkey, never carries the prompt", !/^import /m.test(source("lib", "face-keys.ts")));
+    const wallet = source("lib", "wallet.tsx");
+    ok("the wallet makes and asks through facePrf only", !/enrollPasskeyPrf/.test(wallet) && /facePrf\(account\.address, userId\)/.test(wallet));
+    ok("  ...and remembers the passkey a find, a restore or an unlock went through with", (wallet.match(/rememberFaceKey\([^)]*credentialId, true\)/g) ?? []).length === 3);
+    const flow = source("components", "brand", "RecoveryFlow.tsx");
+    ok("a Face ID tick that did not work is said, not passed over", /face = "missed"/.test(flow) && flow.includes("Face ID didn't go through, so it was not added."));
   }
 
   console.log("\n[w3] naming the account (contract 0.3, 5.3)");

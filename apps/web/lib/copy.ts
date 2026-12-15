@@ -79,6 +79,9 @@ export const copy = {
     errNetworkBusyBody: "The network is busy right now. Your money is untouched. Wait a moment and tap again.",
     errDayLimitBody:
       "We've reached today's limit on what we can cover. Your money is untouched and this link keeps working. Please come back tomorrow: the limit resets at midnight UTC.",
+    /* The share of one connection, not everybody's limit (lib/claim-error.ts): another one works now. */
+    errConnectionLimitBody:
+      "Too many new accounts were opened from this connection today. Your money is untouched. Switch to another connection, such as mobile data, and tap again, or come back tomorrow.",
     /* The claim was handed to the network and not yet confirmed. No button: reopening the link
        checks the ledger before it says anything, which a second tap here would not. */
     errUncertainBody:
@@ -165,7 +168,22 @@ export const copy = {
     refused: "It's safe on this phone. We couldn't set up your account just now, so you can't send it yet.",
     dayLimit:
       "It's safe on this phone. We've reached today's limit on new accounts, so yours isn't set up yet. Please come back tomorrow: the limit resets at midnight UTC.",
+    connectionLimit:
+      "It's safe on this phone. Too many new accounts were opened from this connection today, so yours isn't set up yet. Switch to another connection, such as mobile data, and try again.",
     retry: "Try again",
+  },
+  /** Opening an account that did not work out. lib/open-account-failure.ts picks the sentence. */
+  openAccount: {
+    connectionLimit:
+      "Too many new accounts were opened from this connection today. Switch to another connection, such as mobile data, and try again, or come back tomorrow.",
+    dayLimit:
+      "We've reached today's limit on new accounts. Please come back tomorrow: the limit resets at midnight UTC.",
+    busy: "A lot of people are starting right now. Wait a moment and try again.",
+    networkBusy: "The network is busy right now. Wait a moment and try again.",
+    paused: "New accounts are paused right now. Please come back later.",
+    refused: "We stopped before signing anything: what came back didn't match what this app asked for. Please try again later.",
+    offline: "We couldn't reach Lumenia. Check your connection and try again.",
+    unknown: "We couldn't open your account just now. Wait a moment and try again.",
   },
   /** /home — money waiting to be collected (a paid request, or any direct transfer). */
   waiting: {
@@ -274,8 +292,11 @@ export const copy = {
     linkLimit: "That's more than one link can hold right now. Your money hasn't moved. Try a smaller amount.",
     escrowLimit:
       "All open links together can hold only so much, and this one would go over it. Your money hasn't moved. Try a smaller amount, or try again later.",
+    // The escrow's own pause, which never stops a claim. The service's halt stops both: sendRefusals.halted.
     linksPaused: "New links are paused right now. Your money hasn't moved, and links already out keep working. Please try again later.",
     notEnough: "That's more than you have. Your money hasn't moved.",
+    // The escrow was asked for a closing time that has passed, or that is further away than it allows.
+    clockWrong: "This device's clock is wrong. Your money hasn't moved. Set the date and time to automatic, then try again.",
     linkNotMade: "We couldn't make that link. Your money hasn't moved.",
     // Collect: the waiting money is already GONE (collected earlier, or the sender
     // reclaimed it after 7 days). Terminal, not retryable — the list refreshes so
@@ -285,6 +306,46 @@ export const copy = {
     takeBackUnconfirmed: "We asked for it back and the network hasn't confirmed it yet. This list updates when it does.",
     // The same for collecting money waiting for you (/feebump's 202). Asking again is safe: it is claimed once.
     collectUnconfirmed: "We asked for it and the network hasn't confirmed it yet. It shows in your balance when it does.",
+  },
+  /**
+   * A send Lumenia's own service refused before anything was submitted (lib/send-refusal.ts). "Try
+   * again" is said only where trying again can work, and "tomorrow" names the hour the day turns.
+   */
+  sendRefusals: {
+    offline: "We couldn't reach Lumenia. Your money hasn't moved. Check your connection and try again.",
+    tooMany: "Too many tries in a minute. Your money hasn't moved. Wait a moment, then try again.",
+    halted: "Lumenia is paused right now. Your money hasn't moved, and nothing on a link is lost. Please try again later.",
+    busy: "The network is busy right now. Your money hasn't moved. Try again in a moment.",
+    tooLate: "That took too long to reach us. Your money hasn't moved. Check that this device's clock is right, then try again.",
+    clockAhead: "This device's clock is ahead. Your money hasn't moved. Set the date and time to automatic, then try again.",
+    yourDay: (limit: string) => `That goes over your limit of ${limit} a day. Your money hasn't moved. Try a smaller amount, or try again tomorrow.`,
+    yourPayments: (n: number) => `You've made today's ${n} payments. Your money hasn't moved. Try again tomorrow.`,
+    ourDay: "Lumenia has reached today's limit on what it can cover. Your money hasn't moved. Try again tomorrow, after midnight UTC.",
+    tooSmall: "That amount is smaller than the smallest link we cover. Your money hasn't moved.",
+    shareTooSmall: (least: string) => `Each share has to be at least ${least}. Your money hasn't moved.`,
+    shares: (least: number, most: number) => `A group link can have ${least} to ${most} shares. Your money hasn't moved.`,
+    notNow: "We can't make links right now. Your money hasn't moved. Try again in a few minutes.",
+    inviteOnly: (account: string) => `Real money is invite-only for now, and this account (${account}) can't send it yet. Your money hasn't moved.`,
+  },
+  /**
+   * A send we said had not moved, found on the ledger after all (lib/refused-sends.ts). Very rare, so
+   * it says plainly that we were wrong, and the one thing that matters: do not pay it again.
+   */
+  lateSends: {
+    title: (usd: string) => `Your ${usd} went through after all`,
+    toPerson: (usd: string, name: string) => `Your ${usd} to ${name} went through after all`,
+    line: "We said it hadn't moved. It arrived a little later, so don't send it again.",
+    see: "See it",
+    ok: "OK, got it",
+    stopped: (usd: string) => `Your last ${usd} went through after all, so nothing new was sent. Send again only if you want to send more.`,
+    unread: "We couldn't check on your last try just now, so nothing has been sent. Try again in a moment.",
+  },
+  /** Practice money that did not come (lib/send-refusal.ts). Nobody's money was moving, so none of these says it is safe. */
+  practiceMoney: {
+    today: "You've had all of today's practice money. Try again tomorrow.",
+    tooMany: "Too many tries in a minute. Wait a moment, then try again.",
+    paused: "Lumenia is paused right now, so there is no practice money to get. Please try again later.",
+    later: "We couldn't get practice money just now. Try again in a moment.",
   },
   /**
    * Feedback — the "report a problem" channel (FeedbackDialog → sponsor /feedback,

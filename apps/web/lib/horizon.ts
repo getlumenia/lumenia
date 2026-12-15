@@ -7,7 +7,7 @@
 import type { Horizon } from "@stellar/stellar-sdk";
 import { failoverFetch } from "./failover";
 import { failoverHorizon, primaryHorizon } from "./failover-clients";
-import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, USDC_ISSUER, type NetworkConfig } from "./network";
+import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, mainnetConfig, testnetConfig, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
 
 export interface Balance {
@@ -52,8 +52,8 @@ export interface ReclaimableSend {
 }
 
 /** The active network's Horizon, failing over to the second provider behind it (lib/failover.ts). */
-function server(): Horizon.Server {
-  return failoverHorizon(activeNetwork().horizonUrl);
+function server(net: NetworkConfig = activeNetwork()): Horizon.Server {
+  return failoverHorizon(net.horizonUrl);
 }
 
 // USDC carries 7 decimals; sum in integer stroops so many small balances add up
@@ -89,17 +89,29 @@ export async function loadTotalUsd(
   return { usd: stroopsToUsd(total), perAccount };
 }
 
+/**
+ * Does any of these accounts hold dollars, on any network this build serves? For the one screen that is
+ * about to wipe their keys: a link claimed in real money leaves its account on that ledger while the app
+ * may be reading the practice one, where the same account is empty or does not exist. Asked of the
+ * primary (lib/failover.ts rule 9): a second provider a ledger behind shows an account that was paid a
+ * moment ago as empty, and here empty means "take the key". Throws when one of them could not be read.
+ */
+export async function holdDollarsAnywhere(addresses: string[]): Promise<boolean> {
+  const nets = [testnetConfig(), mainnetConfig()].filter((n): n is NetworkConfig => n !== null);
+  const held = await Promise.all(nets.flatMap((net) => addresses.map((a) => loadBalance(a, "primary", net))));
+  return held.some((b) => b !== null && usdToStroops(b.usd) > 0n);
+}
+
 /** The account's USDC balance, or null if the account doesn't exist yet. */
-export async function loadBalance(address: string, from: "any" | "primary" = "any"): Promise<Balance | null> {
+export async function loadBalance(address: string, from: "any" | "primary" = "any", net: NetworkConfig = activeNetwork()): Promise<Balance | null> {
   try {
     // "primary": for the caller about to say that nothing arrived (lib/failover.ts rule 9). A second
     // provider a few ledgers behind still shows the balance from before.
-    const acc = await (from === "primary" ? primaryHorizon(activeNetwork().horizonUrl) : server()).loadAccount(address);
+    const acc = await (from === "primary" ? primaryHorizon(net.horizonUrl) : server(net)).loadAccount(address);
     /* Pinned by issuer, not by code. Picking "the first USDC" showed a practice account's old
      * self-issued dollars as its balance after the 2026-09-06 repoint to Circle's testnet issuer,
      * and the cash-out screen then let the person try to send dollars they did not hold. The
      * balance shown is the balance the product can move; anything else is named as what it is. */
-    const net = activeNetwork();
     const pinned = USDC_ISSUER[net.id];
     const lines = acc.balances.filter((b) => "asset_code" in b && b.asset_code === "USDC") as {
       balance: string;
@@ -251,11 +263,12 @@ export async function loadTransfer(
  * A sent link's status straight from the ledger (FRONTEND_PLAN §1: /sent status =
  * Horizon reads on the claimable-balance id — no DB). "pending" = the balance still
  * exists (waiting to be claimed); "settled" = it's gone (claimed by the recipient,
- * or reclaimed by the sender after 7 days).
+ * or reclaimed by the sender after 7 days). `net` for a link that names its own network; without
+ * it, the one this browser is on.
  */
-export async function loadLinkStatus(balanceId: string): Promise<"pending" | "settled" | "unknown"> {
+export async function loadLinkStatus(balanceId: string, net?: NetworkConfig): Promise<"pending" | "settled" | "unknown"> {
   try {
-    await server().claimableBalances().claimableBalance(balanceId).call();
+    await server(net).claimableBalances().claimableBalance(balanceId).call();
     return "pending";
   } catch (e) {
     if ((e as { response?: { status?: number } })?.response?.status === 404) return "settled";
@@ -397,17 +410,20 @@ export async function loadBalanceClaimer(
  *
  *   "landed"   it is in a ledger and it succeeded (for a sweep: the account it closes is gone)
  *   "failed"   it can no longer move anything: it was applied and failed, or no ledger can include it
- *              any more (its time bound has passed and its sequence number was never used)
+ *              any more (its time bound has passed and its sequence number was never used, or another
+ *              transaction of the same account used that number)
  *   "pending"  not seen yet, and it may still be included: say so and wait, never "send it again"
  *   "unknown"  we could not finish asking, or the answer would be a guess
  *
- * THREE READS, NOT ONE. A 404 for the hash is both "not yet" and "never" until the transaction's own
- * time bound has passed, so the latest LEDGER's close time is read first (ledger time decides a time
- * bound, and this device's clock can be minutes off), then each hash, then the source account: a
- * transaction applies only while its sequence number is the account's next one, so an account that
- * has moved past it has applied SOMETHING with that number, and if Horizon cannot name it by either
- * hash this answers "unknown" rather than guess whose it was. The margin covers one Horizon instance
- * behind a load balancer lagging the one that answered the ledger read.
+ * THREE READS, AND SOMETIMES A FOURTH. A 404 for the hash is both "not yet" and "never" until the
+ * transaction's own time bound has passed, so the latest LEDGER's close time is read first (ledger
+ * time decides a time bound, and this device's clock can be minutes off), then each hash, then the
+ * source account: a transaction applies only while its sequence number is the account's next one, so
+ * an account that has moved past it has applied SOMETHING with that number. Which one is the fourth
+ * read, the account's own list (numberTakenBy): this transaction after all, or another one of the
+ * same account, after which this one can never land. A list that does not show the number answers
+ * "unknown", never a guess. The margin covers one Horizon instance behind a load balancer lagging
+ * the one that answered the ledger read.
  *
  * `closesSource` is for the sweep, whose success merges its own source away: a 404 for that account
  * is the merge, and an account still there with its sequence used means the sweep did not land.
@@ -420,15 +436,20 @@ export async function loadBalanceClaimer(
  * WHO IS ASKED (lib/failover.ts rules 7 and 9). A record of the transaction is a fact, so the hash
  * is looked up with failover: these are the reads that settle a send whose answer was lost, and
  * the primary that lost it is the one most likely to be down. "It did not happen" is read off the
- * ledger time and the account, and those two are asked of the primary alone, so the three reads
+ * ledger time and the account, and those are asked of the primary alone, so the reads
  * never mix a fresh provider's clock with a stale provider's account. With the primary down the
- * answer is "landed", "pending" or "unknown", never "failed". `fetchImpl` and `primaryFetchImpl`
+ * answer is "landed", "pending" or "unknown", and "failed" for one reason only: some provider shows
+ * the transaction that used the number, and it is another one. That too is a record, not an absence.
+ * Without it one refused payment held back every later one for hours, on any connection the primary
+ * was turning away, after the number had long been used. `fetchImpl` and `primaryFetchImpl`
  * exist for the self-tests; one `fetchImpl` alone stands for one provider and answers every read.
  */
 export type SubmitOutcome = "landed" | "failed" | "pending" | "unknown";
 
 /** The reads behind "it did not happen": the primary alone, cooling down or not. */
 const primaryOnlyFetch: typeof fetch = (input, init) => failoverFetch(input, init, { primaryOnly: true });
+/** For the one record that says who used a number, from whichever provider has it. */
+const anyHistoryFetch: typeof fetch = (input, init) => failoverFetch(input, init, { historyFromAny: true });
 
 /** The ledger a new account was created in, read off a sequence number of its early life. */
 function createdInLedger(sequence: string): number | null {
@@ -438,6 +459,29 @@ function createdInLedger(sequence: string): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whose transaction used `sequence` of `source`, read off one page of the account's newest ones:
+ * "failed" ones are asked for too, because a transaction that fails uses up its number all the same.
+ * Null when the page does not show that number, which is no answer.
+ */
+async function numberTakenBy(
+  ask: (path: string) => Promise<Response>,
+  source: string,
+  sequence: string,
+): Promise<{ hashes: string[]; successful: boolean } | null> {
+  const res = await ask(`/accounts/${encodeURIComponent(source)}/transactions?order=desc&limit=200&include_failed=true`);
+  if (!res.ok) return null;
+  const page = (await res.json()) as { _embedded?: { records?: unknown } };
+  const records = Array.isArray(page?._embedded?.records) ? (page._embedded.records as Record<string, unknown>[]) : [];
+  // The list also holds what others sent TO this account; only its own transactions use its numbers.
+  const tx = records.find((r) => r?.source_account === source && String(r?.source_account_sequence) === sequence);
+  if (!tx || typeof tx.successful !== "boolean") return null;
+  // Under a fee bump the record is named by the outer hash, and carries both.
+  const hashOf = (v: unknown) => (v as { hash?: unknown } | null | undefined)?.hash;
+  const hashes = [tx.hash, hashOf(tx.inner_transaction), hashOf(tx.fee_bump_transaction)].filter((h): h is string => typeof h === "string");
+  return hashes.length > 0 ? { hashes, successful: tx.successful } : null;
 }
 
 export async function loadSubmitOutcome(
@@ -452,6 +496,7 @@ export async function loadSubmitOutcome(
   const init = { headers: { accept: "application/json" } };
   const fromAny = (path: string) => fetchImpl(`${base}${path}`, init);
   const fromPrimary = (path: string) => primaryFetchImpl(`${base}${path}`, init);
+  const fromAnyHistory = (path: string) => (opts.fetchImpl ?? anyHistoryFetch)(`${base}${path}`, init);
 
   // 1. The primary's newest ledger, first. Without it this can still say "landed" or "pending", never "failed".
   let closedAt: number | null = null;
@@ -483,6 +528,14 @@ export async function loadSubmitOutcome(
     }
   }
 
+  /** Whose transaction used its number: this one, or another one of the same account that took its place. */
+  const byWhoTookIt = async (ask: typeof fromPrimary): Promise<SubmitOutcome> => {
+    const took = await numberTakenBy(ask, check.source, check.sequence).catch(() => null);
+    if (!took) return "unknown";
+    const ours = check.hashes.some((h) => took.hashes.includes(h.toLowerCase()));
+    return ours && took.successful ? "landed" : "failed";
+  };
+
   // 3. The source account's sequence number, from the primary.
   let used: boolean;
   try {
@@ -493,13 +546,18 @@ export async function loadSubmitOutcome(
       if (ledger === null || created === null) return "unknown";
       return ledger >= created + Math.ceil(marginS / 5) ? "landed" : "pending";
     }
-    if (!res.ok) return "unknown";
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const acc = (await res.json()) as { sequence?: unknown };
     used = BigInt(String(acc?.sequence)) >= BigInt(check.sequence);
   } catch {
-    return "unknown";
+    // The primary does not say. Another provider may still show who used the number, and that decides.
+    return check.closesSource ? "unknown" : byWhoTookIt(fromAnyHistory);
   }
-  if (used) return check.closesSource ? "failed" : "unknown";
+  if (used) {
+    if (check.closesSource) return "failed";
+    // 4. Its number is gone: which transaction used it.
+    return byWhoTookIt(fromPrimary);
+  }
   if (check.maxTime > 0 && closedAt !== null && closedAt > check.maxTime + marginS) return "failed";
   return "pending";
 }

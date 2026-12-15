@@ -150,7 +150,7 @@ suite, the browser spec, or both.
 | A settled link was explained as "claimed, or you took it back" | "or it came back to you" |
 | The escrow's limits had no words: Send said "try again", and Group could print the raw error | The words in section 4, in the app, the extension and the agent tools |
 | The extension's card for a new link did not say when the money comes back | It does, and its list of links says the same |
-| The public pages say that an unclaimed link does not come back by itself | Still true on mainnet, so still there. The change is prepared and goes live after the mainnet install |
+| The public pages say that an unclaimed link does not come back by itself | Still true on mainnet, so still there. The change is prepared on the branch `web/returns-live-text` and goes live after the mainnet install (`ops/RUNBOOK_GOVERNANCE.md` section 3, step 10) |
 
 ## 6. Still to do
 

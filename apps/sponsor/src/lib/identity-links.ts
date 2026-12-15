@@ -25,6 +25,7 @@
  */
 import { StrKey } from "@stellar/stellar-sdk";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { storeCommand } from "./store-command.js";
 import { validateBox, type RecoveryBox } from "./recovery-store.js";
 import { handleOf, verifyHandleProof, type ProofInput } from "./handles.js";
 
@@ -66,12 +67,7 @@ function memGet(key: string): string | null {
 async function kvGet(key: string): Promise<string | null> {
   const kv = kvConfigFromEnv();
   if (!kv) return memGet(key);
-  const res = await fetch(`${kv.url}/get/${encodeURIComponent(key)}`, {
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
-  const data = (await res.json()) as { result?: string | null };
-  return data.result ?? null;
+  return (await storeCommand(kv, ["GET", key], "identity store")) as string | null;
 }
 
 async function kvSet(key: string, value: string, ttlSec?: number): Promise<void> {
@@ -81,13 +77,7 @@ async function kvSet(key: string, value: string, ttlSec?: number): Promise<void>
     mem.set(key, { value, exp: ttlSec ? Date.now() + ttlSec * 1000 : undefined });
     return;
   }
-  const cmd = ["SET", key, value, ...(ttlSec ? ["EX", String(ttlSec)] : [])];
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([cmd]),
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
+  await storeCommand(kv, ["SET", key, value, ...(ttlSec ? ["EX", ttlSec] : [])], "identity store");
 }
 
 async function kvDel(key: string): Promise<void> {
@@ -96,12 +86,21 @@ async function kvDel(key: string): Promise<void> {
     mem.delete(key);
     return;
   }
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([["DEL", key]]),
-  });
-  if (!res.ok) throw new Error(`identity store returned ${res.status}`);
+  await storeCommand(kv, ["DEL", key], "identity store");
+}
+
+/**
+ * Read a one-time value and delete it in the same step (GETDEL), so two requests that arrive
+ * together cannot both have it. A read followed by a delete let them.
+ */
+async function kvTake(key: string): Promise<string | null> {
+  const kv = kvConfigFromEnv();
+  if (!kv) {
+    const value = memGet(key);
+    mem.delete(key);
+    return value;
+  }
+  return (await storeCommand(kv, ["GETDEL", key], "identity store")) as string | null;
 }
 
 /** Test seam: drop the in-memory fallback between cases. No effect when KV is configured. */
@@ -205,6 +204,8 @@ export interface ResolvedIdentity {
   id: string;
   /** Human-readable, for the UI only — never stored. e.g. the email or the provider account name. */
   label?: string;
+  /** Passkeys only: the hash of the proof that was just presented, which the row is bound to. */
+  proofHash?: string;
 }
 
 export interface OAuthTicket {
@@ -218,9 +219,8 @@ export interface OAuthTicket {
 /** Consume a one-time OAuth ticket. Single-use: reading it deletes it. */
 async function consumeTicket(ticket: string): Promise<OAuthTicket | null> {
   if (!/^[0-9a-f]{32,64}$/.test(ticket)) return null;
-  const raw = await kvGet(KEY_TICKET + ticket);
+  const raw = await kvTake(KEY_TICKET + ticket);
   if (!raw) return null;
-  await kvDel(KEY_TICKET + ticket);
   try {
     return JSON.parse(raw) as OAuthTicket;
   } catch {
@@ -239,12 +239,11 @@ export async function resolveProof(
   if (proof.kind === "passkey") {
     if (!ID_RE.test(proof.id) || !ID_RE.test(proof.proof)) return null;
     const row = await readRow(proof.id);
-    if (row?.proofHash) {
-      // Bound on first write; a later caller must present the same PRF proof (the write-IDOR fix
-      // that recovery-store.ts documents for alias rows — same reasoning, same store shape).
-      if ((await sha256Hex(proof.proof)) !== row.proofHash) return null;
-    }
-    return { provider: "passkey", id: proof.id };
+    const proofHash = await sha256Hex(proof.proof);
+    // Bound on first write; a later caller must present the same PRF proof (the write-IDOR fix
+    // that recovery-store.ts documents for alias rows — same reasoning, same store shape).
+    if (row?.proofHash && proofHash !== row.proofHash) return null;
+    return { provider: "passkey", id: proof.id, proofHash };
   }
   if (proof.kind === "email") {
     const email = proof.email.trim().toLowerCase();
@@ -323,7 +322,6 @@ export async function attachIdentity(
   address: string,
   network: NetworkId,
   box: unknown,
-  passkeyProof?: string,
   accountProof?: AccountProof,
 ): Promise<AttachResult> {
   if (!StrKey.isValidEd25519PublicKey(address)) return { ok: false, reason: "invalid account address" };
@@ -360,11 +358,9 @@ export async function attachIdentity(
     network,
     createdAt: existing?.createdAt ?? Date.now(),
     ...(box !== undefined && box !== null ? { box: validateBox(box) } : existing?.box ? { box: existing.box } : {}),
-    ...(existing?.proofHash
-      ? { proofHash: existing.proofHash }
-      : resolved.provider === "passkey" && passkeyProof && ID_RE.test(passkeyProof)
-        ? { proofHash: await sha256Hex(passkeyProof) }
-        : {}),
+    // A passkey's row is bound to the proof that was just checked. It used to be bound to a second
+    // copy of it that the client could leave out, and a row without one accepted any proof later.
+    ...((existing?.proofHash ?? resolved.proofHash) ? { proofHash: existing?.proofHash ?? resolved.proofHash } : {}),
   };
   await kvSet(KEY_IDENTITY + resolved.id, JSON.stringify(row));
 
@@ -600,6 +596,10 @@ export async function startOAuth(
  * reaches the browser), reads the stable subject, mints a one-time ticket, and sends the browser
  * back to the app with it. No provider access token is ever stored — it is used once, in this
  * function, and dropped.
+ *
+ * The ticket travels AFTER THE "#". Until it is spent, whoever holds it is taken for the person who
+ * signed in at the provider, and a query string is written down in places nobody guards: the web
+ * host's request log, a proxy's, the Referer of the next page. A fragment never leaves the browser.
  */
 export async function finishOAuth(
   provider: string,
@@ -612,9 +612,8 @@ export async function finishOAuth(
   if (!cfg) return { ok: false, reason: `${p} is not available yet.` };
   if (!code || !state) return { ok: false, reason: "that connection did not complete" };
 
-  const rawState = await kvGet(KEY_STATE + state);
-  if (!rawState) return { ok: false, reason: "that connection expired — start again" };
-  await kvDel(KEY_STATE + state);
+  const rawState = await kvTake(KEY_STATE + state);
+  if (!rawState) return { ok: false, reason: "that connection expired, start again" };
   const parsed = JSON.parse(rawState) as { provider: OAuthProvider; verifier: string; address?: string; network: NetworkId };
   if (parsed.provider !== p) return { ok: false, reason: "that connection did not match" };
 
@@ -653,5 +652,5 @@ export async function finishOAuth(
     JSON.stringify({ provider: p, subject: user.subject, label: user.label, address: parsed.address, network: parsed.network } satisfies OAuthTicket),
     TICKET_TTL_SEC,
   );
-  return { ok: true, redirectTo: `${webReturnUrl()}/settings?connected=${ticket}&provider=${p}` };
+  return { ok: true, redirectTo: `${webReturnUrl()}/settings#connected=${ticket}&provider=${p}` };
 }

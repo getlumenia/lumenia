@@ -10,7 +10,9 @@
  *   [e] the contract arguments, and THE SPONSOR'S OWN PARSER accepting what this module builds
  *       (approve, forwarded burn, plain burn) and refusing a tampered one;
  *   [f] strict reading of the quote, relay and status answers, and the resume record;
- *   [g] the whole send against a played sponsor, RPC and Horizon: order, phases, 200 and 202, refusals.
+ *   [g] the whole send against a played sponsor, RPC and Horizon: order, phases, 200 and 202, refusals;
+ *   [h] a burn whose answer is lost, or is nobody's word: never "not sent", and found on the ledger by
+ *       what was signed, before and after a reload.
  *
  * RUN: pnpm --filter @lumenia/web test:base-landing   (offline, no keys, no network)
  */
@@ -29,6 +31,7 @@ import {
   approveArgs,
   baseLandingEnabled,
   burnArgs,
+  canFollow,
   centsDown,
   centsUp,
   LINK_WAIT_MS,
@@ -46,7 +49,9 @@ import {
   usdToStroops,
   type BaseQuote,
 } from "./base-landing";
-import { LandingError, readDollars, readLandingStatus, readQuote, sendToBase, type LandingIo } from "./base-landing-net";
+import { LandingError, findBurn, readDollars, readLandingStatus, readQuote, sendToBase, type LandingIo } from "./base-landing-net";
+import type { SubmitOutcome } from "./horizon";
+import { signedFacts, type SignedFacts } from "./unconfirmed";
 import { localSignerFromSeed } from "./signer";
 import type { NetworkConfig } from "./network";
 import { USDC_ISSUER } from "./network";
@@ -264,17 +269,27 @@ async function main() {
     isMainnet: false,
   };
   type Posted = { kind: string; fn: string; contract: string; tx: Transaction };
-  function play(opts: { approve?: [number, unknown]; burn?: [number, unknown]; txStatus?: string[]; quote?: [number, unknown]; horizon?: [number, unknown] } = {}) {
+  /** An answer, or "lost": the sponsor took the call and the connection dropped before its answer came. */
+  type Answer = [number, unknown] | "lost";
+  function play(opts: { approve?: Answer; burn?: Answer; txStatus?: string[]; quote?: [number, unknown]; horizon?: [number, unknown]; record?: [number, unknown] | "unreadable"; outcome?: SubmitOutcome } = {}) {
     const posted: Posted[] = [];
+    const asked: string[] = [];
     const statuses = [...(opts.txStatus ?? [])];
     const io: LandingIo = {
       sleep: async () => {},
+      outcome: async (_net, s) => {
+        asked.push(`outcome:${s.innerHash}`);
+        return opts.outcome ?? "pending";
+      },
       rpc: () => ({
         getAccount: async (a: string) => new Account(a, "100"),
         getLatestLedger: async () => ({ id: "x", sequence: 5000, protocolVersion: 30 }) as never,
         simulateTransaction: async () =>
           ({ _parsed: true, latestLedger: 1, events: [], minResourceFee: "50000", transactionData: new SorobanDataBuilder().setResourceFee(50_000), result: { auth: [], retval: xdr.ScVal.scvVoid() } }) as unknown as rpc.Api.SimulateTransactionResponse,
-        getTransaction: async () => ({ status: statuses.shift() ?? "NOT_FOUND" }) as never,
+        getTransaction: async (hash: string) => {
+          asked.push(`rpc:${hash}`);
+          return { status: statuses.shift() ?? "NOT_FOUND" } as never;
+        },
       }),
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
@@ -286,8 +301,14 @@ async function main() {
           const fn = ic.functionName().toString();
           const kind = fn === "approve" ? "approve" : "burn";
           posted.push({ kind, fn, contract: (await import("@stellar/stellar-sdk")).Address.fromScAddress(ic.contractAddress()).toString(), tx });
-          const reply = kind === "approve" ? (opts.approve ?? [200, { kind, hash: "b".repeat(64), confirmed: true }]) : (opts.burn ?? [200, { kind, hash: "c".repeat(64), confirmed: true, burn: { statusPath: `/cctp-burn/status?hash=${"c".repeat(64)}` } }]);
+          const reply: Answer = kind === "approve" ? (opts.approve ?? [200, { kind, hash: "b".repeat(64), confirmed: true }]) : (opts.burn ?? [200, { kind, hash: "c".repeat(64), confirmed: true, burn: { statusPath: `/cctp-burn/status?hash=${"c".repeat(64)}` } }]);
+          if (reply === "lost") throw new TypeError("Failed to fetch");
           return json(reply[0], reply[1]);
+        }
+        if (url.startsWith("https://horizon.test/transactions/")) {
+          asked.push(`horizon:${url.split("/transactions/")[1]}`);
+          if (opts.record === "unreadable") throw new TypeError("Failed to fetch");
+          return json(...(opts.record ?? ([404, { status: 404 }] as [number, unknown])));
         }
         if (url === "https://sponsor.test/cctp-burn/quote") return json(...(opts.quote ?? [200, quoteBody]));
         if (url.startsWith("https://sponsor.test/cctp-burn/status")) return json(200, { state: "pending-attestation", steps: { burned: true, attested: false, minted: false }, links: { stellar: "https://stellar.expert/explorer/testnet/tx/c", base: null } });
@@ -295,7 +316,7 @@ async function main() {
         return json(404, { error: "not found" });
       }) as typeof fetch,
     };
-    return { io, posted };
+    return { io, posted, asked };
   }
   const keySigner = localSignerFromSeed(recipient.rawSecretKey());
   const plan = planLanding(USD("1.0000001"), q);
@@ -331,7 +352,7 @@ async function main() {
   }
   {
     const { io, posted } = play({ approve: [202, { error: "submit unconfirmed" }] });
-    ok("an undecided approve with no hash is 'unknown', and nothing is burned",
+    ok("an undecided approve the ledger never shows is 'unknown', and nothing is burned",
       (await rejects(sendToBase({ net, sponsorUrl: "https://sponsor.test", signer: keySigner, address: good, plan, io }), (e) => e instanceof LandingError && e.kind === "unknown")) && posted.length === 1);
   }
   {
@@ -340,9 +361,9 @@ async function main() {
       await rejects(sendToBase({ net, sponsorUrl: "https://sponsor.test", signer: keySigner, address: good, plan, io }), (e) => e instanceof LandingError && e.kind === "refused" && e.message.includes("above the limit")));
   }
   {
-    const { io } = play({ burn: [500, "<html>oops</html>"] });
-    ok("a server error never shows its body to the person",
-      await rejects(sendToBase({ net, sponsorUrl: "https://sponsor.test", signer: keySigner, address: good, plan, io }), (e) => e instanceof LandingError && !e.message.includes("html")));
+    const { io } = play({ burn: [413, "<html>oops</html>"] });
+    ok("a refusal that is not the sponsor's never shows its body to the person",
+      await rejects(sendToBase({ net, sponsorUrl: "https://sponsor.test", signer: keySigner, address: good, plan, io }), (e) => e instanceof LandingError && e.kind === "refused" && !e.message.includes("html")));
   }
   {
     const { io } = play();
@@ -355,6 +376,80 @@ async function main() {
     ok("a missing account holds nothing", (await readDollars(net, src, io)) === 0n);
     ok("an unreadable quote is a refusal, so nothing is signed", await rejects(readQuote("https://sponsor.test", io), (e) => e instanceof LandingError && e.kind === "refused"));
   }
+
+  /* ------------------------------------ [h] ------------------------------------ */
+  console.log("\n[h] a burn whose answer is lost, or is nobody's word, is found by what was signed");
+  const send = (io: LandingIo, onSigned?: (s: SignedFacts) => void) => sendToBase({ net, sponsorUrl: "https://sponsor.test", signer: keySigner, address: good, plan, io, onSigned });
+  const page = (status: number): Answer => [status, `<html>${status}</html>`];
+  for (const [what, burn] of [
+    ["a connection that drops", "lost"],
+    ["a 500 page", page(500)],
+    ["a 502 page", page(502)],
+    ["a 503 page of the platform's", page(503)],
+    ["a 408", page(408)],
+    ["a 202 that names nothing", [202, { error: "submit unconfirmed" }]],
+    ["a 200 that is not the sponsor's", [200, "<html>ok</html>"]],
+  ] as [string, Answer][]) {
+    const { io, posted } = play({ burn });
+    const out = await send(io);
+    ok(`${what} after the burn was handed over: never "not sent", posted once, and kept by what was signed`,
+      posted.length === 2 && out.burnHash === null && out.statusPath === null && out.signed.innerHash === posted[1]!.tx.hash().toString("hex"));
+  }
+  {
+    const { io, posted } = play({ burn: [202, { hash: "e".repeat(64), confirmed: false }] });
+    const out = await send(io);
+    ok("a 202 that names the burn is followed by the sponsor's hash, as before", posted.length === 2 && out.burnHash === "e".repeat(64) && out.statusPath === statusPathFor("e".repeat(64)));
+  }
+  {
+    const { io, posted } = play({ burn: [503, { error: "sponsor temporarily halted" }] });
+    ok("the sponsor's own 503 is a refusal, once the ledger has been asked for the burn", (await rejects(send(io), (e) => e instanceof LandingError && e.kind === "refused" && /^Not sent/.test(e.message))) && posted.length === 2);
+  }
+  {
+    const { io, posted, asked } = play({ burn: [400, { error: "request failed" }], txStatus: ["SUCCESS"] });
+    const out = await send(io);
+    ok("a refusal of the browser's own repeat is not 'not sent' when the ledger has the burn", out.burnHash === null && asked.includes(`rpc:${posted[1]!.tx.hash().toString("hex")}`));
+  }
+  {
+    const { io, posted, asked } = play({ approve: "lost", txStatus: ["NOT_FOUND", "SUCCESS"] });
+    await send(io);
+    ok("an allowance whose answer is lost is waited for by its own hash, then the burn goes", posted.length === 2 && asked.filter((a) => a === `rpc:${posted[0]!.tx.hash().toString("hex")}`).length === 2);
+  }
+  {
+    const { io, posted } = play({ approve: page(503), txStatus: ["FAILED"] });
+    ok("...and one the ledger turned down stops before any burn", (await rejects(send(io), (e) => e instanceof LandingError && e.kind === "failed")) && posted.length === 1);
+  }
+  {
+    const { io, posted } = play();
+    const told: { facts: SignedFacts; postedBefore: number }[] = [];
+    await send(io, (facts) => told.push({ facts, postedBefore: posted.length }));
+    ok("the screen is handed the signed burn before it leaves, and never the allowance",
+      told.length === 1 && told[0]!.postedBefore === 1 && JSON.stringify(told[0]!.facts) === JSON.stringify(signedFacts(posted[1]!.tx)) && told[0]!.facts.source === src);
+  }
+  const signed: SignedFacts = { innerHash: "a1".repeat(32), source: src, sequence: "101", maxTime: 1_797_290_000 };
+  const outer = "b2".repeat(32);
+  {
+    const { io, asked } = play({ record: [200, { successful: true, hash: signed.innerHash, fee_bump_transaction: { hash: outer } }] });
+    const f = await findBurn(net, signed, io);
+    ok("a burn on the ledger is landed, with the hash Circle knows it by: the sponsor's envelope, not ours", f.state === "landed" && f.burnHash === outer && asked.join() === `horizon:${signed.innerHash}`);
+  }
+  ok("one the ledger has as failed never happened", (await findBurn(net, signed, play({ record: [200, { successful: false }] }).io)).state === "failed");
+  ok("one that is not there is failed only once the ledger rules it out", (await findBurn(net, signed, play({ outcome: "failed" }).io)).state === "failed");
+  for (const outcome of ["pending", "unknown", "landed"] as const) ok(`...and open while it answers "${outcome}"`, (await findBurn(net, signed, play({ outcome }).io)).state === "open");
+  ok("a ledger that does not answer decides nothing", (await findBurn(net, signed, play({ record: "unreadable", outcome: "failed" }).io)).state === "open");
+  {
+    const base1 = { v: 1, account: src, network: "testnet", address: good, burnStroops: "10000000", feeStroops: "500000", at: 1 };
+    const read = (r: unknown) => parseLandingRecord(JSON.stringify(r), src);
+    ok("a record kept before the burn was sent names what was signed, and can be followed", canFollow(read({ ...base1, signed })));
+    ok("...so can one with the burn's hash and status path", canFollow(read({ ...base1, burnHash: outer, statusPath: statusPathFor(outer) })));
+    ok("...and one with neither cannot", read(base1) !== null && !canFollow(read(base1)) && !canFollow(null));
+    ok("signed facts that are not this account's, or not whole, are no record at all",
+      [{ ...signed, source: T.usdcSac }, { ...signed, innerHash: "zz" }, { ...signed, sequence: "1.5" }, { ...signed, maxTime: 0 }, { ...signed, maxTime: "1" }, null, "x"].every((bad) => read({ ...base1, signed: bad }) === null));
+  }
+  ok("the claim screen keeps the record from onSigned, and drops it only when nothing was burned",
+    /onSigned: \(signed\) => writeRecord\(\{ \.\.\.transfer, signed, at: Date\.now\(\) \}, account\)/.test(screen) && /catch \(e\) \{\s*\/\/ Thrown only when nothing was burned[^\n]*\n\s*writeRecord\(null, account\);/.test(screen));
+  const claimScreen = readFileSync(resolve(here, "../app/v2/c/[linkHex]/V2ClaimButton.tsx"), "utf8");
+  ok("the claim page shows a transfer already under way on every screen but the finished claim's, which has it itself",
+    /if \(latch && landingStarted\(latch\.payout\)\) setSentOn\(latch\.payout\);/.test(claimScreen) && /\{sentOn && net && state !== "done" && <BaseLanding account=\{sentOn\}/.test(claimScreen));
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} BASE LANDING SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);

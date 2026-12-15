@@ -7,6 +7,8 @@ UTC, after one test was added to `src/test.rs`: they repeat the tests, the cover
 run and the clean build. Rows 14, 15 and 22 are the contract-security workflow, run by hand on the
 public Linux runner that night, from 23:14 to 23:28 UTC: the fuzzer and the scanner had not seen
 0.4.0 before. Row 23 is the same workflow on 2026-12-14, after it was changed so that it can fail.
+Rows 25 and 26 were run on 2026-12-14 at 17:12 UTC, after the tests about archived links were added
+in a file of their own (`tests/archived_links.rs`; `src/test.rs` did not change).
 `src/lib.rs` and `Cargo.lock` are the same bytes in every run.
 
 The raw output of each run is in [`tool-outputs/`](tool-outputs/), with local paths redacted and
@@ -67,12 +69,14 @@ wasm: row 21 rebuilds the contract with the third file in the tree and gets the 
 | 22 | The mutation run and Scout on the public Linux runner (the same CI run, 2026-12-13) | Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 14 min, the result of row 20. Scout **could not run** (its detector library does not build, as in row 9) | [26](tool-outputs/26-ci-contract-security-2026-12-13-v0.4.0.txt) |
 | 23 | The whole workflow again, now that a surviving mutant and an unread finding fail it (CI run 49284789437 on `3d2a305`, 2026-12-14) | Fuzzing: **95,781 runs, no crash**, coverage 9,417. Mutation: 127 mutants, **112 caught, 0 missed, 15 unviable**, 8 min. Scanner: `errors: []`, the same findings as in row 15 and no other. Scout **could not run** | [27](tool-outputs/27-ci-contract-security-2026-12-14-v0.4.0.txt) |
 | 24 | `ops/wasm-program.py` on the public builds and on the files testnet has (CI run 49310424834 on `a043667`, 2026-12-14) | **The same program**, for 0.4.0 (`f09e9f14...` and `29828751...`) and for 0.3.0 (`a51afdd3...` and `eaa7113b...`): other bytes, the functions in another order, every other section equal | [28](tool-outputs/28-same-program-2026-12-14.txt) |
+| 25 | `cargo test` with `tests/archived_links.rs` (2026-12-14) | exit 0; the 64 tests of row 17 as before, and **3 more passed**: each lets every entry of the escrow run out, then claims, returns and replays | [29](tool-outputs/29-cargo-test-2026-12-14.txt) |
+| 26 | Would those tests notice a lost record? (2026-12-14, scratch copy, repository untouched) | **Yes.** On a copy that keeps the group link's per-payout flag in temporary storage, the same signature buys a second share once the flag has run out. The new test fails there; the other 62 tests pass | [30](tool-outputs/30-archived-flag-mutant-2026-12-14.txt) |
 
 The 0.4.0 source was committed on 2026-12-13 (`591efb3` to `0dee5f1`), after rows 1 to 13. CI's `contract-pin`
 job has built it since (see below), and the `contract-security` workflow, which carries the fuzzer
 and the scanner, ran on the branch tip `186a9fc` that night (rows 14, 15 and 22) and on `3d2a305`
 the day after (row 23). It is a weekly workflow of the default branch: its own schedule sees 0.4.0
-from the merge on. A commit named next to a run is the one the run's page shows; what it became when
+since the merge of 2026-12-14. A commit named next to a run is the one the run's page shows; what it became when
 the branch was cut into small commits is in [commit-map.md](../evidence/sow3/commit-map.md).
 
 ## Details

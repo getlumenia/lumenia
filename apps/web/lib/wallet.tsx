@@ -9,16 +9,18 @@
  * v2 swaps the concrete signer without touching this shape.
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { getHome, listAccounts, unlockPhase1, unlockPhase2, savePhase1, savePhase2, setHome, setActive, removeAccount, isPublished, type Phase, type AccountKind } from "./keystore";
+import { getHome, listAccounts, unlockPhase1, unlockPhase2, savePhase2, setHome, setActive, removeAccount, isPublished, type Phase, type AccountKind } from "./keystore";
 import type { Signer } from "./signer";
 import { loadWalletKeys, warmWalletKeys } from "./on-demand";
 import { NeedsBackupError, NeedsPasswordError } from "./signer-error";
 import { passwordStrength } from "./password-strength";
-import { activeNetwork, setActiveNetwork, mainnetConfig, type NetworkId } from "./network";
+import { activeNetwork, setActiveNetwork, mainnetConfig, wasOnRealMoney, type NetworkId } from "./network";
 import { DEFAULT_ARGON } from "./argon";
 import { wrapWithPassword, unwrapWithPassword, wrapWithPrf, unwrapWithPrf, emptyBox, putCopy, findCopy, prfToBoxId, prfToAliasProof, type PasswordCopy, type RecoveryBox } from "./recovery";
-import { enrollPasskeyPrf, derivePasskeyPrf, assertPasskeyPrf } from "./passkey-prf";
+import { assertPasskeyPrf, facePrf } from "./passkey-prf";
+import { rememberFaceKey } from "./face-keys";
 import { fetchRecoveryBoxByPrfId } from "./recovery-api";
+import { openOnItsMoney } from "./restored-money";
 import { migrateLegacySentLinks } from "./sent-links";
 import { toast, toastAfterReload } from "../components/brand/Toast";
 import { MainnetWarningDialog, mainnetWarningSeen, markMainnetWarningSeen } from "../components/brand/MainnetWarningDialog";
@@ -34,8 +36,8 @@ import {
   type PilotStanding,
   type PilotState,
 } from "./pilot-access";
-import { forgetBackupRecord, hasBackup } from "./backup-record";
-import { pinActiveAsUser } from "./user-accounts";
+import { forgetBackupRecord, hasBackup, markBackedUp } from "./backup-record";
+import { keepFaceIdAccount, pinActiveAsUser } from "./user-accounts";
 import { accountKeyOf } from "./strkey";
 import { DEFAULT_AUTO_LOCK, idleLockDue, readAutoLock, writeAutoLock, type AutoLockMinutes } from "./lock";
 
@@ -137,6 +139,8 @@ interface WalletState {
   findAccountWithFaceId: () => Promise<{
     address: string;
     alreadyHere: boolean;
+    /** It was already here behind a password, which it keeps: there is no lock to offer. */
+    locked: boolean;
     hasPasswordCopy: boolean;
     /** The backup's password copy (ciphertext), so the lock step can tell a typed password that already opens it. */
     passwordCopy: PasswordCopy | null;
@@ -198,6 +202,11 @@ interface WalletState {
   setAutoLockMinutes: (minutes: AutoLockMinutes) => void;
   /** Switch this device's active network (mainnet only sticks if approved + configured); reloads. */
   switchNetwork: (id: NetworkId) => void;
+  /**
+   * Is this page still about the money it was drawn for? False when another tab has switched since: the
+   * page is then drawn again, and whoever asked must not go on. getSigner asks it by itself.
+   */
+  onItsMoney: () => boolean;
   /**
    * Make another account on this device the active one — the account the app IS: shown, sent from,
    * and where incoming links consolidate. Reloads, for the same reason switchNetwork does: an
@@ -277,9 +286,34 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   // The signing half of this provider, fetched once the first picture is up (lib/on-demand.ts).
   useEffect(() => warmWalletKeys(), []);
 
+  /* ONE FLAG, MANY TABS. Which money the app is on is one flag of this browser, read whenever something
+     is built or sent, and only the tab that switches it is drawn again. A tab left open on practice money
+     then sent real dollars under "This is practice money", with the amount typed for the other. So a page
+     remembers what it was drawn for and is drawn again before anything is signed, and as soon as somebody
+     looks at it. The first question sets it, because a child's effect can ask before the one below runs. */
+  const drawnFor = useRef<NetworkId | null>(null);
+  const onItsMoney = useCallback((): boolean => {
+    const now = activeNetwork().id;
+    drawnFor.current ??= now;
+    if (drawnFor.current === now) return true;
+    toastAfterReload(now === "public" ? "You're on real money now." : "You're on practice money now.");
+    window.location.reload();
+    return false;
+  }, []);
+  useEffect(() => {
+    const look = () => void (document.visibilityState === "visible" && onItsMoney());
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("storage", look); // another tab wrote something; asking costs one read
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("storage", look);
+    };
+  }, [onItsMoney]);
+
   // Reflect the device's chosen network once mounted (localStorage is client-only, not at SSR).
   useEffect(() => {
     const id = activeNetwork().id;
+    drawnFor.current = id;
     setNetworkState(id);
     /* ARRIVING on real money unacknowledged gets the warning too. The switch below was the only
        place it showed, and two ways onto real money never pass through it: a mainnet claim (the
@@ -408,6 +442,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         pilotState,
         account: account ? { phase: account.phase } : null,
         backedUp: account ? hasBackup(account.address) : false,
+        beenThere: wasOnRealMoney(),
       });
       if (block === "invite-only") {
         // The sponsor is the real gate, so refusing here is only a UI courtesy — but refusing
@@ -496,6 +531,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const getSigner = useCallback(async (opts?: { movesMoney?: boolean }): Promise<Signer> => {
     if (!account) throw new Error("no local account");
+    if (!onItsMoney()) return new Promise<never>(() => {}); // this page is being drawn again: nothing of it goes on
     const onMainnet = activeNetwork().id === "public";
     /* THE PILOT'S PRECONDITION, WHERE MONEY LEAVES. With the pilot retired the sponsor admits every
        wallet, and the lock-AND-backup rule used to run only inside switchNetwork(): a mainnet claim,
@@ -551,7 +587,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       throw new Error("unlocked key does not match this account");
     }
     return signer;
-  }, [account]);
+  }, [account, onItsMoney]);
 
   const secureRecovery = useCallback(
     async (
@@ -595,6 +631,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     [account, refresh, setSessionSeed],
   );
 
+  /** An account brought here may hold real dollars this browser knows nothing of (lib/restored-money.ts). */
+  const openOnRealMoney = useCallback(async (pub: string, active: boolean): Promise<void> => {
+    if (!(await openOnItsMoney(pub, active))) return;
+    drawnFor.current = "public";
+    setNetworkState("public");
+    // Arriving there unacknowledged gets the warning, as on a fresh start (the mount effect above).
+    const plan = mainnetWarningPlan({ trigger: "mount", network: "public", seen: mainnetWarningSeen() });
+    if (plan.show) setWarning(plan);
+  }, []);
+
   /**
    * Adopt a restored account WITHOUT stealing the home pointer from a PUBLISHED one.
    *
@@ -607,17 +653,18 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
    * home was never published. A published home keeps the pointer; the restored account is still
    * fully stored, still counted in the balance, and can be made home deliberately later.
    */
-  const adoptRestored = useCallback(async (pub: string): Promise<void> => {
-    // The account in use may be about to stop being the active one: pin it first, or a record with
-    // no kind would read as a throwaway the moment the pointer moves, and be swept and closed.
-    await pinActiveAsUser().catch(() => false);
-    const home = await getHome();
-    if (!home || home.pubkey === pub) {
-      await setHome(pub);
-      return;
-    }
-    if (!(await isPublished(home.pubkey))) await setHome(pub);
-  }, []);
+  const adoptRestored = useCallback(
+    async (pub: string): Promise<void> => {
+      // The account in use may be about to stop being the active one: pin it first, or a record with
+      // no kind would read as a throwaway the moment the pointer moves, and be swept and closed.
+      await pinActiveAsUser().catch(() => false);
+      const home = await getHome();
+      const takesHome = !home || home.pubkey === pub || !(await isPublished(home.pubkey));
+      if (takesHome) await setHome(pub);
+      await openOnRealMoney(pub, takesHome);
+    },
+    [openOnRealMoney],
+  );
 
   const restoreRecovery = useCallback(
     async (box: RecoveryBox, password: string, afterSave?: (signer: Signer) => Promise<void>): Promise<{ address: string }> => {
@@ -649,10 +696,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     ): Promise<{ address: string; alreadyHere: boolean }> => {
       const { addRestoredAccount: addRestoredToKeystore } = await loadWalletKeys();
       const out = await addRestoredToKeystore(box, password, afterSave);
+      await openOnRealMoney(out.address, (await getHome())?.pubkey === out.address);
       await refresh();
       return out;
     },
-    [refresh],
+    [openOnRealMoney, refresh],
   );
 
   const addFaceIdBackup = useCallback(
@@ -664,7 +712,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // learn WHICH account it just unlocked without the user typing anything.
       const userId = accountKeyOf(account.address);
       if (!userId) throw new Error("unlocked key does not match this account");
-      const { prf } = await enrollPasskeyPrf({ userId, userName: `Lumenia ${account.address.slice(0, 6)}` });
+      const prf = await facePrf(account.address, userId);
       // A copy: the idle lock may wipe the session's own while the wrap is in flight.
       const seed = sessionSeed.current?.slice();
       if (!seed) throw new Error("locked");
@@ -694,7 +742,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // straight after the tap, so nothing may be awaited in between.
       const keys = loadWalletKeys();
       keys.catch(() => {});
-      const prf = await derivePasskeyPrf();
+      const { prf, credentialId } = await assertPasskeyPrf();
       let seed: Uint8Array;
       let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
       try {
@@ -706,9 +754,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       try {
         const signer = localSignerFromSeed(seed);
         const pub = signer.publicKey();
-        // Adopt device-locally with the device key (Phase 1) — they authenticated biometrically,
-        // so no separate password; the "Back up your money" card can add one later.
-        await savePhase1(pub, seed, "user"); // restored on purpose → never swept
+        // They authenticated biometrically, so no separate password is asked for; the "Back up your
+        // money" card can add one later, and one that is already there stays.
+        await keepFaceIdAccount(pub, seed);
+        rememberFaceKey(pub, credentialId, true);
         await adoptRestored(pub);
         setSessionSeed(seed);
         await afterSave?.(signer);
@@ -731,18 +780,20 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
    * cross-check that the seed we just decrypted really is the account the passkey names.
    *
    * `alreadyHere` distinguishes "we brought your money back" from "you already had it here",
-   * so a second tap reads as reassurance rather than as an error.
+   * so a second tap reads as reassurance rather than as an error. An account that was here behind a
+   * password keeps it (lib/user-accounts.ts keepFaceIdAccount).
    */
   const findAccountWithFaceId = useCallback(async (): Promise<{
     address: string;
     alreadyHere: boolean;
+    locked: boolean;
     hasPasswordCopy: boolean;
     passwordCopy: PasswordCopy | null;
   }> => {
     // Started before the Face ID prompt, waited for after it (see restoreWithFaceId).
     const keys = loadWalletKeys();
     keys.catch(() => {});
-    const { prf, userHandle } = await assertPasskeyPrf();
+    const { prf, userHandle, credentialId } = await assertPasskeyPrf();
     let seed: Uint8Array;
     let box: RecoveryBox | null;
     let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
@@ -769,9 +820,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const named = opened !== null && opened.every((byte, i) => byte === userHandle[i]);
       if (!named) throw new Error("This passkey doesn't match the backup it opened.");
     }
-    const before = await getHome();
+    let kept: Awaited<ReturnType<typeof keepFaceIdAccount>>;
     try {
-      await savePhase1(pub, seed, "user"); // found on purpose → never swept
+      kept = await keepFaceIdAccount(pub, seed);
+      rememberFaceKey(pub, credentialId, true);
+      markBackedUp(pub, null, null); // a backup just opened it; which email it has, Face ID cannot say
       await adoptRestored(pub);
       setSessionSeed(seed);
     } finally {
@@ -781,7 +834,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const passwordCopy = findCopy(box, "password") ?? null;
     return {
       address: pub,
-      alreadyHere: before?.pubkey === pub,
+      ...kept,
       hasPasswordCopy: Boolean(passwordCopy),
       passwordCopy,
     };
@@ -839,7 +892,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     // Started before the Face ID prompt, waited for after it (see restoreWithFaceId).
     const keys = loadWalletKeys();
     keys.catch(() => {});
-    const { prf } = await assertPasskeyPrf();
+    const { prf, credentialId } = await assertPasskeyPrf();
     let seed: Uint8Array;
     let localSignerFromSeed: Awaited<typeof keys>["localSignerFromSeed"];
     try {
@@ -861,6 +914,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       seed.fill(0);
       throw new Error("That Face ID belongs to different money on this phone.");
     }
+    rememberFaceKey(account.address, credentialId, true);
     setSessionSeed(seed);
     seed.fill(0);
   }, [account, setSessionSeed]);
@@ -907,7 +961,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   );
 
   // Where "Not now" on the arrival sheet may leave this device: back to practice money only when the
-  // switch back to real money is open to this account right now (lib/pilot-access.ts).
+  // switch back to real money is open to this account right now (lib/pilot-access.ts). Not merely because
+  // the device has been there: this sheet is what somebody reads who was just sent real dollars.
   const arrivalTarget = arrivalDismissTarget(
     mainnetSwitchBlock({
       to: "public",
@@ -939,6 +994,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         autoLockMinutes,
         setAutoLockMinutes,
         switchNetwork,
+        onItsMoney,
         switchAccount,
         createAccount,
         forgetAccount,

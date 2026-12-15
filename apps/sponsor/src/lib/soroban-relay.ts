@@ -10,13 +10,14 @@
  * can never lose value — it holds no USDC in this path.
  */
 import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
-import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc } from "./caps.js";
+import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc, valueInFeeBudget, type FeeBudget, type CapsConfig } from "./caps.js";
+import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
 import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
-import { feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
+import { FailedOnLedgerError, feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
-import { CLAIM_LOCK_SECONDS, takeClaimTurn } from "./claim-lock.js";
+import { CLAIM_LOCK_SECONDS, CLAIM_WAIT, takeClaimTurn } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverRpc } from "./failover.js";
 
@@ -73,9 +74,9 @@ export function depositedLink(calledFn: string, args: xdr.ScVal[]): { kind: Retu
  * sender's own `reclaim`. The link id and the expiry are read from the same XDR the ledger executes,
  * as the amount is.
  */
-async function listForReturn(config: SponsorConfig, calledFn: string, args: xdr.ScVal[]): Promise<void> {
+async function listForReturn(config: SponsorConfig, method: string, args: xdr.ScVal[]): Promise<void> {
   try {
-    const made = depositedLink(calledFn, args);
+    const made = depositedLink(method, args);
     if (!made || !config.lumendropContract) return;
     await recordLink({ network: config.network, contract: config.lumendropContract }, { kind: made.kind, linkHex: made.linkHex }, made.expiry);
   } catch (e) {
@@ -421,7 +422,9 @@ function describeThrow(e: unknown): string {
  *     `window.reserve` is what the CALLER still fetches after this returns (a cap, pilot or channel
  *     release), and the settle here is reserved on top of it;
  *   - `window.onSent` is told the hash as soon as the transaction may be on the network (accepted, or
- *     sent without an answer), before the wait.
+ *     sent without an answer), before the wait;
+ *   - `window.feeBudget` is the share of the day's fee budget this caller may use, the whole of it
+ *     when not given (lib/caps.ts, `valueInFeeBudget`).
  *
  * Returns the hash, the last poll answer (SUCCESS, FAILED, or NOT_FOUND after the window) and `cut`,
  * true when the budget ended the window before the network decided (the transaction may then still
@@ -434,9 +437,9 @@ export async function payAndSubmit(
   tx: Transaction | FeeBumpTransaction,
   label: string,
   deps: RelayDeps,
-  window: { pollMs: number; maxPolls: number; reserve?: number; onSent?: (hash: string) => Promise<void> },
+  window: { pollMs: number; maxPolls: number; reserve?: number; onSent?: (hash: string) => Promise<void>; feeBudget?: FeeBudget },
 ): Promise<{ hash: string; got: rpc.Api.GetTransactionResponse; cut: boolean }> {
-  const charge = await chargeSponsorFee(tx.fee);
+  const charge = await chargeSponsorFee(tx.fee, window.feeBudget);
   await signCharged(charge, () => signer.sign(tx));
   const hash = tx.hash().toString("hex");
 
@@ -645,6 +648,20 @@ export function groupRefusalFromSimulation(head: string): string | null {
   return code ? GROUP_CLAIM_ERROR_TOKENS[Number(code)] ?? null : null;
 }
 
+/**
+ * What an earlier post of a claim came to: the transaction that paid it, else one that may yet, else
+ * null. One that failed on the ledger paid nobody.
+ */
+async function paidBefore(server: RelayRpc, hashes: string[]): Promise<RelayClaimResult | null> {
+  let open: string | null = null;
+  for (const hash of hashes) {
+    const ended = await server.getTransaction(hash).then((t) => t.status, () => null);
+    if (ended === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
+    if (ended !== rpc.Api.GetTransactionStatus.FAILED) open ??= hash;
+  }
+  return open ? { hash: open, confirmed: false } : null;
+}
+
 export async function relayClaimHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
@@ -666,7 +683,10 @@ export async function relayClaimHandler(
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
   // One sponsor-paid claim at a time for this link (lib/claim-lock.ts), or both would pay a fee.
-  const turn = await takeClaimTurn({ network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig });
+  const turn = await takeClaimTurn(
+    { network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig },
+    { ...CLAIM_WAIT, stepMs: deps.pollMs ?? pollMsOverride ?? CLAIM_WAIT.stepMs },
+  );
   if (turn.heldBy) {
     /* The same claim again (a double tap, a retry after a lost answer) whose transaction is already
      * out: answered as any undecided claim, with that transaction's hash. Never to ANOTHER payout: the
@@ -709,6 +729,10 @@ export async function relayClaimHandler(
     const sim = await server.simulateTransaction(tx);
     // The first line only: the rest is the event log, which carries the payout address in full.
     if (rpc.Api.isSimulationError(sim)) {
+      // The escrow refuses a claim that it has paid. A repeat of that claim is answered with the
+      // transaction that paid it (lib/claim-lock.ts), never with a refusal of the person who has it.
+      const before = await paidBefore(server, await turn.sentBefore());
+      if (before) return before;
       const head = simErrorHead(sim.error);
       if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(head)) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
       /* A pot's refusal is the same answer before a fee as after one, so it goes out under the same
@@ -758,18 +782,25 @@ export async function relayClaimHandler(
 
     // Charge the bid, sign, send and watch (D3 items b, c, g). The confirm-wait is bounded to
     // V2_CLAIM_TIMEOUT_SECONDS (= the tx timebound), so a tx not yet in a ledger by then is already
-    // tx_too_late; the lease is freed only after this, and only for a decided outcome. Two
-    // subrequests are reserved, for that release and the lock's (lib/subrequests.ts).
+    // tx_too_late; the lease is freed only after this, and only for a decided outcome. Six
+    // subrequests are reserved (lib/subrequests.ts): that release, the lock's, and for a claim that
+    // failed the memory and the three transactions before it.
     const { hash, got, cut } = await payAndSubmit(server, signer, submitTx, "v2-claim", deps, {
       pollMs: V2_CLAIM_POLL_MS,
       maxPolls: Math.ceil((V2_CLAIM_TIMEOUT_SECONDS * 1000) / V2_CLAIM_POLL_MS),
-      reserve: 2,
+      reserve: 6,
       onSent: turn.sent,
     });
     /* A window the subrequest budget closed early ended BEFORE the timebound: the claim may still land
      * on this channel's sequence, so its lease is kept and left to lapse, as for a send that went
      * unanswered. A window the clock closed ended at the timebound, and the claim is past it. */
     if (cut && got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) keepLease = true;
+    /* Failed on the ledger: because an earlier post of this very claim had paid, for all we know. The
+     * simulation does not see that when it runs on a server a ledger behind. */
+    if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
+      const before = await paidBefore(server, (await turn.sentBefore()).filter((earlier) => earlier !== hash));
+      if (before?.confirmed) return before;
+    }
     /* A group claim the ledger definitively REFUSED comes back as a named reason, not as a status
      * string. NOT_FOUND is deliberately left alone below: that transaction may still land, and
      * calling it a failure is the one thing this relay must never guess. */
@@ -813,24 +844,31 @@ export interface RelayDepositInput {
   senderPublicKey: string;
 }
 
+/** What `readDeposit` read: the transaction, its one invoke and what that puts into escrow. */
+interface ReadDeposit {
+  inner: Transaction;
+  op: ParsedInvoke;
+  /** "deposit" for a single link, "create_drop" for a pool. */
+  method: string;
+  args: xdr.ScVal[];
+  amountStroops: bigint;
+  caps: CapsConfig;
+}
+
 /**
- * /v2-deposit — gasless v2 deposit relayer. A 0-XLM sender builds + signs a LumenDrop `deposit`
- * invoke (authorizing the USDC transfer into the escrow); the sponsor FEE-BUMPS it so the sender
- * pays no gas (proven: the gasless-deposit spike, 5/5). The sponsor can never lose value — the USDC
- * is the sender's own, and the fee-bump only pays the tx fee. Tight guard: the inner MUST be a
- * single `deposit` or `create_drop` invoke on the KNOWN LumenDrop contract, sourced by the sender,
- * under the fee cap, simulated here before anything is paid, and within the canary caps.
+ * Everything the envelope alone can say about a deposit: whose it is and that its sender signed it,
+ * that it is one `deposit` or `create_drop` on the CURRENT escrow, moving the sender's own USDC, within
+ * the fee cap and a pool's bounds. It throws on the first that is not so, and reads and reserves
+ * nothing. The Worker runs it before it takes one of the wallet's pilot places, so that another
+ * transaction the wallet once signed holds none, not even for a moment; the handler below starts with
+ * it again.
  */
-export async function relayDepositHandler(
-  config: SponsorConfig,
-  signer: SponsorSigner,
-  input: RelayDepositInput,
-  deps: RelayDeps = {},
-): Promise<RelayClaimResult> {
+export function readDeposit(config: SponsorConfig, input: RelayDepositInput): ReadDeposit {
   if (!config.lumendropContract) throw new Error("v2 relayer not configured (LUMENDROP_CONTRACT unset)");
   const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
+  refuseUnsigned(inner, input.senderPublicKey);
   if (inner.operations.length !== 1) throw new Error("deposit tx must have exactly 1 op");
   const op = inner.operations[0] as ParsedInvoke;
   if (op.type !== "invokeHostFunction" || !op.func) throw new Error("not a contract invoke");
@@ -901,6 +939,24 @@ export async function relayDepositHandler(
       );
     }
   }
+  return { inner, op, method: calledFn, args, amountStroops, caps };
+}
+
+/**
+ * /v2-deposit — gasless v2 deposit relayer. A 0-XLM sender builds + signs a LumenDrop `deposit`
+ * invoke (authorizing the USDC transfer into the escrow); the sponsor FEE-BUMPS it so the sender
+ * pays no gas (proven: the gasless-deposit spike, 5/5). The sponsor can never lose value — the USDC
+ * is the sender's own, and the fee-bump only pays the tx fee. Tight guard: the inner MUST be a
+ * single `deposit` or `create_drop` invoke on the KNOWN LumenDrop contract, sourced by the sender,
+ * under the fee cap, simulated here before anything is paid, and within the canary caps.
+ */
+export async function relayDepositHandler(
+  config: SponsorConfig,
+  signer: SponsorSigner,
+  input: RelayDepositInput,
+  deps: RelayDeps = {},
+): Promise<RelayClaimResult> {
+  const { inner, op, method, args, amountStroops, caps } = readDeposit(config, input);
 
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
@@ -966,13 +1022,14 @@ export async function relayDepositHandler(
      * (503), only when nothing reached the network: the fee budget refused, the signer threw, the
      * send was refused outright, ERROR, or TRY_AGAIN_LATER. Those are the branches that can
      * honestly say the money did not move, and the catch below gives the cap back for them. Two
-     * subrequests are reserved after the window: the cap release below and the pilot slot's
-     * (worker.ts, withPilotSlot), both for an on-ledger FAILED. */
+     * subrequests are reserved after the window, both for an on-ledger FAILED: the cap release below
+     * and the pilot slot's (worker.ts, withPilotSlot). */
     const { hash, got } = await payAndSubmit(server, signer, feeBump, "v2-deposit", deps, {
       pollMs: V2_SUBMIT_POLL_MS,
       maxPolls: V2_SUBMIT_MAX_POLLS,
       reserve: 2,
-      onSent: () => listForReturn(config, calledFn, args),
+      onSent: () => listForReturn(config, method, args),
+      feeBudget: valueInFeeBudget(),
     });
 
     if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
@@ -981,7 +1038,7 @@ export async function relayDepositHandler(
     // budget goes back. (The fee does not: an included transaction pays its fee whatever it did.)
     if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
       await releaseOnce();
-      throw new Error(`v2-deposit tx ${got.status}`);
+      throw new FailedOnLedgerError(`v2-deposit tx ${got.status}`);
     }
 
     /* Still NOT_FOUND after the poll window. This used to throw, and the catch below released the
@@ -1023,6 +1080,7 @@ export async function relayReclaimHandler(
   const inner = signedInner(config, input.xdr);
 
   if (inner.source !== input.senderPublicKey) throw new Error(`unexpected inner source ${shortKey(inner.source)}`);
+  refuseUnsigned(inner, input.senderPublicKey);
   if (inner.operations.length !== 1) throw new Error("reclaim tx must have exactly 1 op");
   const op = inner.operations[0] as ParsedInvoke;
   if (op.type !== "invokeHostFunction" || !op.func) throw new Error("not a contract invoke");
@@ -1088,7 +1146,7 @@ export async function relayReclaimHandler(
     pollMs: V2_SUBMIT_POLL_MS,
     maxPolls: V2_SUBMIT_MAX_POLLS,
   });
-  if (got.status === rpc.Api.GetTransactionStatus.FAILED) throw new Error(`v2-reclaim tx ${got.status}`);
+  if (got.status === rpc.Api.GetTransactionStatus.FAILED) throw new FailedOnLedgerError(`v2-reclaim tx ${got.status}`);
   if (got.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
   /* NOT_FOUND after the window: accepted, undecided. A reclaim reported as failed is retried by
    * the sender's screen, and the contract refuses the second one (the drop is gone), which the

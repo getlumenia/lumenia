@@ -48,6 +48,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
 import { activeNetwork } from "../../../lib/network";
+import { openAccountFailure } from "../../../lib/open-account-failure";
 import { isPlatformAuthenticatorAvailable } from "../../../lib/passkey-prf";
 import { Mascot, mascotSrc } from "../../../components/brand/Mascot";
 import { LumenField } from "../../../components/brand/LumenField";
@@ -76,14 +77,6 @@ const urlFor = (step: Step) => (step === "hello" ? "/start" : `/start?step=${ste
 function depthHere(): number {
   const d = (window.history.state as Record<string, unknown> | null)?.[DEPTH];
   return typeof d === "number" && d > 0 ? d : 0;
-}
-
-/** Opening an account fails for connection reasons almost every time. Say that, never the raw error. */
-function createErrorMessage(e: unknown): string {
-  const message = e instanceof Error ? e.message : "";
-  // The one refusal that is about this phone, not the connection, and it is already plain words.
-  if (/accounts on this phone/i.test(message)) return message;
-  return "We couldn't open your account just now. Check your connection and try again.";
 }
 
 export default function StartPage() {
@@ -223,7 +216,7 @@ function FirstRun() {
       await createAccount();
       if (alive.current) go("new");
     } catch (e) {
-      if (alive.current) setCreateError(createErrorMessage(e));
+      if (alive.current) setCreateError(openAccountFailure(e));
     } finally {
       if (alive.current) setCreating(false);
     }

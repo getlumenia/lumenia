@@ -7,12 +7,27 @@
  * scripted accordion that left every closed answer out of the page: a reader, a search engine and a
  * slow phone all saw sixteen questions without a single answer.
  */
+import type { ReactNode } from "react";
+import { IntentLink as Link } from "../IntentLink";
 import { Reveal } from "../Reveal";
 
-// Four trust facts — condensed from the comms §6 copy for the card format; the FAQ carries the depth.
-const TRUST_POINTS = [
+/**
+ * Four trust facts; the FAQ carries the depth.
+ *
+ * "Us included" is about the rules a link waits under: they name two people and no function of the
+ * contract moves held money anywhere else. It is not the whole answer while the contract has an
+ * owner who can install new code, so that is said in the same breath, with the page that reads live
+ * who that is (P1-6, P1-44 in security/REMEDIATION_LOG.md; lib/safety/safety.selftest.ts holds it).
+ */
+const TRUST_POINTS: { icon: string; lead: string; body: ReactNode }[] = [
   { icon: "/brand-kit-assets/icon-shield.webp", lead: "Not with us.", body: "Your money moves into escrow the moment you send. We never hold it, so we can't lend it or lose it." },
-  { icon: "/brand-kit-assets/icon-key.webp", lead: "Only two people can move it.", body: "Your recipient can claim it. If they don't within 7 days, you can take it back: it doesn't come back by itself. Nobody else can touch it, including us." },
+  { icon: "/brand-kit-assets/icon-key.webp", lead: "Only two people can move it.", body: (
+      <>
+        Your recipient can claim it. If they don&apos;t within 7 days, you can take it back: it doesn&apos;t come back by
+        itself. The rules it waits under give nobody else a way in, us included. Those rules can still be changed, and the{" "}
+        <Link href="/safety">safety page</Link> shows who can do that and how much notice it takes.
+      </>
+    ) },
   { icon: "/brand-kit-assets/icon-check.webp", lead: "Every claim is checkable.", body: "Each transfer is a public record. Don't believe this page? Open it and check for yourself." },
   { icon: "/brand-kit-assets/icon-hand.webp", lead: "Not a bank.", body: "No accounts, no balance we control, nothing with our name on it. We move money from you to someone you love, then step out of the way." },
 ];
@@ -27,8 +42,8 @@ const FAQ = [
   { q: "What does my recipient actually need?", a: "A phone with a browser. That's the whole list. No app, no account beforehand, no ID upload to see the money. They tap the link and the money is theirs. Afterwards they choose a password (or their face) to lock it to their phone, so nobody who picks up that phone can spend it. That's their own lock on their own money, and it has nothing to do with the optional password you can put on a link when you send it. Yours guards the link on its way to them; theirs guards the money once it has arrived." },
   { q: "The money is \"held in dollars\". What does that mean?", a: "It means the amount doesn't wobble with crypto markets or shrink in a volatile currency while it waits. Your recipient can hold it as dollars and send it onward whenever they like. It is not a savings product: it earns nothing, and we'd be suspicious of anyone who told you otherwise." },
   { q: "Can my recipient turn it into lira in their bank account?", a: "Yes, but not inside Lumenia, and it isn't one tap yet. Lumenia moves the dollars out for them in a single screen, with the deposit details checked before anything leaves. The lira part happens at a licensed exchange, because turning dollars into lira and paying them to a Turkish bank is regulated work and we deliberately never touch it. Today that route takes two Binance accounts, since the Turkish one doesn't yet accept these dollars on the network they travel on. Our cash-out guide walks through it, states the waiting periods, and names the mistake that loses money. Plenty of people skip all of it and simply hold dollars, which is a reasonable thing to do when lira keeps losing value." },
-  { q: "What happens if Lumenia disappears tomorrow?", a: "Your money doesn't, because we never had it. It lives on a public ledger under your recipient's control (or yours, for unclaimed links). This is the single most important design decision we made, and it's the reason this FAQ answer can exist." },
-  { q: "I don't have a wallet. Where is my money, and my key? Is it safe?", a: "You don't download a wallet, because Lumenia never holds your money for you. The key to it lives on your own phone, locked, and there is no copy of it on our servers. We can't see it and we can't move your money. That is the whole point: even if we were hacked or shut down tomorrow, nobody could take your money from us, because it was never with us. Two things keep it safe on your side. Lock it with a password (or your face) so a stranger holding your phone can't spend it, and set up a backup so a lost phone isn't a lost balance." },
+  { q: "What happens if Lumenia disappears tomorrow?", a: "The money stays where it is, because we never had it: it sits on a public ledger, under your recipient's key, or under yours for a link nobody claimed. What would go is this website, and today this website is how you reach your key. There is no way yet to carry the key into another app. We'd rather you read that here than find it out." },
+  { q: "I don't have a wallet. Where is my money, and my key? Is it safe?", a: "You don't download a wallet, because Lumenia never holds your money for you. The key to it lives on your own phone. The only copy our servers ever see is the sealed one you make as a backup, and we can't open it. So we can't move your money, and there is no pot of customer money here for anyone to break into. Two things keep it safe on your side. Lock it with a password (or your face) so a stranger holding your phone can't spend it, and set up a backup so a lost phone isn't a lost balance." },
   { q: "If I lose my phone, can I get my money back?", a: "Yes, if you set up a backup first, so do it right after you claim. With your email (and your face, if your phone offers it) you can bring your money back on a new phone. The backup is an encrypted copy of your key: we store the locked box, never the key itself, so even then we can't see your money. If you skip the backup and then lose the phone, reaching that money becomes very hard, which is exactly why we nudge you to back up the moment it arrives. One thing a backup does not bring back: the list of links you sent. It lives in the browser you sent them from, so an unclaimed link can only be taken back from there." },
   { q: "What if I forget my password?", a: "There is no password reset, and we would rather say that plainly than pretend. Your password is the master key to your money, and Face ID is only a shortcut on top of it, not a replacement. Nobody, us included, can unlock it for you, because we built it so we never can. That is what keeps it yours alone. So set up the backup (your email, and your face if you can) as your safety net, and pick a password you won't lose. One thing to keep separate: forgetting the password on a link you SEND loses nothing. If nobody claims it in 7 days, you can take it back from where you sent it. This is about the password on your own account." },
   { q: "How do I know a Lumenia link or page is real, and not a scam?", a: "One rule keeps you safe: Lumenia lives at one address, getlumenia.com. We will never send you a different-looking link, and we will never ask for your password on any other site. If a page does, it isn't us. A real money link opens your money straight away; it never asks you to \"verify\" by typing your password into a strange site first. When in doubt, type getlumenia.com yourself instead of tapping a link someone forwarded." },

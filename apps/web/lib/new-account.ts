@@ -19,6 +19,11 @@
  * account of a phone whose account was not on the ledger, and the next try made a second one beside
  * it.
  *
+ * A failure AFTER it was sent is not a failure of this function: the account may be on the ledger
+ * whatever the error says, so it becomes the one in use and the result carries no `hash`. Told as an
+ * error it read as "that didn't work", and the next press opened a second account beside the first.
+ * The app shell opens an account that turns out not to be there (KeepAccountReceivable).
+ *
  * The new account lands at Phase 1 (device key, no password), exactly like a Face-ID restore, and
  * the caller is expected to offer the password step immediately. Real money cannot be sent from a
  * Phase-1 account at all — getSigner() refuses on mainnet — so the prompt is not cosmetic.
@@ -33,7 +38,7 @@ export { MAX_USER_ACCOUNTS };
 
 export interface CreateAccountResult {
   address: string;
-  /** The on-chain transaction that opened it, when the sponsor completed the sandwich. */
+  /** The transaction that opened it; absent when it was sent and its outcome never came back. */
   hash?: string;
 }
 
@@ -72,15 +77,17 @@ export async function createUserAccount({
   }
 
   /* Once the opening transaction is out, the account may exist whatever the error says, so its key
-     stays: the keystore is the source of truth for "this account is mine", and the app shell opens an
-     account that turns out not to be there (components/brand/AppShell.tsx KeepAccountReceivable). */
+     stays: the keystore is the source of truth for "this account is mine". Everything thrown from here
+     on happened before that, so a caller's "we couldn't open it" is always true. */
   let sent = false;
-  let hash: string;
+  let hash: string | undefined;
   try {
     ({ hash } = await open({ sponsorUrl, signer, onSubmitting: () => (sent = true) }));
   } catch (e) {
-    if (!sent) await dropNeverOpened(address);
-    throw e;
+    if (!sent) {
+      await dropNeverOpened(address);
+      throw e;
+    }
   }
 
   if (makeActive) await setActive(address);

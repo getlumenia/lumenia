@@ -14,9 +14,12 @@
  *       listed, not returned, and cannot be written (a write throws, so a send stops before posting).
  *   [e] the key that opens kept links is refused while locked, and while unlocked it opens what the
  *       same seed sealed.
+ *   [f] a server that takes the connection and never answers: every request of the extension's own
+ *       ends at a limit and reads as offline (or, for the standing, as "could not ask").
  *
  * RUN: pnpm --filter @lumenia/extension test:security   (offline, no keys, no network)
  */
+import { readFileSync, readdirSync } from "node:fs";
 import { Keypair } from "@stellar/stellar-sdk";
 import { installChrome } from "./chrome-fake";
 import { installBuildEnv, jsonResponse, ok, outcome, run, section } from "./_harness";
@@ -115,7 +118,7 @@ run("SECURITY", "kept links, the paste guard, the stale pilot bound, record scop
   /* ---------------------------------------- [d] ---------------------------------------- */
   section("d", "link records belong to the account this extension holds");
   const mine = links.fromPrepared(
-    { link: "", linkHex: "11".repeat(32), sender: PUB, retrySafeAfter: T0 + 120_000, innerHash: "22".repeat(32), expiry: Math.floor(T0 / 1000) + 7 * 86400, group: false, amount: "1.00" },
+    { link: "", linkHex: "11".repeat(32), sender: PUB, retrySafeAfter: T0 + 120_000, innerHash: "22".repeat(32), sequence: "101", expiry: Math.floor(T0 / 1000) + 7 * 86400, group: false, amount: "1.00" },
     { net: "testnet", sender: PUB, from: "", locked: false, now: T0 },
   );
   const theirs = { ...mine, linkHex: "33".repeat(32), sender: Keypair.random().publicKey() };
@@ -140,4 +143,43 @@ run("SECURITY", "kept links, the paste guard, the stale pilot bound, record scop
   ok("unlocked: the key opens what this seed sealed", (await sealed.decryptLink(live, ID, rec)) === LINK);
   await fake.session.set({ [K.seed]: Buffer.from(other).toString("base64") });
   ok("a stored seed that is not the unlocked account's: refused", codeOf(await outcome(account.linksKeyForSession())) === "internal");
+
+  /* ---------------------------------------- [f] ---------------------------------------- */
+  section("f", "a server that never answers");
+  const { askServer, ANSWER_LIMIT_MS } = await import("../src/lib/ask-server");
+  const recovery = await import("../src/lib/recovery-client");
+  const { localSignerFromSeed } = await import("../src/core");
+  const realTimeout = AbortSignal.timeout;
+  const limits: number[] = [];
+  // The real signal, only sooner: the limit asked for is noted, and it fires after 5 ms.
+  AbortSignal.timeout = (ms: number) => {
+    limits.push(ms);
+    return realTimeout.call(AbortSignal, 5);
+  };
+  // Node's timeout timer does not hold the event loop open by itself.
+  const alive = setInterval(() => undefined, 1_000);
+  const silent = (init?: RequestInit) =>
+    new Promise<never>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
+  globalThis.fetch = ((_url: string, init?: RequestInit) => silent(init)) as typeof fetch;
+  try {
+    await fake.session.clear();
+    ok("the standing: could not ask, never 'not approved'", codeOf(await outcome(pilot.pilotStatus(PUB, { now: T0 }))) === "pilot-unknown");
+    ok("a backup traded for its code: offline", codeOf(await outcome(recovery.fetchBox("ayse@example.com", "123456"))) === "offline");
+    ok("is this email this account's backup: unknown", (await recovery.checkMine("ayse@example.com", localSignerFromSeed(new Uint8Array(seed)))).answer === "unknown");
+    // Headers that arrive and a body that never does: the same limit ends it.
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => ({ ok: true, status: 200, json: () => silent(init) }) as unknown as Response) as typeof fetch;
+    const half = await askServer("https://example.test/x");
+    ok("an answer that stops after its headers ends too", "error" in (await outcome(half.json())));
+    ok("every one of them asked for the same limit, and it is under half a minute", limits.length === 4 && limits.every((ms) => ms === ANSWER_LIMIT_MS) && ANSWER_LIMIT_MS < 30_000, limits.join(", "));
+  } finally {
+    clearInterval(alive);
+    AbortSignal.timeout = realTimeout;
+    globalThis.fetch = realFetch;
+  }
+  const own = (dir: string): string[] =>
+    readdirSync(new URL(dir, import.meta.url), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? own(`${dir}${e.name}/`) : [`${dir}${e.name}`]));
+  const bare = own("../src/")
+    .filter((f) => /\.tsx?$/.test(f) && !/selftest|ask-server/.test(f))
+    .filter((f) => /(?<![\w$.])fetch\(/.test(readFileSync(new URL(f, import.meta.url), "utf8")));
+  ok("no other file of the extension calls fetch by itself", bare.length === 0, bare.join(", "));
 });

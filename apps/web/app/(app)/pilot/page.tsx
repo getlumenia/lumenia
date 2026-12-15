@@ -32,6 +32,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
+import { GoHome } from "../../../components/brand/GoHome";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { RecoveryFlow } from "../../../components/brand/RecoveryFlow";
@@ -114,14 +115,10 @@ export default function PilotPage() {
     recheckPilot,
     switchNetwork,
   } = useWallet();
-  const router = useRouter();
   const [asked, setAsked] = useState<Asked | null>(null);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
-  if (!account) {
-    if (typeof window !== "undefined") router.replace("/home");
-    return null;
-  }
+  if (!account) return <GoHome />;
 
   const short = shortAddress(account.address);
   const record = backupRecord(account.address);

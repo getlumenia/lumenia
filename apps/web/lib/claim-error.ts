@@ -56,6 +56,12 @@ export type ClaimErrorKind =
    * midnight UTC, so there is no button. Not "a short while".
    */
   | "day-limit"
+  /**
+   * THIS CONNECTION's share of the day's new accounts is spent (a venue's Wi-Fi, an office): nothing
+   * moved, and the same tap works from another connection right now, so unlike "day-limit" it keeps
+   * its button.
+   */
+  | "connection-limit"
   /** The service is deliberately paused (the operator's halt). Whether a retry is worth offering depends on how long. */
   | "paused"
   /** The device is offline or the service is unreachable. */
@@ -66,6 +72,16 @@ export type ClaimErrorKind =
   | "refused"
   /** Anything we could not identify. Retryable advice, because we do not know better. */
   | "unknown";
+
+/**
+ * Does this answer rule the claim out for good? Only the escrow's own word about the link does, and it
+ * comes with the claim path's look at the account it would have paid (lib/lumendrop.ts). A busy relay, a
+ * limit, a pause or a dead line is about ONE post, and the browser may have sent another by itself that
+ * is landing right now.
+ */
+export function claimRuledOut(kind: ClaimErrorKind): boolean {
+  return kind === "already-claimed" || kind === "pool-empty" || kind === "expired" || kind === "link-mismatch" || kind === "group-failed" || kind === "link-invalid" || kind === "refused";
+}
 
 export interface ClaimErrorInfo {
   kind: ClaimErrorKind;
@@ -260,6 +276,13 @@ export function classifyClaimError(err: unknown): ClaimErrorInfo {
     return { kind: "network-busy", detail: "the network is busy right now", retryable: true };
   }
 
+  /* THIS CONNECTION'S SHARE of the day's new accounts. The sponsor counts them per address as well as
+   * in total (apps/sponsor/src/lib/caps.ts), so a full room behind one Wi-Fi meets this one long
+   * before anybody meets the total. Read before the day limits, whose words it also carries. */
+  if (/new accounts from this connection are paused/i.test(blob)) {
+    return { kind: "connection-limit", detail: actionableRefusal(blob) ?? "this connection's limit for today is reached", retryable: true };
+  }
+
   /* A DAY LIMIT (the fee budget, the day's new-account limits, the day's escrow cap): a published
    * rule in the sponsor's own words, forwarded as the detail, and nothing changes until midnight
    * UTC, so no button. Matched on the sentence, whatever the status: these arrive as 400s. */
@@ -270,8 +293,13 @@ export function classifyClaimError(err: unknown): ClaimErrorInfo {
   /* What is left: an operator halt (indefinite) and a counter the sponsor could not read. Only a
    * sentence that says "shortly" is worth a button - the screens hide the retry when `retryable`
    * is false, and on the claim route a reload is no substitute, because the bearer key was
-   * stripped from the address. */
-  if (status === 503 || /halt|paused|unavailable/i.test(blob)) {
+   * stripped from the address.
+   *
+   * In the SPONSOR's words only. An answer with a status and no `error` is a page of the platform's
+   * or Horizon's own ("Service Unavailable"): nobody paused anything, and a tap in a moment works, so
+   * it falls through to the retryable answer below. */
+  const sponsorSaid = status === null || /"error"\s*:\s*"/.test(blob);
+  if (sponsorSaid && (status === 503 || /halt|paused|unavailable/i.test(blob))) {
     const said = actionableRefusal(blob);
     return {
       kind: "paused",

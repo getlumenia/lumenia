@@ -122,12 +122,10 @@ export async function getTestMoney(sponsorUrl: string, address: string, deps: Pa
     const j = (await res.json().catch(() => ({}))) as { hash?: unknown };
     const hash = typeof j.hash === "string" && /^[0-9a-f]{64}$/.test(j.hash) ? j.hash : null;
     if (hash && (await paymentLanded(hash, d))) return;
-    throw new Error("Practice dollars didn't arrive this time. Try again in a moment.");
+    throw new Error("/faucet -> 202: not seen on the ledger");
   }
-  if (!res.ok) {
-    const j = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(j.error ?? "Couldn't get test money right now.");
-  }
+  // In the shape every answer of the service is thrown in; practiceMoneyWords (lib/send-refusal.ts) reads it.
+  if (!res.ok) throw new Error(`/faucet -> ${res.status}: ${await res.text().catch(() => "")}`);
 }
 
 /** A short, readable form of an address for confirmation lines. Never the thing you copy. */

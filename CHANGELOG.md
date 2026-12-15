@@ -14,7 +14,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Everything since 0.2.1; nothing has been tagged since. The Instawards follow-on (SOW 2,
+Everything since 0.2.1. The product has no tag since; the escrow contract has its own, and on 2026-12-14
+`lumen-drop-v0.3.0` and `lumen-drop-v0.4.0` were tagged and released. The Instawards follow-on (SOW 2,
 2026-09-17 to 2026-10-16) is grouped by deliverable and dated, newest first. Its evidence,
 metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 2026-12-30) is
 grouped the same way; what is proven and what is still owed, row by row, is in
@@ -22,15 +23,114 @@ grouped the same way; what is proven and what is still owed, row by row, is in
 
 ### SOW 3: where it runs (2026-12-14)
 
-The engineering was committed on 2026-12-13. The testnet Worker has run its sponsor code since
-2026-12-11, and since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The
-testnet escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC).
-**None of it is on mainnet yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
+The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73); the
+website runs it since that evening. The testnet Worker has run its sponsor code since 2026-12-11, and
+since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The testnet escrow runs
+LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **Neither mainnet's
+Worker nor its escrow has any of it yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
 escrow still runs LumenDrop 0.2.0. Every mainnet step
 (the Worker deploy, the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00 transfer to Base) is the
 owner's and is listed in the evidence index. On real money the new screens stay quiet until then:
 the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link comes back by
 itself only when the escrow answers that it can.
+
+### SOW 3: what the reviews had left open (2026-12-14)
+
+The rows of [security/REMEDIATION_LOG.md](security/REMEDIATION_LOG.md) that were still open when the
+engineering was committed: 25 then, 3 now. This part merges last, and the web goes live before the
+Workers, because a sign-in now comes back with its ticket after the `#`, which only the new pages read.
+Until that deploy the sponsor's lines below are true of the code and of a local run against testnet
+([evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md)), not of either Worker.
+
+#### Added
+
+- **A way out stays paid for.** New links stop when four fifths of the day's fee budget is spent; claims,
+  take-backs and cash-outs run to the end of it. One account's claims, cash-outs and sweeps are paid up to
+  50 times a day, and that count never closes a way out when it cannot be read.
+- **An agent has a daily limit that a restart does not reset:** 50 dollars in 24 hours unless its operator
+  says otherwise. Agent hosts are told which tools spend money, and before a payment the sponsor has to
+  answer and name the network that is signed for.
+- **Practice money has a limit and a way back** (testnet): ten dollars a day for one account, 120 for one
+  connection, and demo links nobody opened return to the practice account.
+- **A suite that makes fewer checks than it did turns CI red.** Every suite starts through
+  `ops/counted.mjs`, which holds it to its number in `ops/test-counts.json`. The whole gate can also be
+  started by hand on a branch.
+- **Dependabot covers the Rust crates,** with security updates only for the deployed contracts, whose
+  builds are pinned.
+
+#### Fixed
+
+- **The sponsor does nothing for an account that did not sign.** An address is public, so anybody could
+  post somebody else's with an unsigned transaction and hold its pilot place, its share of the day and a
+  bid from the fee budget. It also never opens an account for one of its own channel accounts, which would
+  have locked a reserve of ours.
+- **Real money stays in sight.** A phone moved to real money only when the claim page itself had seen the
+  claim succeed. With the answer lost, or the page closed too early, the app showed $0.00 of practice money
+  over real dollars and refused to switch. It follows the money now, a phone that has been on real money can
+  always go back to it, and "Remove this account" looks on both networks, and again at the last press, before
+  it wipes a key. An account brought back in another browser opens on the money it holds. A page that was
+  drawn for practice money sends none of the other after a second tab has switched.
+- **A payment that went through is never called one that did not.** When its connection drops, a browser can
+  post a payment again by itself, two minutes later, and the page sees only the second answer, which was a
+  refusal. The sponsor answers a repeat with the transaction to look up, and the app looks at the ledger
+  before it says that nothing moved. Should such a send land after all, the app takes back what it said and
+  stops the next one. An undecided payment to a person survives a reload, only the ledger gives an undecided
+  send up and never the phone's clock, and what became of an earlier send is not shown as the answer to
+  another request. A cash-out goes back to one that is undecided, also from a second tab.
+- **A claim that paid is told as paid.** The escrow refuses a claim it has paid, so the same repeat read "we
+  couldn't finish", and over a group link's last share "someone took the last share". The sponsor remembers
+  for a day which transactions a claim went out in and answers with the one that paid, and the page looks at
+  the new account first. That account has to hold what the link pays: a speck of dust proves nothing.
+- **A request that works once is given its answer again.** A name that was taken, a backup that was stored and
+  a transfer that was minted were refused when the browser asked twice: "that code is wrong or has expired". A
+  copy that comes while the first is still being worked on waits for its answer.
+- **A copy of somebody's transaction costs them nothing.** A transaction on the ledger is public, and the
+  network answers a copy of it with the first one's success, so each copy took another of its sender's
+  places. The day's ways out are now counted by transaction, and every signed transaction is remembered for
+  two days, one the ledger failed included.
+- **A limit never keeps what was not used.** Answers lost between the sponsor and its store could use up all
+  five real-money sends of an account that had sent nothing. A place is now taken with a receipt, in one
+  step, and given back by it exactly once.
+- **A transfer to Base whose answer was lost** is found on the ledger and followed, also on a page opened
+  again. It read "your money stays here" over dollars that had left.
+- **Sign-in and backups.** A sign-in ticket is spent once and stays out of addresses and logs. Two first
+  backups of one email never overwrite each other, a connected passkey is always bound to its own proof, a
+  name is saved only when the store says so, and an approval link opens nothing on the other network.
+- **Face ID.** A second backup no longer replaces the passkey the phone already holds, coming back with
+  Face ID keeps the password that was there, and a wrong code says that it is wrong.
+- **An outside wallet's own copy is what gets sent.** Such a wallet signs a copy and hands it back, and five
+  callers submitted the original. A signature from another of its accounts is refused with the account to
+  switch to.
+- **A refusal says what happened and what helps.** One connection's share of the day's new accounts is not
+  everybody's, a spent day limit no longer says to try again, an opening whose answer was lost is no longer
+  called a failure, and no screen prints the service's raw reply. A halt no longer says that links keep
+  working, a group link says when an invited account has used its real-money sends, a wrong clock is called a
+  wrong clock, and an answer of some machine in between is not taken for the sponsor's.
+- **The link checker knows the links we make today.** It called every link from Send, Group and the
+  extension invalid. It now asks the escrow, names a look-alike address, and never reads the key. A message
+  with two different links, or with any address that is not ours to the last letter, gets no "still waiting".
+- **A conversion is settled by its own transaction,** not by any rise in the balance.
+- **The extension.** Forget asks when the backup was never confirmed, a ready link shows under its own money
+  only, real money asks for a link password on its own, a take-back needs the transaction it names, and a
+  server that never answers reads as offline after 20 seconds.
+- **The texts.** The landing, the guides, the terms, How it works and the store text say who can still
+  change the escrow's code. The questions and `/safety` say what happens to a key if the site goes away. The
+  privacy page lists three records it had left out.
+- **Smaller ones in the sponsor.** A cash-out without the memo its account asks for is refused in words, a
+  problem report is never lost with the store, a counter a browser sends twice is counted once, a refused
+  sign-up leaves no address behind, one bad channel key no longer stops every route, opening an account bids
+  the headroom the other routes have, two practice payments that collide are both made, a mint on Base is
+  written off only when every endpoint says so, and another wallet's page can read our federation server.
+
+#### Changed
+
+- A browser keeps the CORS answer for two hours, which saves nearly every POST of the web app a round trip.
+- The notify-me lists stop at 5,000 addresses each, with at most 100 new ones a day from one connection,
+  and the owner gets a mail when one is full.
+
+#### Removed
+
+- The `shadcn` command-line package, a production dependency of the app for one unused stylesheet.
 
 ### SOW 3, D3: a claim that lands on Base, monitoring that runs itself, the risk page (testnet, 2026-12-11 to 2026-12-13)
 
@@ -72,7 +172,7 @@ itself only when the escrow answers that it can.
   page's own reads as JSON (a failed read keeps its reason; endpoints appear as hosts only).
 - **A security review package** in [`security/`](security/): a STRIDE threat model, the invariant
   specification with the code and the tests behind each of the 23 invariants, every tool run with
-  its raw output, and a remediation log of our own reviews (167 rows, 25 of them open). It is a
+  its raw output, and a remediation log of our own reviews (176 rows, 4 of them open). It is a
   self-review, written with AI assistance. No third-party audit has been done.
 
 #### Fixed
@@ -155,8 +255,8 @@ itself only when the escrow answers that it can.
 - **A tagged release workflow for the contract** (`.github/workflows/contract-release.yml`). A
   `lumen-drop-v<version>` tag builds the wasm with a pinned compiler and CLI, refuses a build
   whose sha256 differs from `contracts/lumen-drop/release-pins.txt`, attests it (SEP-55) and
-  publishes it. CI's `contract-pin` job rebuilds the pinned hash on every push. No tag has been
-  pushed yet, so the workflow has not run.
+  publishes it. CI's `contract-pin` job rebuilds the pinned hash on every push. It ran for 0.3.0 and
+  0.4.0 on 2026-12-14: both files are on the releases page, with their attestations.
 - **Owner tooling.** `ops/mainnet-owner.sh` downloads a released wasm and refuses it unless its
   hash is the pin and its attestation verifies; the governance proof was rewritten for propose,
   wait, upgrade.
@@ -197,7 +297,7 @@ itself only when the escrow answers that it can.
 ### SOW 3: the money screens, after our own reviews (2026-12-14)
 
 The web client's open rows of `security/REMEDIATION_LOG.md`, and one fault the browser tests found.
-They reach getlumenia.com with the merge of this branch.
+On getlumenia.com since 2026-12-14.
 
 #### Fixed
 

@@ -21,6 +21,7 @@
  */
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { kvConfigFromEnv } from "./rate-limit.js";
+import { storeCommand } from "./store-command.js";
 
 /* ------------------------------------- shape -------------------------------------- */
 
@@ -128,7 +129,7 @@ export function validateHandleShape(name: string): { ok: true } | HandleRejectio
     return {
       ok: false,
       reason:
-        "A name is 3–20 characters, starts with a letter, and uses only letters, numbers and _",
+        "A name is 3 to 20 characters, starts with a letter, and uses only letters, numbers and _",
     };
   }
   const sk = skeleton(name);
@@ -171,12 +172,7 @@ function memGet(key: string): string | null {
 async function kvGet(key: string): Promise<string | null> {
   const kv = kvConfigFromEnv();
   if (!kv) return memGet(key);
-  const res = await fetch(`${kv.url}/get/${encodeURIComponent(key)}`, {
-    headers: { authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) throw new Error(`handle store returned ${res.status}`);
-  const data = (await res.json()) as { result?: string | null };
-  return data.result ?? null;
+  return (await storeCommand(kv, ["GET", key], "handle store")) as string | null;
 }
 
 /** SET key value NX [EX ttl] — returns true when THIS caller took the key. */
@@ -187,17 +183,7 @@ async function kvSetNx(key: string, value: string, ttlSec?: number): Promise<boo
     mem.set(key, { value, exp: ttlSec ? Date.now() + ttlSec * 1000 : undefined });
     return true;
   }
-  const cmd: (string | number)[] = ["SET", key, value, "NX"];
-  if (ttlSec) cmd.push("EX", ttlSec);
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([cmd.map(String)]),
-  });
-  if (!res.ok) throw new Error(`handle store returned ${res.status}`);
-  const [first] = (await res.json()) as Array<{ result?: unknown; error?: string }>;
-  if (first?.error) throw new Error(`handle store error: ${first.error}`);
-  return first?.result === "OK";
+  return (await storeCommand(kv, ["SET", key, value, "NX", ...(ttlSec ? ["EX", ttlSec] : [])], "handle store")) === "OK";
 }
 
 /** SET key value [EX ttl] — unconditional, used for tombstones and rollback-free overwrites. */
@@ -207,13 +193,7 @@ async function kvSet(key: string, value: string, ttlSec?: number): Promise<void>
     mem.set(key, { value, exp: ttlSec ? Date.now() + ttlSec * 1000 : undefined });
     return;
   }
-  const cmd: string[] = ["SET", key, value, ...(ttlSec ? ["EX", String(ttlSec)] : [])];
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([cmd]),
-  });
-  if (!res.ok) throw new Error(`handle store returned ${res.status}`);
+  await storeCommand(kv, ["SET", key, value, ...(ttlSec ? ["EX", ttlSec] : [])], "handle store");
 }
 
 async function kvDel(key: string): Promise<void> {
@@ -222,12 +202,7 @@ async function kvDel(key: string): Promise<void> {
     mem.delete(key);
     return;
   }
-  const res = await fetch(`${kv.url}/pipeline`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${kv.token}`, "content-type": "application/json" },
-    body: JSON.stringify([["DEL", key]]),
-  });
-  if (!res.ok) throw new Error(`handle store returned ${res.status}`);
+  await storeCommand(kv, ["DEL", key], "handle store");
 }
 
 /** Test seam: drop the in-memory fallback between cases. No effect when KV is configured. */
@@ -307,7 +282,7 @@ export async function verifyHandleProof(input: ProofInput): Promise<{ ok: true }
   }
   const now = Math.floor(Date.now() / 1000);
   if (!Number.isFinite(input.ts) || Math.abs(now - input.ts) > PROOF_SKEW_SEC) {
-    return { ok: false, reason: "this request expired — check your device clock and try again" };
+    return { ok: false, reason: "this request expired: check your device clock and try again" };
   }
   if (!/^[0-9a-f]{8,32}$/.test(input.nonce)) return { ok: false, reason: "malformed request" };
   const message = handleProofMessage(input.action, input.name, input.pubkey, input.ts, input.nonce, input.network);

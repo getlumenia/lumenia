@@ -84,6 +84,8 @@ interface Provider {
   hits: string[];
   /** Transaction hashes this provider's ledger holds as applied and successful. */
   landed: Set<string>;
+  /** The numbers of an account this provider shows as used, and by which transaction. */
+  used: Map<string, string>;
   /** Host the operations page's next link names; unset, this provider's own bare origin over http (Ankr's way). */
   nextLinkHost: string | null;
   /** What an escrow view (simulateTransaction) returns; unset, None: "this escrow holds nothing for this link". */
@@ -98,7 +100,7 @@ function opRecords(n: number, type: string, extra: Record<string, unknown> = {})
 
 async function provider(name: string, ledger: number): Promise<Provider> {
   const sockets = new Set<Socket>();
-  const p = { name, ledger, url: "", port: 0, mode: "ok", modes: new Map(), hits: [], landed: new Set(), nextLinkHost: null, viewXdr: null } as unknown as Provider;
+  const p = { name, ledger, url: "", port: 0, mode: "ok", modes: new Map(), hits: [], landed: new Set(), used: new Map(), nextLinkHost: null, viewXdr: null } as unknown as Provider;
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -175,6 +177,11 @@ async function provider(name: string, ledger: number): Promise<Provider> {
       }
       const txRead = /^\/transactions\/([0-9a-f]{64})$/.exec(bare);
       if (txRead) return p.landed.has(txRead[1]) ? send(200, { id: txRead[1], hash: txRead[1], ledger, successful: true }) : notFound();
+      const spent = /^\/accounts\/(G[A-Z2-7]{55})\/transactions$/.exec(bare);
+      if (spent) {
+        const records = [...p.used].map(([sequence, hash]) => ({ hash, source_account: spent[1], source_account_sequence: sequence, successful: true }));
+        return send(200, { _embedded: { records } });
+      }
       const ops = /^\/accounts\/(G[A-Z2-7]{55})\/operations$/.exec(bare);
       if (ops) {
         const later = route.includes("cursor=");
@@ -275,6 +282,7 @@ function fresh(): void {
   for (const p of ALL) {
     p.mode = "ok";
     p.modes.clear();
+    p.used.clear();
     p.hits.length = 0;
     p.landed.clear();
     p.nextLinkHost = null;
@@ -1074,12 +1082,20 @@ async function main(): Promise<void> {
   );
   fresh();
   network.registerFailoverLists();
-  const lostNothing = await horizon.loadSubmitOutcome({ hashes: ["12".repeat(32)], source: sponsorKey.publicKey(), sequence: "5", maxTime: 1 }, testnet);
+  const refusedPayment = { hashes: ["12".repeat(32)], source: sponsorKey.publicKey(), sequence: "5", maxTime: 1 };
+  const lostNothing = await horizon.loadSubmitOutcome(refusedPayment, testnet);
   ok(
     "lib/horizon.ts loadSubmitOutcome: with the primary away a payment nobody has is unknown, never 'failed' on the second provider's account and clock",
-    lostNothing === "unknown" && secondary.hits.every((h) => h.includes("/transactions/")),
+    lostNothing === "unknown" && secondary.hits.every((h) => h.includes("/transactions/") || h.includes("/transactions?")),
     `${lostNothing} | ${secondary.hits.join(" ")}`,
   );
+  secondary.used.set("5", "34".repeat(32));
+  const overtaken = await horizon.loadSubmitOutcome(refusedPayment, testnet);
+  ok("...unless the second provider shows which other transaction used its number: that is a record, and the payment is dead", overtaken === "failed", overtaken);
+  const unsure = await thrown(() => horizon.holdDollarsAnywhere([sponsorKey.publicKey()]));
+  ok("lib/horizon.ts holdDollarsAnywhere: with the primary away nobody says that an account about to lose its key is empty", unsure !== undefined && secondary.count(`GET ${PREFIX}/accounts/${sponsorKey.publicKey()} `) === 0, String(unsure));
+  const plainList = await failoverFetch(`${testnet.horizonUrl}/accounts/${sponsorKey.publicKey()}/transactions?limit=200`).then((r) => r.status, () => "thrown");
+  ok("...and every other caller of that list still has it from the primary alone (rule 8)", plainList !== 200, String(plainList));
 
   /* ---------------------------------------------------------------------------------------- */
   console.log("\n[7] connect-src allows the second providers, and nothing broader");
@@ -1171,11 +1187,11 @@ async function main(): Promise<void> {
     [
       "lib/horizon.ts",
       [
-        /return failoverHorizon\(activeNetwork\(\)\.horizonUrl\);/,
+        /function server\(net: NetworkConfig = activeNetwork\(\)\): Horizon\.Server \{\s*return failoverHorizon\(net\.horizonUrl\);/,
         /fetchImpl = failoverFetch\b[\s\S]*fetchImpl = failoverFetch\b/,
         /failoverFetch\(input, init, \{ primaryOnly: true \}\)/,
         /fromPrimary\("\/ledgers\?order=desc&limit=1"\)[\s\S]*fromPrimary\(`\/accounts\//,
-        /primaryHorizon\(activeNetwork\(\)\.horizonUrl\)/,
+        /from === "primary" \? primaryHorizon\(net\.horizonUrl\) : server\(net\)/,
       ],
     ],
     ["lib/sponsor.ts", [/failoverHorizon\(HORIZON_URL\)[\s\S]*failoverHorizon\(HORIZON_URL\)/]],

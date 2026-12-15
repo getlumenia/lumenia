@@ -35,8 +35,8 @@ export default function DevPreview() {
 
         <section className="flex flex-wrap items-center gap-4">
           <PersonChip name="Alvin" />
-          <PersonChip name="Irem Koci" size="lg" joyRing />
-          <PersonChip name="Meric" nameless size="sm" />
+          <PersonChip name="Sam Rivers" size="lg" joyRing />
+          <PersonChip name="Robin" nameless size="sm" />
         </section>
 
         <MoneyCard interactive>

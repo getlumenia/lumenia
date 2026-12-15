@@ -24,9 +24,11 @@
 import { TransactionBuilder, type Transaction, type Horizon } from "@stellar/stellar-sdk";
 import { validateSweepTransaction, type SweepPolicy } from "./anti-drain.js";
 import { chargeSponsorFee, signCharged } from "./caps.js";
+import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
+import { countExit } from "./exit-budget.js";
 import type { SponsorSigner } from "./signer.js";
-import { submit } from "./stellar.js";
+import { CLASSIC_BID_PER_OP_STROOPS, submit } from "./stellar.js";
 
 export interface SweepInput {
   /** Client-signed sweep inner tx (base64 XDR), sourced by the throwaway account. */
@@ -49,9 +51,6 @@ export interface SweepResult {
   ledger: number;
 }
 
-/** Per-operation base fee (stroops) the sponsor pays on the fee-bump. */
-const FEEBUMP_PER_OP_STROOPS = 1000;
-
 export async function sweepHandler(
   server: Horizon.Server,
   config: SponsorConfig,
@@ -71,15 +70,16 @@ export async function sweepHandler(
   };
   const verdict = validateSweepTransaction(inner, policy);
   if (!verdict.ok) throw new Error(`anti-drain rejected the sweep tx: ${verdict.reason}`);
+  refuseUnsigned(inner, input.throwawayPublicKey);
 
-  const totalFee = FEEBUMP_PER_OP_STROOPS * (inner.operations.length + 1);
+  const totalFee = CLASSIC_BID_PER_OP_STROOPS * (inner.operations.length + 1);
   if (totalFee > Number.parseInt(config.feeBumpMaxStroops, 10)) {
     throw new Error(`fee ${totalFee} exceeds cap ${config.feeBumpMaxStroops}`);
   }
 
   const feeBump = TransactionBuilder.buildFeeBumpTransaction(
     config.sponsorAccountId,
-    String(FEEBUMP_PER_OP_STROOPS),
+    String(CLASSIC_BID_PER_OP_STROOPS),
     inner,
     config.networkPassphrase,
   );
@@ -90,6 +90,8 @@ export async function sweepHandler(
   if (BigInt(feeBump.fee) !== BigInt(totalFee)) {
     throw new Error(`fee-bump fee ${feeBump.fee} differs from the ${totalFee} this route bids (the inner declares Soroban resources)`);
   }
+  // This account's own share of the day comes first (lib/exit-budget.ts).
+  await countExit(input.throwawayPublicKey, inner);
   // The fee is the sponsor's only cost here (the merge even hands reserves back), and it is bid
   // against the day's fee budget after every guard and before the signature. A sweep that never
   // reaches a ledger (an account that does not exist, a malformed operation) gives its bid back; one

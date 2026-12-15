@@ -37,7 +37,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
-import { createV2GroupLink, loadTotalUsd, v2DepositLanded, warmLedger } from "../../../lib/on-demand";
+import { createV2GroupLink, loadTotalUsd, warmLedger } from "../../../lib/on-demand";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { getTestMoney } from "../../../lib/receive";
 import {
@@ -49,17 +49,18 @@ import {
   maxPoolSlots,
   MAINNET_MAX_POOL_SLOTS,
 } from "../../../lib/link-facts";
-import { MIN_POOL_SLOTS } from "../../../lib/link-fragment";
+import { MIN_POOL_SLOTS, SENDER_NAME_MAX } from "../../../lib/link-fragment";
 import { DepositRefusedError, depositRefusalWords } from "../../../lib/deposit-refusal";
+import { pilotRefusal, sendRefusalWords } from "../../../lib/send-refusal";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
 import { eventMode } from "../../../lib/event-mode";
 import { copy } from "../../../lib/copy";
 import {
-  confirmedSentRecord,
+  askFrom,
+  depositFacts,
   forgetSent,
-  markSentConfirmed,
   openSend,
   pendingSentRecord,
   readSentRecords,
@@ -73,6 +74,10 @@ import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
+import { clearToPost, confirmSend, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { askAboutLink } from "../../../lib/open-send";
+import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
+import type { SignedFacts } from "../../../lib/unconfirmed";
 
 /** The sponsor for the network this device is ACTUALLY on, read at call time, never at import. */
 function sponsorUrl(): string {
@@ -144,7 +149,7 @@ function closingLabel(unixSec: number): string {
 warmLedger();
 
 export default function GroupPage() {
-  const { status, account, accounts, getSigner } = useWallet();
+  const { status, account, accounts, getSigner, recheckPilot } = useWallet();
   const router = useRouter();
   const [perShare, setPerShare] = useState("");
   const [slots, setSlots] = useState(6);
@@ -170,6 +175,9 @@ export default function GroupPage() {
   const [needsPassword, setNeedsPassword] = useState(false);
   /** Real money with the pilot retired and no backup yet: /pilot's secure step (lib/wallet.tsx getSigner). */
   const [needsBackup, setNeedsBackup] = useState(false);
+  /** The service refused this account for real money: never let in, or out of the sends it was given.
+      Both are answered on /pilot, so the screen offers it. */
+  const [refusedByPilot, setRefusedByPilot] = useState<"no-sends" | "not-approved" | null>(null);
   const [ready, setReady] = useState<{
     link: string;
     linkHex: string;
@@ -193,11 +201,15 @@ export default function GroupPage() {
     link: string | null;
     /** false for a one-to-one link /send made: asked of get_drop, and handed to /sent/[id] once it lands. */
     group: boolean;
+    /** the account that paid: the escrow is asked from it (lib/sent-links.ts askFrom). */
+    payer: string;
     perShare: string;
     slots: number;
     total: string;
     expiry: number;
     locked: boolean;
+    /** what was signed for it, which the ledger is asked by; absent on a record older than that. */
+    signed?: SignedFacts;
     /** before this, an empty escrow is not evidence: the signed deposit is still includable */
     safeAt: number;
     /** This browser could not keep the link (see `ready`). */
@@ -229,6 +241,13 @@ export default function GroupPage() {
   /* The account in use plus the claim accounts on their way into it (lib/accounts-total.ts): another
      deliberate account's dollars are not this account's to put in. */
   const totalKey = account ? accountsForTotal(account.address, accounts).join(",") : "";
+  const [landedLate, setLandedLate] = useState(0);
+  // A try this screen called refused is on the ledger after all: its words go, and the total is old.
+  useLandedAfterAll(() => {
+    setError("");
+    setRefusedByPilot(null);
+    setLandedLate((n) => n + 1);
+  });
   useEffect(() => {
     if (!totalKey) return;
     let alive = true;
@@ -240,7 +259,7 @@ export default function GroupPage() {
     return () => {
       alive = false;
     };
-  }, [totalKey]);
+  }, [totalKey, landedLate]);
 
   /* AN UNCONFIRMED POT OUTLIVES THIS SCREEN, exactly as on /send: the record written before the
      POST (`phase: "submitted"`, lib/sent-links.ts) is read back on mount and before every make, and
@@ -303,6 +322,7 @@ export default function GroupPage() {
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
+    setRefusedByPilot(null);
     if (!shareOk) return setError("Enter what each person gets.");
     if (overCap) return setError(`A group link holds up to ${formatUsd(POT_CAP_USD)} in total.`);
     if (wantWord) {
@@ -347,7 +367,7 @@ export default function GroupPage() {
     setBusy(true);
     /* What the deposit wrote before its POST, for the catch below. An object rather than a let: the
        hook assigns it inside a closure, and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
+    const kept: { id: string; record: SentRecord | null; signed: SignedFacts | null; stored: boolean } = { id: "", record: null, signed: null, stored: true };
     try {
       let signer;
       try {
@@ -391,6 +411,8 @@ export default function GroupPage() {
            `slots` included, which is what makes every later read ask get_pool. The POST is the
            point of no return, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
+          kept.signed = depositFacts(p);
+          await clearToPost(kept.signed); // a refused try that went through after all stops this one here
           kept.id = sentIdOf(p.linkHex);
           kept.stored = await rememberLink(kept.id, p.link);
           kept.record = pendingSentRecord(p, { from: senderName, locked: wantWord, now: Date.now(), stored: kept.stored });
@@ -399,7 +421,7 @@ export default function GroupPage() {
       });
 
       // The sponsor's 200, or the escrow holding the pot: the record is confirmed; the link is already kept.
-      if (kept.record) saveSent(kept.id, confirmedSentRecord(kept.record));
+      if (kept.record) confirmSend(kept.id, kept.record);
       void sendEvent("send_link_created", account!.address, account!.address);
       setWord(""); // it lives in the link's derivation now; keep it out of memory
       setReady({
@@ -428,38 +450,47 @@ export default function GroupPage() {
           linkHex: e.linkHex,
           link: e.link,
           group: true,
+          payer: account!.address,
           perShare: share.toFixed(2),
           slots,
           total,
           expiry: at,
           locked: wantWord,
+          signed: kept.signed ?? undefined,
           safeAt: Number.isFinite(e.retrySafeAfter) ? e.retrySafeAfter : Date.now() + RETRY_SAFE_AFTER_MS,
           onlyHere: !kept.stored,
         });
         return;
       }
+      // An earlier try we called refused went through after all, or could not be checked: nothing was posted.
+      if (isEarlierSend(e)) {
+        setError(e.message);
+        return;
+      }
       /* Anything else after the record was written is a refusal before submission (a status and
-         the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
-         record goes, or /sent would list a pot that holds nothing. */
-      if (kept.record) forgetSent(kept.id);
+         the sponsor's words) or an escrow read empty past the deadline: as far as anybody can tell
+         nothing moved, so the record leaves the list, or /sent would show a pot that holds nothing.
+         It is set aside and asked about again (lib/refused-sends.ts), not forgotten. */
+      if (kept.record && kept.signed) setAside({ id: kept.id, amount: kept.record.amount, signed: kept.signed, record: kept.record });
       /* The escrow refused the pot in its simulation: its limits and its pause have their own words,
          and anything else it can say is a contract error, which is machinery too. */
       if (e instanceof DepositRefusedError) {
         setError(depositRefusalWords(e) ?? copy.errors.linkNotMade);
         return;
       }
-      const msg = (e as Error).message ?? "";
-      /* The refusals worth repeating verbatim are the ones written for the person who hit them -
-         the network scope, the share count, the per-share floor. Anything with a status code or an
-         XDR blob in it is machinery, and machinery never reaches a money screen. */
-      /* The sponsor answers through the relay as "/v2-deposit -> 400: <the readable reason>", so the
-         reason a sender most needs (too many shares, the pot cap, the per-share floor) was being
-         thrown away by the same filter that keeps XDR off a money screen. Strip the transport, then
-         filter what is left. */
-      const clean = msg.replace(/^\/[\w-]+\s*(?:->|→)\s*\d{3}:\s*/, "");
-      setError(
-        clean && !/^\/|xdr|\d{3}:/i.test(clean) ? clean : copy.errors.linkNotMade,
-      );
+      /* The service's refusals have their own words (lib/send-refusal.ts). What is left is either one
+         this app's own code wrote for the person who hit it (the share count, the network), said as it
+         is, or an answer of the service, which is machinery: that never reaches a money screen. */
+      const msg = e instanceof Error ? e.message : "";
+      const pilot = pilotRefusal(e, account!.address);
+      if (pilot) {
+        setError(pilot.words);
+        setRefusedByPilot(pilot.offer);
+        recheckPilot(); // what the app knows of this account's sends is older than this answer, and /pilot reads it
+        return;
+      }
+      const ours = msg && !/^\/|xdr|\d{3}:/i.test(msg) ? msg : null;
+      setError(sendRefusalWords(e) ?? ours ?? copy.errors.linkNotMade);
     } finally {
       setBusy(false);
     }
@@ -480,11 +511,13 @@ export default function GroupPage() {
       linkHex: open.rec.balanceId,
       link,
       group: typeof open.rec.slots === "number",
+      payer: askFrom(open.rec, account!.address),
       perShare: open.rec.perShare ?? open.rec.amount,
       slots: open.rec.slots ?? 1,
       total: open.rec.amount,
       expiry: open.rec.expiry ?? 0,
       locked: Boolean(open.rec.locked),
+      signed: open.rec.signed,
       safeAt: open.rec.retrySafeAfter ?? Number.POSITIVE_INFINITY,
     };
     setNotYet("");
@@ -493,16 +526,16 @@ export default function GroupPage() {
     return true;
   }
 
-  /* The escrow's answer for an unconfirmed pot: it holds it, and the record is confirmed and the
-     link is real; it can no longer land, and that is said, the record dropped and a new one
-     allowed; anything else, and the screen stays exactly here. */
+  /* The ledger's answer for an unconfirmed pot (lib/open-send.ts): it is there, and the record is
+     confirmed and the link is real; it can no longer land, and that is said, the record dropped and a
+     new one allowed; anything else, and the screen stays exactly here. */
   async function recheck(u: NonNullable<typeof uncertain>) {
     setRechecking(true);
     setNotYet("");
     try {
-      const landed = await v2DepositLanded(u.linkHex, account!.address, { group: u.group });
-      if (landed === true) {
-        markSentConfirmed(u.id);
+      const verdict = await askAboutLink(u);
+      if (verdict === "landed") {
+        confirmSend(u.id);
         if (u.group && u.link) {
           setReady({
             link: u.link,
@@ -519,13 +552,13 @@ export default function GroupPage() {
           // A one-to-one link, or a pot this device could not recall: /sent/[id] draws both from the record.
           router.push(`/sent/${u.id}`);
         }
-      } else if (landed === false && Date.now() >= u.safeAt) {
+      } else if (verdict === "gone") {
         forgetSent(u.id);
         setUncertain(null);
         setError("That one didn't go through. Nothing left your account, you can try again.");
       } else {
         setNotYet(
-          landed === "unknown"
+          verdict === "unknown"
             ? "We couldn't check just now. Nothing has changed, try again in a moment."
             : "It hasn't arrived yet, and it can still get there. Check again in a few minutes.",
         );
@@ -682,6 +715,7 @@ export default function GroupPage() {
         <input
           value={from}
           onChange={(e) => setFrom(e.target.value)}
+          maxLength={SENDER_NAME_MAX}
           placeholder="e.g. Alex"
           aria-label="Your name"
           className="mt-2 w-full rounded-[14px] border border-line bg-surface px-3 py-3 text-ink"
@@ -759,8 +793,8 @@ export default function GroupPage() {
             />
             <p className="text-xs text-ink-soft">
               Tell them the word some other way: out loud, or a call. In the same chat as the link it
-              protects nothing. Forget it and the money isn&apos;t stuck: whatever nobody takes is
-              yours to take back after the link closes.
+              protects nothing. Forget it and the money isn&apos;t stuck.{" "}
+              {comesHome ? copy.link.groupComesBack : copy.link.groupTakeBack}
             </p>
           </>
         )}
@@ -800,6 +834,11 @@ export default function GroupPage() {
       {needsBackup && (
         <Link href="/pilot" className="text-sm font-semibold text-money underline-offset-2 hover:underline">
           Lock it and back it up
+        </Link>
+      )}
+      {refusedByPilot && (
+        <Link href="/pilot" className="text-sm font-semibold text-money underline-offset-2 hover:underline">
+          {refusedByPilot === "no-sends" ? "Ask for more sends" : "See where this account stands"}
         </Link>
       )}
 

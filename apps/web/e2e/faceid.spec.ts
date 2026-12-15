@@ -1,6 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { Keypair } from "@stellar/stellar-sdk";
-import { emptyBox, putCopy, wrapWithPassword, wrapWithPrf } from "../lib/recovery";
+import { emptyBox, prfToBoxId, putCopy, wrapWithPassword, wrapWithPrf, type RecoveryBox } from "../lib/recovery";
 
 /**
  * "Find my money with Face ID", end to end, in a real browser.
@@ -21,10 +21,13 @@ import { emptyBox, putCopy, wrapWithPassword, wrapWithPrf } from "../lib/recover
  * needs physical hardware; until it runs, cross-device Face-ID restore is unverified, and this file
  * deliberately does not pretend otherwise.
  *
- * The third test (W12, the backup password after a Face ID find) drives THIS branch's screens, so it
- * runs only against a local server: `next dev -p 3111` with NEXT_PUBLIC_RP_ID unset (the passkey is
- * made for localhost). The sponsor's /recovery-alias-fetch is stubbed with a box built here, from a
- * key this test makes, so nothing reaches a real server and nothing real is restored.
+ * The tests below the second one drive THIS branch's screens, so they run only against a local
+ * server: `next dev -p 3111` with NEXT_PUBLIC_RP_ID unset (the passkey is made for localhost). Every
+ * sponsor route is answered here, the backup ones with a box built from a key the test makes, so
+ * nothing reaches a real server and nothing real is restored:
+ *   - the backup password after a Face ID find (W12);
+ *   - a backup that stops half way. A phone keeps one passkey per account and making another
+ *     replaces it, so this used to leave an account that no face could bring back.
  *
  * RUN: pnpm --filter @lumenia/web exec playwright test e2e/faceid.spec.ts
  *      [WEB_URL=http://localhost:3111]
@@ -32,11 +35,14 @@ import { emptyBox, putCopy, wrapWithPassword, wrapWithPrf } from "../lib/recover
 const WEB = (process.env.WEB_URL ?? "https://getlumenia.com").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(WEB);
 
-/** Attach a discoverable, user-verifying, PRF-capable authenticator to the context. */
-async function addAuthenticator(context: BrowserContext, page: Page): Promise<void> {
+/**
+ * Attach a discoverable, user-verifying, PRF-capable authenticator to the context. Returns a reader
+ * of the passkeys on it, by id: what the phone really holds, whatever the page believes.
+ */
+async function addAuthenticator(context: BrowserContext, page: Page): Promise<() => Promise<string[]>> {
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable", { enableUI: false });
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
       ctap2Version: "ctap2_1",
@@ -48,6 +54,53 @@ async function addAuthenticator(context: BrowserContext, page: Page): Promise<vo
       hasPrf: true,
     },
   });
+  return async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.map((c) => c.credentialId);
+}
+
+const SPONSOR = /\/\/lumenia-sponsor[^/]*\//;
+const answer = (status: number, body: unknown) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+/** No sponsor route reaches a server; a test adds the answers it needs after this one. */
+async function stubSponsor(page: Page): Promise<void> {
+  await page.route(SPONSOR, (route) => route.fulfill(answer(503, { error: "not part of this test" })));
+}
+
+/** A passkey for `account` on the page's origin, made as lib/passkey-prf.ts makes it, and its PRF output. */
+async function makePasskey(page: Page, account: Keypair): Promise<Uint8Array> {
+  const prf = await page.evaluate(async (userId: number[]) => {
+    const SALT = new TextEncoder().encode("lumenia-recovery-prf-salt-v1");
+    await navigator.credentials.create({
+      publicKey: {
+        rp: { name: "Lumenia" },
+        user: { id: new Uint8Array(userId), name: "Lumenia test", displayName: "Lumenia test" },
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        extensions: { prf: { eval: { first: SALT } } },
+      },
+    });
+    const a = (await navigator.credentials.get({
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [],
+        userVerification: "required",
+        extensions: { prf: { eval: { first: SALT } } },
+      },
+    })) as PublicKeyCredential;
+    const out = (a.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
+    return out ? [...new Uint8Array(out)] : [];
+  }, [...account.rawPublicKey()]);
+  expect(prf.length, "the virtual authenticator returns a PRF").toBe(32);
+  return Uint8Array.from(prf);
+}
+
+const FAST = { memMiB: 19, time: 2, parallelism: 1 }; // the Argon2id bounds' minimums
+
+/** The backup a server would hold for `account`: its key under a password and, when given, a passkey. */
+async function backupOf(account: Keypair, password: string, prf?: Uint8Array): Promise<RecoveryBox> {
+  const seed = Uint8Array.from(account.rawSecretKey());
+  const box = putCopy(emptyBox(), await wrapWithPassword(seed, password, FAST));
+  return prf ? putCopy(box, await wrapWithPrf(seed, prf)) : box;
 }
 
 test.describe("Face ID account discovery", () => {
@@ -161,42 +214,14 @@ test.describe("Face ID account discovery", () => {
       const context = await browser.newContext();
       const page = await context.newPage();
       await addAuthenticator(context, page);
+      await stubSponsor(page);
       await page.goto(`${WEB}/account`, { waitUntil: "domcontentloaded" });
 
       // TEST-ONLY key, made here; the passkey's user id is its raw public key, as wallet.tsx enrols.
       const account = Keypair.random();
       const OLD = "short9"; // below the 10-character floor: set before the floor existed
-      const prfBytes = await page.evaluate(async (userId: number[]) => {
-        const SALT = new TextEncoder().encode("lumenia-recovery-prf-salt-v1");
-        await navigator.credentials.create({
-          publicKey: {
-            rp: { name: "Lumenia" },
-            user: { id: new Uint8Array(userId), name: "Lumenia test", displayName: "Lumenia test" },
-            challenge: crypto.getRandomValues(new Uint8Array(32)),
-            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-            authenticatorSelection: { residentKey: "required", userVerification: "required" },
-            extensions: { prf: { eval: { first: SALT } } },
-          },
-        });
-        const a = (await navigator.credentials.get({
-          publicKey: {
-            challenge: crypto.getRandomValues(new Uint8Array(32)),
-            allowCredentials: [],
-            userVerification: "required",
-            extensions: { prf: { eval: { first: SALT } } },
-          },
-        })) as PublicKeyCredential;
-        const prf = (a.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
-        return prf ? [...new Uint8Array(prf)] : [];
-      }, [...account.rawPublicKey()]);
-      expect(prfBytes.length, "the virtual authenticator returns a PRF").toBe(32);
-
-      const seed = Uint8Array.from(account.rawSecretKey());
-      const FAST = { memMiB: 19, time: 2, parallelism: 1 }; // the Argon2id bounds' minimums
-      const box = putCopy(putCopy(emptyBox(), await wrapWithPassword(seed, OLD, FAST)), await wrapWithPrf(seed, Uint8Array.from(prfBytes)));
-      await page.route("**/recovery-alias-fetch", (route) =>
-        route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ box }) }),
-      );
+      const box = await backupOf(account, OLD, await makePasskey(page, account));
+      await page.route("**/recovery-alias-fetch", (route) => route.fulfill(answer(200, { box })));
 
       await page.getByRole("button", { name: /find my money with face id/i }).click();
       await expect(page.getByText(/found it\. your money is back\./i)).toBeVisible({ timeout: 20000 });
@@ -216,8 +241,110 @@ test.describe("Face ID account discovery", () => {
         // and /account shows the account locked, with no warning about an old password.
         await expect(page.getByText("Locked with your password")).toBeVisible({ timeout: 30000 });
         await expect(note, "its own backup password is accepted, below the floor, with no warning").toHaveCount(0);
+        await expect(page.getByText(/, backed up$/).first(), "and the page knows the account has a backup").toBeVisible();
       }
       await context.close();
     });
   }
+
+  const PASSWORD = "Brand-new 4ever pass";
+
+  /** /account's backup form, from the email to the button, with Face ID ticked. */
+  async function backUpWithFaceId(page: Page): Promise<void> {
+    const form = page.locator("div").filter({ has: page.getByText("Back up your money", { exact: true }) }).last();
+    await form.getByLabel("Your email").fill("person@example.com");
+    await form.getByRole("button", { name: /send me a code/i }).click();
+    await form.getByLabel("6-digit code").fill("123456");
+    await form.getByLabel(/^your password$|^choose a password$/i).fill(PASSWORD);
+    const again = form.getByLabel("Type the password again");
+    if (await again.count()) await again.fill(PASSWORD);
+    await form.getByRole("checkbox", { name: /also unlock with face id/i }).check();
+    await form.getByRole("button", { name: /back up my money/i }).click();
+  }
+
+  /** The server that stores backups: refuses the code until told otherwise, and keeps what it was sent. */
+  async function backupServer(page: Page): Promise<{ accept: () => void; stored: { aliasId?: string }[] }> {
+    const stored: { aliasId?: string }[] = [];
+    let accepting = false;
+    await page.route("**/recovery-otp", (route) => route.fulfill(answer(200, { ok: true })));
+    await page.route("**/recovery", (route) => {
+      if (!accepting) return route.fulfill(answer(401, { error: "invalid or expired code" }));
+      stored.push(route.request().postDataJSON() as { aliasId?: string });
+      return route.fulfill(answer(200, { ok: true, bound: true }));
+    });
+    return { accept: () => { accepting = true; }, stored };
+  }
+
+  test("a second backup that stops half way leaves the passkey that was there", async ({ browser }) => {
+    test.skip(!LOCAL, "local run only: drives this branch's screens with a stubbed sponsor");
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const passkeys = await addAuthenticator(context, page);
+    await stubSponsor(page);
+    await page.goto(`${WEB}/account`, { waitUntil: "domcontentloaded" });
+
+    const account = Keypair.random();
+    const prf = await makePasskey(page, account);
+    const box = await backupOf(account, PASSWORD, prf);
+    await page.route("**/recovery-alias-fetch", (route) => route.fulfill(answer(200, { box })));
+    await page.getByRole("button", { name: /find my money with face id/i }).click();
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: /lock it to me/i }).click();
+    await expect(page.getByText("Locked with your password")).toBeVisible({ timeout: 30000 });
+    const before = await passkeys();
+    expect(before, "one passkey on the phone").toHaveLength(1);
+
+    const server = await backupServer(page);
+    await backUpWithFaceId(page);
+    await expect(page.getByText(/that code/i), "the code is refused, and nothing is stored").toBeVisible({ timeout: 30000 });
+    expect(await passkeys(), "the passkey the old backup opens with is still the one on the phone").toEqual(before);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    server.accept();
+    await backUpWithFaceId(page);
+    await expect(page.getByText(/your money is backed up.*face id is added\./i)).toBeVisible({ timeout: 30000 });
+    expect(await passkeys(), "and the backup that landed used it too").toEqual(before);
+    expect(server.stored.map((s) => s.aliasId), "so it is found where the old one was").toEqual([await prfToBoxId(prf)]);
+    await context.close();
+  });
+
+  test("a first Face ID backup that stops half way is finished with the same passkey", async ({ browser }) => {
+    test.skip(!LOCAL, "local run only: drives this branch's screens with a stubbed sponsor");
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const passkeys = await addAuthenticator(context, page);
+    await stubSponsor(page);
+    await page.goto(`${WEB}/account`, { waitUntil: "domcontentloaded" });
+
+    // Brought here with its email and password: an account this browser knows no passkey for.
+    const account = Keypair.random();
+    const box = await backupOf(account, PASSWORD);
+    const server = await backupServer(page);
+    await page.route("**/recovery-fetch", (route) => route.fulfill(answer(200, { box, bound: true })));
+    await page.route("**/recovery-check", (route) => route.fulfill(answer(200, { mine: true })));
+    await page.getByLabel("Your email").fill("person@example.com");
+    await page.getByRole("button", { name: /send me a code/i }).click();
+    await page.getByLabel("6-digit code").fill("123456");
+    await page.getByLabel("Your password").fill(PASSWORD);
+    await page.getByRole("button", { name: /restore my money/i }).click();
+    await expect(page.getByText("Locked with your password")).toBeVisible({ timeout: 30000 });
+    expect(await passkeys(), "no passkey yet").toHaveLength(0);
+
+    await backUpWithFaceId(page);
+    await expect(page.getByText(/that code/i)).toBeVisible({ timeout: 30000 });
+    const made = await passkeys();
+    expect(made, "the passkey was made before the code was refused").toHaveLength(1);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText(/your last backup stopped before face id was saved/i)).toBeVisible({ timeout: 30000 });
+    server.accept();
+    await backUpWithFaceId(page);
+    await expect(page.getByText(/your money is backed up.*face id is added\./i)).toBeVisible({ timeout: 30000 });
+    expect(await passkeys(), "finished with the same passkey, not with another").toEqual(made);
+    expect(server.stored).toHaveLength(1);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Locked with your password")).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText(/your last backup stopped/i), "and nothing is left unfinished").toHaveCount(0);
+    await context.close();
+  });
 });

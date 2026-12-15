@@ -7,17 +7,22 @@
  * is a fault, and trying the same thing again cannot change any of them; they used to read "We
  * couldn't finish. Try again." on /send, and as the simulation's raw text on /group.
  *
- * The numbers: 17 and 18 are contracts/lumen-drop/src/lib.rs (OverLinkLimit, OverEscrowLimit), 1000
- * is the pausable module it uses (EnforcedPause), 10 is the dollar token's own "balance is not
- * sufficient". The escrow has a 10 of its own, an overflow no real amount can reach.
+ * A CLOCK THAT IS WRONG is refused there too. A link's closing time is counted from this device's
+ * clock, and the escrow compares it with the ledger's: it takes none that has passed, and since
+ * LumenDrop 0.3.0 none more than seven days and an hour away. Every closing time the forms offer is
+ * inside those bounds, so only a clock that is fast or slow meets this, and it meets it every time.
+ *
+ * The numbers: 12, 17 and 18 are contracts/lumen-drop/src/lib.rs (BadExpiry, OverLinkLimit,
+ * OverEscrowLimit), 1000 is the pausable module it uses (EnforcedPause), 10 is the dollar token's own
+ * "balance is not sufficient". The escrow has a 10 of its own, an overflow no real amount can reach.
  *
  * Imports the copy and nothing else, so a screen can tell these apart without the ledger code.
  */
 import { copy } from "./copy";
 
-export type DepositRefusal = "link-limit" | "escrow-limit" | "paused" | "not-enough" | "other";
+export type DepositRefusal = "link-limit" | "escrow-limit" | "paused" | "not-enough" | "clock" | "other";
 
-const REFUSALS: Record<string, DepositRefusal> = { "17": "link-limit", "18": "escrow-limit", "1000": "paused", "10": "not-enough" };
+const REFUSALS: Record<string, DepositRefusal> = { "12": "clock", "17": "link-limit", "18": "escrow-limit", "1000": "paused", "10": "not-enough" };
 
 /**
  * Pure. The refusal in a failed simulation's text. Only the FIRST contract error counts: it is the one
@@ -50,6 +55,8 @@ export function depositRefusalWords(e: unknown): string | null {
       return copy.errors.linksPaused;
     case "not-enough":
       return copy.errors.notEnough;
+    case "clock":
+      return copy.errors.clockWrong;
     default:
       return null;
   }

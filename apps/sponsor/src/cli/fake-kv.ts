@@ -12,12 +12,8 @@
  * counters, `["0", [...]]` for SCAN). Anything else answers `{error: "UNSUPPORTED <cmd>"}` and is
  * printed, so a new command in the service shows up here rather than as a silent wrong answer.
  *
- * EVAL runs no Lua: it interprets the one family of scripts the service sends, a fenced update
- * `if redis.call('get', KEYS[1]) == ARGV[1] then <calls> else return 0 end` (the channel pool's
- * release in lib/channels.ts, the onboarding slot's fenced release in lib/caps.ts, which also
- * gives back one slot on KEYS[2] and KEYS[3], and the four fenced moves of the Worker's mint on Base
- * in lib/cctp-base-mint.ts, two of which SET KEYS[1] to its next state). Any other script shape is
- * UNSUPPORTED.
+ * EVAL runs no Lua: cli/fenced-script.ts answers the scripts the service sends, and the suites' own
+ * stores use the same one.
  *
  * Three operator endpoints, not part of Upstash: `GET /__dump` (the whole map, for a test to read
  * counters), `GET /__gross/<key>` (every positive increment the key ever took, never reduced: the
@@ -31,6 +27,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { ACQUIRE_ANY_SCRIPT } from "../lib/channels.js";
+import { GIVE_BACK_TWO, RESERVE_SCRIPT } from "../lib/reservation.js";
+import { answerEval, type Reply } from "./fenced-script.js";
 
 type Value =
   | { kind: "string"; value: string }
@@ -127,72 +125,6 @@ function zsetScore(n: number): string {
 
 function globToRegExp(glob: string): RegExp {
   return new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
-}
-
-type Reply = { result: unknown } | { error: string };
-
-/**
- * The script family the service sends to EVAL, interpreted, not run: a fenced update that acts only
- * while KEYS[1] still holds the caller's token (ARGV[1]). The channel pool's release returns its
- * DEL's count; the onboarding slot's release deletes its marker, gives one back on KEYS[2] and
- * KEYS[3], and returns 1. Every statement is parsed before any runs, so a script with one statement
- * this does not know changes nothing and answers UNSUPPORTED, instead of half running.
- */
-const FENCED = /^if\s+redis\.call\(\s*['"](?:get|GET)['"]\s*,\s*KEYS\[1\]\s*\)\s*==\s*ARGV\[1\]\s+then\s+([\s\S]+?)\s+else\s+return\s+0\s+end$/;
-const CALL = /^redis\.call\(\s*['"]([A-Za-z]+)['"]\s*((?:,\s*(?:KEYS\[\d+\]|ARGV\[\d+\]|-?\d+)\s*)*)\)$/;
-/**
- * The commands a fenced script may make; anything else in a script is UNSUPPORTED. SET is here for
- * the Worker's mint on Base (lib/cctp-base-mint.ts), whose record moves from one state to the next
- * inside the fence: a plain `SET key value`, its expiry set by the EXPIRE that follows it.
- */
-const SCRIPT_COMMANDS = new Set(["DEL", "SET", "INCRBY", "DECRBY", "INCR", "DECR", "EXPIRE", "PEXPIRE"]);
-
-function evalFenced(script: string, keys: string[], argv: string[]): Reply {
-  const unsupported: Reply = { error: `UNSUPPORTED EVAL ${script.slice(0, 60)}` };
-  const m = FENCED.exec(script.trim());
-  if (!m) return unsupported;
-  type Step = { run: string[]; returns: boolean } | { value: number };
-  const steps: Step[] = [];
-  // Lua separates statements with ";" or a line break; either is accepted.
-  const statements = m[1]!
-    .split(/;|\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const [i, raw] of statements.entries()) {
-    const isReturn = raw.startsWith("return ");
-    const body = isReturn ? raw.slice("return ".length).trim() : raw;
-    if (isReturn && i !== statements.length - 1) return unsupported; // nothing may follow a return
-    if (isReturn && /^-?\d+$/.test(body)) {
-      steps.push({ value: Number(body) });
-      continue;
-    }
-    const c = CALL.exec(body);
-    if (!c || !SCRIPT_COMMANDS.has(c[1]!.toUpperCase())) return unsupported;
-    const operands: string[] = [];
-    for (const a of c[2]!.split(",").map((s) => s.trim()).filter(Boolean)) {
-      const ref = /^(KEYS|ARGV)\[(\d+)\]$/.exec(a);
-      const v = ref ? (ref[1] === "KEYS" ? keys : argv)[Number(ref[2]) - 1] : a;
-      if (v === undefined) return { error: `ERR ${a} is not set (${keys.length} keys, ${argv.length} args)` };
-      operands.push(v);
-    }
-    steps.push({ run: [c[1]!.toUpperCase(), ...operands], returns: isReturn });
-  }
-  if (keys[0] === undefined || argv[0] === undefined) return { error: "ERR the fence needs KEYS[1] and ARGV[1]" };
-  if (getString(keys[0]) !== argv[0]) return { result: 0 };
-  let result: unknown = null; // a script that falls off its end returns nil
-  for (const s of steps) {
-    if ("value" in s) {
-      result = s.value;
-      break;
-    }
-    const r = run(s.run);
-    if ("error" in r) return r;
-    if (s.returns) {
-      result = r.result;
-      break;
-    }
-  }
-  return { result };
 }
 
 /** One Redis command, Upstash-shaped reply; a command that throws answers an error, not a crash. */
@@ -427,26 +359,8 @@ function runOne(cmd: string[]): Reply {
     }
     case "MGET":
       return { result: args.map((k) => getString(String(k))) };
-    case "EVAL": {
-      // EVAL script numkeys key [key ...] arg [arg ...]
-      const numkeys = Number(args[1]);
-      if (!Number.isInteger(numkeys) || numkeys < 0 || numkeys > args.length - 2) {
-        return { error: "ERR Number of keys can't be greater than number of args" };
-      }
-      const keys = args.slice(2, 2 + numkeys).map(String);
-      const argv = args.slice(2 + numkeys).map(String);
-      if (String(args[0] ?? "") === ACQUIRE_ANY_SCRIPT) {
-        // The channel pool's one-round-trip lease (lib/channels.ts): SET NX EX on each key in order.
-        if (argv.length < 2) return { error: "ERR the lease script needs ARGV[1] and ARGV[2]" };
-        for (const [i, key] of keys.entries()) {
-          const set = run(["SET", key, argv[0]!, "NX", "EX", argv[1]!]);
-          if ("error" in set) return set;
-          if (set.result === "OK") return { result: i + 1 };
-        }
-        return { result: 0 };
-      }
-      return evalFenced(String(args[0] ?? ""), keys, argv);
-    }
+    case "EVAL":
+      return answerEval(args.map(String), { get: getString, run });
     default:
       return { error: `UNSUPPORTED ${op}` };
   }
@@ -623,6 +537,19 @@ async function selftest(): Promise<number> {
   r(["SET", "chan:a", "held"]);
   check("the first FREE key in the order given is leased, and its 1-based index answered", res(r(["EVAL", ACQUIRE_ANY_SCRIPT, 2, "chan:a", "chan:b", "tok", 150])) === 2 && getString("chan:b") === "tok" && getString("chan:a") === "held");
   check("with every key held it answers 0 and writes nothing", res(r(["EVAL", ACQUIRE_ANY_SCRIPT, 2, "chan:a", "chan:b", "tok2", 150])) === 0 && getString("chan:b") === "tok");
+
+  console.log("EVAL: a reservation (lib/reservation.ts), its receipt and its counters in one script");
+  fresh();
+  r(["SET", "day", "40"]);
+  const taken = res(r(["EVAL", RESERVE_SCRIPT, 3, "receipt", "day", "share", "held", 600, 5, 172800]));
+  check("every counter moves and its total is answered, in the order of the keys", JSON.stringify(taken) === "[45,5]" && getString("day") === "45" && getString("share") === "5", JSON.stringify(taken));
+  check("...the receipt is there, and receipt and counters have their own expiry", getString("receipt") === "held" && res(r(["TTL", "receipt"])) === 600 && res(r(["TTL", "day"])) === 172800 && res(r(["TTL", "share"])) === 172800);
+  check("...and its give-back moves both back, once", [1, 0].every((acted) => res(r(["EVAL", GIVE_BACK_TWO, 3, "receipt", "day", "share", "held", -5])) === acted) && getString("day") === "40" && getString("share") === "0");
+  r(["EVAL", RESERVE_SCRIPT, 2, "receipt", "places", "held", 600, 1]);
+  check("without ARGV[4] a counter is kept for good", getString("places") === "1" && res(r(["TTL", "places"])) === -1);
+  r(["SET", "share", "a word"]);
+  check("a counter that holds no number stops the script there, and what ran before it stays, as in Redis", "error" in r(["EVAL", RESERVE_SCRIPT, 3, "half", "day", "share", "held", 600, 5, 172800]) && getString("half") === "held" && getString("day") === "45" && getString("share") === "a word");
+  check("a reservation without its amount is an error, and leaves no receipt", "error" in r(["EVAL", RESERVE_SCRIPT, 2, "short", "day", "held", 600]) && getString("short") === null);
 
   console.log("EVAL: the script shapes the interpreter must refuse");
   fresh();

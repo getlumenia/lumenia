@@ -188,9 +188,9 @@ export async function listLinks(signer: Signer): Promise<{ provider: Provider; c
  * Begin an OAuth round trip. Returns the URL to send the browser to; the sponsor keeps the state
  * and the PKCE verifier, and the client secret never touches a browser.
  *
- * The browser comes back to `/settings?connected=<ticket>&provider=<p>`, and that ticket is what
- * `finishConnect` turns into an attach. Full-page navigation rather than a popup: popups are
- * unreliable in the in-app webviews a lot of this product's users arrive through.
+ * The browser comes back to `/settings#connected=<ticket>&provider=<p>`; lib/connect-return.ts reads
+ * it and the WaysBackIn card spends it on an attach. Full-page navigation rather than a popup:
+ * popups are unreliable in the in-app webviews a lot of this product's users arrive through.
  */
 export async function startConnect(provider: Provider, address?: string): Promise<string> {
   const res = await post("/identity-start", { provider, address });

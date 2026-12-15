@@ -32,6 +32,8 @@ export interface ClaimLatch {
   state: "attempted" | "taken";
   /** the payout account this device already asked the escrow to pay - the contract's dedupe key */
   payout: string;
+  /** the account /home has since gathered that money into; absent while it is where the escrow paid it */
+  movedTo?: string;
   /** which escrow answered, so a resume signs the same tag it signed the first time */
   link: V2LinkKind;
   /** unix ms */
@@ -62,7 +64,59 @@ export function writeClaimLatch(linkHex: string, latch: ClaimLatch): void {
   }
 }
 
+/** The account the money of a claim is in now: the one the escrow paid, or the one it was gathered into. */
+export function holderOf(latch: ClaimLatch): string {
+  return latch.movedTo ?? latch.payout;
+}
+
 const LATCH_PREFIX = "lumenia.v2claim.";
+
+/** Every latch on this device with its storage key; null for a record that cannot be read. */
+function everyLatch(): [string, ClaimLatch | null][] {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(LATCH_PREFIX)) keys.push(key);
+  }
+  return keys.map((key) => {
+    try {
+      return [key, JSON.parse(localStorage.getItem(key) ?? "null") as ClaimLatch | null];
+    } catch {
+      return [key, null];
+    }
+  });
+}
+
+/** A relayed claim can land for a minute, and a browser's own repeat of one comes two minutes after it. */
+const UNDER_WAY_MS = 10 * 60_000;
+
+/**
+ * The accounts a claim was asked into a short while ago with no answer yet: they may be empty now and
+ * hold the money a moment later. A latch dated ahead of this clock counts too.
+ */
+export function claimsUnderWay(now = Date.now()): string[] {
+  try {
+    return everyLatch().flatMap(([, l]) => (l?.state === "attempted" && typeof l.payout === "string" && now - Number(l.at) < UNDER_WAY_MS ? [l.payout] : []));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * /home has moved the money of a link's account into this phone's own one, closed it and let its key go.
+ * A link that paid it is told as in the account it went to: opened again, such a link used to say that its
+ * money was in an account that had been removed from this phone, and to ask for a backup of it. Money was
+ * there to move, so a claim whose answer was lost is known to have landed too.
+ */
+export function claimGatheredInto(from: string, into: string): void {
+  try {
+    for (const [key, l] of everyLatch()) {
+      if (l && typeof l.payout === "string" && holderOf(l) === from) localStorage.setItem(key, JSON.stringify({ ...l, state: "taken", movedTo: into } satisfies ClaimLatch));
+    }
+  } catch {
+    /* storage blocked: the link's screen stays as careful as it was */
+  }
+}
 
 /**
  * Drop every ATTEMPTED latch on this device. "Leave this device" calls it next to the keystore wipe
@@ -75,18 +129,8 @@ const LATCH_PREFIX = "lumenia.v2claim.";
  */
 export function forgetAttemptedClaims(): number {
   try {
-    const doomed: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith(LATCH_PREFIX)) continue;
-      try {
-        const l = JSON.parse(localStorage.getItem(key) ?? "null") as ClaimLatch | null;
-        if (l?.state !== "taken") doomed.push(key);
-      } catch {
-        doomed.push(key);
-      }
-    }
-    for (const key of doomed) localStorage.removeItem(key);
+    const doomed = everyLatch().filter(([, l]) => l?.state !== "taken");
+    for (const [key] of doomed) localStorage.removeItem(key);
     return doomed.length;
   } catch {
     return 0;

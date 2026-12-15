@@ -54,6 +54,7 @@ import {
   type Transaction,
 } from "@stellar/stellar-sdk";
 import { claimMessageBytes } from "./claim-message.js";
+import { decidesNothing } from "./sponsor-answer.js";
 
 export const CANARY_AMOUNT = "0.01";
 /** 0.01 USDC in stroops (7 decimals). Also the escrow's MIN_DROP_USDC on both networks. */
@@ -64,8 +65,6 @@ const DEPOSIT_INNER_FEE = "2000000";
 const VIEW_FEE = "1000000";
 const DEPOSIT_TIMEOUT_S = 120;
 const VIEW_TIMEOUT_S = 60;
-/** Sponsor answers to /v2-deposit that decide nothing (lumendrop.ts UNDECIDED_DEPOSIT_STATUS). */
-export const UNDECIDED_DEPOSIT_STATUS: ReadonlySet<number> = new Set([202, 408, 500, 502, 504, 522, 524]);
 const TX_HASH = /^[0-9a-f]{64}$/i;
 /** kind 1 = a one-to-one link (TAG_SINGLE in the contract's claim message). */
 const KIND_SINGLE = 1;
@@ -263,7 +262,7 @@ export function depositHashOf(text: string | null): string {
 
 /** Whether a /v2-deposit answer must be settled by reading the escrow (lumendrop.ts depositUndecided). */
 export function depositUndecided(status: number, ok: boolean, text: string | null): boolean {
-  return text === null || UNDECIDED_DEPOSIT_STATUS.has(status) || (ok && depositHashOf(text) === "");
+  return decidesNothing(status, text) || (ok && depositHashOf(text) === "");
 }
 
 /** A relay's "accepted, undecided" reply, or null (lumendrop.ts readRelayReply). */

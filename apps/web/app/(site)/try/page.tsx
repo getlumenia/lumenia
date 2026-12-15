@@ -145,8 +145,8 @@ export default function Demo() {
             <p className="dm-send-p">
               Make a link from a <strong>shared practice balance</strong>, up to five dollars a link, and share it
               any way you like. Whoever opens it gets an account with the money already in it, with the
-              network fee covered. If nobody claims it before it expires, you take it back. Nothing to
-              install, and nothing here is real money.
+              network fee covered. If nobody claims it before it expires, the money goes back to that
+              balance by itself. Nothing to install, and nothing here is real money.
             </p>
             <div className="pg-cta">
               <Link className="pg-btn pg-btn-primary" href="/try/send">
