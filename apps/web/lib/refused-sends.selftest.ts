@@ -359,6 +359,9 @@ async function main(): Promise<void> {
     ok("  ...and none forgets one on a refusal's word", !/if \(kept\.record\) forgetSent\(/.test(send + group));
     ok("each takes its own words back when one lands after all", [send, group, out].every((s) => s.includes("useLandedAfterAll(")));
     ok("  ...and says what stopped a payment in the check's own words", [send, group, out].every((s) => /if \(isEarlierSend\(e\)\) \{\s*setError\(e\.message\);/.test(s)));
+    const shell = source("components/brand/AppShell.tsx");
+    ok("the line is on every screen of the app, the welcome included", /<\/header>\s*<LateSends \/>/.test(shell));
+    ok("an account whose refused send may turn up is not closed by /home", order(source("app/(app)/home/page.tsx"), "sentFrom(other.address).length > 0", "mayStillLand(other.address)", "sweepIntoHome("));
     ok("the cash-out waits for its hook before it posts", /await opts\.onHandedOver\?\.\(/.test(source("lib/payout.ts")));
   }
 

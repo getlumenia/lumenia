@@ -37,6 +37,7 @@ import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { forgetPendingSweep, pendingSweep } from "../../../lib/pending-sweep";
 import { unlockPhase1, removeAccount, isPublished } from "../../../lib/keystore";
 import { sentFrom } from "../../../lib/sent-links";
+import { mayStillLand } from "../../../lib/refused-sends";
 import { settleSenders } from "../../../lib/sent-senders";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
 import { isUnconfirmedSubmit } from "../../../lib/unconfirmed";
@@ -225,6 +226,8 @@ export default function HomePage() {
           // reclaim all pay that account and nobody else, so closing it strands the money for good
           // (lib/sent-links.ts sentFrom). Its balance keeps counting in the total above.
           if (sentFrom(other.address).length > 0) continue;
+          // Nor one whose refused send may turn up after all: it would be such a link then.
+          if (mayStillLand(other.address)) continue;
           /* A sweep of this account the sponsor accepted and never saw decided (its 202, remembered
              by lib/sweep.ts). The key stays until the ledger shows the merge or the sweep's hash
              succeeded, the only evidence the money left; a sweep that can no longer land leaves the
