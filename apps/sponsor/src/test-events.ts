@@ -28,6 +28,7 @@ const check = (n: string, ok: boolean, d = "") => {
 function installFakeKv() {
   const nums = new Map<string, number>();
   const sets = new Map<string, Set<string>>();
+  const marks = new Set<string>();
   /** Every command the module issued, in order, so a test can say what a call did and did not touch. */
   const log: string[][] = [];
   process.env.KV_REST_API_URL = "https://fake-kv.test";
@@ -56,6 +57,10 @@ function installFakeKv() {
         }
         case "SCARD":
           return sets.get(k)?.size ?? 0;
+        case "SET": // only ever with NX here
+          if (marks.has(k)) return null;
+          marks.add(k);
+          return "OK";
         case "SMEMBERS":
           return [...(sets.get(k) ?? [])];
         case "SINTER": {
@@ -190,6 +195,23 @@ await recordEvent({ event: "wallet_funded", cid: "4444444444444444", aid: "44444
 s = (await eventsSummary())!;
 check("a funding event after another value event is", s.funnel.repeat === 3);
 check("repeat is people, not events: three more sends by account 1 change nothing", (await (async () => { for (let i = 0; i < 3; i++) await recordEvent({ event: "send_link_created", cid: "1111111111111111", aid: "1111111111111111" }); return (await eventsSummary())!.funnel.repeat; })()) === 3);
+
+{
+  const beacon = { event: "send_link_created", cid: "5555555555555555", aid: "5555555555555555" };
+  const before = (await eventsSummary())!;
+  await recordEvent({ ...beacon, once: "00000000000000a1" });
+  await recordEvent({ ...beacon, once: "00000000000000a1" }); // the browser's own repeat
+  s = (await eventsSummary())!;
+  check("one link whose message came twice is one link, and no second action", s.totals.send_link_created === before.totals.send_link_created + 1 && s.funnel.repeat === before.funnel.repeat, `${s.totals.send_link_created}, repeat ${s.funnel.repeat}`);
+  const mark = kv.log.find((c) => c[0] === "SET" && c[1] === "ev:testnet:once:00000000000000a1");
+  check("the number that says so is kept ten minutes", mark?.slice(2).join(" ") === "1 NX EX 600", mark?.join(" "));
+  await recordEvent({ ...beacon, once: "00000000000000a2" });
+  s = (await eventsSummary())!;
+  check("a second link by the same person, whose message differs in that number alone, is a second action", s.totals.send_link_created === before.totals.send_link_created + 2 && s.funnel.repeat === before.funnel.repeat + 1);
+  const commands = kv.log.length;
+  await recordEvent({ ...beacon, once: "not a number" });
+  check("a message without one, from an older page, is counted as ever", kv.log.length > commands && !kv.log.slice(commands).some((c) => c[0] === "SET") && (await eventsSummary())!.totals.send_link_created === before.totals.send_link_created + 3);
+}
 
 console.log("\n[13] the SEEDED cohort is counted apart, and organic is the subtraction");
 const beforeSeeded = (await eventsSummary())!;

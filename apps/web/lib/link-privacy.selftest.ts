@@ -535,8 +535,10 @@ async function sectionB() {
 
     ok(`${fired.length} allowlisted events made ${fired.length} bodies, and an event off the allowlist made none`, bodies.length === fired.length, `${bodies.length} bodies`);
     const parsed = bodies.map((b) => ({ ...b, json: JSON.parse(b.body) as Record<string, unknown> }));
-    const allowed = new Set(["event", "cid", "aid", "seeded", "dur", "src"]);
-    ok("every body's keys are a subset of event, cid, aid, seeded, dur and src", parsed.every((p) => Object.keys(p.json).every((key) => allowed.has(key))), parsed.map((p) => Object.keys(p.json).join("+")).join(" "));
+    const allowed = new Set(["event", "cid", "aid", "seeded", "dur", "src", "once"]);
+    const onces = parsed.filter((p) => p.json.src !== "ext").map((p) => String(p.json.once));
+    ok("a website message carries 16 random hex characters, never the same twice, and an extension's carries none", onces.length > 0 && onces.every((o) => /^[0-9a-f]{16}$/.test(o)) && new Set(onces).size === onces.length && parsed.every((p) => p.json.src !== "ext" || !("once" in p.json)));
+    ok("every body's keys are a subset of event, cid, aid, seeded, dur, src and once", parsed.every((p) => Object.keys(p.json).every((key) => allowed.has(key))), parsed.map((p) => Object.keys(p.json).join("+")).join(" "));
     ok("  ...and `event` is the event that was fired", parsed.every((p) => p.json.event === p.event));
     ok(
       "the ids are 16 hex characters of a hash: never the raw id, never a piece of it",

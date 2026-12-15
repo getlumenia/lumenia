@@ -1471,7 +1471,7 @@ async function main() {
     fetched.length = 0;
     await events.sendEvent("claim_opened", "abc", undefined, { net: EXT_NET });
     const noSrc = JSON.parse(String(fetched[0]?.init.body ?? "{}")) as Record<string, unknown>;
-    ok("without src the body has no src", fetched.length === 1 && !("src" in noSrc) && Object.keys(noSrc).sort().join(",") === "cid,event");
+    ok("without src the body has no src", fetched.length === 1 && !("src" in noSrc) && Object.keys(noSrc).sort().join(",") === "cid,event,once");
     fetched.length = 0;
     await events.sendEvent("claim_opened", "abc", undefined, { net: EXT_NET, src: "web" as unknown as "ext" });
     ok("  ...and nothing but the literal ext is ever sent as src", !("src" in (JSON.parse(String(fetched[0]?.init.body ?? "{}")) as object)));
@@ -1530,7 +1530,8 @@ async function main() {
     ok("  ...with the byte-identical body the worker path sends", (await beacons[0]!.data.text()) === body1);
     beacons.length = 0;
     await events.sendEvent("claim_opened", "abc", undefined, { net: EXT_NET });
-    ok("  ...and without src it is the body it has always been", (await beacons[0]!.data.text()) === JSON.stringify({ event: "claim_opened", cid: noSrc.cid }));
+    const website = JSON.parse(await beacons[0]!.data.text()) as Record<string, unknown>;
+    ok("  ...and without src it is the event, the hash, and the number that keeps one message one count", Object.keys(website).join() === "event,cid,once" && website.event === "claim_opened" && website.cid === noSrc.cid && /^[0-9a-f]{16}$/.test(String(website.once)));
 
     // A PAGE without sendBeacon is a browser where it was switched off on purpose (Firefox's
     // beacon.enabled=false). That opt-out stands: the worker's fetch road is not taken from a page.

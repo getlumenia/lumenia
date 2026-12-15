@@ -146,6 +146,10 @@ export async function sendEvent(event: string, claimId: string, account?: string
     if (!beacon && !(worker && typeof fetch === "function")) return;
     const cid = await hashId(claimId);
     const aid = account ? await hashId(account) : undefined;
+    /* New for every message, so a browser that sends one twice by itself (Chromium 160 repeats a beacon
+       whose connection died) is counted once. It names nothing: two messages never share one. The
+       extension's counters are described without it (/privacy), so its messages go without it. */
+    const once = opts.src === "ext" ? undefined : Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
     const dur = typeof opts.durationS === "number" && Number.isFinite(opts.durationS) && opts.durationS >= 0 ? Math.floor(opts.durationS) : undefined;
     const body = JSON.stringify({
       event,
@@ -153,7 +157,7 @@ export async function sendEvent(event: string, claimId: string, account?: string
       ...(aid ? { aid } : {}),
       ...(opts.seeded ? { seeded: 1 } : {}),
       ...(dur !== undefined ? { dur } : {}),
-      ...(opts.src === "ext" ? { src: "ext" } : {}),
+      ...(opts.src === "ext" ? { src: "ext" } : { once }),
     }); // NEVER url / fragment (C2)
     const url = `${sponsorUrl(opts.net)}/events`;
     if (beacon) {

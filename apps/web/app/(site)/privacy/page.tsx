@@ -291,8 +291,9 @@ export default function Privacy() {
             <li>
               <strong>Counters:</strong> a few named events, such as &quot;claim succeeded&quot; or
               &quot;link created&quot;. Each carries short one-way hashes (SHA-256, cut to 8 bytes, made
-              on your device) of the link, account or request involved, and the public markers above
-              (team-funded, made in the extension). A finished claim also sends how many seconds it took,
+              on your device) of the link, account or request involved, the public markers above
+              (team-funded, made in the extension), and from this website a random number that is new
+              every time, kept ten minutes so that one message is counted once. A finished claim also sends how many seconds it took,
               which we keep only as a rough band. Never a web address, and never a link&apos;s key. A
               hash is no disguise from someone who already knows the address: they can compute the same
               hash. Daily counts are kept for 180 days. All-time totals, and the sets of hashed accounts
