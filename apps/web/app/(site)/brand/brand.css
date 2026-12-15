@@ -112,11 +112,12 @@
   .br-open-words { grid-template-columns: 1fr }
   .br-wall {
     grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: clamp(104px, 27vw, 210px);
-    grid-template-areas: "m m m w w w" "m m m s s s" "m m m s s s" "t t t s s s" "a a a c c c" "p p p p p p" "p p p p p p" "i i i i i i";
+    grid-template-areas: "m m m w w w" "m m m s s s" "t t t s s s" "a a a s s s" "c c c c c c" "p p p p p p" "p p p p p p" "i i i i i i";
   }
   .br-tile-m .mascot-frame { height: clamp(150px, 48vw, 410px) }
   .br-tile-s img { width: 78% }
 }
+@media (min-width: 561px) and (max-width: 660px) { .br-tile-a img { width: min(32%, 120px) } }
 /* On a phone the messenger has a row of its own, and a label would cover the small tiles, so there it is
    only read aloud. */
 @media (max-width: 560px) {
