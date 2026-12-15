@@ -18,6 +18,7 @@
  * [6] a late repeat, which a browser can send by itself: never a refusal, whatever the reason.
  * [7] the first post itself: what became of it here is its answer, whatever is left of its mark.
  * [8] a transaction the ledger included and FAILED: refused once, and no copy of it costs anything.
+ * [9] somebody else's transaction, signed by a stranger who names themselves: no mark under its hash.
  *
  * RUN: pnpm --filter @lumenia/sponsor test:client-signed
  */
@@ -43,7 +44,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { feeDayKey, isPublicRefusal } from "./lib/caps.js";
-import { NOT_SIGNED, TOO_LATE, refuseUnsigned, refuseUnsignedEnvelope, signedBy } from "./lib/client-signed.js";
+import { NOT_ITS_OWN, NOT_SIGNED, TOO_LATE, refuseUnsigned, refuseUnsignedEnvelope, signedBy } from "./lib/client-signed.js";
 import { makeConfig } from "./lib/config.js";
 import { feebumpHandler } from "./lib/feebump.js";
 import { resetHaltCache } from "./lib/kill-switch.js";
@@ -179,6 +180,8 @@ function checkItself(): void {
     errorOf(() => refuseUnsignedEnvelope(onTestnet, Networks.PUBLIC, wallet.publicKey()))?.message === NOT_SIGNED &&
       errorOf(() => refuseUnsignedEnvelope(onTestnet, Networks.TESTNET, wallet.publicKey())) === null,
   );
+  const foreign = errorOf(() => refuseUnsignedEnvelope(signed(build(merge()), wallet, stranger).toXDR(), Networks.TESTNET, stranger.publicKey()));
+  check("a transaction of one account is not another one's, whoever signed it as well", foreign?.message === NOT_ITS_OWN && isPublicRefusal(foreign), foreign?.message);
   const bump = TransactionBuilder.buildFeeBumpTransaction(sponsor, "200", signed(build(merge()), wallet), Networks.TESTNET);
   const refusedBump = errorOf(() => refuseUnsignedEnvelope(bump.toXDR(), Networks.TESTNET, wallet.publicKey()));
   check("a fee bump is refused in words that say what to send", refusedBump?.message === "send the signed transaction itself, not a fee bump" && isPublicRefusal(refusedBump));
@@ -655,6 +658,45 @@ async function failedOnLedger(): Promise<void> {
   }
 }
 
+/** A hash covers no signature, so a transaction somebody is about to send can be signed and posted before them. */
+async function strangersMark(): Promise<void> {
+  console.log("[9] a stranger cannot leave a mark under somebody else's transaction");
+  const ledger = await localLedger();
+  const quiet = { error: console.error, warn: console.warn };
+  console.error = console.warn = () => {};
+  try {
+    const { store } = installStore();
+    onMainnetPilot(ledger.settings);
+    const me = wallet.publicKey();
+    const pay = (destination: string) => Operation.payment({ destination, asset: USDC, amount: "1", source: me });
+    const each: Array<[path: string, ops: xdr.Operation[], fee?: string]> = [
+      ["/feebump", [Operation.claimClaimableBalance({ balanceId: BALANCE_ID })]],
+      ["/payout", [pay(exchange)]],
+      ["/sweep", [pay(home), Operation.changeTrust({ asset: USDC, limit: "0", source: me }), Operation.accountMerge({ destination: home, source: me })]],
+      ["/v2-reclaim", [new Contract(ESCROW).call("reclaim", key(wallet), link())], "1000000"],
+    ];
+    const wrong: string[] = [];
+    const turnedAway: string[] = [];
+    for (const [i, [path, ops, fee]] of each.entries()) {
+      const tx = () => build(ops, { network: Networks.PUBLIC, sequence: String(800 + i), fee, maxTime: now() + 170 });
+      const guessed = tx();
+      const s = stranger.publicKey();
+      const theirs = { senderPublicKey: s, recipientPublicKey: s, balanceId: BALANCE_ID, throwawayPublicKey: s, homePublicKey: home, destination: exchange, amount: "1" };
+      const early = await postBody(path, JSON.stringify({ xdr: signed(guessed, stranger).toXDR(), ...(path === "/sweep" ? { ...theirs, balanceId: undefined } : theirs) }));
+      const left = store.has(`posted:mainnet:${guessed.hash().toString("hex")}`);
+      if (early.status !== 400 || early.error !== NOT_ITS_OWN || left) wrong.push(`${path}: ${early.status} ${early.error}, mark ${left}`);
+      const own = await post(path, signed(TransactionBuilder.fromXDR(build(ops, { network: Networks.PUBLIC, sequence: String(800 + i), fee, maxTime: Number(guessed.timeBounds!.maxTime) }).toXDR(), Networks.PUBLIC) as Transaction, wallet));
+      // The escrow's simulation says no here, so a take-back ends as a refusal of its own: what it must not be is a copy.
+      if (own.status !== (path === "/v2-reclaim" ? 400 : 200)) turnedAway.push(`${path}: ${own.status} ${own.error}`);
+    }
+    check("on all four ways out, a stranger who signed it is told whose it is, and leaves nothing", wrong.length === 0, wrong.join(" | "));
+    check("and the account's own first post of the very same bytes is a first post", turnedAway.length === 0, turnedAway.join(" | "));
+  } finally {
+    Object.assign(console, quiet);
+    ledger.close();
+  }
+}
+
 /** The mark by itself, for the outcomes the routes above do not reach. */
 async function theMark(): Promise<void> {
   console.log("[5] the mark belongs to the post that left it");
@@ -748,6 +790,7 @@ async function main(): Promise<void> {
   await lateRepeats();
   await firstPosts();
   await failedOnLedger();
+  await strangersMark();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }

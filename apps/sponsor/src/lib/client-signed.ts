@@ -18,6 +18,7 @@ import { Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { PublicRefusal } from "./caps.js";
 
 export const NOT_SIGNED = "that transaction is not signed by the account it names";
+export const NOT_ITS_OWN = "that transaction belongs to another account than the one it names";
 export const TOO_LATE = "that transaction has expired; build and sign it again";
 
 export function signedBy(tx: Transaction, account: string): boolean {
@@ -37,12 +38,18 @@ export function refuseUnsigned(tx: Transaction, account: string, now = Date.now(
 }
 
 /**
- * The same check on the envelope itself, for a route that reserves a place before its handler has
- * read the transaction (worker.ts, the two pilot-gated deposits). Returns the transaction it read.
+ * The same check on the envelope itself, for a route that leaves the transaction's mark before its
+ * handler has read it (worker.ts, signedOnce). Returns the transaction it read.
+ *
+ * It has to be the account's OWN transaction, not only one that the account signed. A hash covers no
+ * signature, so a stranger could build the claim somebody is about to send (its sequence number, its
+ * balance and its second are guessable), sign it with a key of their own and name themselves: the mark
+ * would lie under the owner's hash, and the owner's first post would be taken for a copy.
  */
 export function refuseUnsignedEnvelope(envelope: string, networkPassphrase: string, account: string): Transaction {
   const tx = TransactionBuilder.fromXDR(envelope, networkPassphrase);
   if (!(tx instanceof Transaction)) throw new PublicRefusal("send the signed transaction itself, not a fee bump");
+  if (tx.source !== account) throw new PublicRefusal(NOT_ITS_OWN);
   refuseUnsigned(tx, account);
   return tx;
 }
