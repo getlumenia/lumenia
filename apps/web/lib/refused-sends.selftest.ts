@@ -254,6 +254,41 @@ async function main(): Promise<void> {
     ok("  ...and the try itself is not taken for its own rival", readRefused(T).some((e) => e.signed.innerHash === hex(1)));
     confirmSend("nothing-here");
     ok("confirming a record that was never kept changes nothing", !("nothing-here" in readSentRecords()));
+
+    /* An undecided payment, and "start a new one anyway": the person chose that not knowing, and by now the ledger knows. */
+    const undecided = (): string => {
+      clean();
+      const id = payIdOf(facts(1));
+      saveSent(id, payRecord(1, "req-1"));
+      return id;
+    };
+    let id = undecided();
+    ok("an undecided payment and the same number: nobody is asked", (await outcome(clearToPost(next(1), never.look, T))) === null);
+    const since = await outcome(clearToPost(next(2), ledger("landed").look, T));
+    await new Promise((r) => setTimeout(r, 10));
+    ok("a higher number, and it has landed since: the new one is stopped once, and the first is confirmed", isEarlierSend(since) && since.message === w.stopped("$5.00") && readSentRecords()[id]?.phase === "confirmed" && beacons.length === 1 && (await outcome(clearToPost(next(2), never.look, T))) === null, since?.message);
+    id = undecided();
+    ok("  ...it can never land: it is let go and the new one passes", (await outcome(clearToPost(next(2), ledger("failed").look, T))) === null && !(id in readSentRecords()));
+    id = undecided();
+    ok("  ...nobody can say: the person was told and chose, so it passes", (await outcome(clearToPost(next(2), ledger("unknown").look, T))) === null && readSentRecords()[id]?.phase === "submitted");
+
+    clean();
+    for (const n of [1, 2, 3, 4, 5]) refusedLink(n);
+    let open = 0;
+    let most = 0;
+    const slow = async () => {
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 20));
+      open--;
+      return "pending" as const;
+    };
+    const began = Date.now();
+    const passed5 = await outcome(clearToPost(next(0, OTHER), slow, T));
+    ok("five refused payments of another account are asked about at once, not in a row", passed5 === null && most === 5 && Date.now() - began < 90, `${most} at once, ${Date.now() - began} ms`);
+    const silent = () => new Promise<SubmitOutcome>(() => {});
+    const waited = await outcome(clearToPost(next(0, OTHER), silent, T, 30));
+    const own = await outcome(clearToPost(next(9), silent, T, 30));
+    ok("a ledger that never answers holds a signed payment for a moment only, and then counts as no answer", waited === null && isEarlierSend(own) && own.message === w.unread);
     ok("only these errors are taken for it", !isEarlierSend(new Error("couldn't reach the sponsor")) && !isEarlierSend(null) && !isEarlierSend("x"));
     const words = [w.title("$5.00"), w.toPerson("$5.00", "Mehmet"), w.line, w.see, w.ok, w.stopped("$5.00"), w.unread];
     ok("the words are for a person: no machinery in any of them", words.every((s) => s.length > 0 && !/\b(wallet|crypto|usdc|stellar|blockchain|gas|on-chain|ledger|escrow|contract|transaction|sequence)\b/i.test(s) && !/[–—‘’“”]/.test(s)), words.join(" | "));

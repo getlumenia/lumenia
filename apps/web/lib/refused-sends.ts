@@ -124,8 +124,8 @@ export function acknowledge(innerHash: string): void {
   change((all) => all.filter((e) => e.signed.innerHash !== innerHash));
 }
 
-function ask(e: RefusedSend, look: Look): Promise<SubmitOutcome> {
-  const { innerHash, source, sequence, maxTime } = e.signed;
+function ask(signed: SignedFacts, look: Look): Promise<SubmitOutcome> {
+  const { innerHash, source, sequence, maxTime } = signed;
   return look({ hashes: [innerHash], source, sequence, maxTime }, activeNetwork()).catch(() => "unknown" as const);
 }
 
@@ -165,7 +165,7 @@ function settle(e: RefusedSend, outcome: SubmitOutcome): void {
 /** Ask the ledger about everything here it has not ruled on. Never throws. */
 export async function lookAgain(look: Look = loadSubmitOutcome): Promise<void> {
   if (stored().some((e) => e.at > Date.now())) change((all) => all); // dated anew, so it grows old from here
-  for (const e of readRefused().filter((x) => !x.landed)) settle(e, await ask(e, look));
+  for (const e of readRefused().filter((x) => !x.landed)) settle(e, await ask(e.signed, look));
 }
 
 /** A ledger closes every five seconds or so: by now an early copy has landed, if it was going to. */
@@ -205,38 +205,65 @@ export function isEarlierSend(e: unknown): e is EarlierSendError {
   return (e as { earlierSend?: unknown } | null | undefined)?.earlierSend === true;
 }
 
+/** How long a new payment, signed already and good for two minutes, waits for word about the ones before it. */
+const CHECK_PATIENCE_MS = 15_000;
+
 /**
  * The last check before a new payment is posted, with what was just signed for it. Returns when
- * nothing that was refused can be paid twice by it, and throws EarlierSendError otherwise: nothing
- * has been posted then, and nothing written.
+ * nothing before it can be paid twice by it, and throws EarlierSendError otherwise: nothing has been
+ * posted then, and nothing written.
  *
- * Almost always it returns without asking anybody. A refused payment that has not landed still has
- * its account's next number free, so the new one was signed with the SAME number, and a ledger takes
- * one transaction a number: at most one of the two can ever land. Only a HIGHER number says that the
- * refused one's was used, by it or by something else, and then the ledger is asked which. An answer
- * that cannot be had holds the new payment back, for as long as any undecided send does.
+ * Almost always it returns without asking anybody. A payment that has not landed still has its
+ * account's next number free, so the new one was signed with the SAME number, and a ledger takes one
+ * transaction a number: at most one of the two can ever land. Only a HIGHER number says that the
+ * earlier one's was used, by it or by something else, and then the ledger is asked which.
  *
- * A payment signed by ANOTHER account shares no numbers with it. It is asked about all the same, and
- * only a proven landing holds the new one back: an account that was refused for good, whose owner now
- * pays from a second one, must not wait out the first one's time bound.
+ *   a refused one     an answer that cannot be had holds the new payment back, for as long as any
+ *                     undecided send does: its words were "your money hasn't moved"
+ *   an undecided one  holds nothing back, because the person was told, and chose to pay again. That it
+ *                     has landed since is news all the same, and stops the new one once
+ *   another account's shares no numbers with it. Only a proven landing holds the new one back: an
+ *                     account that was refused for good, whose owner now pays from a second one, must
+ *                     not wait out the first one's time bound
+ *
+ * All of them are asked at once, and nobody is waited for past CHECK_PATIENCE_MS: the new payment is
+ * signed, and one that waited its two minutes away was refused for this phone's clock.
  */
-export async function clearToPost(next: Pick<SignedFacts, "source" | "sequence">, look: Look = loadSubmitOutcome, now = Date.now()): Promise<void> {
+export async function clearToPost(next: Pick<SignedFacts, "source" | "sequence">, look: Look = loadSubmitOutcome, now = Date.now(), patienceMs = CHECK_PATIENCE_MS): Promise<void> {
   const w = copy.lateSends;
-  for (const e of readRefused(now).filter((x) => !x.stopped)) {
-    const sameAccount = e.signed.source === next.source;
-    let outcome: SubmitOutcome = "landed";
-    if (!e.landed) {
-      if (sameAccount && BigInt(next.sequence) <= BigInt(e.signed.sequence)) continue;
-      outcome = await ask(e, look);
-      settle(e, outcome);
-    }
-    if (outcome === "landed") {
-      // Once is enough: whoever presses again after reading this means a second payment.
-      change((all) => all.map((x) => (x.signed.innerHash === e.signed.innerHash ? { ...x, stopped: true as const } : x)));
-      throw new EarlierSendError(w.stopped(formatUsd(e.amount)));
-    }
-    if (outcome !== "failed" && sameAccount && now - e.at < UNCONFIRMED_SEND_WINDOW_MS) throw new EarlierSendError(w.unread);
+  const usedUp = (s: SignedFacts) => s.source !== next.source || BigInt(next.sequence) > BigInt(s.sequence);
+  const refused = readRefused(now).filter((e) => !e.stopped && (e.landed || usedUp(e.signed)));
+  const undecided = Object.entries(readSentRecords()).flatMap(([id, rec]) => (rec?.phase === "submitted" && rec.signed && usedUp(rec.signed) ? [{ id, rec, signed: rec.signed }] : []));
+  if (refused.length + undecided.length === 0) return;
+
+  const asked = async (signed: SignedFacts): Promise<SubmitOutcome> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<SubmitOutcome>((r) => (timer = setTimeout(() => r("unknown"), patienceMs)));
+    return Promise.race([ask(signed, look), late]).finally(() => clearTimeout(timer));
+  };
+  const [ofRefused, ofUndecided] = await Promise.all([
+    Promise.all(refused.map((e) => (e.landed ? ("landed" as const) : asked(e.signed)))),
+    Promise.all(undecided.map((u) => asked(u.signed))),
+  ]);
+
+  let news: string | null = null;
+  undecided.forEach(({ id, rec }, i) => {
+    if (ofUndecided[i] === "failed") forgetSent(id);
+    if (ofUndecided[i] !== "landed") return;
+    confirmSend(id, rec);
+    if (rec.nonce) void sendEvent("request_paid", rec.nonce);
+    news ??= rec.amount;
+  });
+  refused.forEach((e, i) => void (e.landed || settle(e, ofRefused[i]!)));
+  if (news === null) {
+    const landed = refused.find((_, i) => ofRefused[i] === "landed");
+    // Once is enough: whoever presses again after reading this means a second payment.
+    if (landed) change((all) => all.map((x) => (x.signed.innerHash === landed.signed.innerHash ? { ...x, stopped: true as const } : x)));
+    news = landed?.amount ?? null;
   }
+  if (news !== null) throw new EarlierSendError(w.stopped(formatUsd(news)));
+  const unread = refused.some((e, i) => ofRefused[i] !== "failed" && e.signed.source === next.source && now - e.at < UNCONFIRMED_SEND_WINDOW_MS);
+  if (unread) throw new EarlierSendError(w.unread);
 }
 
 /** Whether a refused send of `address` may still turn up: the account must then stay open for its return. */
