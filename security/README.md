@@ -132,12 +132,18 @@ which file.
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `d1409c56` (tag `5972b70`), deployed 2026-12-15 16:50:24 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
+| Sponsor Worker | version `a34fc434` (tag `46afaf4`), deployed 2026-12-15 19:39:46 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (tag `c961c69`), from 2026-10-10 |
 | Sponsor signer | environment hot key | environment hot key |
 
-**Mainnet lags this package.** Mainnet runs 0.2.0, and its Worker runs the 2026-10-10 build without
-the 2026-11-10 fixes. THREAT_MODEL.md and MONITORING_PLAN.md say, row by row, where mainnet differs.
-REMEDIATION_LOG.md, PK-10, tracks the Worker deploy.
+**The mainnet escrow lags this package.** It runs 0.2.0: the code can be changed with no notice, the
+contract holds no limits, and a link nobody claims waits until its sender takes it back. The released
+0.3.0 comes first there, then 0.4.0 after a notice of seven days; on 2026-12-15 nothing was proposed.
+THREAT_MODEL.md and MONITORING_PLAN.md say, row by row, where mainnet differs.
+
+**The mainnet Worker does not lag any more.** Both Workers run the same commit since 2026-12-15,
+19:42:07 UTC. Until then mainnet's ran the 2026-10-10 build, without the 2026-11-10 fixes or any later
+one (REMEDIATION_LOG.md, PK-10). Until that evening older versions also went on answering, each at an
+address of its own; that is switched off on both networks (PK-79).
 
 ## How to reproduce
 
@@ -212,7 +218,8 @@ All commands run in `contracts/lumen-drop`:
   threat model names the suite behind each off-chain control.
 - **Nearly every off-chain suite runs in Node, not in Cloudflare's runtime.** Two faults could not show
   there and reached the deployed Workers: what a cancelled request did to the ones after it (PK-21) and
-  what it left undone itself (PK-27), both fixed on testnet. Since 2026-12-14 one suite,
+  what it left undone itself (PK-27), both fixed on testnet on 2026-12-14 and on mainnet with the deploy
+  of 2026-12-15. Since 2026-12-14 one suite,
   `test:cancelled-request`, runs the Worker in a pinned `workerd`. A third could show only from
   Cloudflare's own network (BM-22), and no suite can hold that.
 - **Static analysis of LumenDrop 0.4.0 rests on one scanner.** The fuzzer and OpenZeppelin's
@@ -225,8 +232,9 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
   goes to the chapter lead and to reviewers on request.
-- **Open findings are open.** REMEDIATION_LOG.md has 217 rows: 3 are open, 15 partly fixed, and 14 wait
-  for a step of the owner's. Each of those rows says what is left and why.
+- **Open findings are open.** REMEDIATION_LOG.md has 221 rows: 3 are open, 14 partly fixed, and 12 wait
+  for a step of the owner's. Each of those rows says what is left and why. 28 more are closed on testnet
+  only.
 
 ## Reporting a vulnerability
 
