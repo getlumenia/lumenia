@@ -49,7 +49,7 @@ Workers followed from commit `46afaf4`.
   it: the two uploads, 0.3.0, the proposal of 0.4.0, and 0.4.0 once its notice has run. `sign` takes one
   envelope through both signatures, and `check FILE` says what an envelope does, whose signatures it
   carries and whether it is ready to send. The script has a suite of its own now (`test:mainnet-owner`,
-  63 offline checks against a stand-in ledger).
+  75 offline checks against a stand-in ledger).
 - **The upgrade rehearsal on the two released files.** Downloaded from the releases and checked against
   their pins and attestations, they were walked through on the mainnet escrow's state of 19:19:53 UTC:
   0.3.0 in one step, 0.4.0 proposed, refused one second early and installed at its notice, and the three
