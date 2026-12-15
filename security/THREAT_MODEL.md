@@ -392,7 +392,7 @@ remains.
   origin (`linkOrigin` in `apps/web/lib/lumendrop.ts`, W6).
 - **Spoof.4.R.3** (web): the app cannot be framed (`frame-ancestors 'none'`,
   `X-Frame-Options: DENY`).
-- **Spoof.4.R.4** (web, in this branch): a money request says what it is. A request link is a name and
+- **Spoof.4.R.4** (web, since 2026-12-14): a money request says what it is. A request link is a name and
   an amount in an address, and nobody signs it, so the screen says that anyone can put a name on one
   and to check with that person first, and the title a chat shows names the request, not a person
   (P1-37).
@@ -433,7 +433,7 @@ remains.
   - its operation types, assets and parameters;
   - a trust limit equal to the SDK's maximum;
   - and, before all of these, that it is a plain transaction: an envelope around one is refused
-    (P2-6, in this branch).
+    (P2-6, since 2026-12-14).
 - **Tamper.1.R.2**: the sponsor is never a signer on a user account. Every value operation is
   sourced by the user's own account.
 - **Residual:**
@@ -713,7 +713,7 @@ remains.
   - Errors are logged as their class and a record id, never the URL (W5).
 - **Info.1.R.2** (web, extension): sent links are stored encrypted on the sender's device
   (`apps/web/lib/sent-links.ts`), and the extension keeps sealed copies. In the web client they leave
-  the device together with the account (P1-5, in this branch): until then the next person to use that
+  the device together with the account (P1-5, since 2026-12-14): until then the next person to use that
   browser could open every one of them.
 - **Residual:**
   - A user can paste a full link anywhere that logs it.
@@ -987,7 +987,7 @@ remains.
   - A link and its record are saved before the funding request (P0-1, P0-4).
   - An in-app browser gets a warning and a backup nudge (`apps/web/lib/webview.ts`, W3).
   - Backups are kept as boxes (Info.3).
-- **DoS.11.R.2** (web, in this branch): what a device holds is kept and shown.
+- **DoS.11.R.2** (web, since 2026-12-14): what a device holds is kept and shown.
   - Every save of an account asks the browser to keep the site's storage (P1-21).
   - A new account's record is written when its opening is sent, and dropped when the account never
     opened (P1-42).
