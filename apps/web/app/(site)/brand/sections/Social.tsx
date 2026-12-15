@@ -43,7 +43,7 @@ export function Social() {
     <Section
       id="social"
       title="Ready to post."
-      lead="Each one is drawn at the exact size of the place it is for. Press one to download it. There is no web address on them, so they don't go out of date."
+      lead="Each one is drawn at the exact size of the place it is for. Press one to download it. There is no web address on them: write getlumenia.com in the post beside them. Five say Practice money, which is what everyone can use today."
     >
       <div className="br-posts">
         {ROWS.map((row) => (
