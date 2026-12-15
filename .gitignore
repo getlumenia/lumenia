@@ -221,3 +221,6 @@ docs/
 media/
 external/
 .ds-sync/
+
+# The owner's envelopes on their way to the ledger (ops/mainnet-owner.sh): whoever has a signed one can send it.
+evidence/sow3/mainnet-owner/*.xdr*
