@@ -49,6 +49,7 @@
     "test:soroban-relay": "tsx src/test-soroban-relay.ts",
     "test:client-signed": "tsx src/test-client-signed.ts",
     "test:reservation": "tsx src/test-reservation.ts",
+    "test:same-answer": "tsx src/test-same-answer.ts",
     "test:practice-money": "tsx src/test-practice-money.ts",
     "test:v2-return": "tsx src/test-v2-return.ts",
     "test:return-proof": "tsx src/test-return-proof.ts",

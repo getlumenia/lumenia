@@ -47,6 +47,7 @@ import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
 import { postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
+import { answerBefore, keepAnswer, keepsAnswers, mayHideAnswer } from "./lib/same-answer.js";
 import { checkRateLimit, kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
@@ -435,6 +436,7 @@ const answerUndecided = (hash?: string): Response => json(202, { error: "submit 
  * the halt turned away. A browser repeats a post once.
  */
 const LATE_LOOKS = { ipCap: 30, ipWindowMs: 60_000, accountCap: 0, accountWindowMs: 60_000 };
+const mayLook = (request: Request): boolean => !checkRateLimit(clientIp(request), undefined, LATE_LOOKS, Date.now(), { ipPrefix: "late:" }).limited;
 
 /**
  * The last look at a refusal on one of those routes. A transaction that was posted here before is
@@ -445,13 +447,37 @@ const LATE_LOOKS = { ipCap: 30, ipWindowMs: 60_000, accountCap: 0, accountWindow
  */
 async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
   if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
-  if (checkRateLimit(clientIp(request), undefined, LATE_LOOKS, Date.now(), { ipPrefix: "late:" }).limited) return answer;
+  if (!mayLook(request)) return answer;
   try {
     const { config } = serviceConfigFromEnv();
     const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network);
     return hash ? answerUndecided(hash) : answer;
   } catch {
     return answer; // a body that names no transaction, or a service without its settings
+  }
+}
+
+/**
+ * The same for the requests that work once and carry no transaction: a 200 is kept for the request's own
+ * copy, and a refusal of that copy becomes the answer the first one was given (lib/same-answer.ts).
+ */
+async function unlessAnsweredBefore(request: Request, answer: Response, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  const ours = answer.status === 200 ? keepsAnswers(path) : mayHideAnswer(path, answer.status);
+  if (request.method !== "POST" || !ours) return answer;
+  try {
+    const { config } = serviceConfigFromEnv();
+    const body = await readJson(request);
+    if (answer.status === 200) {
+      const kept = keepAnswer(config.network, path, body, await answer.clone().json());
+      if (ctx?.waitUntil) ctx.waitUntil(kept);
+      else await kept;
+      return answer;
+    }
+    const before = mayLook(request) ? await answerBefore(config.network, path, body) : null;
+    return before ? json(200, before) : answer;
+  } catch {
+    return answer;
   }
 }
 
@@ -1013,6 +1039,7 @@ const handlers = {
           try {
             const text = await readCapped(request);
             body = text ? (JSON.parse(text) as unknown) : undefined;
+            if (body && typeof body === "object" && !Array.isArray(body)) bodies.set(request, body as Record<string, unknown>);
           } catch (e) {
             if (e instanceof BodyTooLarge) throw e;
             body = undefined; // not JSON: the handler answers 400 bad_request and logs it
@@ -2054,7 +2081,7 @@ export default {
    * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    const answered = async () => unlessPostedBefore(request, await handlers.fetch(request, env, ctx));
+    const answered = async () => unlessAnsweredBefore(request, await unlessPostedBefore(request, await handlers.fetch(request, env, ctx)), ctx);
     const work = withSubrequestMeter(answered).finally(() => flushLatencyAfter(ctx));
     ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
     return work;
