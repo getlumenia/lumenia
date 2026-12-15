@@ -31,7 +31,7 @@ import { TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import { PublicRefusal } from "./caps.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { SubmitUnconfirmedError, isFailedOnLedger, isSubmitUnconfirmed } from "./stellar.js";
-import { storeCommand, takeBackInStore, type StoreConn } from "./store-command.js";
+import { storeCommand, storeCommands, takeBackInStore, type StoreConn } from "./store-command.js";
 
 const STORE = "posted-transaction store";
 /** Two days: longer than a device keeps a request it could not finish. Our own clients' transactions end within three minutes. */
@@ -55,15 +55,22 @@ const FORGET = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call(
 
 const markKey = (network: string, hash: string): string => `posted:${network}:${hash}`;
 
-/** Leave the mark. False only when it is certain that another post left one before. */
+/**
+ * Leave the mark. False only when it is certain that another post left one before.
+ *
+ * A lost answer does not say whether the mark was left, so it is left once more, and what is there
+ * after that says whose it is. Only that read is believed, never the second SET's own answer: when the
+ * first one was slow and not lost, it may arrive just before the second, which then finds a mark there
+ * and would call this post a copy of itself.
+ */
 async function mark(kv: StoreConn, key: string, value: string): Promise<boolean> {
+  const leave = ["SET", key, value, "NX", "EX", REMEMBER_SECONDS];
   try {
-    return (await storeCommand(kv, ["SET", key, value, "NX", "EX", REMEMBER_SECONDS], STORE)) === "OK";
+    return (await storeCommand(kv, leave, STORE)) === "OK";
   } catch (e) {
     console.warn(`[posted-once] the mark was not answered: ${(e as Error).message}`);
   }
-  // The answer was lost, which does not say that the mark was: what is there now settles whose it is.
-  const held = await storeCommand(kv, ["GET", key], STORE).catch(() => null);
+  const held = await storeCommands(kv, [leave, ["GET", key]], STORE).then((answers) => answers[1], () => null);
   return held === null || held === value;
 }
 

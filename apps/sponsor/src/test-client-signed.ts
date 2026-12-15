@@ -95,9 +95,10 @@ function installStore(failing: () => string | null = () => null, losing: () => s
     if (!String(input).startsWith("https://store.test/pipeline")) throw new Error(`unexpected request to ${String(input)}`);
     const commands = JSON.parse(String(init?.body)) as string[][];
     log.push(...commands);
-    if (commands.some((c) => named(c) === failing())) return new Response("down", { status: 500 });
+    const meets = (one: string | null) => commands.some((c) => named(c) === one);
+    if (meets(failing())) return new Response("down", { status: 500 });
     const rows = commands.map(run);
-    if (commands.some((c) => named(c) === losing())) return new Response("lost", { status: 500 });
+    if (meets(losing())) return new Response("lost", { status: 500 });
     return new Response(JSON.stringify(rows), { headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   return { store, log };
@@ -747,9 +748,10 @@ async function theMark(): Promise<void> {
   console.log("[5] the mark belongs to the post that left it");
   let failing: string | null = null;
   let losing: string | null = null;
+  // "the first SET" stands for one request only.
   const { store, log } = installStore(
-    () => failing,
-    () => losing,
+    () => (failing === "the first SET" ? ((failing = null), "SET") : failing),
+    () => (losing === "the first SET" ? ((losing = null), "SET") : losing),
   );
   const warn = console.warn;
   console.warn = () => {};
@@ -787,11 +789,22 @@ async function theMark(): Promise<void> {
     check("a mark whose answer was lost is still this post's: the transaction goes on, once", (await run(landed)).kept);
     const refused = await run(() => Promise.reject(new Error("the pilot's list could not be read")));
     check("and a refusal takes it back, so the same bytes may be posted again", !refused.kept && refused.said === "the pilot's list could not be read");
+    losing = "the first SET";
+    const lostOnce = await run(landed);
+    check("lost once, it is asked about once: two requests, and the mark is there", lostOnce.kept && lostOnce.said === "no error" && log.map((c) => c[0]).join() === "SET,SET,GET", log.map((c) => c[0]).join());
     store.clear();
     store.set(markKey, "somebody else's");
+    losing = "the first SET";
     const copied = await messageOf(() => postedOnce(tx, "testnet", landed));
     check("with another post's mark there, the lost answer reads as what it is: a copy", /posted here before/.test(copied) && store.get(markKey) === "somebody else's", copied);
     losing = null;
+
+    // The first SET never ran: a send that went on without a mark was a new send again for whoever posted it next.
+    failing = "the first SET";
+    const unmarked = await run(landed);
+    const again = await messageOf(() => postedOnce(tx, "testnet", landed));
+    check("a mark the store did not take the first time is left the second time, and a copy meets it", unmarked.kept && unmarked.said === "no error" && /posted here before/.test(again), `${unmarked.said}, ${again}`);
+    failing = null;
 
     let evals = 0;
     store.clear();
