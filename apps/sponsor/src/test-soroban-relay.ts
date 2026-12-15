@@ -1659,6 +1659,28 @@ async function main() {
     }
     check("a claim refused, never queued or failed on the ledger frees it at once", kv.locksTaken() === 5 && ![...kv.locks.keys()].some((k) => k.endsWith(refused.linkHex)), `${kv.locksTaken()} locks taken`);
 
+    // The browser's own repeat, or a tap after a lost answer: by then the escrow has paid the first one.
+    kv.reset();
+    for (const [method, refusal] of [["claim", "HostError: Error(Contract, #3)"], ["claim_share", "HostError: Error(Contract, #7)"], ["claim", "HostError: Error(Contract, #9)"]] as const) {
+      const paid = signedClaim(Keypair.random(), mine, method);
+      const won = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, depsFor({ get: ["SUCCESS"] }).deps));
+      const refusing = depsFor({ sim: { error: refusal } });
+      const repeat = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, paid, undefined, refusing.deps));
+      const word = `${method}, ${refusal.slice(-3, -1)}`;
+      check(`${word}: the repeat of a claim that paid is answered with its transaction, and sends nothing`, won.returned?.confirmed === true && repeat.returned?.confirmed === false && repeat.hash === won.hash && refusing.calls.send === 0, repeat.message);
+      const stranger = signedClaim(Keypair.random(), theirs, method);
+      const foreign = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, { ...stranger, linkHex: paid.linkHex }, undefined, depsFor({ sim: { error: refusal } }).deps));
+      check(`${word}: whoever did not sign with the link's key hears the refusal, and no hash`, !foreign.returned && foreign.hash === undefined && foreign.message.length > 0, foreign.message);
+    }
+    {
+      const link = Keypair.random();
+      await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(link, mine), undefined, depsFor({ get: ["SUCCESS"] }).deps));
+      const rival = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(link, theirs), undefined, depsFor({ sim: { error: "HostError: Error(Contract, #3)" } }).deps));
+      check("another payout on the same link hears that it was claimed, and is never shown the other one's transaction", !rival.returned && rival.hash === undefined && /#3/.test(rival.message), rival.message);
+      const never = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(Keypair.random(), mine), undefined, depsFor({ sim: { error: "HostError: Error(Contract, #3)" } }).deps));
+      check("a claim nobody sent before is refused as ever", !never.returned && /#3/.test(never.message), never.message);
+    }
+
     globalThis.fetch = (async () => {
       throw new TypeError("fetch failed");
     }) as typeof fetch;

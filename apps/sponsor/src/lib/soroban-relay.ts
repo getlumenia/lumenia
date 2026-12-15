@@ -712,6 +712,10 @@ export async function relayClaimHandler(
     const sim = await server.simulateTransaction(tx);
     // The first line only: the rest is the event log, which carries the payout address in full.
     if (rpc.Api.isSimulationError(sim)) {
+      // The escrow refuses a claim that it has paid. A repeat of that claim is answered with the
+      // transaction that paid it (lib/claim-lock.ts), never with a refusal of the person who has it.
+      const before = await turn.sentBefore();
+      if (before) return { hash: before, confirmed: false };
       const head = simErrorHead(sim.error);
       if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(head)) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
       /* A pot's refusal is the same answer before a fee as after one, so it goes out under the same
