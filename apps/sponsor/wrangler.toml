@@ -75,6 +75,13 @@ MAX_DAY_ACCOUNTS_PER_SOURCE = "120"
 # default made explicit; mainnet declares its own, tight value below. The per-sender escrow cap
 # (MAX_DAY_USDC_PER_SENDER) is left unset here on purpose: unset, it equals MAX_DAY_USDC.
 MAX_DAY_FEE_XLM = "2000"
+# Mails one Worker's routes may send in a UTC day (lib/mail-budget.ts). Each Worker counts its own and both
+# send with one key, whose free tier is a hundred a day for the two together: at 40 each, twenty stay for
+# the watchdog's pages. The code's default of 80 is right for a Worker that has the key to itself.
+MAIL_DAY_CAP_TOTAL = "40"
+# The second watcher's canary on this network: two accounts it moves one cent between, twice a day. Public
+# keys; their transfers are a probe and stay out of every usage number (lib/canary-accounts.ts).
+CANARY_ACCOUNTS = "GC6S6M5NNN72FSYCCF4NHTDOHQGNIEXYJFHP3FY7QYOCY7ETYG5IWHY2,GAPNFV3H4HXAMGR35BFBJZDKTMUZMDVYZGUBBSK7VDCM3TXPAS7U5BLH"
 # Watchdog: alert when the sponsor's float drops under this many XLM (see lib/watchdog.ts).
 SPONSOR_MIN_XLM = "50"
 # Watchdog: page when fewer than this many recipients can still be onboarded (1.5 XLM each: two
@@ -265,6 +272,8 @@ MAX_DAY_USDC_PER_SENDER = "25"
 # roughly 26-35 relays in flight at once, and several hundred settled ones a day. The owner may
 # change the number, never the shape (the count stays at or above the real spend).
 MAX_DAY_FEE_XLM = "15"
+# Half of what the two Workers' shared mail key may send in a day without its reserve; see [vars] above.
+MAIL_DAY_CAP_TOTAL = "40"
 # Group links are OPEN on mainnet (owner decision, 2026-09-20) and this is the bound that makes it
 # safe: the $5 per-transfer cap above already binds the whole POT, and this binds how many ways it
 # is cut, which is what the sponsor actually pays for at ~1.5 XLM of reserve per share claimed. Six
