@@ -115,6 +115,25 @@ function typedKind(kind: MemoKind | undefined): TypedMemoKind {
 
 type Step = "form" | "review" | "done";
 
+/** The undecided payment this device keeps, whichever tab handed it over; null when there is none, or storage is blocked. */
+function heldPayment(): PendingPayout | null {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_KEY()) ?? "null") as PendingPayout | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Let go of the one that was settled, and never of another tab's: that record is all there is to ask the ledger by. */
+function letGo(hash: string | undefined): void {
+  if (!hash || heldPayment()?.hash !== hash) return;
+  try {
+    localStorage.removeItem(PENDING_KEY());
+  } catch {
+    /* storage blocked: nothing was written to remove */
+  }
+}
+
 export default function SendOutPage() {
   const { status, account, getSigner, unlocked } = useWallet();
   const router = useRouter();
@@ -168,17 +187,12 @@ export default function SendOutPage() {
   useEffect(() => {
     // Read first, and on its own: an undecided payment has to reach the screen even if the draft
     // below is unreadable.
-    try {
-      const held = localStorage.getItem(PENDING_KEY());
-      if (held) {
-        const record = JSON.parse(held) as PendingPayout;
-        setPending(record);
-        // A held payment with a hash can be settled by the ledger. Ask straight away: most
-        // reloads land here seconds after the hand-over, when the answer is already on record.
-        void settlePending(record);
-      }
-    } catch {
-      /* storage blocked — nothing to restore */
+    const record = heldPayment();
+    if (record) {
+      setPending(record);
+      // A held payment with a hash can be settled by the ledger. Ask straight away: most
+      // reloads land here seconds after the hand-over, when the answer is already on record.
+      void settlePending(record);
     }
     try {
       const draft = sessionStorage.getItem(DRAFT_KEY());
@@ -371,11 +385,7 @@ export default function SendOutPage() {
     try {
       const verdict = await payoutVerdict({ hash: held.hash, retrySafeAfter: held.retrySafeAfter, source: held.source, sequence: held.sequence });
       const clear = () => {
-        try {
-          localStorage.removeItem(PENDING_KEY());
-        } catch {
-          /* nothing to clear */
-        }
+        letGo(held.hash);
         setPending(null);
       };
       if (verdict === "confirmed") {
@@ -405,6 +415,12 @@ export default function SendOutPage() {
 
   async function confirm() {
     if (!destination || sending.current) return;
+    // Handed over and undecided, by this tab or another one: back to that payment, never a second one.
+    const held = heldPayment();
+    if (held) {
+      setPending(held);
+      return void settlePending(held);
+    }
     sending.current = true;
     setError("");
     setNeedsPassword(false);
@@ -474,12 +490,7 @@ export default function SendOutPage() {
       const paid = handed.payment;
       if (paid?.hash && paid.source && paid.sequence) numberIsUsed({ innerHash: paid.hash, source: paid.source, sequence: paid.sequence });
       void sendEvent("cashout_sent", account!.address, account!.address);
-      try {
-        // The ledger answered: the latch has done its job.
-        localStorage.removeItem(PENDING_KEY());
-      } catch {
-        /* storage blocked — nothing was written to remove */
-      }
+      letGo(paid?.hash); // the ledger answered: the latch has done its job
       try {
         sessionStorage.removeItem(DRAFT_KEY());
         // Only ever save a destination the ledger just accepted.
@@ -541,12 +552,8 @@ export default function SendOutPage() {
          answers itself and only throws a plain error once the record has ruled). The latch written at
          hand-over must not outlive it, or the next visit would show a warning about nothing. The
          payment is set aside and asked about again, not forgotten (lib/refused-sends.ts). */
-      try {
-        localStorage.removeItem(PENDING_KEY());
-      } catch {
-        /* storage blocked — nothing was written */
-      }
       const p = handed.payment;
+      letGo(p?.hash);
       if (p?.hash && p.source && p.sequence) {
         const maxTime = Number.isFinite(p.retrySafeAfter) ? Math.floor(Number(p.retrySafeAfter) / 1000) : 0;
         setAside({ id: p.hash.slice(-8), amount: p.amount, signed: { innerHash: p.hash, source: p.source, sequence: p.sequence, maxTime } });
