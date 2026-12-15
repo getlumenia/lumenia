@@ -75,6 +75,9 @@ import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
+import { clearToPost, depositFacts, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
+import type { SignedFacts } from "../../../lib/unconfirmed";
 
 /** The sponsor for the network this device is ACTUALLY on, read at call time, never at import. */
 function sponsorUrl(): string {
@@ -236,6 +239,13 @@ export default function GroupPage() {
   /* The account in use plus the claim accounts on their way into it (lib/accounts-total.ts): another
      deliberate account's dollars are not this account's to put in. */
   const totalKey = account ? accountsForTotal(account.address, accounts).join(",") : "";
+  const [landedLate, setLandedLate] = useState(0);
+  // A try this screen called refused is on the ledger after all: its words go, and the total is old.
+  useLandedAfterAll(() => {
+    setError("");
+    setRefusedByPilot(null);
+    setLandedLate((n) => n + 1);
+  });
   useEffect(() => {
     if (!totalKey) return;
     let alive = true;
@@ -247,7 +257,7 @@ export default function GroupPage() {
     return () => {
       alive = false;
     };
-  }, [totalKey]);
+  }, [totalKey, landedLate]);
 
   /* AN UNCONFIRMED POT OUTLIVES THIS SCREEN, exactly as on /send: the record written before the
      POST (`phase: "submitted"`, lib/sent-links.ts) is read back on mount and before every make, and
@@ -355,7 +365,7 @@ export default function GroupPage() {
     setBusy(true);
     /* What the deposit wrote before its POST, for the catch below. An object rather than a let: the
        hook assigns it inside a closure, and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
+    const kept: { id: string; record: SentRecord | null; signed: SignedFacts | null; stored: boolean } = { id: "", record: null, signed: null, stored: true };
     try {
       let signer;
       try {
@@ -399,6 +409,8 @@ export default function GroupPage() {
            `slots` included, which is what makes every later read ask get_pool. The POST is the
            point of no return, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
+          kept.signed = depositFacts(p);
+          await clearToPost(kept.signed); // a refused try that went through after all stops this one here
           kept.id = sentIdOf(p.linkHex);
           kept.stored = await rememberLink(kept.id, p.link);
           kept.record = pendingSentRecord(p, { from: senderName, locked: wantWord, now: Date.now(), stored: kept.stored });
@@ -447,10 +459,16 @@ export default function GroupPage() {
         });
         return;
       }
+      // An earlier try we called refused went through after all, or could not be checked: nothing was posted.
+      if (isEarlierSend(e)) {
+        setError(e.message);
+        return;
+      }
       /* Anything else after the record was written is a refusal before submission (a status and
-         the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
-         record goes, or /sent would list a pot that holds nothing. */
-      if (kept.record) forgetSent(kept.id);
+         the sponsor's words) or an escrow read empty past the deadline: as far as anybody can tell
+         nothing moved, so the record leaves the list, or /sent would show a pot that holds nothing.
+         It is set aside and asked about again (lib/refused-sends.ts), not forgotten. */
+      if (kept.record && kept.signed) setAside({ id: kept.id, amount: kept.record.amount, signed: kept.signed, record: kept.record });
       /* The escrow refused the pot in its simulation: its limits and its pause have their own words,
          and anything else it can say is a contract error, which is machinery too. */
       if (e instanceof DepositRefusedError) {

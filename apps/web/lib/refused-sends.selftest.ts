@@ -7,9 +7,11 @@
  *   [d] when to look next
  *   [e] storage that is damaged or blocked, and the other network
  *   [f] the real payment, refused while its first copy was still on its way, and then tried again
+ *   [g] the screens: each one checks before it keeps anything, and sets aside where it used to forget
  *
  * RUN: pnpm --filter @lumenia/web test:refusedsends   (offline, no keys, no network)
  */
+import { readFileSync } from "node:fs";
 import { Account, Horizon, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { copy } from "./copy";
 import type { SubmitOutcome } from "./horizon";
@@ -340,6 +342,24 @@ async function main(): Promise<void> {
       globalThis.fetch = real.fetch;
       Horizon.Server.prototype.loadAccount = real.loadAccount;
     }
+  }
+
+  console.log("\n[g] the screens");
+  {
+    const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    const order = (src: string, ...marks: string[]) => marks.reduce((at, m) => (at < 0 ? -1 : src.indexOf(m, at + 1)), 0) > 0;
+    const send = source("app/(app)/send/page.tsx");
+    const group = source("app/(app)/group/page.tsx");
+    const out = source("app/(app)/send-out/page.tsx");
+    ok("/send, a payment to a person: the check, then the record, inside the hook that runs before the post", order(send, "await payToAddress(", "onPrepared:", "await clearToPost(kept.signed)", "saveSent(kept.id, kept.record)", "createV2Link("));
+    ok("/send, a link: the check, then the link and its record", order(send, "await createV2Link(", "onPrepared:", "await clearToPost(kept.signed)", "rememberLink(", "saveSent(kept.id, kept.record)"));
+    ok("/group: the same", order(group, "await createV2GroupLink(", "onPrepared:", "await clearToPost(kept.signed)", "rememberLink(", "saveSent(kept.id, kept.record)"));
+    ok("/send-out: the check, then the latch", order(out, "await sendOut(", "onHandedOver:", "await clearToPost({ source, sequence })", "localStorage.setItem(PENDING_KEY()"));
+    ok("each of the three sets a refused send aside", [send, group, out].every((s) => s.includes("setAside({ id:")));
+    ok("  ...and none forgets one on a refusal's word", !/if \(kept\.record\) forgetSent\(/.test(send + group));
+    ok("each takes its own words back when one lands after all", [send, group, out].every((s) => s.includes("useLandedAfterAll(")));
+    ok("  ...and says what stopped a payment in the check's own words", [send, group, out].every((s) => /if \(isEarlierSend\(e\)\) \{\s*setError\(e\.message\);/.test(s)));
+    ok("the cash-out waits for its hook before it posts", /await opts\.onHandedOver\?\.\(/.test(source("lib/payout.ts")));
   }
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} REFUSED-SENDS SELF-TEST ${passed}/${passed + failed}\n`);

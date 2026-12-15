@@ -71,6 +71,8 @@ import { AmountDisplay } from "../../../components/brand/AmountDisplay";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
+import { clearToPost, depositFacts, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 
 /**
  * The sponsor for the network this device is ACTUALLY on.
@@ -285,6 +287,12 @@ export default function SendPage() {
      money. And reading EVERY account counted another deliberate account's dollars as spendable from
      this one, which it cannot sign for. Also survives a failed read instead of reporting zero. */
   const totalKey = account ? accountsForTotal(account.address, accounts).join(",") : "";
+  const [landedLate, setLandedLate] = useState(0);
+  // A try this screen called refused is on the ledger after all: its words go, and the total is old.
+  useLandedAfterAll(() => {
+    clearAnswer();
+    setLandedLate((n) => n + 1);
+  });
   useEffect(() => {
     if (!totalKey) return;
     let alive = true;
@@ -296,7 +304,7 @@ export default function SendPage() {
     return () => {
       alive = false;
     };
-  }, [totalKey]);
+  }, [totalKey, landedLate]);
 
   // Prefill from a request hand-off (/r → /send). Read once on mount.
   useEffect(() => {
@@ -554,7 +562,7 @@ export default function SendPage() {
     /* What the deposit wrote before its POST, for the catch below: a failure after this ran is
        judged differently from one before it. An object rather than a let, because the hook assigns
        it inside a closure and narrowing would otherwise read it as never set. */
-    const kept: { id: string; record: SentRecord | null; stored: boolean } = { id: "", record: null, stored: true };
+    const kept: { id: string; record: SentRecord | null; signed: SignedFacts | null; stored: boolean } = { id: "", record: null, signed: null, stored: true };
     try {
       let signer: Signer;
       if (external) {
@@ -606,7 +614,9 @@ export default function SendPage() {
           /* BEFORE THE POST, as for a link: the record as "submitted", with what was signed. The
              undecided screen lived in React alone, and a reload brought back the form with the same
              amount and nothing to say that it may have been paid already. */
-          onPrepared: (p) => {
+          onPrepared: async (p) => {
+            kept.signed = p.signed;
+            await clearToPost(kept.signed); // a refused try that went through after all stops this one here
             kept.id = sentIdOf(p.balanceId);
             kept.record = pendingPayRecord(p, { amount: amt.toFixed(2), toName: request!.name, toAddress: directTo, nonce: request!.nonce, now: Date.now() });
             saveSent(kept.id, kept.record);
@@ -634,6 +644,8 @@ export default function SendPage() {
            The POST is the point of no return: the sponsor can submit the deposit and the reply be
            lost with the tab, and until this ran the only copy of the claim URL was in this closure. */
         onPrepared: async (p) => {
+          kept.signed = depositFacts(p);
+          await clearToPost(kept.signed); // a refused try that went through after all stops this one here
           kept.id = sentIdOf(p.linkHex);
           kept.stored = await rememberLink(kept.id, p.link);
           kept.record = pendingSentRecord(p, { from: senderName, locked: Boolean(lockWith), now: Date.now(), stored: kept.stored });
@@ -703,10 +715,16 @@ export default function SendPage() {
         setPayUncertain(undecidedPay(kept.id, { ...kept.record, signed: kept.record.signed }, submitHashes(e)));
         return;
       }
+      // An earlier try we called refused went through after all, or could not be checked: nothing was posted.
+      if (isEarlierSend(e)) {
+        setError(e.message);
+        return;
+      }
       /* Anything else after the record was written is a refusal before submission (a status and
-         the sponsor's words) or an escrow read empty past the deadline: nothing moved, so the
-         record goes, or /sent would list a link that holds nothing. */
-      if (kept.record) forgetSent(kept.id);
+         the sponsor's words) or an escrow read empty past the deadline: as far as anybody can tell
+         nothing moved, so the record leaves the list, or /sent would show a link that holds
+         nothing. It is set aside and asked about again (lib/refused-sends.ts), not forgotten. */
+      if (kept.record && kept.signed) setAside({ id: kept.id, amount: kept.record.amount, signed: kept.signed, record: kept.record });
 
       // An outside wallet signed as somebody else: only its message says what to change.
       if (isWrongWalletAccount(e)) {

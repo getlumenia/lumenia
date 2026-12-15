@@ -8,10 +8,14 @@
  * ("canary cap: ... exceeds the daily escrow cap").
  *
  * Every refusal below is given before anything is submitted, and the code that raises it has asked the
- * ledger once whether an earlier copy of the same request got through (lib/lumendrop.ts, postDeposit),
- * so "your money hasn't moved" is true of all of them. A sentence this module does not know answers
- * null and the screen keeps its general line. The escrow's own refusals, read before anything is signed, are lib/deposit-refusal.ts, and the
- * pilot's, a 403, is pilotRefusal below: it comes with what the person can do about it.
+ * ledger once whether an earlier copy of the same request got through (lib/lumendrop.ts, postDeposit).
+ * So "your money hasn't moved" is true but for one rare case, a copy still on its way into a ledger at
+ * that moment: such a send is set aside and asked about again, and the app corrects itself when it
+ * lands (lib/refused-sends.ts).
+ *
+ * A sentence this module does not know answers null and the screen keeps its general line. The escrow's
+ * own refusals, read before anything is signed, are lib/deposit-refusal.ts, and the pilot's, a 403, is
+ * pilotRefusal below: it comes with what the person can do about it.
  */
 import { shortAddress } from "./account-label";
 import { copy } from "./copy";
