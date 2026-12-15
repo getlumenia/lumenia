@@ -93,7 +93,7 @@ const deps: AgentDeps = {
     // The private shape (lib/lumendrop.ts v2LinkUrl): no amount in the link, the name after the key.
     const link = `${o.webOrigin}/v2/c/${LINK_HEX}#SECRETFRAGMENT&s=${encodeURIComponent(o.from)}`;
     // As createV2Link does: the hook, with the link, before anything is posted.
-    await o.onPrepared?.({ link, linkHex: LINK_HEX, sender: "G" + "A".repeat(55), retrySafeAfter: DEADLINE, innerHash: "cd".repeat(32), expiry: o.expiry ?? 0, group: false, amount: o.amount });
+    await o.onPrepared?.({ link, linkHex: LINK_HEX, sender: "G" + "A".repeat(55), retrySafeAfter: DEADLINE, innerHash: "cd".repeat(32), sequence: "101", expiry: o.expiry ?? 0, group: false, amount: o.amount });
     if (afterPrepared) throw afterPrepared();
     return { link, linkHex: LINK_HEX, hash: "deadbeef" };
   },

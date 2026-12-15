@@ -58,6 +58,7 @@ function prepared(over: Partial<PreparedDeposit> = {}): PreparedDeposit {
     sender: SENDER,
     retrySafeAfter: DEADLINE,
     innerHash: INNER,
+    sequence: "101",
     expiry: EXPIRY_S,
     group: false,
     amount: "2.50",

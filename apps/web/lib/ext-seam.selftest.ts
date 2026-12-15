@@ -644,8 +644,8 @@ async function main() {
     ok("  ...retrySafeAfter is unix ms, about the 120 s the transaction stays includable", Math.abs(p1.retrySafeAfter - (Date.now() + 120_000)) < 5_000, String(p1.retrySafeAfter - Date.now()));
     const wire = TransactionBuilder.fromXDR(posted().xdr, testnet.passphrase);
     ok(
-      "  ...innerHash is the hash of the exact signed inner transaction that was POSTed",
-      /^[0-9a-f]{64}$/.test(p1.innerHash) && p1.innerHash === hex(wire.hash()) && wire.signatures.length === 1,
+      "  ...innerHash and sequence are those of the exact signed inner transaction that was POSTed",
+      /^[0-9a-f]{64}$/.test(p1.innerHash) && p1.innerHash === hex(wire.hash()) && p1.sequence === (wire as Transaction).sequence && wire.signatures.length === 1,
       p1.innerHash.slice(0, 16),
     );
 
@@ -830,7 +830,7 @@ async function main() {
       g1.group === true && g1.slots === 3 && g1.amount === "2.50" && g1.total === "7.5000000" && group.total === g1.total,
       `${g1.amount} x ${g1.slots} = ${g1.total}`,
     );
-    ok("  ...expiry and innerHash are the escrowed expiry and the hash of the POSTed transaction", g1.expiry === EXPIRY && g1.innerHash === hex(groupWire.hash()));
+    ok("  ...expiry, innerHash and sequence are the escrowed expiry and those of the POSTed transaction", g1.expiry === EXPIRY && g1.innerHash === hex(groupWire.hash()) && g1.sequence === (groupWire as Transaction).sequence);
     const createDrop = rpcCalls.find((c) => c.fn === "create_drop")!;
     ok(
       "  ...create_drop on the named network, for the whole pot in stroops",

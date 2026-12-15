@@ -974,7 +974,7 @@ async function linksOnThisDevice(): Promise<void> {
   const moved = JSON.parse(store.get(KEY) ?? "{}");
   ok("the next visit moves it: encrypted, recallable, and out of plain text", !("link" in moved.dddddddd) && moved.dddddddd.hasLink === true && (await recallLink("dddddddd")) === URL_A);
 
-  const prepared = { link: URL_A, linkHex: "ab".repeat(32), sender: "G", retrySafeAfter: 1, innerHash: "", expiry: 1, group: false, amount: "1" } as Parameters<typeof pendingSentRecord>[0];
+  const prepared = { link: URL_A, linkHex: "ab".repeat(32), sender: "G", retrySafeAfter: 1, innerHash: "", sequence: "1", expiry: 1, group: false, amount: "1" } as Parameters<typeof pendingSentRecord>[0];
   ok("a record says whether its link was kept", pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: false }).hasLink === false && pendingSentRecord(prepared, { from: "", locked: false, now: 0, stored: true }).hasLink === true);
 
   const leave = source("components", "brand", "DisconnectButton.tsx");

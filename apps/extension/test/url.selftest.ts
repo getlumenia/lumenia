@@ -501,7 +501,7 @@ async function main() {
   section("d", "the settle loop, wired as the router wires it, reads each record on its own network");
   const pending = (netId: NetId, id: number, phase: "submitted" | "confirmed") => {
     const r = links.fromPrepared(
-      { link: "", linkHex: id.toString(16).padStart(64, "0"), sender: PUB, retrySafeAfter: Date.now() + 120_000, innerHash: id.toString(16).padStart(64, "f"), expiry: Math.floor(Date.now() / 1000) + 7 * 86400, group: false, amount: "2.50" },
+      { link: "", linkHex: id.toString(16).padStart(64, "0"), sender: PUB, retrySafeAfter: Date.now() + 120_000, innerHash: id.toString(16).padStart(64, "f"), sequence: String(id), expiry: Math.floor(Date.now() / 1000) + 7 * 86400, group: false, amount: "2.50" },
       { net: netId, sender: PUB, from: "Ayse", locked: false, now: Date.now() - 5 * 60_000 },
     );
     return phase === "submitted" ? r : links.confirm(r, HASH, Date.now() - 5 * 60_000);

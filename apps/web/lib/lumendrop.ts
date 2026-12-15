@@ -159,6 +159,8 @@ export interface PreparedDeposit {
   retrySafeAfter: number;
   /** Hex hash of the SIGNED INNER transaction. The sponsor fee-bumps it, so this is the id the ledger can be asked about. */
   innerHash: string;
+  /** The inner transaction's sequence number, as a decimal string: a ledger takes one transaction of `sender` with it. */
+  sequence: string;
   /** Unix seconds the sender's take-back opens at (a group link also stops paying out then). */
   expiry: number;
   /** A pot of shares (create_drop) rather than a one-to-one drop (deposit). */
@@ -514,6 +516,7 @@ export async function createV2Link(opts: {
     sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
+    sequence: prepared.sequence,
     expiry: Number(expiry),
     group: false,
     amount: opts.amount,
@@ -623,6 +626,7 @@ export async function createV2GroupLink(opts: {
     sender,
     retrySafeAfter,
     innerHash: prepared.hash().toString("hex"),
+    sequence: prepared.sequence,
     expiry: Number(expiry),
     group: true,
     slots: opts.slots,

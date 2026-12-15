@@ -294,6 +294,7 @@ function sentRecords(): void {
     sender: funder,
     retrySafeAfter: t + 120_000,
     innerHash: "cd".repeat(32),
+    sequence: "101",
     expiry: now + 7 * 24 * HOUR,
     group: false,
     amount: "2.50",
