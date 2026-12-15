@@ -261,8 +261,10 @@ export default function Privacy() {
               that account&apos;s address for two days as a marker that the account was already opened,
               so a retry costs nothing. While a claim is on its way, for 90 seconds at the most, it
               also holds the link&apos;s id, the account and the transaction&apos;s id, so that one link
-              is not claimed twice at once. Beyond that, those markers, the transaction ids above and
-              the hashed counters below, it keeps no record of claims.
+              is not claimed twice at once. For a day it remembers which transaction the claim went out
+              in, so that a phone that lost its signal is told that the money arrived and not that the
+              link was used. Beyond that, those markers, the transaction ids above and the hashed
+              counters below, it keeps no record of claims.
             </li>
             <li>
               <strong>When your app moves money home</strong> (see Fresh accounts below): the claim
@@ -279,6 +281,12 @@ export default function Privacy() {
               Circle for its attestation and finishes the transfer on Base. For a week it keeps the ids of
               the two transactions and how far the transfer got, and for two days how many such transfers
               your account made. Both public ledgers show both addresses.
+            </li>
+            <li>
+              <strong>The answer to a request that works once,</strong> such as taking a @name, storing a
+              backup or asking to join real money: for ten minutes, filed under a digest of the whole
+              request, so that a browser that sends it twice by itself hears the same answer twice. The
+              request is not kept.
             </li>
             <li>
               <strong>Counters:</strong> a few named events, such as &quot;claim succeeded&quot; or
@@ -549,7 +557,8 @@ export default function Privacy() {
             <strong>The links you send are listed only in the browser you sent them from.</strong> The
             list (amount, name and link id) sits in that browser&apos;s storage, and each full link, key
             included, is kept there encrypted, so the page can show it again. Removing your account from
-            that browser deletes the full links and leaves the list. The list itself is not on our
+            that browser deletes the full links and leaves the list. A payment our service turned down is
+            kept beside the list until the ledger has shown what became of it. The list itself is not on our
             servers: what our sponsor keeps about a link is its id and its end date, and later what
             became of it (see What our sponsor sees above). Your backup brings back your account, not that list: if nobody claims a link in 7
             days, take it back from the browser you sent it from. It does not come back by itself.
