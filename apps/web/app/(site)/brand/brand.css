@@ -466,7 +466,7 @@
 .br-m-ring { position: absolute; left: 64%; top: 60%; width: 66px; height: 66px; margin: -33px; border-radius: 50%; border: 3px solid #f6f4fd; opacity: 0 }
 /* Held on the first frame until the stage is on screen; the base rules above are the last frame. */
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
-  .br-demo-stage:not([data-in]) * { animation-play-state: paused !important }
+  .br-demo-stage:not([data-in]) *, .br-demo-stage:not([data-in]) *::after { animation-play-state: paused !important }
   .br-m-old { animation: br-back .6s ease 1.5s both }
   .br-m-old::after { animation: br-draw .6s cubic-bezier(.2, .7, .2, 1) .7s both }
   .br-m-new { animation: br-rise .6s cubic-bezier(.2, .7, .2, 1) 2s both }
