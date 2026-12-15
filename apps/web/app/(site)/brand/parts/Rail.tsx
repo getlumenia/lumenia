@@ -32,13 +32,25 @@ export function Rail({ chapters, kit }: { chapters: ReadonlyArray<readonly [stri
     };
   }, [chapters]);
 
-  // The row on a narrow screen follows along, without moving the page itself.
+  // The row on a narrow screen follows along, without moving the page itself. It is moved frame by frame
+  // here: while Chrome glides a row on its own, it drops the jump of somebody who presses the next chapter.
   useEffect(() => {
     const list = row.current;
     const now = list?.querySelector<HTMLElement>("[aria-current]");
-    if (!list || !now || list.scrollWidth <= list.clientWidth) return;
+    const room = list ? list.scrollWidth - list.clientWidth : 0;
+    if (!list || !now || room <= 0) return;
+    const from = list.scrollLeft;
+    const to = Math.max(0, Math.min(room, now.offsetLeft - list.clientWidth / 2 + now.offsetWidth / 2));
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    list.scrollTo({ left: now.offsetLeft - list.clientWidth / 2 + now.offsetWidth / 2, behavior: still ? "auto" : "smooth" });
+    const start = performance.now();
+    let frame = 0;
+    const step = (at: number) => {
+      const t = still ? 1 : Math.max(0, Math.min(1, (at - start) / 360));
+      list.scrollLeft = from + (to - from) * (1 - (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
   }, [here]);
 
   return (
