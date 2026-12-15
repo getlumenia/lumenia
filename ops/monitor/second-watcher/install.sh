@@ -16,7 +16,8 @@
 #   5. installs OpenZeppelin Monitor (pinned release + sha256) into ~/oz/bin and links the configs
 #      of the networks in LUMENIA_OZ_NETWORKS (default "testnet mainnet"; empty skips the monitor);
 #      its rules then run on the ledgers they can match (LUMENIA_OZ_MODE=follow, the default) or on
-#      every ledger (LUMENIA_OZ_MODE=stream, about 180 GB a day for both networks);
+#      every ledger (LUMENIA_OZ_MODE=stream, about 180 GB a day for both networks; refused while the
+#      pinned release cannot read what an RPC answers today);
 #   6. copies the env templates to ~/etc where none exists yet (0600);
 #   7. installs the user units, enables the heartbeat (and the testnet canary once its keys
 #      exist, and the monitor's rules + their liveness check when configured), and lists the timers.
@@ -105,6 +106,9 @@ for net in $oz_networks; do
 done
 oz_mode=${LUMENIA_OZ_MODE:-follow}
 case "$oz_mode" in follow | stream) ;; *) die "LUMENIA_OZ_MODE: '$oz_mode' is neither follow nor stream" ;; esac
+if [ "$oz_mode" = stream ] && [ "$OZ_VERSION" = 1.7.0 ] && [ -n "$oz_networks" ]; then
+  die "LUMENIA_OZ_MODE=stream: in its own loop OpenZeppelin Monitor 1.7.0 judges no ledger at all, because it cannot read what an RPC answers today (ops/monitor/README.md, 'How they run'). Nothing was changed"
+fi
 
 # ---- 2. layout -----------------------------------------------------------------------------
 mkdir -p "$home/etc" "$home/keys" "$home/state" "$home/tmp" "$home/oz/bin" "$home/oz/data" \
@@ -174,9 +178,20 @@ if [ "$#" -gt 0 ]; then
   fi
   ln -sfn "$repo/ops/monitor/triggers" "$home/oz/config/triggers"
   chmod go-w "$repo"/ops/monitor/triggers/scripts/*.js # a checkout under umask 002 leaves them writable by the group
-  # A run that met half of the links would pass ledgers over for the rule file it did not see. So no run
-  # goes on meanwhile (step 7 starts the timer again), and a network is linked after its rules.
+  # A run that met half of the links would pass ledgers over for the rule file it did not see. So no run goes
+  # on meanwhile, a network is linked after its rules, and the timer is back as soon as the links are whole:
+  # whatever ends this script after that, the rules are on.
+  timer=0
+  if quiet is-active lumenia-oz-follow.timer; then timer=1; fi
   quiet stop lumenia-oz-follow.timer lumenia-oz-follow.service || true
+  case "$(systemctl --user show -p ActiveState --value lumenia-oz-follow.service 2>/dev/null || true)" in
+    '' | inactive | failed) ;;
+    *)
+      if [ "$timer" = 1 ]; then quiet start lumenia-oz-follow.timer || true; fi
+      die "a run of the monitor's rules does not stop; try again in a few minutes"
+      ;;
+  esac
+  trap 'printf "%s\n" "install: the links of the rules are half made and the rules are STOPPED (the line above says why): run install.sh again" >&2' EXIT
   find "$home/oz/config/networks" "$home/oz/config/monitors" -maxdepth 1 -name '*.json' -type l -exec rm -f {} +
   for net in "$@"; do
     for m in "$repo"/ops/monitor/monitors/*_"$net".json; do
@@ -184,6 +199,8 @@ if [ "$#" -gt 0 ]; then
     done
     ln -s "$repo/ops/monitor/networks/stellar_$net.json" "$home/oz/config/networks/stellar_$net.json"
   done
+  trap - EXIT
+  if [ "$timer" = 1 ]; then quiet start lumenia-oz-follow.timer || die "could not start lumenia-oz-follow.timer again: the rules are stopped"; fi
   oz_ready=1
   say "OpenZeppelin Monitor watches: $*"
 else
@@ -237,7 +254,9 @@ off() {
 }
 if [ "$oz_ready" = 1 ]; then
   load_env_file "$home/etc/oz.env"
-  if (cd "$home/oz" && ./bin/openzeppelin-monitor --check >"$home/state/oz-check.log" 2>&1); then
+  # It ends with 0 whatever it found (v1.7.0, src/main.rs), so its last line decides.
+  if (cd "$home/oz" && RUST_LOG=info ./bin/openzeppelin-monitor --check >"$home/state/oz-check.log" 2>&1) &&
+    grep -q 'Configuration validation completed successfully' "$home/state/oz-check.log" && ! grep -q 'ERROR' "$home/state/oz-check.log"; then
     say "openzeppelin-monitor --check passed"
   else
     die "openzeppelin-monitor --check failed; see $home/state/oz-check.log (it may name your RPC URLs)"
