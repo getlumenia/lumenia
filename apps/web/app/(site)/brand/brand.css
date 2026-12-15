@@ -582,8 +582,11 @@
   .br .rv, .br .br-keep { opacity: 1 !important; transform: none !important; transition: none !important }
   .br-away s::after { transform: none !important } /* without its line, the list reads as things you need */
   .br-demo-stage *, .br-demo-stage *::after { animation: none !important } /* the last picture of each */
-  .br-rail, .br-get, .br-copy, .br-again, .br-copied { display: none !important }
+  .br-rail, .br-get, .br-copy, .br-again, .br-copied, .br .foot { display: none !important }
   :root:has(.br) header.site-theme { position: static } /* a fixed menu is printed again on every sheet */
   .br-body { display: block }
   .br-phones > ul { flex-wrap: wrap; overflow: visible; mask-image: none; -webkit-mask-image: none }
+  .br :is(.br-phone, .br-tile-s img) { box-shadow: 0 0 0 5px #1e1b22 } /* a soft shadow is printed as a grey box */
+  .br :is(li, tr, figure, .br-card, .br-kit, .br-step) { break-inside: avoid }
+  .br :is(.br-sec-head, .br-part, .br-set) { break-after: avoid }
 }
