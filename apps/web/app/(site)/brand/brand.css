@@ -373,7 +373,7 @@
 :is(.br-step-1, .br-step-2, .br-step-3, .br-step-4) dd { font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; letter-spacing: -.02em; line-height: 1.06 }
 .br-step-1 dd { font-size: clamp(40px, 5.4vw, 80px) } .br-step-2 dd { font-size: clamp(34px, 4vw, 58px) }
 .br-step-3 dd { font-size: clamp(26px, 2.7vw, 40px) } .br-step-4 dd { font-size: 22px } .br-step-5 dd { font-size: 19px }
-.br-step-6 dd { font-size: 16px; line-height: 1.55 } .br-step-7 dd { font-size: 12.5px; font-weight: 500 }
+.br-step-6 dd { font-size: 16px; line-height: 1.55 } .br-step-7 dd { font-size: 14px; line-height: 1.5 } .br-step-8 dd { font-size: 12.5px; font-weight: 500 }
 @media (max-width: 860px) { .br-faces { grid-template-columns: 1fr } .br-step { grid-template-columns: 1fr } }
 
 /* ---- Icons ------------------------------------------------------------------------------- */

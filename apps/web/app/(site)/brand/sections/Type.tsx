@@ -10,14 +10,15 @@ const SCALE: Array<{ step: string; spec: string; text: string }> = [
   { step: "Heading 3", spec: "Sentient, 22 px", text: "See the public record" },
   { step: "Lead", spec: "Switzer, 19 px", text: "Paste a link into a chat. They tap it, and the money is theirs." },
   { step: "Body", spec: "Switzer, 16 px", text: "Practice money lets you walk through all of it before anything is real." },
+  { step: "Small", spec: "Switzer, 14 px", text: "They get the link in a chat they already use." },
   { step: "Caption", spec: "Switzer, 12.5 px, medium", text: "Held in dollars" },
 ];
 
 const RULES = [
   ["Sentence case", "Only the first letter is large, in headlines and on buttons too."],
-  ["Set tight, set short", "Headlines close up a little (-0.02 em) and stay under about twelve words."],
+  ["Set tight, set short", "Headlines close up a little (-0.02 to -0.03 em) and stay under about twelve words."],
   ["Numbers in columns", "Amounts use figures of one width, so they line up and don't jump."],
-  ["Left, or in the middle", "Never justified. Lines stay under 60 characters."],
+  ["Left, or in the middle", "Never justified. Lines stay under about 80 characters."],
 ];
 
 export function Type() {
@@ -55,7 +56,7 @@ export function Type() {
       <Part title="Try them" note="Write over the line below." />
       <TypeTester />
 
-      <Part title="The steps" note="Seven sizes. If a page needs an eighth, it needs fewer words." />
+      <Part title="The steps" note="The sizes to start from. A big page like this one may go larger." />
       <dl className="br-scale">
         {SCALE.map((s, i) => (
           <div key={s.step} className={`br-step br-step-${i + 1}`}>
