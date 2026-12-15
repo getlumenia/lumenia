@@ -22,12 +22,12 @@ export function Product() {
     <Section
       id="product"
       title="One thing on every screen."
-      lead="These are photographs of the running app on practice money, not drawings. Use them when you show the product, whole and uncropped at the top."
+      lead="These are photographs of the running app on practice money, not drawings. Use them when you show the product. If you have to crop one, crop the bottom."
     >
       <Switch
         className="br-phones"
         title="The app and the extension"
-        note="PNG at the phone's own size, 1170 by 2532. Press one to download it."
+        note="PNG, the phone 1170 by 2532 and the extension 1080 by 1800. Press one to download it."
         label="The look of the app"
         options={[["light", "By day"], ["dark", "After dark"]]}
       >
@@ -62,7 +62,7 @@ export function Product() {
         </ul>
       </Switch>
 
-      <Part title="The pieces" note="What you press is periwinkle and says what it does. There is one of those on a screen. Everything else is quieter." />
+      <Part title="The pieces" note="What you press is periwinkle and says what it does. When there is one next step, there is one such button. Everything else is quieter." />
       <div className="br-pieces">
         <div className="br-card">
           <div className="br-piece">
@@ -71,7 +71,7 @@ export function Product() {
             <span className="br-ui br-ui-off">Make the link</span>
           </div>
           <h3 className="br-h3">Buttons</h3>
-          <p className="br-p">56 px tall, so a thumb finds them. The label is the action, with the amount in it.</p>
+          <p className="br-p">The main one is 48 to 56 px tall, so a thumb finds it. Its label is the action, with the amount in it.</p>
         </div>
         <div className="br-card">
           <div className="br-piece app-pw">
@@ -80,7 +80,7 @@ export function Product() {
             <StatusPill status="returned" />
           </div>
           <h3 className="br-h3">Where a link stands</h3>
-          <p className="br-p">Three words people know. Only money that arrived gets the colour.</p>
+          <p className="br-p">Three states, in words people know. Only money that arrived gets the colour.</p>
         </div>
         <div className="br-card">
           <div className="br-piece app-pw">
