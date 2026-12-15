@@ -420,8 +420,8 @@ remains.
   - The unsigned legacy `/pilot-request` stays open unless `PILOT_REQUIRE_PROOF=1`, and unsigned
     first backups are accepted unless `RECOVERY_REQUIRE_OWNER=1` (P1-13). Neither flag is set in
     `wrangler.toml`, and the live secret values were not checked.
-  - Approval tokens are bound to their network in the code of the next release; the Workers that run
-    today do not check it (P2-33).
+  - The mainnet Worker does not bind an approval token to its network until its next deploy. The
+    testnet Worker does since 2026-12-15 (P2-33).
 
 ### Tampering
 
@@ -482,8 +482,8 @@ remains.
 - **Residual:**
   - Every value route depends on the one validator module, so a logic slip there is the main
     sponsor-side risk. Its tests are the only second check.
-  - In the Workers that run today the sponsor-signer check is skipped when a caller does not name the
-    signer, and every caller names it. In the next release a policy without one refuses (P2-32).
+  - In the mainnet Worker that runs today the sponsor-signer check is skipped when a caller does not name
+    the signer, and every caller names it. On testnet a policy without one refuses since 2026-12-15 (P2-32).
 
 **Tamper.3, a flaw in the escrow's logic (Critical)**
 
@@ -738,8 +738,8 @@ remains.
   - Access to the store or the user's mailbox gives up the ciphertext, which allows offline guessing
     of the password copy.
   - The one-time-code budget can lock the owner out (DoS.3).
-  - In the Workers that run today two first backups of one email sent at the same moment can overwrite
-    each other; the next release writes the first one only where there is none (PK-30).
+  - In the mainnet Worker that runs today two first backups of one email sent at the same moment can
+    overwrite each other. Testnet writes the first one only where there is none since 2026-12-15 (PK-30).
 
 **Info.4, personal data (Medium)**
 
@@ -749,14 +749,15 @@ remains.
   - Names are opt-in and releasable, and the product says what publishing one costs
     (`apps/sponsor/src/lib/handles.ts`).
 - **Residual (open):**
-  - The store holds email addresses: one-time codes, pilot requests, and the notify-me lists, which
-    end at 5,000 each from the next release on (P1-17) and take at most 100 new addresses a day from
-    one connection (PK-40).
+  - The store holds email addresses: one-time codes, pilot requests, and the notify-me lists. Those end
+    at 5,000 each (P1-17) and take at most 100 new addresses a day from one connection (PK-40), on
+    testnet since 2026-12-15 and on mainnet from that Worker's next deploy on.
   - It also holds names linked to addresses.
   - A problem report keeps the contact its writer typed, if any. The newest 2,000 reports are kept,
     with no end date, and one the store cannot take is written into the Worker's log instead.
-  - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string until the next
-    release, which sends it after the `#` (P1-19). Neither network offers a provider sign-in today.
+  - The 5-minute OAuth ticket for `/identity-fetch` comes back after the `#` of the address on testnet
+    since 2026-12-15, and in a URL query string from the mainnet Worker until its next deploy (P1-19).
+    Neither network offers a provider sign-in today.
   - A pending pilot status has no expiry (P1-13).
 
 **Info.5, ledger transparency (Low)**
@@ -831,8 +832,9 @@ remains.
   - Metered routes write to the store even when they answer 429. An unauthenticated flood can
     therefore spend the store's command quota and fail mainnet's pilot and caps closed. This needs
     a rate rule at the edge (S5, owner action).
-  - In the Workers that run today some store calls have no deadline: names, identity links, backups,
-    feedback, the waitlist and the stock of demo links. The next release gives each the same 2 seconds.
+  - In the mainnet Worker that runs today some store calls have no deadline: names, identity links,
+    backups, feedback, the waitlist and the stock of demo links. Each has the same 2 seconds on testnet
+    since 2026-12-15.
   - P0-15, S2 and S3 are not deployed on mainnet.
 
 **DoS.5, provider outage or protocol change (Medium)**
