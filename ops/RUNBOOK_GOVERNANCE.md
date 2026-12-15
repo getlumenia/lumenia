@@ -36,15 +36,18 @@ downloaded and checked.
 - `ops/mainnet-owner.sh` - every mainnet owner step below. Nothing runs without typing `MAINNET`;
   each transaction is appended to `evidence/sow3/mainnet-owner.md`. With `OWNER_KEYS="<identity>
   <identity>"` it signs with two stellar CLI identities; without it, it writes the unsigned
-  envelope to `evidence/sow3/mainnet-owner/` and stops. The first key signs here, the second in
-  Stellar Laboratory; the comment SIGNING at the top of the script has the steps. With one signature
-  of two Laboratory's page already says "All required signatures are included" and offers "Submit
+  envelope to `evidence/sow3/mainnet-owner/` and stops. With one signature of two, Stellar
+  Laboratory's page already says "All required signatures are included" and offers "Submit
   transaction": it does not know that this account needs two.
-  - `check FILE` (since 2026-12-15) says what an envelope does, whose signatures it carries, and
-    whether it is ready to send. It reads only.
-  - `send FILE` refuses what `check` refuses: an envelope whose transaction differs from the one the
-    script built, one that is not signed by exactly two of the owner's keys, and an install the
-    mainnet Worker was not told about. Run `check` on every file before `send`.
+  - `sign` (since 2026-12-15) takes the newest envelope through both signatures: the first key signs
+    here, the text goes to the clipboard, the second key signs in Laboratory, and the script reads the
+    result from the clipboard itself, checks it and sends it after `MAINNET` is typed.
+  - `check FILE` says what an envelope does, whose signatures it carries, and whether it is ready to
+    send. It reads only.
+  - `send FILE` is for a file signed some other way. It refuses what `check` refuses: an envelope whose
+    transaction differs from the one the script built, one whose sequence number is used, one that is
+    not signed for mainnet by exactly two of the owner's keys, and an install the mainnet Worker was
+    not told about.
 - `ops/testnet-owner-rehearsal.sh` - the same steps on testnet with throwaway keys.
 - `pnpm -C apps/sponsor governance-proof before|after|status` - the testnet proof: refusals for a
   stranger, the two-key pause, the proposal and its refusals (`before`); the install after the
