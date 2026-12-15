@@ -10,7 +10,8 @@
  *   [a] the claim that just paid: whatever the last answer was, it is told as paid
  *   [b] what must stay a failure
  *   [c] the link opened or tapped again after a lost answer
- *   [d] which network the app reads afterwards, and what is asked before this phone's keys are wiped
+ *   [d] which network the app reads: from the post on, whatever another tab does, and after a restore
+ *   [e] a share /home has gathered in, and what is asked before this phone's keys are wiped
  *
  * RUN: pnpm --filter @lumenia/web test:claimlost   (offline, no keys, no network)
  */
@@ -42,6 +43,10 @@ const storage = new Map<string, string>();
   getItem: (k: string) => storage.get(k) ?? null,
   setItem: (k: string, v: string) => void storage.set(k, String(v)),
   removeItem: (k: string) => void storage.delete(k),
+  key: (i: number) => [...storage.keys()][i] ?? null,
+  get length() {
+    return storage.size;
+  },
 };
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -326,10 +331,37 @@ async function main(): Promise<void> {
       network.setActiveNetwork("testnet");
       ok("  ...also one that was on real money before this version", wayBack() === null);
       storage.clear();
+
       delete g.window;
     }
     ok("  ...'Check my account' opens on that network when this phone holds the account", /href="\/home"\s*onClick=\{openOnThisNetwork\}/.test(page) && /if \(net && keptAccount\.current\) setActiveNetwork\(net\.id\);/.test(page));
     ok("the receipt names the account when there is no transaction to name", /hash \? `tx\/\$\{hash\}` : `account\/\$\{account\}`/.test(page) && /explorer\(hash, paid,/.test(page));
+
+  }
+
+  console.log("\n[e] a share that was gathered in, and the keys about to be wiped");
+  {
+    const latches = await import("./claim-latch");
+    const HOME = Keypair.random().publicKey();
+    const shareLink = Keypair.random();
+    w = fresh({ drop: null, pool: { slots: 3, claimed: 0, share: 5_000_000n }, relay: (_p, paid) => (paid(), json(200, { hash: TX })) });
+    await tap(shareLink, true);
+    const payout = latchOf(shareLink)!.payout;
+    latches.claimGatheredInto(payout, HOME);
+    const keys = async (pk: string) => pk === HOME; // the link's own account is closed and its key gone
+    const reopened = await ld.readClaimProgress(hex(shareLink.rawPublicKey()), { net, group: true, hasKeyFor: keys });
+    const tapped = await tap(shareLink, true, [], keys);
+    ok("a share /home gathered in, the link opened again: it is in this phone's account, not in one that was removed", reopened.decision.say === "taken" && tapped.kind === "already-yours" && tapped.held === true, { reopened, tapped });
+    ok("  ...and nothing is posted for it", w.posts.length === 1);
+    const gone = await ld.readClaimProgress(hex(shareLink.rawPublicKey()), { net, group: true, hasKeyFor: async () => false });
+    ok("  ...after this phone's own account is removed too, that is what it says", gone.decision.say === "unheld" && gone.decision.landed === true, gone);
+    const lostShare = Keypair.random();
+    w = fresh({ drop: null, pool: { slots: 3, claimed: 0, share: 5_000_000n }, relay: () => "dead" });
+    await tap(lostShare, true);
+    latches.claimGatheredInto(latchOf(lostShare)!.payout, HOME);
+    ok("a claim whose answer was lost, and whose money was there to gather: it landed", latchOf(lostShare)?.state === "taken" && latches.holderOf(latchOf(lostShare)!) === HOME);
+    const homePage = readFileSync(new URL("../app/(app)/home/page.tsx", import.meta.url), "utf8");
+    ok("/home says so wherever it lets a gathered account go", (homePage.match(/claimGatheredInto\(other\.address, home\);\s*await removeAccount\(other\.address\);/g) ?? []).length === 2 && (homePage.match(/await removeAccount\(/g) ?? []).length === 2);
 
     w = fresh();
     const claimed = Keypair.random().publicKey();

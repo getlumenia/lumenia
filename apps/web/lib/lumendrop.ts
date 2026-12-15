@@ -59,7 +59,7 @@ export { MIN_POOL_SLOTS, MAX_POOL_SLOTS, parseSlots } from "./link-fragment";
    for this module. */
 import { DepositUncertainError, groupTotal, maxPoolSlots, stroopsToUsdc, usdcStroops } from "./link-facts";
 export { DepositUncertainError, MAINNET_MAX_POOL_SLOTS, errorName, groupTotal, linkOrigin, maxPoolSlots } from "./link-facts";
-import { readClaimLatch, writeClaimLatch, type ClaimLatch } from "./claim-latch";
+import { holderOf, readClaimLatch, writeClaimLatch, type ClaimLatch } from "./claim-latch";
 export { forgetAttemptedClaims, readClaimLatch, type ClaimLatch } from "./claim-latch";
 /**
  * Every v2 call takes an optional network; omitting it means THE NETWORK THIS DEVICE IS ON.
@@ -1166,7 +1166,7 @@ export async function claimV2ToSponsoredAccount(opts: {
      a claim resumed into an account whose key is gone pays money to nobody, and every later tap
      would do it again. */
   const latch = readClaimLatch(linkHex);
-  const held = latch !== null && (opts.hasKeyFor ? await opts.hasKeyFor(latch.payout) : true);
+  const held = latch !== null && (opts.hasKeyFor ? await opts.hasKeyFor(holderOf(latch)) : true);
 
   /* A confirmed claim, before any request leaves this phone. `taken` is only ever written after a
      hash came back, so this is a fact about this device, not a guess about the money.
@@ -1553,7 +1553,7 @@ export async function readClaimProgress(
   const latch = readClaimLatch(linkHex);
   if (!latch) return { decision: { say: "nothing" }, latch: null };
   const net = opts?.net ?? defaultNet();
-  const held = opts?.hasKeyFor ? await opts.hasKeyFor(latch.payout) : true;
+  const held = opts?.hasKeyFor ? await opts.hasKeyFor(holderOf(latch)) : true;
   // Nothing on the ledger can change what a confirmed claim licenses saying, so nothing is read.
   if (latch.state === "taken") return { decision: resumeDecision({ latch, payoutUsd: null, claimable: null, held }), latch };
   const payoutUsd = await loadPayoutUsd(latch.payout, net);

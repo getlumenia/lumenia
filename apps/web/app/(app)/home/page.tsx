@@ -37,6 +37,7 @@ import { useReturnsLearned } from "../../../lib/use-returns-learned";
 import { forgetPendingSweep, pendingSweep } from "../../../lib/pending-sweep";
 import { unlockPhase1, removeAccount, isPublished } from "../../../lib/keystore";
 import { sentFrom } from "../../../lib/sent-links";
+import { claimGatheredInto } from "../../../lib/claim-latch";
 import { mayStillLand } from "../../../lib/refused-sends";
 import { settleSenders } from "../../../lib/sent-senders";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
@@ -237,6 +238,7 @@ export default function HomePage() {
             const outcome = await settlePendingSweep(other.address, pending);
             if (outcome === "landed") {
               forgetPendingSweep(other.address);
+              claimGatheredInto(other.address, home);
               await removeAccount(other.address);
               sweptAny = true;
               continue;
@@ -281,6 +283,7 @@ export default function HomePage() {
           // The accountMerge in the sweep closed the throwaway on-chain → drop its
           // record too. removeAccount refuses to touch home, so this is safe. A sweep that came back
           // undecided threw before this line, so its key is kept (see the pending check above).
+          claimGatheredInto(other.address, home);
           await removeAccount(other.address);
         } catch (e) {
           if (process.env.NODE_ENV !== "production") {
