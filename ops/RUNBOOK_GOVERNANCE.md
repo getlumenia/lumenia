@@ -75,7 +75,7 @@ downloaded and checked.
    "<hash>"` in that network's vars in `apps/sponsor/wrangler.toml` and deploy the Worker.
    Without it the watchdog sees an unexpected code change and halts the sponsor (the wasm
    tripwire, `RUNBOOK_SPONSOR_KEY.md` section 4). On mainnet, commit the line first and deploy that
-   commit with its hash as the tag (`npx wrangler deploy --env mainnet --tag <commit>`): The
+   commit with its hash as the tag (`npx wrangler deploy --env mainnet --tag <commit>`): the
    script reads the commit from the Worker's `/health` and neither signs nor sends an install it does
    not announce.
 8. **Install:** `ops/mainnet-owner.sh install <version>` (two keys), at or after `not_before`. Under

@@ -5,9 +5,10 @@ Soroban ledger entries expire. When the LumenDrop contract's **instance** entry 
 destroyed, but every `claim`, `claim_share`, `reclaim` and `reclaim_pool` fails until someone pays
 to restore the entries. The contract does not extend these two entries itself: its `extend_ttl`
 calls only touch the per-drop entries, and on mainnet the network minimum (`minPersistentTtl` =
-2,073,600 ledgers) already exceeds the contract's bump, so it is a no-op there. Since 2026-12-11 the
-Worker's keeper does it (section "The keeper extends this on its own"); until that code runs on a
-network, the commands below are the only way.
+2,073,600 ledgers) already exceeds the contract's bump, so it is a no-op there. On testnet
+the Worker's keeper does it since 2026-12-11 (section "The keeper extends this on its own"). On mainnet
+it runs since 2026-12-15 with a budget of 0: it would page with the cost and pays nothing, so there the
+commands below are still the only way until the owner sets a budget.
 
 There is a **third entry with rent of its own**: the escrow's **USDC balance on the USDC Stellar
 Asset Contract** (contract data on the SAC, key `["Balance", <escrow address>]`, persistent). It was
@@ -47,9 +48,8 @@ USDC asset exactly as the apps build it) and pages when the soonest of the three
 `SPONSOR_MIN_TTL_DAYS` days away (default 21, set explicitly in both `wrangler.toml` blocks). The
 page carries the three commands below, each labelled; a balance entry the RPC has no live copy of
 is its own page ("Escrow USDC balance entry not found") with the restore command, and so is a code
-entry since 2026-12-14 ("Escrow contract code entry not found"). Deploy both
-Workers for it to take effect: `npx wrangler deploy --tag <commit>` (testnet) and the same with
-`--env mainnet`.
+entry since 2026-12-14 ("Escrow contract code entry not found"). Both
+Workers have this, testnet since 2026-12-14 and mainnet since 2026-12-15.
 
 ## The keeper extends this on its own (SOW 3 D3, 2026-12-11)
 

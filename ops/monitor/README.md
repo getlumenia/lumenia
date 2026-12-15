@@ -11,7 +11,8 @@ scheduler, no single node"):
    script, pager) is [second-watcher/README.md](second-watcher/README.md).
 
 Either one alone pages on a stolen owner key or a stolen sponsor key. The second watcher also pages
-when the first one stops (a stale watchdog stamp in `/health`).
+when the first one stops (a stale watchdog stamp in `/health`). It runs since 2026-12-15 and has no pager
+token yet: until it has one it logs what it finds and pages nobody.
 
 ## 1. The Worker watchdog
 

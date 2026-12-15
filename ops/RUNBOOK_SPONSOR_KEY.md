@@ -234,7 +234,7 @@ each rotation's `SetOptions`, and the drain in step 3.
    `curl -H "authorization: Bearer $KV_REST_API_TOKEN" "$KV_REST_API_URL/set/sponsor:halt:mainnet/1"`
    (use `sponsor:halt:testnet` for the testnet Worker). Every value-moving endpoint
    (`/create-account /feebump /send-link /payout /sweep /v2-claim /v2-deposit /v2-reclaim
-   /v2-return /faucet /demo-link /cctp-relay /near/relay /near/practice-link`) returns 503
+   /v2-return /faucet /demo-link /cctp-relay /cctp-burn /near/relay /near/practice-link`) returns 503
    `{"error":"sponsor temporarily halted"}` and both grant routes (`/pilot-approve
    /pilot-reject`) answer a page saying approvals are paused, within ~5 s (the per-isolate cache).
    **Rehearse it, timed:** `pnpm -C apps/sponsor halt-drill --network testnet --store .dev.vars`
