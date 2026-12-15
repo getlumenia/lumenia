@@ -18,7 +18,7 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | MONITORING_PLAN.md (not in the repository) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. The template advises keeping a filled-in plan out of public view, so it goes to the chapter lead and to reviewers on request, and the other files name it without a link. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
 | [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22) and again on 2026-12-14 (row 23). |
-| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-14), with its fix and status. Open findings are stated as open. |
+| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-15), with its fix and status. Open findings are stated as open. |
 
 ## Scope
 
@@ -125,14 +125,14 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
 which file.
 
-### What runs where (2026-12-14)
+### What runs where (2026-12-15)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `f088cd20` (tag `de0264e`), deployed 2026-12-14 14:25:08 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
+| Sponsor Worker | version `d1409c56` (tag `5972b70`), deployed 2026-12-15 16:50:24 UTC | version `dd9408b4` (tag `c961c69`), deployed **2026-10-10** |
 | Sponsor signer | environment hot key | environment hot key |
 
 **Mainnet lags this package.** Mainnet runs 0.2.0, and its Worker runs the 2026-10-10 build without
@@ -225,7 +225,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
   goes to the chapter lead and to reviewers on request.
-- **Open findings are open.** REMEDIATION_LOG.md has 217 rows: 3 are open, 15 partly fixed, and 10 wait
+- **Open findings are open.** REMEDIATION_LOG.md has 217 rows: 3 are open, 15 partly fixed, and 14 wait
   for a step of the owner's. Each of those rows says what is left and why.
 
 ## Reporting a vulnerability
