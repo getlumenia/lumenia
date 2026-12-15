@@ -4,13 +4,13 @@ Every item the SOW's success criteria name, where its evidence is, and what stil
 Sprint 2026-12-01 to 2026-12-30. "Owner" marks a step that needs the owner's keys, money or
 accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository can close those.
 
-## Where it stands (2026-12-14, 19:45 UTC)
+## Where it stands (2026-12-15, 17:15 UTC)
 
 | | Testnet | Mainnet |
 |---|---|---|
-| Sponsor Worker | version `f088cd20`, deployed 2026-12-14 14:25:08 UTC, tag `de0264e`; every deploy since 2026-12-14 is from a commit and is checked ([deploy-check.md](deploy-check.md)) | version `dd9408b4` of 2026-10-10, untouched |
+| Sponsor Worker | version `d1409c56`, deployed 2026-12-15 16:50:24 UTC, tag `5972b70`; every deploy since 2026-12-14 is from a commit and is checked ([deploy-check.md](deploy-check.md)) | version `dd9408b4` of 2026-10-10, untouched |
 | Escrow | LumenDrop 0.3.0; 0.4.0 proposed, installable from 2026-12-18 18:09:11 UTC | LumenDrop 0.2.0, untouched |
-| Web app | live on getlumenia.com since 2026-12-14 19:02 UTC | the same site |
+| Web app | live on getlumenia.com since 2026-12-14 19:02 UTC, with pull request #76 since 2026-12-15 16:46:21 UTC | the same site |
 
 - **The code** is on `main` since 2026-12-14, 18:57 UTC (pull request #72, merge `310afab`), and the brand
   page and the faster first load since 19:07 (pull request #73, merge `da8f007`). CI passed on both merges
@@ -23,11 +23,11 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
   pinned hash, attested it and published the file (runs 49366643393 and 49367060377, 18:59 and 19:02 UTC).
   Read back from GitHub: each file's digest is its pin, and each has one attestation, which names the
   workflow, the tag and the commit.
-- **The findings still open that day** are closed on a second branch, `sow3/open-findings`, the pull request
-  after these two. Its Worker and web ran against testnet from the author's machine
-  ([follow-up-rehearsal.md](follow-up-rehearsal.md)), and reviewers that had not written it read it before the
-  merge: what they found is closed too ([REMEDIATION_LOG.md](../../security/REMEDIATION_LOG.md), PK-38 to
-  PK-65).
+- **The findings still open that day** are closed by pull request #76, merged on 2026-12-15 at 16:45 UTC
+  (`5972b70`; CI run 49593444809). Reviewers that had not written it read it three times before the merge, and
+  what they found is closed in it too ([REMEDIATION_LOG.md](../../security/REMEDIATION_LOG.md), PK-38 to
+  PK-78). It ran against testnet from the author's machine first, and on the deployed Worker since
+  ([follow-up-rehearsal.md](follow-up-rehearsal.md)).
 - **The mainnet Worker has two faults that testnet no longer has**
   ([incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md)), until its next
   deploy. The new watchdog was run once against mainnet, read-only: it pages nothing and halts nothing
@@ -35,10 +35,10 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
 - **What testnet runs is the program a release publishes.** The files differ only in the order of their
   functions; CI checks it for 0.3.0 and 0.4.0 on every push
   ([raw output 28](../../security/tool-outputs/28-same-program-2026-12-14.txt)).
-- **The live claim regression** passed against version `bf59be91` from GitHub (run 49260932565). The
-  browser tests of the branch's own web build ran that afternoon against a local copy of the Worker on
-  the shared testnet escrow, because the day's earlier tests had used up the 120 new accounts the
-  deployed Worker gives one connection a day.
+- **The live claim regression** runs from GitHub after every production deploy: a link claimed in a real
+  browser, a private link's preview, a backup restored on another device, a claim with no account to put it
+  in, and a spent link. On 2026-12-15 it passed with the new site before the Worker's deploy (run 49593603573)
+  and after it (run 49594543121).
 
 ## D1: mainnet keys and governance
 
