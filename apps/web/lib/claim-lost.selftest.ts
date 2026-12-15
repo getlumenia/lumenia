@@ -332,6 +332,23 @@ async function main(): Promise<void> {
       ok("  ...also one that was on real money before this version", wayBack() === null);
       storage.clear();
 
+      /* Claimed in a chat app's own browser, backed up there, brought back in Safari: as the claim screen says. */
+      const { openOnItsMoney } = await import("./restored-money");
+      type Read = Parameters<typeof openOnItsMoney>[2];
+      const holds = (usd: string | null) => (async (_a: string, _from: unknown, on: { id: string }) => (on.id === "public" && usd !== null ? { usd } : null)) as unknown as Read;
+      ok("an account brought back with real dollars in it: the app opens on them", (await openOnItsMoney("G", true, holds("20.0000000"))) === true && onPublic());
+      storage.clear();
+      ok("  ...one put beside the account in use moves nothing, and the way there is open", (await openOnItsMoney("G", false, holds("20.0000000"))) === false && !onPublic() && wayBack() === null);
+      storage.clear();
+      ok("  ...one with none, or one the real ledger does not know: practice money, invite-only as before", (await openOnItsMoney("G", true, holds("0.0000000"))) === false && (await openOnItsMoney("G", true, holds(null))) === false && !onPublic() && wayBack() === "invite-only");
+      const broken = (async () => Promise.reject(new Error("429"))) as unknown as Read;
+      const never = (() => new Promise(() => {})) as unknown as Read;
+      ok("  ...one nobody can say anything about: practice money, and the way there is open", (await openOnItsMoney("G", true, broken)) === false && !onPublic() && wayBack() === null);
+      storage.clear();
+      ok("  ...and a read that never ends keeps nobody waiting", (await openOnItsMoney("G", true, never, 20)) === false && wayBack() === null);
+      const provider = readFileSync(new URL("./wallet.tsx", import.meta.url), "utf8");
+      ok("every way of bringing an account here asks it: email and password, Face ID twice, and beside another one", (provider.match(/await adoptRestored\(pub\);/g) ?? []).length === 3 && /await openOnRealMoney\(pub, takesHome\);/.test(provider) && /await openOnRealMoney\(out\.address, /.test(provider));
+      storage.clear();
       delete g.window;
     }
     ok("  ...'Check my account' opens on that network when this phone holds the account", /href="\/home"\s*onClick=\{openOnThisNetwork\}/.test(page) && /if \(net && keptAccount\.current\) setActiveNetwork\(net\.id\);/.test(page));

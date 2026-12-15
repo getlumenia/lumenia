@@ -20,6 +20,7 @@ import { wrapWithPassword, unwrapWithPassword, wrapWithPrf, unwrapWithPrf, empty
 import { assertPasskeyPrf, facePrf } from "./passkey-prf";
 import { rememberFaceKey } from "./face-keys";
 import { fetchRecoveryBoxByPrfId } from "./recovery-api";
+import { openOnItsMoney } from "./restored-money";
 import { migrateLegacySentLinks } from "./sent-links";
 import { toast, toastAfterReload } from "../components/brand/Toast";
 import { MainnetWarningDialog, mainnetWarningSeen, markMainnetWarningSeen } from "../components/brand/MainnetWarningDialog";
@@ -599,6 +600,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     [account, refresh, setSessionSeed],
   );
 
+  /** An account brought here may hold real dollars this browser knows nothing of (lib/restored-money.ts). */
+  const openOnRealMoney = useCallback(async (pub: string, active: boolean): Promise<void> => {
+    if (!(await openOnItsMoney(pub, active))) return;
+    setNetworkState("public");
+    // Arriving there unacknowledged gets the warning, as on a fresh start (the mount effect above).
+    const plan = mainnetWarningPlan({ trigger: "mount", network: "public", seen: mainnetWarningSeen() });
+    if (plan.show) setWarning(plan);
+  }, []);
+
   /**
    * Adopt a restored account WITHOUT stealing the home pointer from a PUBLISHED one.
    *
@@ -611,17 +621,18 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
    * home was never published. A published home keeps the pointer; the restored account is still
    * fully stored, still counted in the balance, and can be made home deliberately later.
    */
-  const adoptRestored = useCallback(async (pub: string): Promise<void> => {
-    // The account in use may be about to stop being the active one: pin it first, or a record with
-    // no kind would read as a throwaway the moment the pointer moves, and be swept and closed.
-    await pinActiveAsUser().catch(() => false);
-    const home = await getHome();
-    if (!home || home.pubkey === pub) {
-      await setHome(pub);
-      return;
-    }
-    if (!(await isPublished(home.pubkey))) await setHome(pub);
-  }, []);
+  const adoptRestored = useCallback(
+    async (pub: string): Promise<void> => {
+      // The account in use may be about to stop being the active one: pin it first, or a record with
+      // no kind would read as a throwaway the moment the pointer moves, and be swept and closed.
+      await pinActiveAsUser().catch(() => false);
+      const home = await getHome();
+      const takesHome = !home || home.pubkey === pub || !(await isPublished(home.pubkey));
+      if (takesHome) await setHome(pub);
+      await openOnRealMoney(pub, takesHome);
+    },
+    [openOnRealMoney],
+  );
 
   const restoreRecovery = useCallback(
     async (box: RecoveryBox, password: string, afterSave?: (signer: Signer) => Promise<void>): Promise<{ address: string }> => {
@@ -653,10 +664,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     ): Promise<{ address: string; alreadyHere: boolean }> => {
       const { addRestoredAccount: addRestoredToKeystore } = await loadWalletKeys();
       const out = await addRestoredToKeystore(box, password, afterSave);
+      await openOnRealMoney(out.address, (await getHome())?.pubkey === out.address);
       await refresh();
       return out;
     },
-    [refresh],
+    [openOnRealMoney, refresh],
   );
 
   const addFaceIdBackup = useCallback(

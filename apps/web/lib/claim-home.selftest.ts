@@ -306,7 +306,7 @@ async function accountsOnOneDevice(): Promise<void> {
     const wallet = source("lib", "wallet.tsx");
     ok("the wallet pins before a new account becomes active", /await pinActiveAsUser\(\);\s*const \{ address \} = await createUserAccount\(/.test(wallet));
     ok("  ...before a switch moves the pointer", /await pinActiveAsUser\(\);[\s\S]{0,200}await setActive\(address\);/.test(wallet));
-    ok("  ...before a restore is adopted", /const adoptRestored = useCallback\(async \(pub: string\): Promise<void> => \{[\s\S]{0,400}await pinActiveAsUser\(\)/.test(wallet));
+    ok("  ...before a restore is adopted", /const adoptRestored = useCallback\(\s*async \(pub: string\): Promise<void> => \{[\s\S]{0,400}await pinActiveAsUser\(\)/.test(wallet));
     ok("  ...and once after the first read of the keystore", /refresh\(\)\.then\(\(\) => pinActiveAsUser\(\)/.test(wallet));
     const claim = source("app", "v2", "c", "[linkHex]", "V2ClaimButton.tsx");
     ok(
