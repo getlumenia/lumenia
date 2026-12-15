@@ -18,7 +18,7 @@
   "apps/sponsor test:expiry-keeper": 75,
   "apps/sponsor test:halt-drill": 26,
   "apps/sponsor test:protocol-tripwire": 17,
-  "apps/sponsor test:sign-latency": 55,
+  "apps/sponsor test:sign-latency": 56,
   "apps/sponsor test:signer-health": 19,
   "apps/sponsor test:deploy-check": 33,
   "apps/sponsor test:cctp-outbound": 201,
