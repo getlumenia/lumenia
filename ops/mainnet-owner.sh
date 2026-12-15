@@ -293,8 +293,8 @@ worker_expects() { # HASH
 }
 
 # Everything an envelope is asked before it is sent. Sets STAGE, CALL, CODE and OTHERS; says what is wrong
-# and returns 1. With `one` it carries the first signature only, and all the rest has to be right.
-ready_to_send() { # FILE [one]
+# and returns 1. With `none` or `one` it carries that many signatures yet, and all the rest has to be right.
+ready_to_send() { # FILE [none|one]
   local file="$1" h hf lines verdict worker
   STAGE=""
   [ -f "$file" ] || { echo "   there is no file $file"; return 1; }
@@ -313,11 +313,10 @@ ready_to_send() { # FILE [one]
   echo "   stage:      $STAGE"
   echo "   call:       $CALL${CODE:+ $([ "$CODE" = - ] || echo "${CODE:0:12}...")}"
   echo "   signatures: ${verdict#* }"
-  if [ "${2:-}" = one ]; then
-    case "$verdict" in "no signed by "*" only; one more"*) ;; *) return 1 ;; esac
-  elif [ "${verdict%% *}" != ok ]; then
-    return 1
-  fi
+  case "${2:-both} $verdict" in
+  "none no nobody has signed it"* | "one no signed by "*" only; one more"* | "both ok "*) ;;
+  *) return 1 ;;
+  esac
   if [ "$CALL" = upgrade ]; then
     worker="$(worker_expects "$CODE")" || { echo "   worker:     $worker"; return 1; }
     echo "   worker:     $worker"
@@ -355,24 +354,30 @@ send_ready() { # FILE, signers label
   echo "   for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
 }
 
-# Both signatures of one envelope, and then it is sent: the first key signs here, the second in a browser.
-sign_and_send() { # FILE
-  local file="$1" key="${OWNER_KEY:-lumenia-owner}" one two answer try
-  one="${file%.unsigned.xdr}.one.xdr"
-  two="${file%.unsigned.xdr}.signed.xdr"
-  echo "   the first signature, by $key: $(basename "$file")"
-  "$S" tx sign --sign-with-key "$key" --network "$NET" <"$file" >"$one" || { echo "   $key could not sign it" >&2; exit 1; }
-  # What can be wrong is said now, before somebody goes to the browser for the second one.
+# The same for an envelope on its way through the signatures, with patience for a Horizon that is busy or a
+# ledger behind. What was said is in $WORK/said; when it is a no, it is shown and the script ends.
+right_so_far() { # FILE none|one
+  local try
   for try in 1 2 3 4 5 6; do
-    if ready_to_send "$one" one >"$WORK/said"; then break; fi
-    if [ "$try" = 6 ] || ! grep -q "in a minute" "$WORK/said"; then
-      rm -f "$one"
-      cat "$WORK/said" >&2
-      echo "   nothing was sent" >&2
-      exit 1
-    fi
+    if ready_to_send "$1" "$2" >"$WORK/said"; then return 0; fi
+    if [ "$try" = 6 ] || ! grep -q "in a minute" "$WORK/said"; then break; fi
     sleep 10
   done
+  cat "$WORK/said" >&2
+  echo "   nothing was sent" >&2
+  exit 1
+}
+
+# Both signatures of one envelope, and then it is sent: the first key signs here, the second in a browser.
+# What can be wrong is said before the first one is made, so nobody goes to the browser for nothing.
+sign_and_send() { # FILE
+  local file="$1" key="${OWNER_KEY:-lumenia-owner}" one two answer
+  one="${file%.unsigned.xdr}.one.xdr"
+  two="${file%.unsigned.xdr}.signed.xdr"
+  right_so_far "$file" none
+  echo "   the first signature, by $key: $(basename "$file")"
+  "$S" tx sign --sign-with-key "$key" --network "$NET" <"$file" >"$one" || { rm -f "$one"; echo "   $key could not sign it" >&2; exit 1; }
+  right_so_far "$one" one
   cat "$WORK/said"
   pbcopy <"$one"
   cat <<TEXT

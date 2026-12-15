@@ -170,7 +170,7 @@ const KEYS = { first: Keypair.random(), second: Keypair.random(), third: Keypair
 type Who = keyof typeof KEYS;
 const hintOf = (who: Who): string => KEYS[who].signatureHint().toString("hex");
 const nameOf = (who: Who): string => `${KEYS[who].publicKey().slice(0, 6)}...${KEYS[who].publicKey().slice(-4)}`;
-writeFileSync(join(home, "keys.json"), JSON.stringify({ "lumenia-owner": { seed: KEYS.first.rawSecretKey().toString("hex"), hint: hintOf("first") } }));
+writeFileSync(join(home, "keys.json"), JSON.stringify({ "lumenia-owner": { seed: KEYS.first.rawSecretKey().toString("hex"), hint: hintOf("first") }, mallory: { seed: KEYS.foreign.rawSecretKey().toString("hex"), hint: hintOf("foreign") } }));
 /** What Horizon says of the owner account: its keys, and the sequence number it is at. */
 function account(sequence: string): void {
   writeFileSync(join(home, "account.json"), JSON.stringify({ sequence, thresholds: { low_threshold: 2, med_threshold: 2, high_threshold: 2 }, signers: (["second", "third", "first"] as const).map((who) => ({ key: KEYS[who].publicKey(), weight: 1 })) }));
@@ -330,7 +330,7 @@ try {
 
   console.log("\nboth signatures in one go");
   r = run(["sign", join(OUT, `${INSTALL}.unsigned.xdr`)]);
-  check("an envelope that was sent already is refused before anybody goes to the browser", r.code === 1 && r.out.includes("its sequence number is used") && !r.out.includes("lab.stellar.org") && !existsSync(join(OUT, `${INSTALL}.one.xdr`)), r.out);
+  check("an envelope that was sent already is refused before anybody goes to the browser", r.code === 1 && r.out.includes("its sequence number is used") && !r.out.includes("lab.stellar.org") && !r.out.includes("the first signature") && !existsSync(join(OUT, `${INSTALL}.one.xdr`)), r.out);
   writeFileSync(join(home, "a-command"), "ops/mainnet-owner.sh check iki.xdr");
   r = run(["sign"], { LAB: `${join(home, "a-command")} ${signed("propose_0.4.0", ["first"])} ${signed("propose_0.4.0", ["first", "second"])}` }, "\n\n\nMAINNET\n");
   check("it signs, waits, refuses what is not the signature, waits again, and sends", r.code === 0 && sent() === "upgrade\npropose_upgrade\n" && r.out.split("not ready. Correct it in Laboratory").length === 3, r.out);
@@ -338,6 +338,11 @@ try {
   check("what it put on the clipboard is the newest envelope with the first key's signature", copied.tx.signatures.length === 1 && copied.tx.signatures[0]!.hint === hintOf("first"));
   check("it says what the page must show, who signs there, and not to press the page's own button", r.out.includes(`It must show propose_upgrade and ${sha(V4).slice(0, 8)}`) && r.out.includes(`with ${nameOf("second")} or ${nameOf("third")} open`) && r.out.includes('Do NOT press "Submit transaction"'), r.out);
   run(["pause"]);
+  rmSync(join(home, "copied"));
+  r = run(["sign"], { OWNER_KEY: "mallory" });
+  check("a first key that is not the owner's is found out here, not in the browser", r.code === 1 && r.out.includes("not one of the owner account") && !r.out.includes("lab.stellar.org") && !existsSync(join(home, "copied")), r.out);
+  r = run(["sign"], { HORIZON_IS: "down" });
+  check("a Horizon that stays away ends it, with nothing on the clipboard", r.code === 1 && r.out.includes("Nothing is wrong with the file") && !existsSync(join(home, "copied")), r.out);
   r = run(["sign"], {}, "q\n");
   check("q stops it, with nothing sent", r.code === 1 && r.out.includes("stopped; nothing was sent") && sent() === "upgrade\npropose_upgrade\n", r.out);
   r = run(["sign"], { OWNER_KEY: "nobody" });
@@ -378,7 +383,7 @@ try {
   const waiting = JSON.parse(readFileSync(join(ledger, "pending"), "utf8")) as { not_before: number; wasm_hash: string };
   writeFileSync(join(ledger, "pending"), JSON.stringify({ ...waiting, not_before: 1 }));
   r = run(["next"], {}, "\nMAINNET\n");
-  check("after it, a Worker that does not expect 0.4.0 stops it before the first signature leaves", r.code === 1 && r.out.includes("would halt the sponsor") && !r.out.includes("lab.stellar.org") && sent() === evening, r.out);
+  check("after it, a Worker that does not expect 0.4.0 stops it before anybody signs", r.code === 1 && r.out.includes("would halt the sponsor") && !r.out.includes("the first signature") && sent() === evening, r.out);
   settings(sha(V4));
   r = run(["next"], { TAG: git("rev-parse", "--short", "HEAD") }, "\nMAINNET\n");
   check("a Worker that does: 0.4.0 is installed, and it says what is left", r.code === 0 && sent() === `${evening}upgrade\n` && r.out.includes("== The escrow runs 0.4.0") && r.out.includes("limits-lower"), r.out);
