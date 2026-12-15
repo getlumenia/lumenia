@@ -23,12 +23,12 @@ export function Icons() {
     <Section
       id="icons"
       title="Small, soft, one thing each."
-      lead="Two sets. Clay tiles name a place in the product: send, ask, people. Thin lines go on buttons and in menus, beside the word they belong to. Neither one decorates a sentence."
+      lead="Two sets. A clay tile stands for one thing: send, ask, people, your key. Thin lines go on buttons and in menus, beside the word they belong to."
     >
       <Switch
         className="br-tiles"
         title="Sixteen tiles"
-        note="PNG with a clear ground, 164 px. Press one to download it. They are small drawings: don't enlarge them."
+        note="PNG on a transparent background, 164 px. Press one to download it. They are small drawings: don't enlarge them."
         label="The ground behind the tiles"
         options={[["paper", "Paper"], ["soft", "Soft"], ["night", "Night"]]}
       >
@@ -37,7 +37,7 @@ export function Icons() {
             <li key={file}>
               <span>
                 <Image src={brandFile(`icons/lumenia-icon-${file}.png`).href} alt="" width={112} height={112} sizes="112px" />
-                <Get path={`icons/lumenia-icon-${file}.png`} of={`the ${name.toLowerCase()} tile`} />
+                <Get path={`icons/lumenia-icon-${file}.png`} of={`the tile ${name}`} />
               </span>
               {name}
             </li>
@@ -64,12 +64,12 @@ export function Icons() {
         </div>
         <div className="br-card">
           <div className="br-atsize" aria-hidden="true">
-            {[96, 64, 40, 28].map((s) => (
+            {[96, 64, 42, 28].map((s) => (
               <Image key={s} src={brandFile("icons/lumenia-icon-send.png").href} alt="" width={s} height={s} sizes={`${s}px`} />
             ))}
           </div>
           <h3 className="br-h3">At size</h3>
-          <p className="br-p">64 px on a home screen, 40 px in a list. Below 28 px take the thin line instead.</p>
+          <p className="br-p">About 40 px in the app. Below 28 px take the thin line instead.</p>
         </div>
       </div>
     </Section>
