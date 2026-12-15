@@ -648,6 +648,20 @@ export function groupRefusalFromSimulation(head: string): string | null {
   return code ? GROUP_CLAIM_ERROR_TOKENS[Number(code)] ?? null : null;
 }
 
+/**
+ * What an earlier post of a claim came to: the transaction that paid it, else one that may yet, else
+ * null. One that failed on the ledger paid nobody.
+ */
+async function paidBefore(server: RelayRpc, hashes: string[]): Promise<RelayClaimResult | null> {
+  let open: string | null = null;
+  for (const hash of hashes) {
+    const ended = await server.getTransaction(hash).then((t) => t.status, () => null);
+    if (ended === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, confirmed: true };
+    if (ended !== rpc.Api.GetTransactionStatus.FAILED) open ??= hash;
+  }
+  return open ? { hash: open, confirmed: false } : null;
+}
+
 export async function relayClaimHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
@@ -714,10 +728,8 @@ export async function relayClaimHandler(
     if (rpc.Api.isSimulationError(sim)) {
       // The escrow refuses a claim that it has paid. A repeat of that claim is answered with the
       // transaction that paid it (lib/claim-lock.ts), never with a refusal of the person who has it.
-      // One that failed on the ledger paid nobody, and then the refusal is the answer.
-      const before = await turn.sentBefore();
-      const ended = before ? await server.getTransaction(before).then((t) => t.status, () => null) : null;
-      if (before && ended !== rpc.Api.GetTransactionStatus.FAILED) return { hash: before, confirmed: ended === rpc.Api.GetTransactionStatus.SUCCESS };
+      const before = await paidBefore(server, await turn.sentBefore());
+      if (before) return before;
       const head = simErrorHead(sim.error);
       if (input.method === "claim" && /^HostError: Error\(Contract, #9\)/.test(head)) throw new PublicRefusal(LINK_EXPIRED_REFUSAL);
       /* A pot's refusal is the same answer before a fee as after one, so it goes out under the same
@@ -767,18 +779,25 @@ export async function relayClaimHandler(
 
     // Charge the bid, sign, send and watch (D3 items b, c, g). The confirm-wait is bounded to
     // V2_CLAIM_TIMEOUT_SECONDS (= the tx timebound), so a tx not yet in a ledger by then is already
-    // tx_too_late; the lease is freed only after this, and only for a decided outcome. Two
-    // subrequests are reserved, for that release and the lock's (lib/subrequests.ts).
+    // tx_too_late; the lease is freed only after this, and only for a decided outcome. Six
+    // subrequests are reserved (lib/subrequests.ts): that release, the lock's, and for a claim that
+    // failed the memory and the three transactions before it.
     const { hash, got, cut } = await payAndSubmit(server, signer, submitTx, "v2-claim", deps, {
       pollMs: V2_CLAIM_POLL_MS,
       maxPolls: Math.ceil((V2_CLAIM_TIMEOUT_SECONDS * 1000) / V2_CLAIM_POLL_MS),
-      reserve: 2,
+      reserve: 6,
       onSent: turn.sent,
     });
     /* A window the subrequest budget closed early ended BEFORE the timebound: the claim may still land
      * on this channel's sequence, so its lease is kept and left to lapse, as for a send that went
      * unanswered. A window the clock closed ended at the timebound, and the claim is past it. */
     if (cut && got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) keepLease = true;
+    /* Failed on the ledger: because an earlier post of this very claim had paid, for all we know. The
+     * simulation does not see that when it runs on a server a ledger behind. */
+    if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
+      const before = await paidBefore(server, (await turn.sentBefore()).filter((earlier) => earlier !== hash));
+      if (before?.confirmed) return before;
+    }
     /* A group claim the ledger definitively REFUSED comes back as a named reason, not as a status
      * string. NOT_FOUND is deliberately left alone below: that transaction may still land, and
      * calling it a failure is the one thing this relay must never guess. */
