@@ -94,20 +94,24 @@ export function readRefused(now = Date.now()): RefusedSend[] {
     .filter((e) => now - e.at < KEEP_MS);
 }
 
-/** Read, changed and written in one step, so another tab's entry is not lost to a list read earlier. */
-function change(edit: (all: RefusedSend[]) => RefusedSend[], now = Date.now()): void {
+/** Read, changed and written in one step, so another tab's entry is not lost to a list read earlier. Whether it was written. */
+function change(edit: (all: RefusedSend[]) => RefusedSend[], now = Date.now()): boolean {
   try {
     localStorage.setItem(KEY(), JSON.stringify(edit(readRefused(now)).slice(-KEEP)));
   } catch {
-    /* storage blocked: the screen's own words are all there is, as before */
+    return false; // blocked or full: the screen's own words are all there is, as before
   }
   announce(REFUSED_EVENT);
+  return true;
 }
 
-/** Set a refused send aside. Its record leaves the sent list, which must not show money that was never sent. */
+/**
+ * Set a refused send aside. Its record leaves the sent list, which must not show money that was never
+ * sent, and only once it is kept here: a full storage takes no new entry and still lets one go.
+ */
 export function setAside(send: Pick<RefusedSend, "id" | "amount" | "signed" | "record">, now = Date.now()): void {
-  change((all) => [...all.filter((e) => e.signed.innerHash !== send.signed.innerHash), { ...send, at: now }], now);
-  if (send.record) forgetSent(send.id);
+  const kept = change((all) => [...all.filter((e) => e.signed.innerHash !== send.signed.innerHash), { ...send, at: now }], now);
+  if (kept && send.record) forgetSent(send.id);
 }
 
 /** The ones the person has not been told about yet. */
@@ -145,7 +149,7 @@ export function confirmSend(id: string, rec: SentRecord | undefined = readSentRe
 
 function settle(e: RefusedSend, outcome: SubmitOutcome): void {
   const same = (x: RefusedSend) => x.signed.innerHash === e.signed.innerHash;
-  if (outcome === "failed") return change((all) => all.filter((x) => !same(x)));
+  if (outcome === "failed") return void change((all) => all.filter((x) => !same(x)));
   if (outcome !== "landed") return;
   // Another look, in this tab or the next one, may have settled it while this one was being answered.
   if (!readRefused().some((x) => same(x) && !x.landed)) return;

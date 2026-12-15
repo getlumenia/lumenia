@@ -53,13 +53,15 @@ function ok(label: string, cond: boolean, detail: unknown = ""): void {
 /* A page: storage, the two events, and the beacon the paid request sends. */
 const store = new Map<string, string>();
 let blocked = false;
+/** No key with this in its name takes another byte. */
+let full = "";
 const localStorage = {
   getItem: (k: string) => {
     if (blocked) throw new Error("blocked");
     return store.get(k) ?? null;
   },
   setItem: (k: string, v: string) => {
-    if (blocked) throw new Error("blocked");
+    if (blocked || (full && k.includes(full))) throw new Error("QuotaExceededError");
     store.set(k, String(v));
   },
   removeItem: (k: string) => void store.delete(k),
@@ -311,6 +313,12 @@ async function main(): Promise<void> {
     }
     blocked = false;
     ok("blocked storage: nothing is kept, nothing throws, and the payment is not held back", !threw);
+    clean();
+    saveSent("f0", linkRecord(1));
+    full = "lumenia.refused";
+    setAside({ id: "f0", amount: "5.00", signed: facts(1), record: linkRecord(1) }, T);
+    full = "";
+    ok("no room to set it aside: its record stays, rather than being the thing that is lost", readSentRecords().f0?.phase === "submitted" && readRefused(T).length === 0);
   }
 
   console.log("\n[f] the real payment, refused while its first copy was still on its way");
