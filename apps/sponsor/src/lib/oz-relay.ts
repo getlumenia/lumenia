@@ -46,6 +46,22 @@ export interface Relay {
 
 /** The most one request may hold; the monitor's own are a few hundred bytes. */
 const MAX_REQUEST = 1_000_000;
+/** The most one answer may hold. A page of transactions is about 4 MB on testnet and 6 MB on mainnet. */
+export const MAX_ANSWER = 64_000_000;
+
+/** An answer's text, or an error as soon as it turns out longer than `most`: this shares its host. */
+export async function textWithin(answer: Response, most: number): Promise<string> {
+  if (!answer.body) return answer.text();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for await (const chunk of answer.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > most) throw new Error("the answer is too long");
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
 
 export async function startRelay(rpcUrl: string, fetchImpl: typeof fetch = fetch, timeoutMs = 60_000): Promise<Relay> {
   const server = createServer((req, res) => {
@@ -60,7 +76,7 @@ export async function startRelay(rpcUrl: string, fetchImpl: typeof fetch = fetch
         try {
           const asked = JSON.parse(request) as { method?: unknown };
           const answer = await fetchImpl(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: oneLedger(request), signal: AbortSignal.timeout(timeoutMs) });
-          const text = restored(asked.method, await answer.text());
+          const text = restored(asked.method, await textWithin(answer, MAX_ANSWER));
           res.writeHead(answer.status, { "content-type": "application/json" });
           res.end(text);
         } catch {
