@@ -1742,6 +1742,44 @@ async function main() {
       check("the newest four transactions of a claim are remembered", [...kv.lists.values()][0]?.length === 4);
     }
 
+    /* The browser's own repeat can come in the same second, before the first post has sent anything. */
+    {
+      kv.reset();
+      let go = () => {};
+      const asked: Parameters<typeof fakeRpc>[0] = { get: ["SUCCESS"], account: new Promise<void>((r) => (go = r)) };
+      const slow = fakeRpc(asked);
+      const twin = signedClaim(Keypair.random(), mine);
+      const deps: RelayDeps = { rpc: slow.factory, pollMs: 5, maxPolls: 2 };
+      const ahead = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, twin, undefined, deps));
+      void ahead.then(() => (asked.sim = { error: "HostError: Error(Contract, #3)" })); // paid: the escrow says so from here on
+      await until(() => kv.locks.size === 1);
+      const copy = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, twin, undefined, deps));
+      const stranger = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, { ...signedClaim(Keypair.random(), theirs), linkHex: twin.linkHex }, undefined, depsFor({ sim: { error: "HostError: Error(Contract, #4)" } }).deps));
+      setTimeout(go, 12);
+      const [one, two] = await Promise.all([ahead, copy]);
+      check("the same claim again while the first is still being made: it waits, and is given that one's transaction", one.returned?.confirmed === true && two.hash === one.hash && slow.calls.send === 1, two.message || JSON.stringify(two.returned));
+      check("  ...whoever did not sign with the link's key waits for nothing and learns nothing", stranger.hash === undefined, JSON.stringify(stranger));
+
+      kv.reset();
+      let open = () => {};
+      const refusing = fakeRpc({ sim: { error: "HostError: Error(Contract, #4)" }, account: new Promise<void>((r) => (open = r)) });
+      const denied = signedClaim(Keypair.random(), mine);
+      const firstOne = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, denied, undefined, { rpc: refusing.factory, pollMs: 5, maxPolls: 2 }));
+      await until(() => kv.locks.size === 1);
+      const nextOne = outcomeOf(() => relayClaimHandler(TESTNET, realSigner, denied, undefined, { rpc: refusing.factory, pollMs: 5, maxPolls: 2 }));
+      setTimeout(open, 12);
+      const said = await Promise.all([firstOne, nextOne]);
+      check("  ...and when the first was refused, the copy takes its own turn and hears the refusal itself", said.every((r) => /#4/.test(r.message)) && kv.locksTaken() === 2, said.map((r) => r.message).join(" / "));
+
+      kv.reset();
+      const stuck = fakeRpc({ account: new Promise<void>(() => {}) });
+      const held = signedClaim(Keypair.random(), mine);
+      void outcomeOf(() => relayClaimHandler(TESTNET, realSigner, held, undefined, { rpc: stuck.factory, pollMs: 1, maxPolls: 2 }));
+      await until(() => kv.locks.size === 1);
+      const gaveUp = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, held, undefined, { rpc: stuck.factory, pollMs: 1, maxPolls: 2 }));
+      check("  ...but not for ever", gaveUp.busy && /try again shortly/.test(gaveUp.message), gaveUp.message);
+    }
+
     /* A store that answers reads and refuses writes: no lock, and the memory all the same. */
     {
       kv.reset();

@@ -24,6 +24,9 @@
  * refusal of the same claim is answered with the one that paid it. More than one is kept, because a
  * second post can reach the ledger too, through a server that has not seen the first one land: it fails
  * there, and remembered alone it took the place of the transaction that had paid.
+ *
+ * A copy that comes while the first post is still being made waits for that one's transaction. "Busy,
+ * try again" was true of the copy, and the page that read it had its money three seconds later.
  */
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { claimMessageBytes } from "./claim-message.js";
@@ -41,6 +44,8 @@ export const CLAIM_LOCK_SECONDS = 90;
 export const CLAIM_MEMORY_SECONDS = 86_400;
 /** How many of one claim's transactions are remembered: a person's own tries and the browser's repeats of them. */
 const CLAIM_POSTS = 4;
+/** How long a copy waits for the transaction of the post before it: leasing, simulating and signing take a second or three. */
+export const CLAIM_WAIT = { stepMs: 1_000, steps: 8 } as const;
 
 /** Both act only while the lock still holds the value this claim wrote, never on a successor's. */
 const FENCED_SET =
@@ -72,7 +77,7 @@ export interface ClaimTurn {
 
 const noLock: ClaimTurn = { sent: async () => {}, sentBefore: async () => [], release: async () => {} };
 
-export async function takeClaimTurn(call: ClaimCall): Promise<ClaimTurn> {
+export async function takeClaimTurn(call: ClaimCall, wait: { stepMs: number; steps: number } = CLAIM_WAIT): Promise<ClaimTurn> {
   const kv = kvConfigFromEnv();
   if (!kv || !signedByLinkKey(call)) return noLock;
   const link = `${call.network}:${call.contract}:${call.link.toString("hex")}`;
@@ -99,18 +104,23 @@ export async function takeClaimTurn(call: ClaimCall): Promise<ClaimTurn> {
     release: async () => {},
   };
 
-  try {
-    const [took, current] = await ask([
-      ["SET", key, held, "NX", "EX", CLAIM_LOCK_SECONDS],
-      ["GET", key],
-    ]);
-    if (took !== "OK") {
+  for (let waited = 0; ; waited++) {
+    let heldBy: { payout: string; hash: string };
+    try {
+      const [took, current] = await ask([
+        ["SET", key, held, "NX", "EX", CLAIM_LOCK_SECONDS],
+        ["GET", key],
+      ]);
+      if (took === "OK") break;
       const [, payout = "", hash = ""] = String(current ?? "").split("|");
-      return { ...unlocked, heldBy: { payout, hash } };
+      heldBy = { payout, hash };
+    } catch (e) {
+      console.warn(`[claim-lock] no lock for this claim: ${(e as Error).message}`);
+      return unlocked;
     }
-  } catch (e) {
-    console.warn(`[claim-lock] no lock for this claim: ${(e as Error).message}`);
-    return unlocked;
+    // This very claim, not sent yet: its transaction is a moment away, or it was refused and the lock is free.
+    if (heldBy.hash || heldBy.payout !== call.payout || waited >= wait.steps) return { ...unlocked, heldBy };
+    await new Promise((r) => setTimeout(r, wait.stepMs));
   }
 
   return {

@@ -17,7 +17,7 @@ import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-i
 import type { SponsorSigner } from "./signer.js";
 import { FailedOnLedgerError, feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
-import { CLAIM_LOCK_SECONDS, takeClaimTurn } from "./claim-lock.js";
+import { CLAIM_LOCK_SECONDS, CLAIM_WAIT, takeClaimTurn } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverRpc } from "./failover.js";
 
@@ -683,7 +683,10 @@ export async function relayClaimHandler(
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
   // One sponsor-paid claim at a time for this link (lib/claim-lock.ts), or both would pay a fee.
-  const turn = await takeClaimTurn({ network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig });
+  const turn = await takeClaimTurn(
+    { network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig },
+    { ...CLAIM_WAIT, stepMs: deps.pollMs ?? pollMsOverride ?? CLAIM_WAIT.stepMs },
+  );
   if (turn.heldBy) {
     /* The same claim again (a double tap, a retry after a lost answer) whose transaction is already
      * out: answered as any undecided claim, with that transaction's hash. Never to ANOTHER payout: the
