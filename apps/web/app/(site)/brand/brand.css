@@ -385,7 +385,7 @@
 .br-tiles .br-get span { right: 50%; bottom: 8px; transform: translate(50%, 4px); padding: 5px 9px }
 .br-tiles .br-get:is(:hover, :focus-visible) span { transform: translate(50%, 0) }
 @media (hover: none) { .br-tiles .br-get span { display: none } }
-.br-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px }
+.br-lines { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px } /* four full rows of twenty-eight */
 .br-lines button { display: grid; justify-items: center; gap: 12px; width: 100%; padding: 22px 6px 14px; border: 0; border-radius: 14px; background: var(--pw-surface); box-shadow: inset 0 0 0 1px var(--pw-line); color: var(--pw-ink); font: inherit; font-size: 13px; cursor: pointer; transition: background .18s, color .18s }
 .br-lines button span { color: var(--pw-muted); transition: color .18s }
 .br-lines button:hover { background: var(--pw-accent); color: var(--pw-on-accent) }
@@ -396,7 +396,6 @@
 .br-kl-tile { stroke: var(--pw-accent); stroke-width: 1.5 }
 .br-kl-shape { fill: color-mix(in srgb, var(--pw-accent) 26%, transparent); stroke: var(--pw-accent); stroke-width: 1.5 }
 .br-atsize { display: flex; align-items: flex-end; gap: 26px; height: 108px; margin-bottom: 22px }
-@media (max-width: 1180px) { .br-tiles > ul { grid-template-columns: repeat(6, minmax(0, 1fr)) } }
 @media (max-width: 760px) { .br-tiles > ul { grid-template-columns: repeat(4, minmax(0, 1fr)) } .br-tiles li { font-size: 13px } .br-lines { grid-template-columns: repeat(4, minmax(0, 1fr)) } .br-lines button { font-size: 12px; padding: 18px 4px 12px } }
 
 /* ---- Pictures ---------------------------------------------------------------------------- */
