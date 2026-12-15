@@ -36,6 +36,7 @@ OZ_SHA256_X64=4b907cedfca06eb724afd854bbdadf960e1bc3aeb61b856b18bb1b1f19ab7ee7
 OZ_SHA256_ARM64=cdad7e4401ab0bdfb78671ada5be82900fe0d8a98d179a84d4c0e7568d34283d
 
 say() { printf 'install: %s\n' "$*"; }
+quiet() { systemctl --user "$@" >/dev/null 2>&1; }
 die() {
   printf 'install: %s\n' "$*" >&2
   exit 1
@@ -173,12 +174,15 @@ if [ "$#" -gt 0 ]; then
   fi
   ln -sfn "$repo/ops/monitor/triggers" "$home/oz/config/triggers"
   chmod go-w "$repo"/ops/monitor/triggers/scripts/*.js # a checkout under umask 002 leaves them writable by the group
+  # A run that met half of the links would pass ledgers over for the rule file it did not see. So no run
+  # goes on meanwhile (step 7 starts the timer again), and a network is linked after its rules.
+  quiet stop lumenia-oz-follow.timer lumenia-oz-follow.service || true
   find "$home/oz/config/networks" "$home/oz/config/monitors" -maxdepth 1 -name '*.json' -type l -exec rm -f {} +
   for net in "$@"; do
-    ln -s "$repo/ops/monitor/networks/stellar_$net.json" "$home/oz/config/networks/stellar_$net.json"
     for m in "$repo"/ops/monitor/monitors/*_"$net".json; do
       ln -s "$m" "$home/oz/config/monitors/$(basename "$m")"
     done
+    ln -s "$repo/ops/monitor/networks/stellar_$net.json" "$home/oz/config/networks/stellar_$net.json"
   done
   oz_ready=1
   say "OpenZeppelin Monitor watches: $*"
@@ -223,7 +227,14 @@ else
   say "mainnet canary: installed, not enabled (README.md, 'Enabling the mainnet canary')"
 fi
 
-quiet() { systemctl --user "$@" >/dev/null 2>&1; }
+# off UNIT...: stopped and not started again at boot, or this script ends here: two runners at once would
+# write one checkpoint between them.
+off() {
+  quiet disable --now "$@" || true
+  for u in "$@"; do
+    ! quiet is-active "$u" || die "$u is still running; stop it, then run install.sh again"
+  done
+}
 if [ "$oz_ready" = 1 ]; then
   load_env_file "$home/etc/oz.env"
   if (cd "$home/oz" && ./bin/openzeppelin-monitor --check >"$home/state/oz-check.log" 2>&1); then
@@ -232,11 +243,11 @@ if [ "$oz_ready" = 1 ]; then
     die "openzeppelin-monitor --check failed; see $home/state/oz-check.log (it may name your RPC URLs)"
   fi
   if [ "$oz_mode" = follow ]; then
-    quiet disable --now lumenia-oz-monitor.service || true
+    off lumenia-oz-monitor.service
     quiet enable --now lumenia-oz-follow.timer || die "could not enable lumenia-oz-follow.timer"
     say "OpenZeppelin Monitor rules run every 5 minutes on the ledgers they can match"
   else
-    quiet disable --now lumenia-oz-follow.timer || true
+    off lumenia-oz-follow.timer
     case "$fresh" in
       *oz.env*)
         quiet enable lumenia-oz-monitor.service || die "could not enable lumenia-oz-monitor.service"
@@ -252,7 +263,7 @@ if [ "$oz_ready" = 1 ]; then
   quiet enable --now lumenia-oz-liveness.timer || die "could not enable lumenia-oz-liveness.timer"
   say "liveness check every 15 minutes"
 else
-  quiet disable --now lumenia-oz-monitor.service lumenia-oz-follow.timer lumenia-oz-liveness.timer || true
+  off lumenia-oz-monitor.service lumenia-oz-follow.timer lumenia-oz-liveness.timer
 fi
 
 systemctl --user list-timers 'lumenia-*' --all --no-pager || true
