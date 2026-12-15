@@ -5,6 +5,9 @@
  * themes: on this page those are the thing being looked at, not the page around it.
  */
 .br { --money: var(--pw-accent); --gap: clamp(12px, 1.2vw, 20px); overflow-x: clip }
+/* Sentient comes in one weight, Medium. Asked for more, a browser thickens the letters itself until they
+   touch: on the page that shows the typeface, they stay as they were drawn. */
+.br, .br :is(h1, h2, h3, b, p, dd, td, button) { font-synthesis: none }
 .br-wide { width: min(1440px, 100% - 2 * clamp(20px, 4vw, 64px)); margin-inline: auto }
 .br :where(ul, ol, dl, dd, figure, blockquote, fieldset) { margin: 0; padding: 0; list-style: none; border: 0; min-width: 0 }
 .br-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
