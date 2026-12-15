@@ -10,13 +10,15 @@
  *
  * What is asked comes out of the rule files themselves (`lookOf`), so a rule that changes changes the
  * question with it, and it stays wider than the rule: the escrow's events by NAME only, never by what
- * is in them, and every movement of XLM or USDC out of the sponsor that moved anything at all. An
- * escrow's instance entry is read as well, because an upgrade of LumenDrop 0.2.0 emits no event: the
- * entry names the ledger it last changed in.
+ * is in them, and every movement of XLM or USDC out of the sponsor that moved anything at all. A
+ * contract may change its code without a word (LumenDrop 0.2.0 does), so two more things are asked: the
+ * event the network itself publishes for every such change, and, as a second net, the ledger the
+ * escrow's instance entry last changed in.
  *
  * Nothing is skipped by a failure. A ledger the monitor could not judge, or whose page did not go
  * out, stays on the list and is judged again on the next run; the pager knows a transaction it has
- * paged already. And the checkpoint the liveness check reads only moves while nothing waits.
+ * paged already. What nobody can answer for any more is named, once. And the checkpoint the liveness
+ * check reads moves only when the answers came from the right network, are recent, and nothing waits.
  */
 import { Address, Contract, scValToNative, xdr } from "@stellar/stellar-sdk";
 
@@ -35,7 +37,7 @@ interface Rule {
 
 /** One filter of a getEvents call. */
 export interface EventFilter {
-  type: "contract";
+  type: "contract" | "system";
   contractIds: string[];
   topics?: string[][];
 }
@@ -66,6 +68,11 @@ export const EVENTS_PAGE = 1000;
 export const SPAN = 1000;
 /** Calls one run may make for one file. A host that was away for days catches up over a few runs. */
 export const MAX_CALLS = 80;
+
+/** The network's own event for a change of a contract's code: its topics carry the old hash and the new one. */
+const CODE_CHANGED = "executable_update";
+/** A newest ledger older than this is a node that stopped, not a quiet network (one closes every 5 to 6 seconds). */
+export const STALE_AFTER_MS = 10 * 60_000;
 
 const nameOf = (signature: string): string => signature.slice(0, signature.indexOf("("));
 /** How many arguments a signature has, the angle brackets of a map not counted. */
@@ -112,9 +119,10 @@ export function lookOf(file: string, monitor: MonitorFile): Look {
     if (filters.length > FILTERS_PER_CALL) throw new Error(`${file} needs more filters than one getEvents call takes`);
     return { file, name: monitor.name, filters, names: [...new Set(events.map((r) => nameOf(r.signature)))], instances: [] };
   }
-  const filters = chunks(contracts, CONTRACTS_PER_FILTER).map((ids): EventFilter => ({ type: "contract", contractIds: ids }));
+  const code = functions.length > 0;
+  const filters = chunks(contracts, CONTRACTS_PER_FILTER).flatMap((ids): EventFilter[] => [{ type: "contract", contractIds: ids }, ...(code ? [{ type: "system" as const, contractIds: ids }] : [])]);
   if (filters.length > FILTERS_PER_CALL) throw new Error(`${file} watches more contracts than one getEvents call takes`);
-  return { file, name: monitor.name, filters, names: [...new Set(events.map((r) => nameOf(r.signature)))], instances: functions.length > 0 ? contracts : [] };
+  return { file, name: monitor.name, filters, names: [...new Set(events.map((r) => nameOf(r.signature))), ...(code ? [CODE_CHANGED] : [])], instances: code ? contracts : [] };
 }
 
 export type Rpc = <T>(method: string, params?: unknown) => Promise<T>;
@@ -171,10 +179,17 @@ export function couldMatch(look: Look, event: FoundEvent): boolean {
   return true;
 }
 
+/** An answer that lacks what it always has is no answer: read as "nothing", it would pass ledgers over. */
+function must(method: string, ok: boolean): void {
+  if (!ok) throw new Error(`${method}: an answer without the fields it always has`);
+}
+
 /**
  * The ledgers from `from` to `to` that hold an event a rule of this file could match, and the last
  * ledger that was looked through. Asked span by span, so an answer is always about all of what it was
- * asked; a span of one ledger is taken as it comes, because that ledger is on the list either way.
+ * asked; a single ledger with more events than a page holds goes on the list unread. The node that
+ * answers may be a little behind the one that named the newest ledger: what it has not seen yet is left
+ * for the next run.
  */
 async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Promise<{ ledgers: Set<number>; read: number }> {
   const ledgers = new Set<number>();
@@ -183,9 +198,12 @@ async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Pro
   for (let calls = 0; calls < MAX_CALLS && at <= to; calls++) {
     const end = Math.min(to, at + span - 1);
     let events: FoundEvent[];
+    let seen: number;
     try {
-      const answer = await rpc<{ events?: FoundEvent[] }>("getEvents", { startLedger: at, endLedger: end + 1, filters: look.filters, pagination: { limit: EVENTS_PAGE } });
-      events = answer.events ?? [];
+      const answer = await rpc<{ events?: FoundEvent[]; latestLedger?: number }>("getEvents", { startLedger: at, endLedger: end + 1, filters: look.filters, pagination: { limit: EVENTS_PAGE } });
+      must("getEvents", Array.isArray(answer.events) && Number.isInteger(answer.latestLedger));
+      events = answer.events!;
+      seen = Math.min(end, answer.latestLedger!);
     } catch (e) {
       if (span === 1 || !(e instanceof Refused)) throw e;
       span = Math.max(1, Math.floor(span / 2));
@@ -195,19 +213,22 @@ async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Pro
       span = Math.max(1, Math.floor((end - at + 1) / 2));
       continue;
     }
+    if (events.length >= EVENTS_PAGE) ledgers.add(at);
     for (const e of events) if (typeof e.ledger === "number" && e.ledger >= at && e.ledger <= end && couldMatch(look, e)) ledgers.add(e.ledger);
-    at = end + 1;
+    at = Math.max(at, seen + 1);
+    if (seen < end) break;
     span = Math.min(SPAN, span * 2);
   }
   return { ledgers, read: at - 1 };
 }
 
-/** The ledger each contract's instance entry last changed in, for the ones that changed in the span. */
-async function instanceLedgers(rpc: Rpc, contracts: string[], from: number, to: number): Promise<Set<number>> {
-  if (contracts.length === 0) return new Set();
+/** The ledger each contract's instance entry last changed in, for the ones that changed in the span, and how far that answer saw. */
+async function instanceLedgers(rpc: Rpc, contracts: string[], from: number, to: number): Promise<{ ledgers: Set<number>; read: number }> {
+  if (contracts.length === 0) return { ledgers: new Set(), read: to };
   const keys = contracts.map((c) => new Contract(c).getFootprint().toXDR("base64"));
-  const answer = await rpc<{ entries?: Array<{ lastModifiedLedgerSeq?: number }> }>("getLedgerEntries", { keys });
-  return new Set((answer.entries ?? []).map((e) => e.lastModifiedLedgerSeq ?? 0).filter((n) => n >= from && n <= to));
+  const answer = await rpc<{ entries?: Array<{ lastModifiedLedgerSeq?: number }>; latestLedger?: number }>("getLedgerEntries", { keys });
+  must("getLedgerEntries", Array.isArray(answer.entries) && Number.isInteger(answer.latestLedger));
+  return { ledgers: new Set(answer.entries!.map((e) => e.lastModifiedLedgerSeq ?? 0).filter((n) => n >= from && n <= to)), read: Math.min(to, answer.latestLedger!) };
 }
 
 /** One ledger one rule file has to judge. */
@@ -252,51 +273,71 @@ export interface FollowResult {
   state: FollowState;
   judged: Array<Task & Judged>;
   latest: number;
-  /** True when nothing waits and the questions reached the newest ledger: the liveness checkpoint may move. */
+  /** True when every ledger up to the newest was asked about, by a node that is up to date, and nothing waits. */
   caughtUp: boolean;
-  /** Ledgers nobody can answer for any more: older than what the RPC keeps. */
+  /** Why not, when it is not the waiting ledgers that say so themselves. */
+  why?: string;
+  /** Ledgers nobody can answer for any more, older than what the RPC keeps: how many were never asked about... */
   lost: number;
+  /** ...and which ones waited for the monitor until then. They are off the list. */
+  gone: Task[];
 }
 
 /**
  * One run: ask, then judge. The first run on a network starts at the newest ledger (or `startAt`), a
- * later one where the last run stopped. Throws only when the RPC does not answer the questions at
- * all; then nothing moves and the next run asks again.
+ * later one where the last run stopped. What was never tried is judged before what failed already, and
+ * when `timeUp` says so the rest stays on the list, so one ledger that hangs holds up no other. Throws
+ * when the RPC does not answer the questions; then nothing moves and the next run asks again.
  */
-export async function follow(rpc: Rpc, looks: Look[], before: FollowState | null, judge: Judge, now: number, startAt?: number): Promise<FollowResult> {
-  const health = await rpc<{ latestLedger: number; oldestLedger: number }>("getHealth");
-  const latest = health.latestLedger;
-  const start = before ? before.last + 1 : (startAt ?? latest);
-  const from = Math.max(start, health.oldestLedger);
-  const lost = from - start;
+export async function follow(rpc: Rpc, looks: Look[], before: FollowState | null, judge: Judge, now: number, options: { startAt?: number; timeUp?: () => boolean } = {}): Promise<FollowResult> {
+  if (looks.length === 0) throw new Error("there is no rule file for this network: nothing would be looked at");
+  const health = await rpc<{ latestLedger?: number; oldestLedger?: number; latestLedgerCloseTime?: string | number }>("getHealth");
+  must("getHealth", Number.isInteger(health.latestLedger) && Number.isInteger(health.oldestLedger));
+  const latest = health.latestLedger!;
+  const oldest = health.oldestLedger!;
+  const closed = Number(health.latestLedgerCloseTime ?? Number.NaN) * 1000;
+  let why: string | undefined;
+  if (Number.isFinite(closed) && now - closed > STALE_AFTER_MS) why = `the RPC's newest ledger, ${latest}, closed ${Math.round((now - closed) / 60_000)} minutes ago`;
+  if (before && latest < before.last) why = `the RPC is at ledger ${latest}, behind ${before.last}, where the last run stopped`;
 
+  const start = before ? before.last + 1 : (options.startAt ?? latest);
+  const from = Math.max(start, oldest);
+  const lost = from - start;
+  const gone = (before?.waiting ?? []).filter((t) => t.ledger < oldest);
   const waiting = new Map<string, Task>();
-  for (const t of before?.waiting ?? []) waiting.set(`${t.file} ${t.ledger}`, t);
+  for (const t of before?.waiting ?? []) if (t.ledger >= oldest) waiting.set(`${t.file} ${t.ledger}`, t);
   let reached = latest;
   if (from <= latest) {
     for (const look of looks) {
-      const { ledgers, read } = await eventLedgers(rpc, look, from, latest);
-      for (const n of await instanceLedgers(rpc, look.instances, from, latest)) ledgers.add(n);
-      reached = Math.min(reached, read);
-      for (const ledger of ledgers) {
+      const events = await eventLedgers(rpc, look, from, latest);
+      const instances = await instanceLedgers(rpc, look.instances, from, latest);
+      reached = Math.min(reached, events.read, instances.read);
+      for (const ledger of new Set([...events.ledgers, ...instances.ledgers])) {
         const key = `${look.file} ${ledger}`;
         if (!waiting.has(key)) waiting.set(key, { file: look.file, ledger, since: now, tries: 0 });
       }
     }
+    if (reached < latest) why ??= `looked through ledger ${reached} only, the newest is ${latest}`;
   }
 
   const judged: FollowResult["judged"] = [];
   const left: Task[] = [];
-  for (const task of [...waiting.values()].sort((a, b) => a.ledger - b.ledger)) {
+  for (const task of [...waiting.values()].sort((a, b) => a.tries - b.tries || a.ledger - b.ledger)) {
+    if (options.timeUp?.()) {
+      left.push(task);
+      continue;
+    }
     const verdict = await judge(task.file, task.ledger);
     judged.push({ ...task, ...verdict });
     if (!verdict.ok) left.push({ ...task, tries: task.tries + 1 });
   }
   return {
-    state: { last: Math.max(before?.last ?? 0, reached), waiting: left },
+    state: { last: Math.max(before?.last ?? 0, reached), waiting: left.sort((a, b) => a.ledger - b.ledger) },
     judged,
     latest,
-    caughtUp: left.length === 0 && reached >= latest,
+    caughtUp: left.length === 0 && !why && lost === 0 && gone.length === 0,
+    ...(why ? { why } : {}),
     lost,
+    gone,
   };
 }

@@ -2,9 +2,10 @@
  * The second watcher's follower (lib/oz-follow.ts, lib/oz-relay.ts, cli/oz-follow.ts), offline.
  *
  * It decides which ledgers the OpenZeppelin Monitor gets to see, so a ledger it leaves out is one no
- * rule is ever tried on. The suite holds it to the rule files as they are in ops/monitor, and to four
+ * rule is ever tried on. The suite holds it to the rule files as they are in ops/monitor, and to five
  * promises: nothing a rule could match is left out; what no rule can match is; a failure leaves the
- * ledger on the list; and the checkpoint the liveness check reads moves only when nothing waits.
+ * ledger on the list; what can never be judged any more is named; and the checkpoint the liveness check
+ * reads moves only when the right network answered, up to date, and nothing waits.
  *
  * The last part runs the command itself, with a stand-in for the monitor and for the RPC on this machine.
  *
@@ -18,8 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { oneLedger, restored, startRelay } from "./lib/oz-relay.js";
-import { couldMatch, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
+import { MAX_ANSWER, oneLedger, restored, startRelay, textWithin } from "./lib/oz-relay.js";
+import { couldMatch, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, STALE_AFTER_MS, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
 
 let pass = 0;
 let fail = 0;
@@ -44,6 +45,8 @@ interface Event {
   contract: string;
   topic: string[];
   value: string;
+  /** The network's own, not the contract's. */
+  system?: boolean;
 }
 interface Chain {
   latest: number;
@@ -53,6 +56,14 @@ interface Chain {
   /** The longest look the RPC answers; a longer one is refused. */
   patience?: number;
   down?: boolean;
+  /** The last ledger the node that answers getEvents has seen, and the one that answers getLedgerEntries. */
+  eventsUpTo?: number;
+  entriesUpTo?: number;
+  /** When the newest ledger closed, in seconds. */
+  closed?: number;
+  /** Answers that lack a field, by method. */
+  lacking?: Record<string, string>;
+  passphrase?: string;
   calls: string[];
 }
 const chain = (over: Partial<Chain> = {}): Chain => ({ latest: 5000, oldest: 1, events: [], instances: {}, calls: [], ...over });
@@ -62,20 +73,27 @@ const rpcOf =
   async <T>(method: string, params?: unknown): Promise<T> => {
     c.calls.push(method);
     if (c.down) throw new Error(`${method}: unreachable`);
-    if (method === "getHealth") return { latestLedger: c.latest, oldestLedger: c.oldest } as T;
+    const answer = (full: Record<string, unknown>): T => {
+      if (c.lacking?.[method]) delete full[c.lacking[method]!];
+      return full as T;
+    };
+    if (method === "getNetwork") return answer({ passphrase: c.passphrase ?? "Test SDF Network ; September 2015" });
+    if (method === "getHealth") return answer({ latestLedger: c.latest, oldestLedger: c.oldest, ...(c.closed === undefined ? {} : { latestLedgerCloseTime: String(c.closed) }) });
     if (method === "getLedgerEntries") {
       const keys = (params as { keys: string[] }).keys;
       const entries = keys.flatMap((k) => {
         const id = Address.fromScAddress(xdr.LedgerKey.fromXDR(k, "base64").contractData().contract()).toString();
         return c.instances[id] ? [{ lastModifiedLedgerSeq: c.instances[id] }] : [];
       });
-      return { entries } as T;
+      return answer({ entries, latestLedger: c.entriesUpTo ?? c.latest });
     }
     const q = params as { startLedger: number; endLedger: number; filters: Look["filters"]; pagination: { limit: number } };
     if (c.patience && q.endLedger - q.startLedger > c.patience) throw new Refused("getEvents: [-32001] request exceeded processing limit threshold");
+    const upTo = c.eventsUpTo ?? c.latest;
     const hit = (e: Event): boolean =>
-      q.filters.some((f) => f.contractIds.includes(e.contract) && (!f.topics || f.topics.some((t) => t.length === e.topic.length && t.every((s, i) => s === "*" || s === e.topic[i]))));
-    return { events: c.events.filter((e) => e.ledger >= q.startLedger && e.ledger < q.endLedger && hit(e)).slice(0, q.pagination.limit) } as T;
+      e.ledger <= upTo &&
+      q.filters.some((f) => (f.type === "system") === (e.system ?? false) && f.contractIds.includes(e.contract) && (!f.topics || f.topics.some((t) => t.length === e.topic.length && t.every((x, n) => x === "*" || x === e.topic[n]))));
+    return answer({ events: c.events.filter((e) => e.ledger >= q.startLedger && e.ledger < q.endLedger && hit(e)).slice(0, q.pagination.limit), latestLedger: upTo });
   };
 const fine: Judge = async () => ({ ok: true, matches: 0 });
 
@@ -94,7 +112,8 @@ async function main(): Promise<void> {
   const ESCROW = rules(GOVERNANCE).addresses[0]!.address;
   const ASSET = rules(OUTFLOW).addresses[0]!.address;
   check("the escrow is asked about without a word on its events, and its instance is read", gov.filters.every((q) => !q.topics) && gov.instances.includes(ESCROW));
-  check("every governance event of the rules is known by name", ["paused", "unpaused", "upgrade_proposed", "upgraded", "ownership_transfer", "limits_proposed"].every((n) => gov.names.includes(n)) && gov.names.length === 12, gov.names.join(" "));
+  check("...and the network is asked whether the escrow's code changed", gov.filters.some((q) => q.type === "system" && q.contractIds.includes(ESCROW)) && gov.names.includes("executable_update"));
+  check("every governance event of the rules is known by name", ["paused", "unpaused", "upgrade_proposed", "upgraded", "ownership_transfer", "limits_proposed"].every((n) => gov.names.includes(n)) && gov.names.length === 13, gov.names.join(" "));
   const who = Address.fromString(SPONSOR).toScVal().toXDR("base64");
   const topics = out.filters.flatMap((q) => q.topics ?? []);
   check("the asset contracts are asked only about what leaves the sponsor", topics.length === 2 && topics.every((t) => t[1] === who) && topics.some((t) => t[0] === symbol("transfer") && t.length === 4) && topics.some((t) => t[0] === symbol("burn") && t.length === 3), JSON.stringify(topics));
@@ -136,7 +155,7 @@ async function main(): Promise<void> {
   check("a second run right after has nothing to judge", seen.length === 0 && r.caughtUp && r.state.last === 5000);
   r = await follow(rpcOf(busy), [gov, out], null, noting, 3);
   check("the first run of all starts at the newest ledger", r.state.last === 5000 && seen.length === 0);
-  r = await follow(rpcOf(busy), [gov, out], null, noting, 3, 4050);
+  r = await follow(rpcOf(busy), [gov, out], null, noting, 3, { startAt: 4050 });
   check("...or where it is told to", seen.includes("gov 4100") && seen.includes("out 4300"), seen.join(", "));
 
   const strict = chain({ ...busy, patience: 40, calls: [] });
@@ -157,6 +176,41 @@ async function main(): Promise<void> {
   r = await follow(rpcOf(chain({ latest: 9000, oldest: 8000 })), [gov], { last: 100, waiting: [] }, fine, 9);
   check("ledgers the RPC no longer keeps are counted, not passed over in silence", r.lost === 7899 && r.state.last === 9000, String(r.lost));
   check("one look is never longer than the span", SPAN <= 10_000);
+  // LumenDrop 0.2.0 installs without an event of its own, and the proposal after it moves the instance entry again.
+  const silent = chain({ events: [{ ...at(4200, ESCROW, [symbol("executable_update")]), system: true }, at(4260, ESCROW, [symbol("upgrade_proposed")])], instances: { [ESCROW]: 4260 } });
+  seen = [];
+  await follow(rpcOf(silent), [gov], start, noting, 20);
+  check("an install the contract says nothing about is found, also with a proposal right behind it", seen.join(", ") === "gov 4200, gov 4260", seen.join(", "));
+  const full = chain({ events: Array.from({ length: EVENTS_PAGE + 1 }, (_, i) => at(4700, ESCROW, [symbol(i === EVENTS_PAGE ? "paused" : "deposit")])) });
+  seen = [];
+  r = await follow(rpcOf(full), [gov], { last: 4690, waiting: [] }, noting, 21);
+  check("one ledger with more events than a page holds goes to the monitor unread", seen.join() === "gov 4700" && r.caughtUp, seen.join());
+  const none = await follow(rpcOf(busy), [], start, fine, 22).catch((e: Error) => e.message);
+  check("a network without a rule file is an error, not a quiet run", typeof none === "string" && none.includes("no rule file"));
+
+  console.log("\n[3b] an answer is believed only for what it covers");
+  const slow = chain({ events: [at(4100, ESCROW, [symbol("paused")]), at(4990, ESCROW, [symbol("unpaused")])], eventsUpTo: 4980 });
+  seen = [];
+  r = await follow(rpcOf(slow), [gov], start, noting, 30);
+  check("a node that is a few ledgers behind: judged as far as it saw, and no further", seen.join() === "gov 4100" && r.state.last === 4980 && !r.caughtUp && (r.why ?? "").includes("4980"), `${seen.join()} ${r.state.last} ${r.why}`);
+  seen = [];
+  r = await follow(rpcOf({ ...slow, eventsUpTo: undefined }), [gov], r.state, noting, 31);
+  check("...and the next run finds the rest", seen.join() === "gov 4990" && r.state.last === 5000 && r.caughtUp, `${seen.join()} ${r.state.last}`);
+  r = await follow(rpcOf(chain({ entriesUpTo: 4970 })), [gov], start, fine, 32);
+  check("the same for the node that answers about the instance entry", r.state.last === 4970 && !r.caughtUp, String(r.state.last));
+  r = await follow(rpcOf(chain({ eventsUpTo: 3000 })), [gov], start, fine, 33);
+  check("a node that is behind the last run takes nothing back", r.state.last === 4000 && !r.caughtUp, String(r.state.last));
+  for (const [method, field] of [["getEvents", "events"], ["getEvents", "latestLedger"], ["getLedgerEntries", "entries"], ["getHealth", "latestLedger"], ["getHealth", "oldestLedger"]] as const) {
+    const said = await follow(rpcOf(chain({ lacking: { [method]: field } })), [gov], start, fine, 34).catch((e: Error) => e.message);
+    check(`${method} without "${field}" is no answer`, typeof said === "string" && said.includes(method), String(said));
+  }
+  const noon = Date.UTC(2026, 11, 15, 12);
+  r = await follow(rpcOf(chain({ closed: (noon - STALE_AFTER_MS - 60_000) / 1000 })), [gov], start, fine, noon);
+  check("a network whose newest ledger is old: nothing is called caught up", !r.caughtUp && (r.why ?? "").includes("11 minutes ago"), r.why);
+  r = await follow(rpcOf(chain({ closed: (noon - 6000) / 1000 })), [gov], start, fine, noon);
+  check("...and one that closed seconds ago is fine", r.caughtUp && r.why === undefined, r.why);
+  r = await follow(rpcOf(chain({ latest: 3500 })), [gov], start, fine, 35);
+  check("an RPC behind the place of the last run: said, and the place stays", !r.caughtUp && r.state.last === 4000 && (r.why ?? "").includes("behind 4000"), r.why);
 
   console.log("\n[4] a failure leaves the ledger on the list");
   const one = chain({ events: [at(4100, ESCROW, [symbol("paused")])] });
@@ -169,6 +223,18 @@ async function main(): Promise<void> {
   let threw = "";
   await follow(rpcOf(chain({ down: true })), [gov], start, fine, 12).catch((e: Error) => (threw = e.message));
   check("an RPC that is away moves nothing: the run ends and the place stays", threw.includes("unreachable"));
+
+  const kept = chain({ latest: 9000, oldest: 4150, events: [at(8000, ESCROW, [symbol("paused")])] });
+  const waitingTwo: FollowState = { last: 7000, waiting: [{ file: GOVERNANCE, ledger: 4100, since: 1, tries: 40 }, { file: GOVERNANCE, ledger: 4200, since: 2, tries: 3 }] };
+  seen = [];
+  r = await follow(rpcOf(kept), [gov], waitingTwo, noting, 13);
+  check("a ledger the RPC dropped while it waited is named and leaves the list", r.gone.length === 1 && r.gone[0]!.ledger === 4100 && r.state.waiting.length === 0 && !r.caughtUp);
+  check("...and what was never tried goes before what failed already", seen.join(", ") === "gov 8000, gov 4200", seen.join(", "));
+  r = await follow(rpcOf(kept), [gov], r.state, noting, 14);
+  check("it is named once: the run after that is caught up", r.gone.length === 0 && r.caughtUp);
+  let left = 1;
+  r = await follow(rpcOf(kept), [gov], { last: 7000, waiting: [waitingTwo.waiting[1]!] }, fine, 15, { timeUp: () => left-- <= 0 });
+  check("when the time is up the rest stays on the list, no try counted", r.judged.length === 1 && r.state.waiting.length === 1 && r.state.waiting[0]!.ledger === 4200 && r.state.waiting[0]!.tries === 3 && !r.caughtUp);
 
   console.log("\n[5] reading the monitor's verdict (v1.7.0 exits 0 even when a page could not be sent)");
   const good = "2026-12-15T19:00:00Z  INFO Monitor execution completed successfully\n  INFO =========== Execution Results ===========\n  INFO test_monitor_execution: openzeppelin_monitor: Found matches, total: 2\n";
@@ -202,6 +268,8 @@ async function main(): Promise<void> {
   const said = await away.text();
   check("an RPC that is away is an error the monitor sees, without the address", away.status === 502 && !said.includes("secret-key") && said.includes("did not answer"));
   check("it listens on this machine only", relay.url.startsWith("http://127.0.0.1:"));
+  const tooLong = await textWithin(new Response("x".repeat(5000)), 4999).catch((e: Error) => e.message);
+  check("an answer longer than it may be is cut off, not collected", tooLong === "the answer is too long" && (await textWithin(new Response("caf\u00e9"), 5)) === "caf\u00e9" && MAX_ANSWER > 10_000_000);
   await relay.close();
   check("and is gone after the run", await fetch(relay.url).then(() => false, () => true));
 
@@ -222,7 +290,8 @@ async function main(): Promise<void> {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   try {
     for (const d of ["oz/bin", "oz/config/networks", "oz/config/monitors", "state"]) mkdirSync(join(home, d), { recursive: true });
-    writeFileSync(join(home, "oz/config/networks/stellar_testnet.json"), "{}");
+    const NETWORKS = fileURLToPath(new URL("../../../ops/monitor/networks/", import.meta.url));
+    symlinkSync(join(NETWORKS, "stellar_testnet.json"), join(home, "oz/config/networks/stellar_testnet.json"));
     for (const f of [GOVERNANCE, OUTFLOW]) symlinkSync(join(MONITORS, f), join(home, "oz/config/monitors", f));
     const bin = join(home, "oz/bin/openzeppelin-monitor");
     writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\ncurl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getEvents","params":{"startLedger":4100,"endLedger":4101,"filters":[{"type":"contract","contractIds":["${ESCROW}"]}],"pagination":{"limit":10}}}' "$LUMENIA_OZ_TESTNET_RPC_URL" | grep -q '"inSuccessfulContractCall":true' || { echo "ERROR missing field"; exit 1; }\necho "INFO Monitor execution completed successfully"\necho "INFO Found matches, total: 1"\n`);
@@ -231,13 +300,25 @@ async function main(): Promise<void> {
       new Promise((ok) => {
         const child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./cli/oz-follow.ts", import.meta.url)), "--oz-dir", join(home, "oz"), "--state-dir", join(home, "state"), ...more], {
           cwd: fileURLToPath(new URL("..", import.meta.url)),
-          env: { ...process.env, LUMENIA_OZ_TESTNET_RPC_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+          env: { ...process.env, LUMENIA_OZ_TESTNET_RPC_URL: here, LUMENIA_OZ_MAINNET_RPC_URL: here, NODE_OPTIONS: `--import ${join(home, "github.mjs")}` },
         });
         let text = "";
         child.stdout.on("data", (c) => (text += c));
         child.stderr.on("data", (c) => (text += c));
         child.on("close", (code) => ok({ code, out: text }));
       });
+    const here = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // GitHub, as far as the pager knows it: every request is written down, and no issue is open.
+    writeFileSync(join(home, "github.mjs"), `import { appendFileSync, existsSync } from "node:fs";
+const real = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).startsWith("https://api.github.com")) return real(url, init);
+  if (existsSync(${JSON.stringify(join(home, "github-down"))})) return new Response("{}", { status: 503 });
+  appendFileSync(${JSON.stringify(join(home, "github"))}, (init?.method ?? "GET") + " " + String(url).slice(22) + " " + (init?.body ?? "") + "\\n");
+  return new Response(init?.method === "POST" ? '{"number":1}' : "[]", { status: init?.method === "POST" ? 201 : 200 });
+};
+`);
+    const pages = (): string => (existsSync(join(home, "github")) ? readFileSync(join(home, "github"), "utf8") : "");
     const checkpoint = join(home, "oz/data/stellar_testnet_last_block.txt");
     writeFileSync(join(home, "broken"), "");
     let ran = await run("--from", "4050");
@@ -252,6 +333,40 @@ async function main(): Promise<void> {
     answers.down = true;
     ran = await run();
     check("an RPC that is away: exit 1, and the address is not in the log", ran.code === 1 && !ran.out.includes("127.0.0.1"), ran.out);
+    answers.down = false;
+
+    const place = join(home, "state/oz-follow-testnet.json");
+    const stood = readFileSync(place, "utf8");
+    answers.passphrase = "Public Global Stellar Network ; September 2015";
+    ran = await run();
+    check("an endpoint of the other network: refused before anything is asked, and the place stays", ran.code === 1 && ran.out.includes("serves another network") && readFileSync(place, "utf8") === stood, ran.out);
+    answers.passphrase = undefined;
+
+    symlinkSync(join(NETWORKS, "stellar_mainnet.json"), join(home, "oz/config/networks/stellar_mainnet.json"));
+    for (const f of [GOVERNANCE, OUTFLOW]) symlinkSync(join(MONITORS, f.replace("testnet", "mainnet")), join(home, "oz/config/monitors", f.replace("testnet", "mainnet")));
+    answers.latest = 4120;
+    ran = await run();
+    check("a network that cannot be followed (mainnet comes first) does not stop the other", ran.code === 1 && ran.out.includes("mainnet: the RPC in LUMENIA_OZ_MAINNET_RPC_URL serves another network") && ran.out.includes("testnet: looked through ledger 4120 of 4120"), ran.out);
+    rmSync(join(home, "oz/config/networks/stellar_mainnet.json"));
+
+    const env = join(home, "pager.env");
+    writeFileSync(env, "LUMENIA_PAGER_TOKEN=not-a-real-one\n", { mode: 0o600 });
+    Object.assign(answers, { latest: 9000, oldest: 8000 });
+    writeFileSync(place, JSON.stringify({ last: 4120, waiting: [{ file: GOVERNANCE, ledger: 4100, since: 1, tries: 9 }] }));
+    writeFileSync(join(home, "github-down"), "");
+    ran = await run("--env-file", env);
+    check("ledgers nobody can answer for any more, and GitHub is away: kept until they are told", ran.code === 1 && ran.out.includes("the pager failed") && (JSON.parse(readFileSync(place, "utf8")) as { untold?: string[] }).untold?.length === 2 && pages() === "", ran.out);
+    rmSync(join(home, "github-down"));
+    ran = await run("--env-file", env);
+    check("...and paged by the next run, by number", ran.code === 0 && /POST \/repos\/getlumenia\/lumenia\/issues /.test(pages()) && pages().includes("oz-monitor-lost") && pages().includes("3879 ledgers were never looked at") && pages().includes("4100 (lumendrop_governance)"), `${ran.out} ${pages()}`);
+    check("...and the token is not in the log", !ran.out.includes("not-a-real-one"));
+    const told = pages();
+    ran = await run("--env-file", env);
+    check("...once: the next run is quiet and the checkpoint moves", ran.code === 0 && pages() === told && readFileSync(checkpoint, "utf8") === "9000", `${ran.out} ${pages()}`);
+
+    writeFileSync(place, "{ half a fi");
+    ran = await run();
+    check("a damaged place is named, and not started over in silence", ran.code === 1 && ran.out.includes("oz-follow-testnet.json is damaged") && readFileSync(place, "utf8") === "{ half a fi", ran.out);
   } finally {
     server.close();
     rmSync(home, { recursive: true, force: true });
