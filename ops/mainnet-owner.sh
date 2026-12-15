@@ -6,6 +6,10 @@
 #
 #   ops/mainnet-owner.sh STAGE [ARGS]
 #
+#   next                    THE ONE TO USE for the way to 0.4.0: reads the ledger, says which step comes next,
+#                           and takes it, both signatures included. Run it again after anything that went
+#                           wrong, and again on the day the notice has run; a step that is done is not
+#                           repeated. The stages below are its parts.
 #   status                  the owner's signers and thresholds, the installed code, the pending proposal
 #   fetch VERSION           download the wasm the public release workflow built for lumen-drop-vVERSION,
 #                           check its sha256 against contracts/lumen-drop/release-pins.txt and its
@@ -33,11 +37,12 @@
 #   send FILE               submit an envelope you signed elsewhere (see SIGNING); refuses what `check` refuses
 #
 # SIGNING. With OWNER_KEYS="<identity> <identity>" (two stellar CLI identities of the owner's keys) the
-# script signs and sends. Without it, it writes the unsigned envelope to evidence/sow3/mainnet-owner/
-# and stops. `sign` then does the rest: it signs with the first key (OWNER_KEY, default lumenia-owner),
-# puts the text on the clipboard, says what to do in Laboratory, waits, reads the clipboard itself, checks
-# what came back and sends it. Reading the clipboard is its job because a person who copies the next
-# command from a list overwrites the signature with it.
+# script signs and sends. Without it, a stage writes the unsigned envelope to evidence/sow3/mainnet-owner/
+# and stops. `sign` then does the rest (`next` does both): it signs with the first key (OWNER_KEY, default
+# lumenia-owner), checks everything that can be checked with one signature, puts the text on the
+# clipboard, says what to do in Laboratory, waits, reads the clipboard itself, checks what came back and
+# sends it. Reading the clipboard is its job because a person who copies the next command from a list
+# overwrites the signature with it.
 #
 # In Laboratory (lab.stellar.org, Transactions > Import transaction, network Mainnet): with one signature
 # of two the page already says "All required signatures are included" and offers "Submit transaction". It
@@ -51,10 +56,9 @@
 #
 # BEFORE AN INSTALL, tell the mainnet Worker which code is coming, or its watchdog halts the sponsor
 # when the code changes: set LUMENDROP_WASM_NEXT = "<hash>" in [env.mainnet.vars] of
-# apps/sponsor/wrangler.toml and deploy it (npx wrangler deploy --env mainnet). `check` and `send` read
-# the commit the Worker runs from its /health and refuse an install that commit does not announce, and so
-# does the script when it signs with OWNER_KEYS. After
-# the install, set LUMENDROP_WASM_HASH to the new hash, delete LUMENDROP_WASM_NEXT and deploy again.
+# apps/sponsor/wrangler.toml, commit, and deploy it with that commit's name (npx wrangler deploy --env
+# mainnet --tag "$(git rev-parse --short HEAD)"). The script reads the commit the Worker runs from its
+# /health, and neither signs nor sends an install that commit does not announce. After the install, set LUMENDROP_WASM_HASH to the new hash, delete LUMENDROP_WASM_NEXT and deploy again.
 #
 # Every transaction sent is appended to evidence/sow3/mainnet-owner.md.
 set -euo pipefail
@@ -66,6 +70,7 @@ OWNER=GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2
 HORIZON=https://horizon.stellar.org
 WORKER=https://lumenia-sponsor-mainnet.avakit.workers.dev
 REPO=getlumenia/lumenia
+RUNS_020="${RUNS_020:-38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a}" # LumenDrop 0.2.0, built before there were releases
 BID=10000 # stroops offered to get into a ledger, 0.001 XLM; the CLI's 100 is the least that ever gets in
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 PINS="$ROOT/contracts/lumen-drop/release-pins.txt"
@@ -107,10 +112,25 @@ confirm() {
 
 read_only() { "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --send=no -- "$@" 2>/dev/null; }
 
+# The hash of the code the escrow runs; nothing, and 1, when the RPC does not answer.
 installed_code() {
-  "$S" contract fetch --id "$ESCROW" --network "$NET" --out-file "$WORK/live.wasm" >/dev/null 2>&1
-  sha "$WORK/live.wasm"
+  rm -f "$WORK/live.wasm"
+  "$S" contract fetch --id "$ESCROW" --network "$NET" --out-file "$WORK/live.wasm" >/dev/null 2>&1 && sha "$WORK/live.wasm"
 }
+runs() { [ "$(installed_code)" = "$1" ]; } # HASH
+on_ledger() { "$S" contract fetch --wasm-hash "$1" --network "$NET" --out-file "$WORK/code.wasm" >/dev/null 2>&1; } # HASH
+pending_hash() { read_only pending_upgrade | python3 -c 'import json,sys; print((json.load(sys.stdin) or {}).get("wasm_hash", ""))' 2>/dev/null; }
+proposed() { [ "$(pending_hash)" = "$1" ]; } # HASH
+# What was just sent can take the RPC a ledger or two to show.
+within_a_minute() { # COMMAND...
+  local _
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if "$@"; then return 0; fi
+    sleep 5
+  done
+  return 1
+}
+local_time() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M", time.localtime(int(sys.argv[1]))))' "$1"; }
 
 checked_wasm() { # VERSION -> path of a wasm whose hash is the release pin
   local v="$1" f pin
@@ -120,6 +140,69 @@ checked_wasm() { # VERSION -> path of a wasm whose hash is the release pin
   [ -f "$f" ] || { echo "missing $f: run '$0 fetch $v' first" >&2; exit 1; }
   [ "$(sha "$f")" = "$pin" ] || { echo "$f is $(sha "$f"), the pin for $v is $pin: refusing" >&2; exit 1; }
   echo "$f"
+}
+
+fetch_wasm() { # VERSION
+  local v="$1" pin f
+  pin="$(pin_of "$v")"
+  [ -n "$pin" ] || { echo "no pin for $v in $PINS" >&2; exit 1; }
+  gh release download "lumen-drop-v$v" --repo "$REPO" --pattern "lumen_drop-$v.wasm" --dir "$WORK/dl" --clobber
+  f="$WORK/dl/lumen_drop-$v.wasm"
+  [ "$(sha "$f")" = "$pin" ] || { echo "the release's wasm is $(sha "$f"), the pin for $v is $pin: refusing" >&2; exit 1; }
+  gh attestation verify "$f" --repo "$REPO" >/dev/null || { echo "the build attestation does not verify: refusing" >&2; exit 1; }
+  cp "$f" "$(wasm_file "$v")"
+  echo "   $v: $(wasm_file "$v") = $pin, built and attested by the public workflow"
+}
+
+upload_wasm() { # VERSION; whoever calls it has asked
+  local v="$1" f h
+  f="$(checked_wasm "$v")" || exit 1
+  h="$("$S" contract upload --wasm "$f" --source-account "$PAYER" --network "$NET" --inclusion-fee "$BID" 2>"$WORK/up.err")" || { cat "$WORK/up.err" >&2; exit 1; }
+  log_row "upload $v" "$PAYER (payer)" "wasm $h" "ok"
+  echo "   uploaded: $h"
+}
+
+# What putting a file on the ledger costs at most, in XLM, asked by simulation.
+upload_price() { # VERSION
+  "$S" contract upload --wasm "$(wasm_file "$1")" --source-account "$OWNER" --network "$NET" --inclusion-fee "$BID" --build-only >"$WORK/p.raw" 2>/dev/null &&
+    "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/p.raw" >"$WORK/p.xdr" 2>/dev/null &&
+    "$S" tx decode <"$WORK/p.xdr" 2>/dev/null | python3 -c 'import json,sys; print("%.2f" % (int(json.load(sys.stdin)["tx"]["tx"]["fee"]) / 1e7 + 0.005))' 2>/dev/null
+}
+
+# The files of these versions on the ledger, paid by PAYER: the ones that are missing, after one question.
+put_files() { # VERSION...
+  local v price cost=0 missing=""
+  for v in "$@"; do on_ledger "$(pin_of "$v")" || missing="$missing $v"; done
+  [ -n "$missing" ] || return 0
+  echo "   first the file of$missing goes on the ledger; it is not there yet"
+  for v in $missing; do
+    [ -f "$(wasm_file "$v")" ] || fetch_wasm "$v"
+    checked_wasm "$v" >/dev/null || exit 1
+    price="$(upload_price "$v")" || { echo "   the RPC does not answer: run this again in a minute" >&2; exit 1; }
+    cost="$(python3 -c 'import sys; print("%.2f" % (float(sys.argv[1]) + float(sys.argv[2])))' "$cost" "$price")"
+  done
+  payer_has "$(python3 -c 'import sys; print("%.2f" % (float(sys.argv[1]) + 1))' "$cost")" || exit 1
+  confirm "put the file of$missing on the ledger, for at most $cost XLM from $PAYER"
+  for v in $missing; do upload_wasm "$v"; done
+}
+
+# The payer of the uploads: there, and with enough in it. Says what is missing and returns 1.
+payer_has() { # XLM
+  local key has
+  key="$("$S" keys address "$PAYER" 2>/dev/null)" || key=""
+  if [ -z "$key" ]; then
+    echo "   there is no account called $PAYER on this computer yet. Make it, and send 75 XLM to the address the second line prints:"
+    echo "      stellar keys generate $PAYER --network mainnet"
+    echo "      stellar keys address $PAYER"
+    return 1
+  fi
+  has="$(curl -sS --max-time 20 "$HORIZON/accounts/$key" 2>/dev/null | python3 -c 'import json,sys
+d = json.load(sys.stdin)
+print(0 if d.get("status") == 404 else next(b["balance"] for b in d["balances"] if b["asset_type"] == "native"))' 2>/dev/null)" || has=""
+  [ -n "$has" ] || { echo "   Horizon does not say what $PAYER holds: run this again in a minute"; return 1; }
+  python3 -c 'import sys; sys.exit(float(sys.argv[1]) < float(sys.argv[2]))' "$has" "$1" ||
+    { echo "   $PAYER holds $has XLM and this needs $1. Send it more, then run this again: $key"; return 1; }
+  echo "   paid by $PAYER ($key), which holds $has XLM"
 }
 
 # Build an owner call, simulated, unsigned; record its transaction hash. It runs inside $( ), where
@@ -138,8 +221,9 @@ build_call() { # stage, then the contract call
   echo "$file"
 }
 
-# What an envelope does and who signed it, as three lines: the call, the code it names (or a dash), and
-# "ok" or "no" with a sentence about its signatures and its sequence number. A signature names its key by
+# What an envelope does and who signed it, as four lines: the call, the code it names (or a dash), the
+# owner's keys that have not signed, and "ok" or "no" with a sentence about its signatures and its
+# sequence number. A signature names its key by
 # the key's last four bytes; whether it is genuine, and made for this network, node can tell.
 read_envelope() { # FILE HASH
   local account
@@ -167,6 +251,7 @@ def genuine(s):
         return True  # no node here: the network will say
 print(call["function_name"])
 print(next((a["bytes"] for a in call["args"] if isinstance(a, dict) and "bytes" in a), "-"))
+print(" or ".join(short(key) for hint, key in owner.items() if hint not in hints) or "-")
 foreign = [h for h in hints if h not in owner]
 names = " and ".join(short(owner[h]) for h in dict.fromkeys(hints) if h in owner)
 ahead = int(envelope["tx"]["seq_num"]) - int(account["sequence"])
@@ -207,8 +292,9 @@ worker_expects() { # HASH
   echo "the mainnet Worker (commit $tag) expects this code"
 }
 
-# Everything `send` asks of an envelope. Sets STAGE, CALL and CODE; says what is wrong and returns 1.
-ready_to_send() { # FILE
+# Everything an envelope is asked before it is sent. Sets STAGE, CALL, CODE and OTHERS; says what is wrong
+# and returns 1. With `one` it carries the first signature only, and all the rest has to be right.
+ready_to_send() { # FILE [one]
   local file="$1" h hf lines verdict worker
   STAGE=""
   [ -f "$file" ] || { echo "   there is no file $file"; return 1; }
@@ -223,11 +309,15 @@ ready_to_send() { # FILE
   done
   [ -n "$STAGE" ] || { echo "   this envelope's transaction was not built by this script (or the stage was built again since): refusing"; return 1; }
   lines="$(read_envelope "$file" "$h" 2>&1)" || { echo "$lines"; return 1; }
-  { read -r CALL; read -r CODE; read -r verdict; } <<<"$lines"
+  { read -r CALL; read -r CODE; read -r OTHERS; read -r verdict; } <<<"$lines"
   echo "   stage:      $STAGE"
   echo "   call:       $CALL${CODE:+ $([ "$CODE" = - ] || echo "${CODE:0:12}...")}"
   echo "   signatures: ${verdict#* }"
-  [ "${verdict%% *}" = ok ] || return 1
+  if [ "${2:-}" = one ]; then
+    case "$verdict" in "no signed by "*" only; one more"*) ;; *) return 1 ;; esac
+  elif [ "${verdict%% *}" != ok ]; then
+    return 1
+  fi
   if [ "$CALL" = upgrade ]; then
     worker="$(worker_expects "$CODE")" || { echo "   worker:     $worker"; return 1; }
     echo "   worker:     $worker"
@@ -256,13 +346,54 @@ send_signed() { # stage, signed file, signers label
 }
 
 # What `send` and `sign` do once an envelope is ready.
-send_ready() { # FILE
+send_ready() { # FILE, signers label
   confirm "send the signed envelope for stage '$STAGE'"
-  send_signed "$STAGE" "$1" "signed elsewhere"
+  send_signed "$STAGE" "$1" "$2"
   [ "$CALL" = upgrade ] || return 0
-  [ "$(installed_code)" = "$CODE" ] || { echo "   the escrow does not run ${CODE:0:12}... yet: read '$0 status' in a minute" >&2; exit 1; }
+  within_a_minute runs "$CODE" || { echo "   the escrow does not run ${CODE:0:12}... yet: read '$0 status' in a minute" >&2; exit 1; }
   echo "   the escrow runs ${CODE:0:12}... now"
-  echo "   NEXT: set LUMENDROP_WASM_HASH = \"$CODE\" for the mainnet Worker, replace or delete LUMENDROP_WASM_NEXT, commit, deploy"
+  echo "   for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
+}
+
+# Both signatures of one envelope, and then it is sent: the first key signs here, the second in a browser.
+sign_and_send() { # FILE
+  local file="$1" key="${OWNER_KEY:-lumenia-owner}" one two answer try
+  one="${file%.unsigned.xdr}.one.xdr"
+  two="${file%.unsigned.xdr}.signed.xdr"
+  echo "   the first signature, by $key: $(basename "$file")"
+  "$S" tx sign --sign-with-key "$key" --network "$NET" <"$file" >"$one" || { echo "   $key could not sign it" >&2; exit 1; }
+  # What can be wrong is said now, before somebody goes to the browser for the second one.
+  for try in 1 2 3 4 5 6; do
+    if ready_to_send "$one" one >"$WORK/said"; then break; fi
+    if [ "$try" = 6 ] || ! grep -q "in a minute" "$WORK/said"; then
+      rm -f "$one"
+      cat "$WORK/said" >&2
+      echo "   nothing was sent" >&2
+      exit 1
+    fi
+    sleep 10
+  done
+  cat "$WORK/said"
+  pbcopy <"$one"
+  cat <<TEXT
+
+   It is on the clipboard. The second signature, in the browser:
+     1. open https://lab.stellar.org/transaction/import and set the network, top right, to Mainnet
+     2. paste. It must show $CALL$([ "$CODE" = - ] || echo " and ${CODE:0:8}"). The page says that all signatures are there; it
+        does not know this account needs two. Do NOT press "Submit transaction".
+        Choose "2 Sign transaction" on the right
+     3. "Wallet extension", "Sign with wallet", with $OTHERS open in the wallet
+     4. in "Signed transaction" switch JSON to XDR and press the copy icon
+     5. come back here. Copy nothing else in between
+TEXT
+  while :; do
+    read -r -p "   Press Enter when the signed XDR is on the clipboard (q stops): " answer || exit 1
+    [ "$answer" != q ] || { echo "   stopped; nothing was sent. The file with one signature: $one" >&2; exit 1; }
+    pbpaste >"$two"
+    if ready_to_send "$two"; then break; fi
+    echo "   not ready. Correct it in Laboratory, copy it again and come back"
+  done
+  send_ready "$two" "$key here, the second key in Laboratory"
 }
 
 run_owner() { # stage, then the contract call
@@ -285,10 +416,20 @@ run_owner() { # stage, then the contract call
   confirm "$stage, signed by $k1 and $k2"
   "$S" tx sign --sign-with-key "$k1" --network "$NET" <"$file" >"$WORK/s1.xdr"
   "$S" tx sign --sign-with-key "$k2" --network "$NET" <"$WORK/s1.xdr" >"$WORK/s2.xdr"
+  ready_to_send "$WORK/s2.xdr" || { echo "   nothing was sent" >&2; exit 1; }
   send_signed "$stage" "$WORK/s2.xdr" "two keys ($k1, $k2)"
   SENT=1
 }
 SENT=0
+
+# One step of `next`: built, signed twice, sent.
+step() { # stage, then the contract call
+  local stage="$1" file
+  shift
+  if [ -n "${OWNER_KEYS:-}" ]; then run_owner "$stage" "$@"; return; fi
+  file="$(build_call "$stage" "$@")" || { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign" >&2; exit 1; }
+  sign_and_send "$file"
+}
 
 must_refuse() {
   "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/r.raw"
@@ -299,32 +440,40 @@ must_refuse() {
   fi
 }
 
+# By simulation only, while a proposal is pending: what the timelock refuses, written to the log.
+show_refusals() {
+  local pend ph other row what rest code call got
+  pend="$(read_only pending_upgrade || true)"
+  [ -n "$pend" ] && [ "$pend" != "null" ] || { echo "nothing is pending: propose first (the refusals are the timelock's)" >&2; exit 1; }
+  ph="$(echo "$pend" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wasm_hash"])')"
+  other="$(printf 'not-a-release-%s' "$(date +%s)" | shasum -a 256 | cut -d' ' -f1)"
+  for row in "early install of the proposed hash|15|upgrade --new_wasm_hash $ph --operator $OWNER" \
+             "install of another hash|16|upgrade --new_wasm_hash $other --operator $OWNER" \
+             "second proposal while one is pending|13|propose_upgrade --new_wasm_hash $other --operator $OWNER"; do
+    what="${row%%|*}"; rest="${row#*|}"; code="${rest%%|*}"; call="${rest#*|}"
+    # shellcheck disable=SC2086
+    got="$(must_refuse $call)"
+    log_row "refusal: $what" "none (simulated)" "no transaction" "$( [ "$got" = "Error(Contract, #$code)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
+    echo "   $what: $got"
+  done
+}
+
 case "${1:-status}" in
 status)
   curl -fsS "$HORIZON/accounts/$OWNER" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("owner thresholds", d["thresholds"], "signers", [(s["key"][:6]+"..."+s["key"][-4:], s["weight"]) for s in d["signers"]])'
-  echo "installed code $(installed_code)"
+  echo "installed code $(installed_code || echo '(the RPC does not answer)')"
   echo "pending upgrade $(read_only pending_upgrade || echo '(no pending_upgrade: 0.2.0, which installs in one step)')"
   echo "paused $(read_only paused)"
   ;;
 fetch)
-  v="${2:?fetch VERSION}"
-  pin="$(pin_of "$v")"
-  [ -n "$pin" ] || { echo "no pin for $v in $PINS" >&2; exit 1; }
-  gh release download "lumen-drop-v$v" --repo "$REPO" --pattern "lumen_drop-$v.wasm" --dir "$WORK/dl" --clobber
-  f="$WORK/dl/lumen_drop-$v.wasm"
-  [ "$(sha "$f")" = "$pin" ] || { echo "the release's wasm is $(sha "$f"), the pin for $v is $pin: refusing" >&2; exit 1; }
-  gh attestation verify "$f" --repo "$REPO" >/dev/null || { echo "the build attestation does not verify: refusing" >&2; exit 1; }
-  cp "$f" "$(wasm_file "$v")"
-  echo "   $v: $(wasm_file "$v") = $pin, built and attested by the public workflow"
+  fetch_wasm "${2:?fetch VERSION}"
   ;;
 upload)
   v="${2:?upload VERSION}"
   f="$(checked_wasm "$v")"
   : "${PAYER:?set PAYER to a funded stellar identity that pays the upload (not an owner key)}"
   confirm "upload the $v wasm ($(sha "$f" | cut -c1-12)...), paid by $PAYER"
-  h="$("$S" contract upload --wasm "$f" --source-account "$PAYER" --network "$NET" --inclusion-fee "$BID" 2>"$WORK/up.err")" || { cat "$WORK/up.err" >&2; exit 1; }
-  log_row "upload $v" "$PAYER (payer)" "wasm $h" "ok"
-  echo "   uploaded: $h"
+  upload_wasm "$v"
   ;;
 install-030)
   f="$(checked_wasm 0.3.0)"
@@ -340,19 +489,7 @@ propose)
   run_owner "propose $v" propose_upgrade --new_wasm_hash "$(sha "$f")" --operator "$OWNER"
   ;;
 refusals)
-  pend="$(read_only pending_upgrade || true)"
-  [ -n "$pend" ] && [ "$pend" != "null" ] || { echo "nothing is pending: propose first (the refusals are the timelock's)" >&2; exit 1; }
-  ph="$(echo "$pend" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wasm_hash"])')"
-  other="$(printf 'not-a-release-%s' "$(date +%s)" | shasum -a 256 | cut -d' ' -f1)"
-  for row in "early install of the proposed hash|15|upgrade --new_wasm_hash $ph --operator $OWNER" \
-             "install of another hash|16|upgrade --new_wasm_hash $other --operator $OWNER" \
-             "second proposal while one is pending|13|propose_upgrade --new_wasm_hash $other --operator $OWNER"; do
-    what="${row%%|*}"; rest="${row#*|}"; code="${rest%%|*}"; call="${rest#*|}"
-    # shellcheck disable=SC2086
-    got="$(must_refuse $call)"
-    log_row "refusal: $what" "none (simulated)" "no transaction" "$( [ "$got" = "Error(Contract, #$code)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
-    echo "   $what: $got"
-  done
+  show_refusals
   ;;
 cancel)
   run_owner "cancel the pending proposal" cancel_upgrade --operator "$OWNER"
@@ -405,31 +542,50 @@ sign)
     file="$(ls -t "$OUT"/*.unsigned.xdr 2>/dev/null | head -1 || true)"
     [ -n "$file" ] || { echo "there is nothing to sign: build a stage first" >&2; exit 1; }
   fi
-  key="${OWNER_KEY:-lumenia-owner}"
-  one="${file%.unsigned.xdr}.one.xdr"
-  two="${file%.unsigned.xdr}.signed.xdr"
-  echo "   the first signature, by $key: $(basename "$file")"
-  "$S" tx sign --sign-with-key "$key" --network "$NET" <"$file" >"$one" || { echo "   $key could not sign it" >&2; exit 1; }
-  pbcopy <"$one"
-  cat <<TEXT
-
-   It is on the clipboard. The second signature, in the browser:
-     1. open https://lab.stellar.org/transaction/import and set the network, top right, to Mainnet
-     2. paste. The page says that all signatures are there; it does not know this account needs two.
-        Do NOT press "Submit transaction". Choose "2 Sign transaction" on the right
-     3. "Wallet extension", "Sign with wallet", with the SECOND key's account open in the wallet
-     4. in "Signed transaction" switch JSON to XDR and press the copy icon
-     5. come back here. Copy nothing else in between
-
-TEXT
+  sign_and_send "$file"
+  ;;
+next)
+  PAYER="${PAYER:-lumenia-payer}"
+  p3="$(pin_of 0.3.0)"
+  p4="$(pin_of 0.4.0)"
   while :; do
-    read -r -p "   Press Enter when the signed XDR is on the clipboard (q stops): " answer || exit 1
-    [ "$answer" != q ] || { echo "   stopped; nothing was sent. The file with one signature: $one" >&2; exit 1; }
-    pbpaste >"$two"
-    if ready_to_send "$two"; then break; fi
-    echo "   not ready. Correct it in Laboratory, copy it again and come back"
+    live="$(installed_code)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+    if [ "$live" = "$RUNS_020" ]; then
+      echo "== The escrow runs 0.2.0. Next: 0.3.0, the last change that needs no notice"
+      worker="$(worker_expects "$p3")" || { echo "   $worker" >&2; echo "   nothing was signed or sent" >&2; exit 1; }
+      put_files 0.3.0 0.4.0
+      step "install 0.3.0 (one step, over 0.2.0)" upgrade --new_wasm_hash "$p3" --operator "$OWNER"
+      within_a_minute runs "$p3" || { echo "   the escrow does not run 0.3.0 yet: run this again in a minute" >&2; exit 1; }
+      continue
+    fi
+    if [ "$live" = "$p4" ]; then
+      echo "== The escrow runs 0.4.0. What is left are the limits: '$0 limits-lower PER_LINK_USDC TOTAL_USDC', then '$0 sign'"
+      exit 0
+    fi
+    [ "$live" = "$p3" ] || { echo "the escrow runs code this script does not know, ${live:0:12}...: stop, and find out who installed it" >&2; exit 1; }
+    pend="$(read_only pending_upgrade)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+    if [ "$pend" = null ]; then
+      echo "== The escrow runs 0.3.0. Next: the proposal of 0.4.0, with seven days of notice"
+      put_files 0.4.0
+      step "propose 0.4.0" propose_upgrade --new_wasm_hash "$p4" --operator "$OWNER"
+      within_a_minute proposed "$p4" || { echo "   the RPC does not show the proposal yet: run this again in a minute" >&2; exit 1; }
+      echo "   what the escrow refuses from now on, asked by simulation:"
+      show_refusals
+      continue
+    fi
+    read -r ph ready <<<"$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["wasm_hash"], d["not_before"])' "$pend")"
+    if [ "$ph" != "$p4" ]; then
+      echo "something else is proposed, ${ph:0:12}...: if that was not you, two of the owner's keys are in somebody else's hands. Withdraw it: '$0 cancel', then '$0 sign'" >&2
+      exit 1
+    fi
+    if [ "$(date +%s)" -lt "$ready" ]; then
+      echo "== 0.4.0 is proposed. It can be installed from $(local_time "$ready") (this computer's time). Nothing to do until then; run '$0 next' again after that"
+      exit 0
+    fi
+    echo "== The seven days are over. Next: 0.4.0"
+    step "install 0.4.0" upgrade --new_wasm_hash "$p4" --operator "$OWNER"
+    within_a_minute runs "$p4" || { echo "   the escrow does not run 0.4.0 yet: run this again in a minute" >&2; exit 1; }
   done
-  send_ready "$two"
   ;;
 check)
   ready_to_send "${2:?check FILE}" || { echo "   NOT ready to send"; exit 1; }
@@ -438,10 +594,10 @@ check)
 send)
   file="${2:?send FILE}"
   ready_to_send "$file" || { echo "   nothing was sent" >&2; exit 1; }
-  send_ready "$file"
+  send_ready "$file" "signed elsewhere"
   ;;
 *)
-  echo "usage: $0 status|fetch V|upload V|install-030|propose V|refusals|cancel|install V|pause|unpause|limits|limits-lower L T|limits-propose L T|limits-apply L T|limits-cancel|limits-refusal|sign [FILE]|check FILE|send FILE" >&2
+  echo "usage: $0 next|status|fetch V|upload V|install-030|propose V|refusals|cancel|install V|pause|unpause|limits|limits-lower L T|limits-propose L T|limits-apply L T|limits-cancel|limits-refusal|sign [FILE]|check FILE|send FILE" >&2
   exit 2
   ;;
 esac
