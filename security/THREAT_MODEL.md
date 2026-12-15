@@ -108,7 +108,8 @@ Each value below was read from the network or from the Workers' public `/health`
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
-What this means: since 2026-12-15 every sponsor fix made since 2026-10-10 is live on mainnet too. No
+What this means: every sponsor fix made between 2026-10-10 and the deploy of 2026-12-15 is live on
+mainnet too; the smaller mail budget of P0-15 came after it and waits for the next one. No
 escrow feature after 0.2.0 is. An upgrade there needs no notice, the contract holds no limits, and a
 link nobody claims does not go home by itself. That changes when the owner installs 0.3.0 and then,
 after a notice of seven days, 0.4.0; on 2026-12-15 nothing was proposed there. REMEDIATION_LOG.md
@@ -142,7 +143,7 @@ flowchart LR
   end
   subgraph TB7["TB7 watchers outside Cloudflare"]
     GHA["GitHub Actions: heartbeat, live claim test"]
-    SWH["Second watcher host: heartbeat, testnet canary"]
+    SWH["Second watcher host: heartbeat, testnet canary, OZ Monitor rules"]
   end
   subgraph TB4["TB4 Stellar network"]
     ESC["LumenDrop escrow"]
@@ -177,6 +178,7 @@ flowchart LR
   WRK -->|"F12 one-time codes"| MAIL
   GHA -->|"F11 GET /health"| WRK
   SWH -->|"F11 heartbeat, testnet canary"| WRK
+  SWH -->|"F11 ledgers for the OZ Monitor rules"| PRV
   HOST -->|"F13 app code"| SND
   HOST -->|"F13 app code"| RCP
   SND -->|"local"| BST
@@ -195,7 +197,7 @@ flowchart LR
 | F8 | Owner keys to the network | `pause`, `unpause`, `propose_upgrade`, `cancel_upgrade`, `upgrade`, the limits calls and the ownership calls. Two of three keys sign them, and they never pass through the Worker. |
 | F9 | Worker to Upstash | Rate windows, caps and budgets, the pilot list, the halt flag, the return index, backup boxes (ciphertext only), the name registry, analytics events and watchdog state. |
 | F10 | Worker crons to providers, mail and store | Watchdog reads: sponsor operations, escrow events, the running code hash, time-to-live of contract state, balances. Pages go out by mail. The crons also write the auto-halt flag, run the return sweep and run the expiry keeper. |
-| F11 | Outside watchers to Worker | `GET /health`, and canary links through `/v2-deposit` and `/v2-claim`. The second watcher reads both Workers since 2026-12-15; its canary runs on testnet only. |
+| F11 | Outside watchers to Worker and providers | `GET /health`, and canary links through `/v2-deposit` and `/v2-claim`. The second watcher reads both Workers since 2026-12-15; its canary runs on testnet only. Its OpenZeppelin Monitor rules read both networks' RPC every five minutes. |
 | F12 | Browser to Worker to mail | Backup box writes and reads, gated by an email one-time code. Name registry writes, authorized by an account signature. Pilot requests. |
 | F13 | Web host and extension stores to devices | The code of the web app and the extension. |
 
@@ -696,7 +698,9 @@ remains.
 - **Residual:**
   - All three signer keys are controlled by one person today, so a signature shows which key
     acted, not which person.
-  - On mainnet's 0.2.0, an upgrade emits no event. Only the code-hash pin sees it, after the fact.
+  - On mainnet's 0.2.0, an upgrade emits no event. The code-hash pin sees it, after the fact. Since
+    2026-12-15 so does the second watcher's rule for `upgrade()` calls, which can only log it until that
+    watcher has a pager token.
 
 **Repudiate.3, sponsor actions cannot be reconstructed (Low)**
 
@@ -838,9 +842,11 @@ remains.
     for names, identity links, backups, feedback, the waitlist and the stock of demo links.
   - Caps fail closed on mainnet, by design: refuse rather than over-spend.
   - The halt read fails open (DoS.9).
-- **DoS.4.R.2** (both Workers, mainnet since 2026-12-15): mail budgets.
-  - Budgets per route, per inbox and per day, kept apart from watchdog pages
-    (`apps/sponsor/src/lib/mail-budget.ts`, P0-15).
+- **DoS.4.R.2** (both Workers, mainnet since 2026-12-15; partly, P0-15): mail budgets.
+  - Budgets per route, per inbox and per day (`apps/sponsor/src/lib/mail-budget.ts`). Each Worker counts
+    its own, 80 a day by default, and both send with one key whose free tier is a hundred, so together
+    they could still use up what the watchdog's pages need. `wrangler.toml` gives each 40 since
+    2026-12-15 (`MAIL_DAY_CAP_TOTAL`), in force with each Worker's next deploy.
   - One page per store outage (S3).
 - **Residual (open):**
   - Metered routes write to the store even when they answer 429. An unauthenticated flood can
@@ -942,8 +948,8 @@ remains.
     nobody. The watchdog now pages a parked link and a link more than six hours overdue
     (DoS.8.M.1, PK-18; testnet since version `f30c0ad0`, mainnet since version `550fe84f`). The page
     tells a person; it does not make a refused return succeed.
-  - Mainnet's 0.2.0 has no return at all: an expired link waits there until its sender takes it back,
-    and nobody is paged about it.
+  - Neither escrow has a return yet (mainnet's 0.2.0, testnet's 0.3.0): an expired link waits until its
+    sender takes it back, and until 0.4.0 runs the watchdog only notes it and pages nobody.
 
 **DoS.9, kill switch misuse or failure (High)**
 
@@ -1091,7 +1097,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - Signer keys held by separate people or devices.
 - **Residual:**
   - **Mainnet runs 0.2.0 today.** Two of three keys can install new code at once, with no notice
-    and no event; only the code-hash pin sees it, afterwards.
+    and no event; the code-hash pin sees it afterwards, and the second watcher's `upgrade()` rule logs it.
   - **One person controls all three signer keys.**
   - **The mainnet owner's key history is not documented.** The owner account's `home_domain` names
     a third-party wallet (N2).
