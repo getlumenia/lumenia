@@ -7,7 +7,7 @@ export function Chip({ path, label, of }: { path: string; label?: string; of: st
   const file = brandFile(path);
   const name = label ?? file.format;
   return (
-    <a className="br-chip" href={file.href} download aria-label={`Download ${of}, ${name}, ${weight(file.bytes)}`}>
+    <a className="br-chip" href={file.take} download aria-label={`Download ${of}, ${name}, ${weight(file.bytes)}`}>
       <ArrowDownToLine size={14} strokeWidth={2.2} aria-hidden="true" />
       {name}
     </a>
@@ -18,7 +18,7 @@ export function Chip({ path, label, of }: { path: string; label?: string; of: st
 export function Get({ path, of }: { path: string; of: string }) {
   const file = brandFile(path);
   return (
-    <a className="br-get" href={file.href} download aria-label={`Download ${of}, ${file.format}, ${weight(file.bytes)}`}>
+    <a className="br-get" href={file.take} download aria-label={`Download ${of}, ${file.format}, ${weight(file.bytes)}`}>
       <span>
         <ArrowDownToLine size={15} strokeWidth={2.2} aria-hidden="true" />
         {file.format}

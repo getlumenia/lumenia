@@ -14,6 +14,9 @@ const LIST = list as Record<string, Listed>;
 export interface BrandFile extends Listed {
   /** Where it is served. */
   href: string;
+  /** The same with its weight behind it, for a download: a browser keeps a file for a day, and a changed file
+   *  has another weight, so nobody who comes back is handed the old one. */
+  take: string;
   /** "PNG", "SVG" and so on. */
   format: string;
 }
@@ -21,7 +24,7 @@ export interface BrandFile extends Listed {
 export function brandFile(path: string): BrandFile {
   const found = LIST[path];
   if (!found) throw new Error(`brand page: ${path} is not in files.json`);
-  return { ...found, href: `/brand/${path}`, format: path.slice(path.lastIndexOf(".") + 1).toUpperCase() };
+  return { ...found, href: `/brand/${path}`, take: `/brand/${path}?v=${found.bytes}`, format: path.slice(path.lastIndexOf(".") + 1).toUpperCase() };
 }
 
 /** Everything in one folder: how many, how heavy, and in which formats. */
@@ -35,11 +38,8 @@ export function folder(name: string): { count: number; bytes: number; formats: s
   };
 }
 
+const bytes = Object.values(LIST).reduce((sum, f) => sum + f.bytes, 0);
 /** The one file that holds them all. It is packed at build time (scripts/brand-kit.mjs). */
-export const KIT = {
-  href: "/brand/lumenia-brand-kit.zip",
-  count: Object.keys(LIST).length,
-  bytes: Object.values(LIST).reduce((sum, f) => sum + f.bytes, 0),
-};
+export const KIT = { href: `/brand/lumenia-brand-kit.zip?v=${bytes}`, count: Object.keys(LIST).length, bytes };
 
 export const weight = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`);
