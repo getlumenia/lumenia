@@ -312,9 +312,11 @@ function onMainnetPilot(extra: Record<string, string> = {}): void {
 
 type Answer = { status: number; body: Record<string, unknown>; error: string };
 
-async function postBody(path: string, sent: string): Promise<Answer> {
+let callers = 0;
+/** Every post comes from an address of its own, unless one is named. */
+async function postBody(path: string, sent: string, from = `10.1.${(callers >> 8) & 255}.${callers++ & 255}`): Promise<Answer> {
   const res = await worker.fetch(
-    new Request(`https://sponsor.test${path}`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" }, body: sent }),
+    new Request(`https://sponsor.test${path}`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": from }, body: sent }),
     {},
   );
   const body = (await res.json()) as Record<string, unknown>;
@@ -322,10 +324,10 @@ async function postBody(path: string, sent: string): Promise<Answer> {
 }
 
 /** `tx` as each signed route is sent it, every field of every one of them, all naming `wallet`. */
-async function post(path: string, tx: Transaction): Promise<Answer> {
+async function post(path: string, tx: Transaction, from?: string): Promise<Answer> {
   const me = wallet.publicKey();
   const fields = { senderPublicKey: me, recipientPublicKey: me, balanceId: BALANCE_ID, throwawayPublicKey: me, homePublicKey: home, destination: exchange, amount: "1" };
-  return postBody(path, JSON.stringify({ xdr: tx.toXDR(), ...(path === "/sweep" ? { ...fields, balanceId: undefined } : fields) }));
+  return postBody(path, JSON.stringify({ xdr: tx.toXDR(), ...(path === "/sweep" ? { ...fields, balanceId: undefined } : fields) }), from);
 }
 
 async function pilotPlaces(): Promise<void> {
@@ -512,7 +514,7 @@ async function lateRepeats(): Promise<void> {
   const quiet = { error: console.error, warn: console.warn };
   console.error = console.warn = () => {};
   let failing: string | null = null;
-  const { store } = installStore(() => failing);
+  const { store, log } = installStore(() => failing);
   onMainnetPilot();
   await approvePilot(wallet.publicKey());
   let sequence = 500;
@@ -565,7 +567,12 @@ async function lateRepeats(): Promise<void> {
     onMainnetPilot({ SPONSOR_HALT: "1" });
     const junk = [await postBody("/send-link", "not json"), await postBody("/send-link", "{}"), await postBody("/send-link", JSON.stringify({ xdr: 7 })), await postBody("/v2-deposit", JSON.stringify({ xdr: "AAAA" }))];
     check("a halted route still answers the halt to a body with no transaction in it", junk.every((a) => a.status === 503), junk.map((a) => a.status).join(","));
+    log.length = 0;
+    const looks = () => log.filter((c) => c[0] === "GET" && c[1]!.startsWith("posted:")).length;
+    for (let i = 0; i < 100; i++) await post("/feebump", fresh(), "203.0.113.9");
+    check("a hundred refused posts from one address make the store answer thirty looks, not a hundred", looks() === 30, `${looks()} looks`);
     const tx = marked();
+    check("  ...while the late repeat of somebody else is still recognised", (await post("/feebump", tx)).status === 202 && looks() === 31);
     const elsewhere = await post("/create-account", tx);
     check("a route that takes no signed transaction is refused as before", elsewhere.status === 503, String(elsewhere.status));
     failing = "GET";

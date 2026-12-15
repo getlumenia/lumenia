@@ -47,7 +47,7 @@ import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
 import { postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
-import { kvConfigFromEnv } from "./lib/rate-limit.js";
+import { checkRateLimit, kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
 import { indexHealth, type IndexHealth } from "./lib/return-index.js";
@@ -430,6 +430,13 @@ async function sentOnce<T>(request: Request, config: SponsorConfig, tx: Transact
 const answerUndecided = (hash?: string): Response => json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
 
 /**
+ * How often one address may have a refusal looked at, counted in this isolate's memory. The look is a
+ * store read behind posts that cost the store nothing otherwise: one with a field missing, or one that
+ * the halt turned away. A browser repeats a post once.
+ */
+const LATE_LOOKS = { ipCap: 30, ipWindowMs: 60_000, accountCap: 0, accountWindowMs: 60_000 };
+
+/**
  * The last look at a refusal on one of those routes. A transaction that was posted here before is
  * answered undecided, whatever the reason was for refusing the copy (lib/posted-once.ts says what a
  * refusal would do). It stands behind the routes, not in them, so that it covers the halt, the limiter,
@@ -438,6 +445,7 @@ const answerUndecided = (hash?: string): Response => json(202, { error: "submit 
  */
 async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
   if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
+  if (checkRateLimit(clientIp(request), undefined, LATE_LOOKS, Date.now(), { ipPrefix: "late:" }).limited) return answer;
   try {
     const { config } = serviceConfigFromEnv();
     const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network);
