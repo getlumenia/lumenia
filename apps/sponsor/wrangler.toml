@@ -11,6 +11,14 @@ main = "src/worker.ts"
 compatibility_date = "2025-05-01"
 compatibility_flags = ["nodejs_compat"]
 
+# The Worker answers on one address, its own. Cloudflare can give every version ever uploaded an address
+# as well (a "Version URL", <version>-<name>.<account>.workers.dev), where it runs with today's secrets and
+# today's store: with that on, a deploy that repairs something leaves the code without the repair within
+# reach. [env.mainnet] inherits both lines. Check after a deploy that the version before it is gone:
+#   curl -s -o /dev/null -w '%{http_code}\n' https://<old version>-lumenia-sponsor.avakit.workers.dev/health   (404)
+workers_dev = true
+preview_urls = false
+
 # Non-secret var(s). Secrets (SPONSOR_SECRET, USDC_ISSUER, FAUCET_SECRET,
 # KV_REST_API_URL/TOKEN, RESEND_API_KEY, FEEDBACK_NOTIFY_TO) are set with `wrangler secret put`
 # or in the dashboard — NOT here.
