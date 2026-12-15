@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { MAX_ANSWER, oneLedger, restored, startRelay, textWithin } from "./lib/oz-relay.js";
-import { couldMatch, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, STALE_AFTER_MS, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
+import { couldMatch, EDGE, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, STALE_AFTER_MS, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
 
 let pass = 0;
 let fail = 0;
@@ -63,6 +63,12 @@ interface Chain {
   closed?: number;
   /** Answers that lack a field, by method. */
   lacking?: Record<string, string>;
+  /** After this many calls the RPC has had enough of us: HTTP 429. */
+  enough?: number;
+  /** Ledgers that come and go with every call. */
+  moves?: number;
+  /** Questions with topics get no answer (the sponsor's outflow has them, the escrow does not). */
+  noTopics?: boolean;
   passphrase?: string;
   calls: string[];
 }
@@ -73,6 +79,9 @@ const rpcOf =
   async <T>(method: string, params?: unknown): Promise<T> => {
     c.calls.push(method);
     if (c.down) throw new Error(`${method}: unreachable`);
+    if (c.enough !== undefined && c.calls.length > c.enough) throw new Error(`${method}: HTTP 429, not JSON`);
+    c.oldest += c.moves ?? 0;
+    c.latest += c.moves ?? 0;
     const answer = (full: Record<string, unknown>): T => {
       if (c.lacking?.[method]) delete full[c.lacking[method]!];
       return full as T;
@@ -88,6 +97,8 @@ const rpcOf =
       return answer({ entries, latestLedger: c.entriesUpTo ?? c.latest });
     }
     const q = params as { startLedger: number; endLedger: number; filters: Look["filters"]; pagination: { limit: number } };
+    if (q.startLedger < c.oldest) throw new Refused(`getEvents: startLedger must be within the ledger range: ${c.oldest} - ${c.latest}`);
+    if (c.noTopics && q.filters.some((f) => f.topics)) throw new Error("getEvents: no answer in time");
     if (c.patience && q.endLedger - q.startLedger > c.patience) throw new Refused("getEvents: [-32001] request exceeded processing limit threshold");
     const upTo = c.eventsUpTo ?? c.latest;
     const hit = (e: Event): boolean =>
@@ -174,7 +185,7 @@ async function main(): Promise<void> {
   for (let i = 0; i < 10 && state.last < far.latest; i++) state = (await follow(rpcOf(far), [gov], state, noting, 7 + i)).state;
   check("...until it is there, with the event found", state.last === far.latest && seen.join() === "gov 1999000", `${state.last} ${seen.join()}`);
   r = await follow(rpcOf(chain({ latest: 9000, oldest: 8000 })), [gov], { last: 100, waiting: [] }, fine, 9);
-  check("ledgers the RPC no longer keeps are counted, not passed over in silence", r.lost === 7899 && r.state.last === 9000, String(r.lost));
+  check("ledgers the RPC no longer keeps are named, not passed over in silence", JSON.stringify(r.lost) === JSON.stringify([{ file: GOVERNANCE, from: 101, to: 8000 + EDGE - 1 }]) && r.state.last === 9000, JSON.stringify(r.lost));
   check("one look is never longer than the span", SPAN <= 10_000);
   // LumenDrop 0.2.0 installs without an event of its own, and the proposal after it moves the instance entry again.
   const silent = chain({ events: [{ ...at(4200, ESCROW, [symbol("executable_update")]), system: true }, at(4260, ESCROW, [symbol("upgrade_proposed")])], instances: { [ESCROW]: 4260 } });
@@ -200,9 +211,13 @@ async function main(): Promise<void> {
   check("the same for the node that answers about the instance entry", r.state.last === 4970 && !r.caughtUp, String(r.state.last));
   r = await follow(rpcOf(chain({ eventsUpTo: 3000 })), [gov], start, fine, 33);
   check("a node that is behind the last run takes nothing back", r.state.last === 4000 && !r.caughtUp, String(r.state.last));
-  for (const [method, field] of [["getEvents", "events"], ["getEvents", "latestLedger"], ["getLedgerEntries", "entries"], ["getHealth", "latestLedger"], ["getHealth", "oldestLedger"]] as const) {
-    const said = await follow(rpcOf(chain({ lacking: { [method]: field } })), [gov], start, fine, 34).catch((e: Error) => e.message);
-    check(`${method} without "${field}" is no answer`, typeof said === "string" && said.includes(method), String(said));
+  for (const [method, field] of [["getEvents", "events"], ["getEvents", "latestLedger"], ["getLedgerEntries", "entries"], ["getLedgerEntries", "latestLedger"]] as const) {
+    r = await follow(rpcOf(chain({ lacking: { [method]: field } })), [gov], start, fine, 34);
+    check(`${method} without "${field}" is no answer, and the place stays`, r.state.last === 4000 && !r.caughtUp && (r.why ?? "").includes(method), r.why);
+  }
+  for (const field of ["latestLedger", "oldestLedger"]) {
+    const said = await follow(rpcOf(chain({ lacking: { getHealth: field } })), [gov], start, fine, 34).catch((e: Error) => e.message);
+    check(`getHealth without "${field}" ends the run`, typeof said === "string" && said.includes("getHealth"), String(said));
   }
   const noon = Date.UTC(2026, 11, 15, 12);
   r = await follow(rpcOf(chain({ closed: (noon - STALE_AFTER_MS - 60_000) / 1000 })), [gov], start, fine, noon);
@@ -211,6 +226,27 @@ async function main(): Promise<void> {
   check("...and one that closed seconds ago is fine", r.caughtUp && r.why === undefined, r.why);
   r = await follow(rpcOf(chain({ latest: 3500 })), [gov], start, fine, 35);
   check("an RPC behind the place of the last run: said, and the place stays", !r.caughtUp && r.state.last === 4000 && (r.why ?? "").includes("behind 4000"), r.why);
+
+  console.log("\n[3c] a run that gets only half of its answers keeps that half");
+  const long = { latest: 100_000, events: [at(10_000, ESCROW, [symbol("paused")]), at(90_000, ESCROW, [symbol("unpaused")]), leaves(80_000, 9n)] };
+  seen = [];
+  r = await follow(rpcOf(chain({ ...long, enough: 30 })), [gov, out], { last: 1000, waiting: [] }, noting, 40);
+  check("an RPC that has had enough after 28 looks (HTTP 429): what they covered is judged and kept", seen.join() === "gov 10000" && r.state.files?.[GOVERNANCE] === 29_000 && !r.caughtUp && (r.why ?? "").includes("429"), `${seen.join()} ${JSON.stringify(r.state.files)} ${r.why}`);
+  check("...the rule file whose turn never came stays where it was, and the run says so", r.state.files?.[OUTFLOW] === 1000 && r.state.last === 1000 && (r.why ?? "").split(";").length === 2, r.why);
+  for (let i = 0; i < 12 && !r.caughtUp; i++) r = await follow(rpcOf(chain({ ...long, enough: 30 })), [gov, out], r.state, noting, 41 + i);
+  check("...so it gets there run by run, and finds everything once", r.caughtUp && [...seen].sort().join(", ") === "gov 10000, gov 90000, out 80000", `${seen.join(", ")} ${JSON.stringify(r.state)}`);
+  seen = [];
+  r = await follow(rpcOf(chain({ ...busy, calls: [], noTopics: true })), [gov, out], start, noting, 60);
+  check("one rule file's question that gets no answer does not hold the other one up", r.state.files?.[GOVERNANCE] === 5000 && r.state.files?.[OUTFLOW] === 4000 && seen.join(", ") === "gov 4100, gov 4400, gov 4444", `${seen.join(", ")} ${JSON.stringify(r.state.files)}`);
+  seen = [];
+  r = await follow(rpcOf(chain({ ...busy, calls: [] })), [gov, out], r.state, noting, 61);
+  check("...and is made up for by the next run, without judging the rest again", r.caughtUp && seen.join(", ") === "out 4300", seen.join(", "));
+  const window = chain({ latest: 200_000, oldest: 120_000, moves: 1, events: [at(150_000, ESCROW, [symbol("paused")]), leaves(150_001, 9n)] });
+  seen = [];
+  r = await follow(rpcOf(window), [gov, out], { last: 500, waiting: [] }, noting, 62);
+  check("after a long absence the second rule file is answered too, though the RPC drops ledgers meanwhile", seen.join(", ") === "gov 150000, out 150001" && r.lost.length === 2 && r.lost.every((l) => l.from === 501) && r.state.last > 199_000, `${seen.join(", ")} ${JSON.stringify(r.lost)} ${r.why}`);
+  r = await follow(rpcOf(chain({ latest: 9000, oldest: 8000, enough: 1 })), [gov], { last: 100, waiting: [] }, fine, 63);
+  check("what is lost is told once, also when the first question after it gets no answer", r.lost.length === 1 && r.state.last === 8000 + EDGE - 1 && (await follow(rpcOf(chain({ latest: 9000, oldest: 8000 })), [gov], r.state, fine, 64)).lost.length === 0, JSON.stringify(r.state));
 
   console.log("\n[4] a failure leaves the ledger on the list");
   const one = chain({ events: [at(4100, ESCROW, [symbol("paused")])] });
@@ -248,6 +284,9 @@ async function main(): Promise<void> {
   let message = "";
   await refusedBy("getHealth").catch((e: Error) => (message = e.message));
   check("an error never shows the RPC's address", message === "getHealth: no");
+  const endless = rpcAt("https://rpc.example/secret-key", (async () => new Response("x".repeat(5000))) as typeof fetch, 1000, 4999);
+  await endless("getEvents").catch((e: Error) => (message = e.message));
+  check("an answer that never ends is cut off", message === "getEvents: HTTP 200, cut off", message);
 
   console.log("\n[6] the address the monitor is given: today's answers, with the one field v1.7.0 insists on");
   const today = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { events: [{ id: "1", ledger: 7 }, { id: "2", inSuccessfulContractCall: false }], cursor: "c", latestLedger: 9 } });
@@ -328,6 +367,9 @@ globalThis.fetch = async (url, init) => {
     check("the next run sends it: exit 0 and the checkpoint is written", ran.code === 0 && existsSync(checkpoint) && readFileSync(checkpoint, "utf8") === "4110", ran.out);
     const asked = readFileSync(join(home, "asked"), "utf8").trim().split("\n");
     check("the monitor was given that ledger, that rule file and that network", asked.length === 2 && asked.every((l) => l === `--monitor-path config/monitors/${GOVERNANCE} --network stellar_testnet --block 4100`), asked.join(" | "));
+    writeFileSync(checkpoint, "1");
+    ran = await run("--dry-run");
+    check("a dry run leaves the checkpoint alone, so a replay cannot hide a stall", ran.code === 0 && readFileSync(checkpoint, "utf8") === "1", ran.out);
     ran = await run();
     check("and a quiet run asks the monitor nothing", ran.code === 0 && ran.out.includes("0 judged, 0 waiting") && readFileSync(join(home, "asked"), "utf8").trim().split("\n").length === 2, ran.out);
     answers.down = true;
@@ -355,10 +397,10 @@ globalThis.fetch = async (url, init) => {
     writeFileSync(place, JSON.stringify({ last: 4120, waiting: [{ file: GOVERNANCE, ledger: 4100, since: 1, tries: 9 }] }));
     writeFileSync(join(home, "github-down"), "");
     ran = await run("--env-file", env);
-    check("ledgers nobody can answer for any more, and GitHub is away: kept until they are told", ran.code === 1 && ran.out.includes("the pager failed") && (JSON.parse(readFileSync(place, "utf8")) as { untold?: string[] }).untold?.length === 2 && pages() === "", ran.out);
+    check("ledgers nobody can answer for any more, and GitHub is away: kept until they are told", ran.code === 1 && ran.out.includes("the pager failed") && (JSON.parse(readFileSync(place, "utf8")) as { untold?: string[] }).untold?.length === 3 && pages() === "", ran.out);
     rmSync(join(home, "github-down"));
     ran = await run("--env-file", env);
-    check("...and paged by the next run, by number", ran.code === 0 && /POST \/repos\/getlumenia\/lumenia\/issues /.test(pages()) && pages().includes("oz-monitor-lost") && pages().includes("3879 ledgers were never looked at") && pages().includes("4100 (lumendrop_governance)"), `${ran.out} ${pages()}`);
+    check("...and paged by the next run, by number", ran.code === 0 && /POST \/repos\/getlumenia\/lumenia\/issues /.test(pages()) && pages().includes("oz-monitor-lost") && pages().includes(`lumendrop_governance was never tried on ledgers 4121 to ${8000 + EDGE - 1}`) && pages().includes(`sponsor_outflow was never tried on ledgers 4121 to ${8000 + EDGE - 1}`) && pages().includes("lumendrop_governance could not be tried on ledger 4100"), `${ran.out} ${pages()}`);
     check("...and the token is not in the log", !ran.out.includes("not-a-real-one"));
     const told = pages();
     ran = await run("--env-file", env);

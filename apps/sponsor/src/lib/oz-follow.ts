@@ -2,7 +2,7 @@
  * THE OPENZEPPELIN MONITOR, ONLY WHERE IT HAS SOMETHING TO JUDGE (SOW 3 D3).
  *
  * In its own loop the monitor downloads every transaction and every event of every ledger and
- * filters them on this side: about 50 GB a day on mainnet and 40 GB on testnet (measured 2026-12-11,
+ * filters them on this side: about 110 GB a day on mainnet and 70 GB on testnet (measured 2026-12-15,
  * ops/monitor/README.md, "RPC load"), to look at a handful of our own. A small shared host cannot
  * spend that. So the question "which ledgers can one of our rules match at all" is put to the RPC,
  * which answers it from its index, and exactly those ledgers are handed to the monitor (`--block`).
@@ -15,12 +15,15 @@
  * event the network itself publishes for every such change, and, as a second net, the ledger the
  * escrow's instance entry last changed in.
  *
- * Nothing is skipped by a failure. A ledger the monitor could not judge, or whose page did not go
- * out, stays on the list and is judged again on the next run; the pager knows a transaction it has
- * paged already. What nobody can answer for any more is named, once. And the checkpoint the liveness
- * check reads moves only when the answers came from the right network, are recent, and nothing waits.
+ * Nothing is skipped by a failure. Every rule file keeps its own place, which moves as far as its
+ * questions were answered and no further, so an RPC that stops answering half way costs nothing that was
+ * read before. A ledger the monitor could not judge, or whose page did not go out, stays on the list and
+ * is judged again on the next run; the pager knows a transaction it has paged already. What nobody can
+ * answer for any more is named, once. And the checkpoint the liveness check reads moves only when the
+ * answers came from the right network, are recent, and nothing waits.
  */
 import { Address, Contract, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { MAX_ANSWER, textWithin } from "./oz-relay.js";
 
 /** A rule file of ops/monitor/monitors, as far as this reads it. */
 export interface MonitorFile {
@@ -71,8 +74,14 @@ export const MAX_CALLS = 80;
 
 /** The network's own event for a change of a contract's code: its topics carry the old hash and the new one. */
 const CODE_CHANGED = "executable_update";
-/** A newest ledger older than this is a node that stopped, not a quiet network (one closes every 5 to 6 seconds). */
+/** A newest ledger older than this is a node that stopped, not a quiet network (one closes every 5 seconds). */
 export const STALE_AFTER_MS = 10 * 60_000;
+/**
+ * Where a place older than everything the RPC keeps is taken up again: this many ledgers above its oldest
+ * one. It drops one every five seconds, also while it is being asked, and refuses a question that starts
+ * below; the second rule file's turn can come a minute after the first one's.
+ */
+export const EDGE = 240;
 
 const nameOf = (signature: string): string => signature.slice(0, signature.indexOf("("));
 /** How many arguments a signature has, the angle brackets of a map not counted. */
@@ -131,7 +140,7 @@ export type Rpc = <T>(method: string, params?: unknown) => Promise<T>;
 export class Refused extends Error {}
 
 /** A JSON-RPC client that says which method failed and never the address it asked (it may hold a key). */
-export function rpcAt(url: string, fetchImpl: typeof fetch = fetch, timeoutMs = 20_000): Rpc {
+export function rpcAt(url: string, fetchImpl: typeof fetch = fetch, timeoutMs = 20_000, most = MAX_ANSWER): Rpc {
   return async <T>(method: string, params?: unknown): Promise<T> => {
     let status = 0;
     let body: { result?: T; error?: { message?: string } };
@@ -143,9 +152,9 @@ export function rpcAt(url: string, fetchImpl: typeof fetch = fetch, timeoutMs = 
         signal: AbortSignal.timeout(timeoutMs),
       });
       status = res.status;
-      body = (await res.json()) as typeof body;
+      body = JSON.parse(await textWithin(res, most)) as typeof body;
     } catch (e) {
-      throw new Error(`${method}: ${status ? `HTTP ${status}, not JSON` : e instanceof Error && e.name === "TimeoutError" ? "no answer in time" : "unreachable"}`);
+      throw new Error(`${method}: ${status ? `HTTP ${status}, ${e instanceof SyntaxError ? "not JSON" : "cut off"}` : e instanceof Error && e.name === "TimeoutError" ? "no answer in time" : "unreachable"}`);
     }
     if (body.error) throw new Refused(`${method}: ${body.error.message ?? "refused"}`);
     if (body.result === undefined) throw new Error(`${method}: HTTP ${status}, no result`);
@@ -184,14 +193,21 @@ function must(method: string, ok: boolean): void {
   if (!ok) throw new Error(`${method}: an answer without the fields it always has`);
 }
 
+/** What one set of questions came to: the ledgers to judge, the last ledger that is answered for, and what stopped it before the end. */
+interface Looked {
+  ledgers: Set<number>;
+  read: number;
+  why?: string;
+}
+
 /**
- * The ledgers from `from` to `to` that hold an event a rule of this file could match, and the last
- * ledger that was looked through. Asked span by span, so an answer is always about all of what it was
- * asked; a single ledger with more events than a page holds goes on the list unread. The node that
- * answers may be a little behind the one that named the newest ledger: what it has not seen yet is left
- * for the next run.
+ * The ledgers from `from` to `to` that hold an event a rule of this file could match. Asked span by span,
+ * so an answer is always about all of what it was asked; a single ledger with more events than a page
+ * holds goes on the list unread. The node that answers may be a little behind the one that named the
+ * newest ledger, or stop answering half way: what was read until then counts, the rest is left for the
+ * next run.
  */
-async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Promise<{ ledgers: Set<number>; read: number }> {
+async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Promise<Looked> {
   const ledgers = new Set<number>();
   let span = SPAN;
   let at = from;
@@ -205,7 +221,7 @@ async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Pro
       events = answer.events!;
       seen = Math.min(end, answer.latestLedger!);
     } catch (e) {
-      if (span === 1 || !(e instanceof Refused)) throw e;
+      if (span === 1 || !(e instanceof Refused)) return { ledgers, read: at - 1, why: e instanceof Error ? e.message : String(e) };
       span = Math.max(1, Math.floor(span / 2));
       continue;
     }
@@ -223,12 +239,16 @@ async function eventLedgers(rpc: Rpc, look: Look, from: number, to: number): Pro
 }
 
 /** The ledger each contract's instance entry last changed in, for the ones that changed in the span, and how far that answer saw. */
-async function instanceLedgers(rpc: Rpc, contracts: string[], from: number, to: number): Promise<{ ledgers: Set<number>; read: number }> {
+async function instanceLedgers(rpc: Rpc, contracts: string[], from: number, to: number): Promise<Looked> {
   if (contracts.length === 0) return { ledgers: new Set(), read: to };
   const keys = contracts.map((c) => new Contract(c).getFootprint().toXDR("base64"));
-  const answer = await rpc<{ entries?: Array<{ lastModifiedLedgerSeq?: number }>; latestLedger?: number }>("getLedgerEntries", { keys });
-  must("getLedgerEntries", Array.isArray(answer.entries) && Number.isInteger(answer.latestLedger));
-  return { ledgers: new Set(answer.entries!.map((e) => e.lastModifiedLedgerSeq ?? 0).filter((n) => n >= from && n <= to)), read: Math.min(to, answer.latestLedger!) };
+  try {
+    const answer = await rpc<{ entries?: Array<{ lastModifiedLedgerSeq?: number }>; latestLedger?: number }>("getLedgerEntries", { keys });
+    must("getLedgerEntries", Array.isArray(answer.entries) && Number.isInteger(answer.latestLedger));
+    return { ledgers: new Set(answer.entries!.map((e) => e.lastModifiedLedgerSeq ?? 0).filter((n) => n >= from && n <= to)), read: Math.min(to, answer.latestLedger!) };
+  } catch (e) {
+    return { ledgers: new Set(), read: from - 1, why: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /** One ledger one rule file has to judge. */
@@ -240,9 +260,17 @@ export interface Task {
   tries: number;
 }
 export interface FollowState {
-  /** The last ledger whose questions were all answered. */
+  /** The last ledger every rule file was answered for. */
   last: number;
+  /** The same for each rule file. One that is not in here starts at `last`. */
+  files?: Record<string, number>;
   waiting: Task[];
+}
+/** Ledgers that left the RPC before a rule file was asked about them. */
+export interface Lost {
+  file: string;
+  from: number;
+  to: number;
 }
 
 /** What running the monitor on one ledger came to. */
@@ -277,9 +305,9 @@ export interface FollowResult {
   caughtUp: boolean;
   /** Why not, when it is not the waiting ledgers that say so themselves. */
   why?: string;
-  /** Ledgers nobody can answer for any more, older than what the RPC keeps: how many were never asked about... */
-  lost: number;
-  /** ...and which ones waited for the monitor until then. They are off the list. */
+  /** Ledgers nobody can answer for any more, older than what the RPC keeps: the ones that were never asked about... */
+  lost: Lost[];
+  /** ...and the ones that waited for the monitor until then. They are off the list. */
   gone: Task[];
 }
 
@@ -287,7 +315,7 @@ export interface FollowResult {
  * One run: ask, then judge. The first run on a network starts at the newest ledger (or `startAt`), a
  * later one where the last run stopped. What was never tried is judged before what failed already, and
  * when `timeUp` says so the rest stays on the list, so one ledger that hangs holds up no other. Throws
- * when the RPC does not answer the questions; then nothing moves and the next run asks again.
+ * only when the RPC does not say where it stands; then nothing moves and the next run asks again.
  */
 export async function follow(rpc: Rpc, looks: Look[], before: FollowState | null, judge: Judge, now: number, options: { startAt?: number; timeUp?: () => boolean } = {}): Promise<FollowResult> {
   if (looks.length === 0) throw new Error("there is no rule file for this network: nothing would be looked at");
@@ -296,28 +324,36 @@ export async function follow(rpc: Rpc, looks: Look[], before: FollowState | null
   const latest = health.latestLedger!;
   const oldest = health.oldestLedger!;
   const closed = Number(health.latestLedgerCloseTime ?? Number.NaN) * 1000;
-  let why: string | undefined;
-  if (Number.isFinite(closed) && now - closed > STALE_AFTER_MS) why = `the RPC's newest ledger, ${latest}, closed ${Math.round((now - closed) / 60_000)} minutes ago`;
-  if (before && latest < before.last) why = `the RPC is at ledger ${latest}, behind ${before.last}, where the last run stopped`;
+  const whys: string[] = [];
+  if (Number.isFinite(closed) && now - closed > STALE_AFTER_MS) whys.push(`the RPC's newest ledger, ${latest}, closed ${Math.round((now - closed) / 60_000)} minutes ago`);
+  if (before && latest < before.last) whys.push(`the RPC is at ledger ${latest}, behind ${before.last}, where the last run stopped`);
 
-  const start = before ? before.last + 1 : (options.startAt ?? latest);
-  const from = Math.max(start, oldest);
-  const lost = from - start;
   const gone = (before?.waiting ?? []).filter((t) => t.ledger < oldest);
   const waiting = new Map<string, Task>();
   for (const t of before?.waiting ?? []) if (t.ledger >= oldest) waiting.set(`${t.file} ${t.ledger}`, t);
-  let reached = latest;
-  if (from <= latest) {
-    for (const look of looks) {
-      const events = await eventLedgers(rpc, look, from, latest);
-      const instances = await instanceLedgers(rpc, look.instances, from, latest);
-      reached = Math.min(reached, events.read, instances.read);
-      for (const ledger of new Set([...events.ledgers, ...instances.ledgers])) {
-        const key = `${look.file} ${ledger}`;
-        if (!waiting.has(key)) waiting.set(key, { file: look.file, ledger, since: now, tries: 0 });
-      }
+
+  const lost: Lost[] = [];
+  const files: Record<string, number> = {};
+  for (const look of looks) {
+    const place = before ? (before.files?.[look.file] ?? before.last) : (options.startAt ?? latest) - 1;
+    let from = place + 1;
+    if (from < oldest) {
+      const again = Math.min(oldest + EDGE, latest);
+      lost.push({ file: look.file, from, to: again - 1 });
+      from = again;
     }
-    if (reached < latest) why ??= `looked through ledger ${reached} only, the newest is ${latest}`;
+    files[look.file] = from - 1;
+    if (from > latest) continue;
+    // The one short question first: an RPC that has had enough of the long ones would refuse it after them.
+    const instances = await instanceLedgers(rpc, look.instances, from, latest);
+    const events = instances.why ? { ledgers: new Set<number>(), read: from - 1 } : await eventLedgers(rpc, look, from, latest);
+    for (const ledger of new Set([...events.ledgers, ...instances.ledgers])) {
+      const key = `${look.file} ${ledger}`;
+      if (!waiting.has(key)) waiting.set(key, { file: look.file, ledger, since: now, tries: 0 });
+    }
+    files[look.file] = Math.min(events.read, instances.read);
+    const why = instances.why ?? events.why ?? (files[look.file]! < latest ? `the newest ledger is ${latest}` : undefined);
+    if (why) whys.push(`${look.name} was looked through up to ledger ${files[look.file]}: ${why}`);
   }
 
   const judged: FollowResult["judged"] = [];
@@ -331,11 +367,12 @@ export async function follow(rpc: Rpc, looks: Look[], before: FollowState | null
     judged.push({ ...task, ...verdict });
     if (!verdict.ok) left.push({ ...task, tries: task.tries + 1 });
   }
+  const why = whys.join("; ");
   return {
-    state: { last: Math.max(before?.last ?? 0, reached), waiting: left.sort((a, b) => a.ledger - b.ledger) },
+    state: { last: Math.min(...Object.values(files)), files, waiting: left.sort((a, b) => a.ledger - b.ledger) },
     judged,
     latest,
-    caughtUp: left.length === 0 && !why && lost === 0 && gone.length === 0,
+    caughtUp: left.length === 0 && !why && lost.length === 0 && gone.length === 0,
     ...(why ? { why } : {}),
     lost,
     gone,

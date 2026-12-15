@@ -10,7 +10,7 @@
  *     --oz-dir DIR        the monitor's folder: bin/, config/ (networks, monitors, triggers), data/
  *     --state-dir DIR     where each network's place is kept (oz-follow-<network>.json)
  *     --from LEDGER       where a network's FIRST run starts (default: the newest ledger)
- *     --dry-run           print a page instead of sending it
+ *     --dry-run           print a page instead of sending it, and leave the checkpoint alone
  *     --env-file FILE     the pager's env file, for the one page this sends itself: ledgers nobody can
  *                         answer for any more (a match's page is the trigger's)
  *   ENV
@@ -118,15 +118,15 @@ async function main(argv: string[]): Promise<number> {
     try {
       const r = await follow(rpc, looks, before, monitor(ozDir, network, relay.url, has(argv, "dry-run")), Date.now(), { startAt, timeUp: () => Date.now() > end });
       for (const j of r.judged) {
-        const what = basename(j.file, `_${network}.json`);
-        console.log(`[oz-follow] ${network}: ledger ${j.ledger}, ${what}: ${j.ok ? `${j.matches} match${j.matches === 1 ? "" : "es"}` : `WAITS, ${j.why} (try ${j.tries + 1})`}`);
+        console.log(`[oz-follow] ${network}: ledger ${j.ledger}, ${basename(j.file, `_${network}.json`)}: ${j.ok ? `${j.matches} match${j.matches === 1 ? "" : "es"}` : `WAITS, ${j.why} (try ${j.tries + 1})`}`);
       }
+      const rules = (file: string): string => basename(file, `_${network}.json`);
       const untold = [...(before?.untold ?? [])];
-      if (r.lost > 0) untold.push(`${r.lost} ledgers were never looked at`);
-      if (r.gone.length > 0) untold.push(`these waited for the monitor until the RPC dropped them: ${r.gone.map((t) => `${t.ledger} (${basename(t.file, `_${network}.json`)})`).join(", ")}`);
+      for (const l of r.lost) untold.push(`${rules(l.file)} was never tried on ledgers ${l.from} to ${l.to}`);
+      for (const t of r.gone) untold.push(`${rules(t.file)} could not be tried on ledger ${t.ledger} before the RPC dropped it`);
       const told = untold.length === 0 || (await tellLost(network, untold));
       await writePrivateJson(statePath, { ...r.state, ...(told ? {} : { untold }) });
-      if (r.caughtUp) {
+      if (r.caughtUp && !has(argv, "dry-run")) {
         await mkdir(join(ozDir, "data"), { recursive: true });
         await writeFile(join(ozDir, "data", `stellar_${network}_last_block.txt`), String(r.latest));
       }
@@ -141,7 +141,7 @@ async function main(argv: string[]): Promise<number> {
   async function tellLost(network: string, parts: string[]): Promise<boolean> {
     console.error(`[oz-follow] ${network}: ${parts.join("; ")}`);
     if (!pager || has(argv, "dry-run")) return false;
-    const body = `The OpenZeppelin Monitor rules on the second watcher were not tried on every ledger of **${network}**: ${parts.join("; ")}. The RPC keeps about seven days.\n\nLook at the escrow's and the sponsor's transactions of that time by hand, and at what the sponsor Worker's own watchdog mailed.\n\nRunbook: ops/monitor/second-watcher/README.md`;
+    const body = `The OpenZeppelin Monitor rules on the second watcher were not tried on every ledger of **${network}**. The RPC keeps about seven days, and these are gone:\n\n${parts.map((p) => `- ${p}`).join("\n")}\n\nLook at the escrow's and the sponsor's transactions of that time by hand, and at what the sponsor Worker's own watchdog mailed.\n\nRunbook: ops/monitor/second-watcher/README.md`;
     try {
       await page(pager, { label: LOST_LABEL, title: `OpenZeppelin Monitor rules missed ledgers on ${network}`, body, fingerprint: `lost:${network}:${parts.join(";")}`, labelDescription: "Ledgers the second watcher's rules were never tried on" }, memory);
       return true;
