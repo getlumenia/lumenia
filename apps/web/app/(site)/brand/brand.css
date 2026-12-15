@@ -195,7 +195,7 @@
 .br-story { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: clamp(28px, 4vw, 72px); align-items: center }
 .br-away ul { display: grid; gap: 4px }
 .br-away li, .br-keep { font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; font-size: clamp(28px, 3.2vw, 50px); line-height: 1.2; letter-spacing: -.022em }
-.br-away s { position: relative; display: inline-block; white-space: nowrap; text-decoration: none; color: color-mix(in srgb, var(--pw-ink) 36%, var(--pw-paper)) }
+.br-away s { position: relative; display: inline-block; white-space: nowrap; text-decoration: none; color: color-mix(in srgb, var(--pw-ink) 56%, var(--pw-paper)) }
 .br-away s::after { content: ""; position: absolute; left: -.06em; right: -.06em; top: 56%; height: max(2px, .055em); border-radius: 2px; background: var(--pw-accent); transform-origin: left }
 .br-keep { display: flex; align-items: center; gap: .32em; margin-top: 10px; color: var(--pw-accent) }
 .br-tick { display: grid; place-items: center; width: .92em; height: .92em; border-radius: 50%; background: var(--pw-accent); color: var(--pw-on-accent) }
