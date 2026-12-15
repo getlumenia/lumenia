@@ -50,7 +50,7 @@ export function Motion() {
         </Demo>
       </ul>
 
-      <Part title="Three moments from our film" note="Each repeats without a jump. MP4, 1280 by 720, no sound. Press one to download it." />
+      <Part title="Three moments from our film" note="Each repeats without a jump: here it goes round twice and rests. MP4, 1280 by 720, no sound. Press one to download it." />
       <ul className="br-loops">
         {LOOPS.map((l) => (
           <li key={l.file}>

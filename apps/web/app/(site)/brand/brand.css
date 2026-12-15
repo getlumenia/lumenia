@@ -499,6 +499,7 @@
 .br-loops li { font-size: 14.5px; font-weight: 600 }
 .br-loops li > span { position: relative; display: block; margin-bottom: 10px; border-radius: 16px; overflow: hidden; background: #15121c }
 .br-loops video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover }
+@media (scripting: none) { .br-loops .br-get { bottom: 52px } } /* there the browser shows its own player bar */
 .br-curves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap) }
 .br-curve { position: relative; display: grid; grid-template-columns: 84px 1fr; gap: 2px 20px; align-content: center; width: 100%; padding: 20px; border: 0; border-radius: 16px; background: var(--pw-surface); box-shadow: inset 0 0 0 1px var(--pw-line); color: var(--pw-ink); font: inherit; text-align: left; cursor: pointer; transition: box-shadow .18s }
 @media (hover: hover) { .br-curve:hover { box-shadow: inset 0 0 0 2px var(--pw-accent) } }
