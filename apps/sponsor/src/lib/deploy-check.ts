@@ -12,7 +12,9 @@
  *     last mail to the owner (a page that cannot be mailed is a page nobody reads);
  *   - the build reports the return index (`returns`), which only the hardened build has;
  *   - the watchdog has completed one FULL run (every check finished) after the deploy: the
- *     scheduled half of the Worker works on the new code, not only the fetch half.
+ *     scheduled half of the Worker works on the new code, not only the fetch half;
+ *   - the return run (the second schedule) has run once after the deploy as well. Cloudflare sets
+ *     the schedules after the code, so a refused one leaves new code live without it.
  * The $0.10 claim is the owner's step (real money) and is printed as the next step, not faked.
  */
 
@@ -29,7 +31,7 @@ export interface HealthSnapshot {
   halt?: { halted?: boolean; source?: string | null; reason?: string | null } | null;
   watchdog?: { lastRun?: string | null; lastFullRun?: string | null } | null;
   alerting?: { configured?: boolean; missing?: string[]; lastOwnerMail?: { accepted?: boolean; at?: string; status?: number | null } | null } | null;
-  returns?: unknown;
+  returns?: { lastSweep?: { at?: string | null } | null } | null;
 }
 
 export interface DeployExpectations {
@@ -95,6 +97,10 @@ export function checkHealth(h: HealthSnapshot | null, e: DeployExpectations): Ch
     `last full run ${h.watchdog?.lastFullRun ?? "never"}, deploy ${iso(e.since)}`,
     true,
   );
+  // The watchdog's stamp can still come from the version before, in the minutes both are up; the return run's
+  // cannot, and a second schedule that was never set shows here and nowhere else.
+  const sweep = h.returns?.lastSweep?.at ? Date.parse(h.returns.lastSweep.at) : Number.NaN;
+  add("one return run after the deploy", Number.isFinite(sweep) && sweep > e.since, `last return run ${h.returns?.lastSweep?.at ?? "never"}`, true);
   return out;
 }
 
@@ -117,14 +123,15 @@ export interface WaitDeps {
 
 /**
  * Read /health until every check passes, a non-waitable check fails, or `timeoutMs` runs out
- * (default 20 minutes: the watchdog runs every 15). Returns the last reading's lines.
+ * (default 35 minutes: both schedules run every 15, and Cloudflare takes up to 15 more to set a new
+ * one). Returns the last reading's lines.
  */
 export async function waitForDeploy(
   deps: WaitDeps,
   e: DeployExpectations,
   opts: { timeoutMs?: number; pollMs?: number } = {},
 ): Promise<{ lines: CheckLine[]; waitedMs: number; passed: boolean }> {
-  const timeoutMs = opts.timeoutMs ?? 20 * 60_000;
+  const timeoutMs = opts.timeoutMs ?? 35 * 60_000;
   const pollMs = opts.pollMs ?? 30_000;
   const start = deps.now();
   for (;;) {

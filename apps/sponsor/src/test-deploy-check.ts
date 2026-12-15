@@ -34,7 +34,7 @@ function healthy(over: Partial<HealthSnapshot> = {}): HealthSnapshot {
     halt: { halted: false, source: null, reason: null },
     watchdog: { lastRun: after(15), lastFullRun: after(15) },
     alerting: { configured: true, missing: [] },
-    returns: { waiting: 0 },
+    returns: { lastSweep: { at: after(18) } },
     ...over,
   };
 }
@@ -119,6 +119,9 @@ async function main(): Promise<void> {
   const early = checkHealth(healthy({ watchdog: { lastRun: after(-5), lastFullRun: after(-5) } }), { network: "mainnet", since: DEPLOY });
   check("a full run from before the deploy is not enough", early.some((l) => !l.ok && l.name === "one full watchdog run after the deploy"));
   check("and that check is the waitable one", onlyWaiting(early));
+  const unswept = checkHealth(healthy({ returns: { lastSweep: { at: after(-12) } } }), { network: "mainnet", since: DEPLOY });
+  check("a return run from before the deploy is not enough either", unswept.some((l) => !l.ok && l.name === "one return run after the deploy") && onlyWaiting(unswept));
+  check("a second schedule that never ran is waited for and named", onlyWaiting(checkHealth(healthy({ returns: { lastSweep: null } }), { network: "mainnet", since: DEPLOY })));
   check("a partial run (lastRun only) does not count", failed(healthy({ watchdog: { lastRun: after(15), lastFullRun: after(-5) } })).includes("one full watchdog run after the deploy"));
   check("a halt is not something to wait for", !onlyWaiting(checkHealth(healthy({ halt: { halted: true }, watchdog: { lastFullRun: after(-5) } }), { network: "mainnet", since: DEPLOY })));
 
