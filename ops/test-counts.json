@@ -42,7 +42,7 @@
   "apps/web test:suggest": 8,
   "apps/web test:txguard": 48,
   "apps/web test:money": 41,
-  "apps/web test:weight": 27,
+  "apps/web test:weight": 28,
   "apps/web test:cctp-web": 32,
   "apps/web test:group": 140,
   "apps/web test:swap": 94,
@@ -74,5 +74,6 @@
   "apps/agent-market test": 70,
   "contracts/lumen-drop-near/contract test": 97,
   "apps/web test:linkcheck": 127,
-  "apps/sponsor test:reservation": 32
+  "apps/sponsor test:reservation": 32,
+  "apps/web test:refusedsends": 59
 }

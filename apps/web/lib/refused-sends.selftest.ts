@@ -1,0 +1,349 @@
+/**
+ * Refused-sends self-test: a send we said had not moved, asked about again (lib/refused-sends.ts).
+ *
+ *   [a] setting one aside: out of the sent list, its facts kept, never its link
+ *   [b] looking again: landed, failed, and the two answers that decide nothing
+ *   [c] before the next payment is posted: when the ledger has to be asked, and what each answer does
+ *   [d] when to look next
+ *   [e] storage that is damaged or blocked, and the other network
+ *   [f] the real payment, refused while its first copy was still on its way, and then tried again
+ *
+ * RUN: pnpm --filter @lumenia/web test:refusedsends   (offline, no keys, no network)
+ */
+import { Account, Horizon, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { copy } from "./copy";
+import type { SubmitOutcome } from "./horizon";
+import type { PreparedDeposit } from "./lumendrop";
+import { USDC_ISSUER, testnetConfig } from "./network";
+import {
+  LANDED_EVENT,
+  REFUSED_EVENT,
+  acknowledge,
+  clearToPost,
+  depositFacts,
+  isEarlierSend,
+  landedAfterAll,
+  lookAgain,
+  mayStillLand,
+  nextLookAt,
+  readRefused,
+  setAside,
+} from "./refused-sends";
+import { netKey } from "./scoped-store";
+import { payToAddress } from "./send";
+import { pendingPayRecord, pendingSentRecord, readSentRecords, saveSent, sentIdOf, type SentRecord } from "./sent-links";
+import { localSignerFromSeed } from "./signer";
+import type { SignedFacts } from "./unconfirmed";
+
+let passed = 0;
+let failed = 0;
+function ok(label: string, cond: boolean, detail: unknown = ""): void {
+  if (cond) passed++;
+  else failed++;
+  console.log(`  ${cond ? "✔" : "✗"} ${label}${cond ? "" : `  (${String(detail)})`}`);
+}
+
+/* A page: storage, the two events, and the beacon the paid request sends. */
+const store = new Map<string, string>();
+let blocked = false;
+const localStorage = {
+  getItem: (k: string) => {
+    if (blocked) throw new Error("blocked");
+    return store.get(k) ?? null;
+  },
+  setItem: (k: string, v: string) => {
+    if (blocked) throw new Error("blocked");
+    store.set(k, String(v));
+  },
+  removeItem: (k: string) => void store.delete(k),
+};
+const page = Object.assign(new EventTarget(), { localStorage });
+Object.assign(globalThis, { window: page, localStorage });
+const beacons: string[] = [];
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: {
+    sendBeacon: (_url: string, body: Blob) => {
+      void body.text().then((t) => beacons.push(t));
+      return true;
+    },
+  },
+});
+const told = { landed: 0, changed: 0 };
+page.addEventListener(LANDED_EVENT, () => void (told.landed += 1));
+page.addEventListener(REFUSED_EVENT, () => void (told.changed += 1));
+
+/** Now, to the second: the module reads the clock itself where a screen calls it without one. */
+const T = Math.floor(Date.now() / 1000) * 1000;
+const ME = "GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ";
+const OTHER = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+const hex = (n: number) => n.toString(16).padStart(64, "0");
+const facts = (n: number, over: Partial<SignedFacts> = {}): SignedFacts => ({ innerHash: hex(n), source: ME, sequence: String(100 + n), maxTime: T / 1000 + 120, ...over });
+const deposit = (n: number, over: Partial<PreparedDeposit> = {}): PreparedDeposit => ({
+  link: `https://getlumenia.com/v2/c/${hex(n)}#SECRETKEY`,
+  linkHex: hex(n),
+  sender: ME,
+  retrySafeAfter: T + 120_000,
+  innerHash: hex(n),
+  sequence: String(100 + n),
+  expiry: T / 1000 + 7 * 86_400,
+  group: false,
+  amount: "5.00",
+  ...over,
+});
+const linkRecord = (n: number): SentRecord => pendingSentRecord(deposit(n), { from: "Ayse", locked: true, now: T });
+const payRecord = (n: number, nonce: string): SentRecord =>
+  pendingPayRecord({ balanceId: `00000000${hex(n)}`, signed: facts(n) }, { amount: "5.00", toName: "Mehmet", toAddress: OTHER, nonce, now: T });
+
+/** A refused link, as the send screen leaves it: written before the post, set aside after the refusal. */
+function refusedLink(n: number, over: Partial<SignedFacts> = {}, now = T): string {
+  const id = sentIdOf(hex(n));
+  saveSent(id, linkRecord(n));
+  setAside({ id, amount: "5.00", signed: facts(n, over), record: linkRecord(n) }, now);
+  return id;
+}
+/** A ledger that gives one answer, and what it was asked about. */
+function ledger(answer: SubmitOutcome | Error) {
+  const asked: string[] = [];
+  const look = async (check: { hashes: string[]; source: string; sequence: string; maxTime: number }) => {
+    asked.push(`${check.hashes.join(",")}|${check.source}|${check.sequence}|${check.maxTime}`);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return { look, asked };
+}
+const outcome = (p: Promise<unknown>): Promise<Error | null> => p.then(() => null, (e: Error) => e);
+const clean = () => {
+  store.clear();
+  beacons.length = 0;
+  told.landed = told.changed = 0;
+};
+const w = copy.lateSends;
+
+async function main(): Promise<void> {
+  console.log("\n[a] a refused send, set aside");
+  {
+    clean();
+    const id = refusedLink(1);
+    const [e] = readRefused(T);
+    ok("it is kept with the four facts the ledger is asked by, its amount and the time", e?.id === id && e.at === T && e.amount === "5.00" && JSON.stringify(e.signed) === JSON.stringify(facts(1)));
+    ok("the sent list no longer shows money that was not sent", Object.keys(readSentRecords()).length === 0);
+    ok("its record is kept whole for the day it lands", JSON.stringify(e?.record) === JSON.stringify(linkRecord(1)));
+    ok("nothing that opens the money is kept here", !JSON.stringify([...store.values()]).includes("SECRETKEY"));
+    ok("it is kept for this network only", store.has(netKey("lumenia.refused")) && [...store.keys()].every((k) => k.endsWith(".testnet")));
+    ok("whoever listens is told that the list changed, and that nothing landed", told.changed === 1 && told.landed === 0);
+    setAside({ id, amount: "5.00", signed: facts(1), record: linkRecord(1) }, T + 5);
+    ok("the same send twice is one entry", readRefused(T).length === 1);
+    setAside({ id, amount: "2.00", signed: facts(77, { sequence: "101" }) }, T + 5);
+    ok("two tries that share a record id, as two payments signed with one number do, are two entries", readRefused(T).map((x) => x.signed.innerHash).join() === `${hex(1)},${hex(77)}`);
+    for (let n = 2; n <= 25; n++) refusedLink(n, {}, T + n);
+    ok("the newest twenty are kept", readRefused(T + 30).length === 20 && readRefused(T + 30)[0]!.id === sentIdOf(hex(6)));
+    ok("after thirty days one is let go", readRefused(T + 31 * 86_400_000).length === 0);
+    const f = depositFacts(deposit(9));
+    ok("a deposit's facts are its own: hash, payer, number, and the second it dies", f.innerHash === hex(9) && f.source === ME && f.sequence === "109" && f.maxTime === T / 1000 + 120);
+    ok("  ...and a deposit that never dies says 0, which nothing reads as 'already dead'", depositFacts(deposit(9, { retrySafeAfter: Number.POSITIVE_INFINITY })).maxTime === 0);
+  }
+
+  console.log("\n[b] looking again");
+  {
+    clean();
+    const id = refusedLink(1);
+    const yes = ledger("landed");
+    await lookAgain(yes.look);
+    ok("the ledger is asked by hash, payer, number and deadline", yes.asked.join() === `${hex(1)}|${ME}|101|${T / 1000 + 120}`, yes.asked.join());
+    const back = readSentRecords()[id];
+    ok("landed: it is back in the sent list as a confirmed send", back?.phase === "confirmed" && back.amount === "5.00" && back.fromAddress === ME && back.hasLink === true);
+    ok("  ...with nothing left of the wait", !("retrySafeAfter" in (back ?? {})) && !("signed" in (back ?? {})));
+    ok("  ...the app is told once, and has something to say until the person has read it", told.landed === 1 && landedAfterAll(T).length === 1 && landedAfterAll(T)[0]!.id === id);
+    await lookAgain(yes.look);
+    ok("  ...and the ledger is not asked about it again", yes.asked.length === 1 && told.landed === 1);
+    acknowledge(hex(1));
+    ok("  ...read: the line goes, the sent record stays", landedAfterAll(T).length === 0 && readRefused(T).length === 0 && Boolean(readSentRecords()[id]));
+
+    clean();
+    refusedLink(2);
+    await lookAgain(ledger("failed").look);
+    ok("failed: it can never land, so it is let go and nothing is listed", readRefused(T).length === 0 && Object.keys(readSentRecords()).length === 0 && told.landed === 0);
+
+    clean();
+    refusedLink(3);
+    for (const answer of ["pending", "unknown", new Error("no signal")] as const) await lookAgain(ledger(answer).look);
+    ok("not there yet, not readable, and a read that throws: still here, and nothing is said", readRefused(T).length === 1 && told.landed === 0 && landedAfterAll(T).length === 0);
+
+    clean();
+    const pay = payRecord(4, "req-4");
+    setAside({ id: sentIdOf(pay.balanceId), amount: "5.00", signed: facts(4), record: pay }, T);
+    await Promise.all([lookAgain(ledger("landed").look), lookAgain(ledger("landed").look)]);
+    await new Promise((r) => setTimeout(r, 20));
+    ok("two looks at once settle it once", told.landed === 1 && landedAfterAll(T).length === 1);
+    ok("  ...a payment that answered a request counts it as paid, once", beacons.length === 1 && JSON.parse(beacons[0]!).event === "request_paid", beacons.join());
+    ok("  ...and its record no longer carries the request or what was signed", !("nonce" in readSentRecords()[sentIdOf(pay.balanceId)]!) && !("signed" in readSentRecords()[sentIdOf(pay.balanceId)]!));
+
+    clean();
+    setAside({ id: "0000cafe", amount: "7", signed: facts(5) }, T);
+    await lookAgain(ledger("landed").look);
+    ok("a cash-out has no record: it is told, and the sent list stays as it is", landedAfterAll(T).length === 1 && Object.keys(readSentRecords()).length === 0);
+  }
+
+  console.log("\n[c] before the next payment is posted");
+  {
+    const next = (n: number, source = ME) => ({ source, sequence: String(100 + n) });
+    clean();
+    const never = ledger(new Error("must not be asked"));
+    ok("nothing set aside: nobody is asked", (await outcome(clearToPost(next(1), never.look, T))) === null && never.asked.length === 0);
+    refusedLink(1);
+    ok("signed with the same number: only one of the two can ever land, so nobody is asked", (await outcome(clearToPost(next(1), never.look, T))) === null && never.asked.length === 0);
+    ok("  ...nor with a lower one, from a reader that is behind", (await outcome(clearToPost(next(0), never.look, T))) === null && never.asked.length === 0);
+
+    const went = await outcome(clearToPost(next(2), ledger("landed").look, T));
+    ok("a higher number, and the refused one took its own: the new payment is stopped", isEarlierSend(went) && went.message === w.stopped("$5.00"), went?.message);
+    ok("  ...the sent list shows the one that went through, and the app tells it", readSentRecords()[sentIdOf(hex(1))]?.phase === "confirmed" && told.landed === 1);
+    ok("  ...pressing again is the person's own choice: it passes, and nobody is asked", (await outcome(clearToPost(next(2), never.look, T))) === null && never.asked.length === 0);
+
+    clean();
+    refusedLink(1);
+    const other = ledger("failed");
+    ok("something else took that number: the refused one is let go and the new payment passes", (await outcome(clearToPost(next(2), other.look, T))) === null && other.asked.length === 1 && readRefused(T).length === 0);
+
+    for (const answer of ["pending", "unknown", new Error("no signal")] as const) {
+      clean();
+      refusedLink(1);
+      const held = await outcome(clearToPost(next(2), ledger(answer).look, T));
+      ok(`a higher number and no answer (${answer instanceof Error ? "a read that throws" : answer}): nothing is posted`, isEarlierSend(held) && held.message === w.unread && readRefused(T).length === 1, held?.message);
+    }
+    ok("  ...for six hours, as any undecided send holds back another one", (await outcome(clearToPost(next(2), ledger("unknown").look, T + 6 * 3_600_000))) === null);
+
+    clean();
+    refusedLink(1);
+    ok("paid from another account: an answer nobody has holds nothing back", (await outcome(clearToPost(next(0, OTHER), ledger("unknown").look, T))) === null && readRefused(T).length === 1);
+    ok("  ...and a proven landing does", isEarlierSend(await outcome(clearToPost(next(0, OTHER), ledger("landed").look, T))));
+
+    clean();
+    refusedLink(1);
+    await lookAgain(ledger("landed").look);
+    ok("one the app has told about already stops the next payment once too", isEarlierSend(await outcome(clearToPost(next(2), never.look, T))) && (await outcome(clearToPost(next(2), never.look, T))) === null);
+
+    clean();
+    refusedLink(1);
+    refusedLink(2, { sequence: "101" });
+    const both = ledger("failed");
+    ok("two refused tries with one number: each is asked about by its own hash", (await outcome(clearToPost(next(2), both.look, T))) === null && both.asked.length === 2 && new Set(both.asked).size === 2);
+    ok("only these errors are taken for it", !isEarlierSend(new Error("couldn't reach the sponsor")) && !isEarlierSend(null) && !isEarlierSend("x"));
+    const words = [w.title("$5.00"), w.toPerson("$5.00", "Mehmet"), w.line, w.see, w.ok, w.stopped("$5.00"), w.unread];
+    ok("the words are for a person: no machinery in any of them", words.every((s) => s.length > 0 && !/\b(wallet|crypto|usdc|stellar|blockchain|gas|on-chain|ledger|escrow|contract|transaction|sequence)\b/i.test(s) && !/[–—‘’“”]/.test(s)), words.join(" | "));
+  }
+
+  console.log("\n[d] when to look next");
+  {
+    clean();
+    ok("nothing set aside: never", nextLookAt(T) === null);
+    refusedLink(1);
+    ok("twenty seconds after the refusal", nextLookAt(T) === T + 20_000);
+    ok("then when it can no longer land, past the minute the ledger reader waits", nextLookAt(T + 20_000) === T + 120_000 + 75_000);
+    ok("then every five minutes while nobody can say", nextLookAt(T + 400_000) === T + 700_000);
+    ok("and after six hours at the next opening only", nextLookAt(T + 6 * 3_600_000) === null);
+    refusedLink(2, {}, T + 10_000);
+    ok("of two, the earlier one", nextLookAt(T + 21_000) === T + 30_000);
+    clean();
+    refusedLink(3, { maxTime: 0 });
+    ok("a payment with no end is looked for all the same", nextLookAt(T + 21_000) === T + 321_000);
+    await lookAgain(ledger("landed").look);
+    ok("one that landed needs no more looking", nextLookAt(T + 21_000) === null);
+  }
+
+  console.log("\n[e] storage, accounts, networks");
+  {
+    clean();
+    refusedLink(1);
+    ok("the account of a send that may still turn up must stay open", mayStillLand(ME) && !mayStillLand(OTHER) && !mayStillLand(""));
+    await lookAgain(ledger("failed").look);
+    ok("  ...until it cannot", !mayStillLand(ME));
+    for (const junk of ["null", "{}", "7", "[1,null,{}]", "not json", JSON.stringify([{ id: "x", at: 1, amount: "5", signed: { innerHash: "a", source: "G", sequence: "-1", maxTime: 1 } }])]) {
+      store.set(netKey("lumenia.refused"), junk);
+      if (readRefused(T).length > 0) ok(`damaged storage reads as nothing: ${junk}`, false);
+    }
+    refusedLink(2);
+    ok("damaged storage reads as nothing, and the next refusal is kept", readRefused(T).length === 1);
+    blocked = true;
+    let threw = false;
+    try {
+      refusedLink(3);
+      await lookAgain(ledger("landed").look);
+      acknowledge("x");
+      await clearToPost({ source: ME, sequence: "999" }, ledger("landed").look, T);
+    } catch {
+      threw = true;
+    }
+    blocked = false;
+    ok("blocked storage: nothing is kept, nothing throws, and the payment is not held back", !threw);
+  }
+
+  console.log("\n[f] the real payment, refused while its first copy was still on its way");
+  {
+    clean();
+    const net = testnetConfig();
+    const payer = Keypair.random();
+    const person = Keypair.random().publicKey();
+    const signer = localSignerFromSeed(payer.rawSecretKey());
+    const onLedger = { number: 100, has: "" };
+    const posts: string[] = [];
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const hashOf = (xdr: string) => Buffer.from(TransactionBuilder.fromXDR(xdr, net.passphrase).hash()).toString("hex");
+    const real = { fetch: globalThis.fetch, loadAccount: Horizon.Server.prototype.loadAccount };
+    Horizon.Server.prototype.loadAccount = (async (id: string) => new Account(id, String(onLedger.number))) as unknown as typeof real.loadAccount;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/health")) return json(200, { usdcIssuer: USDC_ISSUER.testnet, usdcCode: "USDC", sponsorPublicKey: Keypair.random().publicKey() });
+      if (url.endsWith("/send-link")) {
+        posts.push(hashOf((JSON.parse(String(init?.body)) as { xdr: string }).xdr));
+        return json(403, { error: "pilot limit reached: 5 transactions used" });
+      }
+      if (url.includes("/ledgers?")) return json(200, { _embedded: { records: [{ closed_at: new Date().toISOString(), sequence: 5_000_000 }] } });
+      if (url.includes("/transactions/")) return onLedger.has && url.endsWith(onLedger.has) ? json(200, { successful: true, created_at: new Date().toISOString() }) : json(404, {});
+      if (url.includes("/accounts/")) return json(200, { sequence: String(onLedger.number) });
+      return json(500, {});
+    }) as typeof fetch;
+    /** What /send does around payToAddress, from the hook to the refusal. */
+    const press = async (): Promise<Error | null> => {
+      let kept: { id: string; record: SentRecord; signed: SignedFacts } | null = null;
+      const e = await outcome(
+        payToAddress({
+          sponsorUrl: net.sponsorUrl,
+          signer,
+          amount: "5.00",
+          to: person,
+          onPrepared: async (p) => {
+            await clearToPost(p.signed);
+            kept = { id: sentIdOf(p.balanceId), signed: p.signed, record: pendingPayRecord(p, { amount: "5.00", toName: "Mehmet", toAddress: person, nonce: "", now: Date.now() }) };
+            saveSent(kept.id, kept.record);
+          },
+        }),
+      );
+      const k = kept as { id: string; record: SentRecord; signed: SignedFacts } | null;
+      if (e && !isEarlierSend(e) && k) setAside({ id: k.id, amount: k.record.amount, signed: k.signed, record: k.record });
+      return e;
+    };
+    try {
+      const first = await press();
+      ok("the service refuses it and the ledger does not have it yet: the refusal stands, and it is set aside", /403/.test(first?.message ?? "") && posts.length === 1 && readRefused().length === 1 && Object.keys(readSentRecords()).length === 0, first?.message);
+      await press();
+      ok("pressed again while the number is free: posted with the same number, so one of the two can land", posts.length === 2 && posts[0] !== posts[1] && new Set(readRefused().map((e) => e.signed.sequence)).size === 1);
+      onLedger.number = 101;
+      onLedger.has = posts[0]!;
+      const third = await press();
+      ok("the first one is on the ledger by now: the next press is stopped before it is posted", isEarlierSend(third) && posts.length === 2, third?.message);
+      const listed = Object.values(readSentRecords());
+      ok("  ...the second try, signed with the same number, can never land and is let go", readRefused().length === 1 && readRefused()[0]!.signed.innerHash === posts[0]);
+      ok("  ...it is in the sent list as paid, to the person it was for", listed.length === 1 && listed[0]!.phase === "confirmed" && listed[0]!.toName === "Mehmet" && listed[0]!.toAddress === person);
+      ok("  ...and the press after that is posted: a second payment is the person's own choice", /403/.test((await press())?.message ?? "") && posts.length === 3);
+    } finally {
+      globalThis.fetch = real.fetch;
+      Horizon.Server.prototype.loadAccount = real.loadAccount;
+    }
+  }
+
+  console.log(`\n${failed === 0 ? "✅" : "❌"} REFUSED-SENDS SELF-TEST ${passed}/${passed + failed}\n`);
+  if (failed > 0) process.exit(1);
+}
+
+void main();

@@ -168,7 +168,7 @@ async function main(): Promise<void> {
     ok(`  ...nor does ${tool}`, chain === null, chain ?? "");
   }
   for (const f of ALLOWED) ok(`  ...${f} is a screen that still exists (or drop it from the list)`, existsSync(join(WEB_ROOT, f)));
-  for (const shared of ["lib/wallet.tsx", "lib/on-demand.ts", "components/brand/AppShell.tsx", "lib/link-return.ts", "lib/sent-senders.ts", "lib/link-facts.ts", "lib/network.ts", "lib/request.ts"]) {
+  for (const shared of ["lib/wallet.tsx", "lib/on-demand.ts", "components/brand/AppShell.tsx", "lib/link-return.ts", "lib/sent-senders.ts", "lib/refused-sends.ts", "lib/link-facts.ts", "lib/network.ts", "lib/request.ts"]) {
     const chain = heavyChain(join(WEB_ROOT, shared));
     ok(`  ...nor does ${shared}`, chain === null, chain ?? "");
   }

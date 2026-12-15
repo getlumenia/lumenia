@@ -32,6 +32,7 @@
     "test:claimhome": "tsx lib/claim-home.selftest.ts",
     "test:pilotaccess": "tsx lib/pilot-access.selftest.ts",
     "test:linkreturn": "tsx lib/link-return.selftest.ts",
+    "test:refusedsends": "tsx lib/refused-sends.selftest.ts",
     "test:near": "tsx lib/near/near.selftest.ts",
     "test:agentmcp-live": "tsx lib/agent-mcp.livetest.ts",
     "lint": "eslint .",

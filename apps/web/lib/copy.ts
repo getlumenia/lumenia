@@ -327,6 +327,19 @@ export const copy = {
     notNow: "We can't make links right now. Your money hasn't moved. Try again in a few minutes.",
     inviteOnly: (account: string) => `Real money is invite-only for now, and this account (${account}) can't send it yet. Your money hasn't moved.`,
   },
+  /**
+   * A send we said had not moved, found on the ledger after all (lib/refused-sends.ts). Very rare, so
+   * it says plainly that we were wrong, and the one thing that matters: do not pay it again.
+   */
+  lateSends: {
+    title: (usd: string) => `Your ${usd} went through after all`,
+    toPerson: (usd: string, name: string) => `Your ${usd} to ${name} went through after all`,
+    line: "We said it hadn't moved. It arrived a little later, so don't send it again.",
+    see: "See it",
+    ok: "OK, got it",
+    stopped: (usd: string) => `Your last ${usd} went through after all, so nothing new was sent. Send again only if you want to send more.`,
+    unread: "We couldn't check on your last try just now, so nothing has been sent. Try again in a moment.",
+  },
   /** Practice money that did not come (lib/send-refusal.ts). Nobody's money was moving, so none of these says it is safe. */
   practiceMoney: {
     today: "You've had all of today's practice money. Try again tomorrow.",
