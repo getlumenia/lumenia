@@ -11,15 +11,15 @@ const SCENES: Array<{ file: string; name: string; alt: string; spot: string }> =
   { file: "asking", name: "Asking", alt: "An open clay hand holding a soft periwinkle light", spot: "c" },
   { file: "home", name: "Home", alt: "An armchair by a window at dusk, a phone glowing on the side table", spot: "d" },
   { file: "the-tap", name: "The tap", alt: "A clay hand tapping a phone, and a periwinkle light opening under the finger", spot: "e" },
-  { file: "ribbons", name: "Ribbons", alt: "Two periwinkle ribbons crossing over warm paper", spot: "f" },
+  { file: "ribbons", name: "Ribbons", alt: "Three ribbons, indigo, periwinkle and lilac, crossing over warm paper", spot: "f" },
   { file: "celebration", name: "Arrived", alt: "Periwinkle confetti and paper streamers falling through warm light", spot: "g" },
   { file: "night-light", name: "Night light", alt: "A soft periwinkle light moving through the dark", spot: "h" },
 ];
 
 const MADE: Array<[string, string]> = [
-  ["One light", "Each picture has one periwinkle light in it, and it sits where the money is."],
+  ["One light", "When there is money in the picture, it is the one periwinkle light."],
   ["Warm things", "Clay, wool, wood and paper. Something you could hold."],
-  ["A real hour", "Window light or lamp light, in a room somebody lives in."],
+  ["A real hour", "Window light or lamp light, when there is a room."],
   ["Left out", "Coins, chains, neon, glass, chrome, and portraits of people who don't exist."],
 ];
 
