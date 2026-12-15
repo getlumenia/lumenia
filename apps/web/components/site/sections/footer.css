@@ -20,6 +20,9 @@
    video, dark-only) in dark mode. */
 .foot{position:relative;z-index:1;isolation:isolate;color:var(--pw-ink);overflow:hidden;padding:clamp(64px,9vh,110px) clamp(24px,6vw,64px) 36px;
   background:radial-gradient(96% 130% at 50% 100%, color-mix(in srgb,var(--pw-accent) 10%,transparent), transparent 60%), var(--pw-paper)}
+/* By day the lavender behind the links is darker than paper, so their grey is a step darker too: 4.9 to 1
+   at the least, where the page's own grey measured 4.1. */
+:root[data-theme="light"] .foot{--pw-muted:#5a5563}
 /* bg-footer has a grey studio floor around the dark panel; object-fit:cover shows those edges as
    side gaps on wide screens. Scale it up (clipped by .foot overflow:hidden) so only the dark panel
    fills the width — the bg has no text, so scaling can't break the layout. It's a dark video, so it
