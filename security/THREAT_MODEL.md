@@ -98,7 +98,7 @@ Each value below was read from the network or from the Workers' public `/health`
 | Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker | version `f088cd20` (tag `de0264e`), deployed 2026-12-14 14:25:08 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
+| Sponsor Worker | version `d1409c56` (tag `5972b70`), deployed 2026-12-15 16:50:24 UTC | version `dd9408b4` (commit `c961c69`), deployed 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
@@ -392,7 +392,7 @@ remains.
   origin (`linkOrigin` in `apps/web/lib/lumendrop.ts`, W6).
 - **Spoof.4.R.3** (web): the app cannot be framed (`frame-ancestors 'none'`,
   `X-Frame-Options: DENY`).
-- **Spoof.4.R.4** (web, in this branch): a money request says what it is. A request link is a name and
+- **Spoof.4.R.4** (web, since 2026-12-14): a money request says what it is. A request link is a name and
   an amount in an address, and nobody signs it, so the screen says that anyone can put a name on one
   and to check with that person first, and the title a chat shows names the request, not a person
   (P1-37).
@@ -420,8 +420,8 @@ remains.
   - The unsigned legacy `/pilot-request` stays open unless `PILOT_REQUIRE_PROOF=1`, and unsigned
     first backups are accepted unless `RECOVERY_REQUIRE_OWNER=1` (P1-13). Neither flag is set in
     `wrangler.toml`, and the live secret values were not checked.
-  - Approval tokens are bound to their network in the code of the next release; the Workers that run
-    today do not check it (P2-33).
+  - The mainnet Worker does not bind an approval token to its network until its next deploy. The
+    testnet Worker does since 2026-12-15 (P2-33).
 
 ### Tampering
 
@@ -433,7 +433,7 @@ remains.
   - its operation types, assets and parameters;
   - a trust limit equal to the SDK's maximum;
   - and, before all of these, that it is a plain transaction: an envelope around one is refused
-    (P2-6, in this branch).
+    (P2-6, since 2026-12-14).
 - **Tamper.1.R.2**: the sponsor is never a signer on a user account. Every value operation is
   sourced by the user's own account.
 - **Residual:**
@@ -482,8 +482,8 @@ remains.
 - **Residual:**
   - Every value route depends on the one validator module, so a logic slip there is the main
     sponsor-side risk. Its tests are the only second check.
-  - In the Workers that run today the sponsor-signer check is skipped when a caller does not name the
-    signer, and every caller names it. In the next release a policy without one refuses (P2-32).
+  - In the mainnet Worker that runs today the sponsor-signer check is skipped when a caller does not name
+    the signer, and every caller names it. On testnet a policy without one refuses since 2026-12-15 (P2-32).
 
 **Tamper.3, a flaw in the escrow's logic (Critical)**
 
@@ -588,10 +588,9 @@ remains.
 - **Tamper.6.R.4**: secret scanning and push protection are on (GitHub settings, read
   2026-12-11), and a gitleaks workflow runs on pushes.
 - **Residual (open):**
-  - 104 open Dependabot alerts on 2026-12-14, before that day's merges, 2 of them critical. One critical
-    is in a development-only dependency, the other in a crate outside this package. 88 still apply to the
-    branch that follows pull request #72.
-  - No Dependabot pull request has been merged since 2026-09-27; 13 are open (P1-51).
+  - 100 open Dependabot alerts on 2026-12-15, 3 of them critical: two in development tools, one of those
+    for Windows only, and one in a crate outside this package.
+  - No Dependabot pull request has been merged since 2026-09-27; 14 are open (P1-51).
   - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
   - In the weekly contract-security workflow Scout still cannot build, and the fuzzer's nightly
     toolchain is unpinned. Since 2026-12-14 its mutation and scanner jobs fail when they find
@@ -713,7 +712,7 @@ remains.
   - Errors are logged as their class and a record id, never the URL (W5).
 - **Info.1.R.2** (web, extension): sent links are stored encrypted on the sender's device
   (`apps/web/lib/sent-links.ts`), and the extension keeps sealed copies. In the web client they leave
-  the device together with the account (P1-5, in this branch): until then the next person to use that
+  the device together with the account (P1-5, since 2026-12-14): until then the next person to use that
   browser could open every one of them.
 - **Residual:**
   - A user can paste a full link anywhere that logs it.
@@ -738,8 +737,8 @@ remains.
   - Access to the store or the user's mailbox gives up the ciphertext, which allows offline guessing
     of the password copy.
   - The one-time-code budget can lock the owner out (DoS.3).
-  - In the Workers that run today two first backups of one email sent at the same moment can overwrite
-    each other; the next release writes the first one only where there is none (PK-30).
+  - In the mainnet Worker that runs today two first backups of one email sent at the same moment can
+    overwrite each other. Testnet writes the first one only where there is none since 2026-12-15 (PK-30).
 
 **Info.4, personal data (Medium)**
 
@@ -749,14 +748,15 @@ remains.
   - Names are opt-in and releasable, and the product says what publishing one costs
     (`apps/sponsor/src/lib/handles.ts`).
 - **Residual (open):**
-  - The store holds email addresses: one-time codes, pilot requests, and the notify-me lists, which
-    end at 5,000 each from the next release on (P1-17) and take at most 100 new addresses a day from
-    one connection (PK-40).
+  - The store holds email addresses: one-time codes, pilot requests, and the notify-me lists. Those end
+    at 5,000 each (P1-17) and take at most 100 new addresses a day from one connection (PK-40), on
+    testnet since 2026-12-15 and on mainnet from that Worker's next deploy on.
   - It also holds names linked to addresses.
   - A problem report keeps the contact its writer typed, if any. The newest 2,000 reports are kept,
     with no end date, and one the store cannot take is written into the Worker's log instead.
-  - The 5-minute OAuth ticket for `/identity-fetch` comes back in a URL query string until the next
-    release, which sends it after the `#` (P1-19). Neither network offers a provider sign-in today.
+  - The 5-minute OAuth ticket for `/identity-fetch` comes back after the `#` of the address on testnet
+    since 2026-12-15, and in a URL query string from the mainnet Worker until its next deploy (P1-19).
+    Neither network offers a provider sign-in today.
   - A pending pilot status has no expiry (P1-13).
 
 **Info.5, ledger transparency (Low)**
@@ -831,8 +831,9 @@ remains.
   - Metered routes write to the store even when they answer 429. An unauthenticated flood can
     therefore spend the store's command quota and fail mainnet's pilot and caps closed. This needs
     a rate rule at the edge (S5, owner action).
-  - In the Workers that run today some store calls have no deadline: names, identity links, backups,
-    feedback, the waitlist and the stock of demo links. The next release gives each the same 2 seconds.
+  - In the mainnet Worker that runs today some store calls have no deadline: names, identity links,
+    backups, feedback, the waitlist and the stock of demo links. Each has the same 2 seconds on testnet
+    since 2026-12-15.
   - P0-15, S2 and S3 are not deployed on mainnet.
 
 **DoS.5, provider outage or protocol change (Medium)**
@@ -985,7 +986,7 @@ remains.
   - A link and its record are saved before the funding request (P0-1, P0-4).
   - An in-app browser gets a warning and a backup nudge (`apps/web/lib/webview.ts`, W3).
   - Backups are kept as boxes (Info.3).
-- **DoS.11.R.2** (web, in this branch): what a device holds is kept and shown.
+- **DoS.11.R.2** (web, since 2026-12-14): what a device holds is kept and shown.
   - Every save of an account asks the browser to keep the site's storage (P1-21).
   - A new account's record is written when its opening is sent, and dropped when the account never
     opened (P1-42).

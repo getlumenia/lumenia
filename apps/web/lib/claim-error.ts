@@ -271,8 +271,9 @@ export function classifyClaimError(err: unknown): ClaimErrorInfo {
    * now its own kind, told apart by the sponsor's own sentence (apps/sponsor/src/lib/caps.ts,
    * soroban-relay.ts), the only thing that knows which wait this is.
    *
-   * THE NETWORK IS BUSY (the relay's 503 when the RPC declined to queue): nothing moved, retry soon. */
-  if (/network is busy/i.test(blob)) {
+   * THE NETWORK IS BUSY (the relay's 503 when the RPC declined to queue, or the sponsor's look at a
+   * new account that nobody answered in time): nothing moved, retry soon. */
+  if (/network is busy|could not check whether G/i.test(blob)) {
     return { kind: "network-busy", detail: "the network is busy right now", retryable: true };
   }
 

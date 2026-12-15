@@ -21,11 +21,11 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
-### SOW 3: where it runs (2026-12-14)
+### SOW 3: where it runs (2026-12-15)
 
-The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73); the
-website runs it since that evening. The testnet Worker has run its sponsor code since 2026-12-11, and
-since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The testnet escrow runs
+The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and
+2026-12-15 (#76). The website runs all of it since 2026-12-15 16:46 UTC, and the testnet Worker since
+16:50 (version `d1409c56`, tag `5972b70`, a commit of `main`). The testnet escrow runs
 LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **Neither mainnet's
 Worker nor its escrow has any of it yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
 escrow still runs LumenDrop 0.2.0. Every mainnet step
@@ -37,10 +37,10 @@ itself only when the escrow answers that it can.
 ### SOW 3: what the reviews had left open (2026-12-14)
 
 The rows of [security/REMEDIATION_LOG.md](security/REMEDIATION_LOG.md) that were still open when the
-engineering was committed: 25 then, 3 now. This part merges last, and the web goes live before the
-Workers, because a sign-in now comes back with its ticket after the `#`, which only the new pages read.
-Until that deploy the sponsor's lines below are true of the code and of a local run against testnet
-([evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md)), not of either Worker.
+engineering was committed: 25 then, 3 now (pull request #76). The web went live before the testnet
+Worker, because a sign-in now comes back with its ticket after the `#`, which only the new pages read;
+mainnet's Worker follows in the same order. What was run before and after that deploy is in
+[evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md).
 
 #### Added
 

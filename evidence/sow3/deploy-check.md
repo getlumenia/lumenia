@@ -141,3 +141,17 @@ Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and 
 | the last mail to the owner was not refused | pass | none sent yet |
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-14T14:30:21.768Z, deploy 2026-12-14T14:25:08Z |
+
+## testnet, version d1409c56-7144-4837-b610-6e85e58e43d9, checked 2026-12-15 17:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=d1409c56-7144-4837-b610-6e85e58e43d9 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-15T17:00:21.571Z, deploy 2026-12-15T16:50:24Z |

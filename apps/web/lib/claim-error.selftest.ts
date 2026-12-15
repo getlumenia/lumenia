@@ -498,6 +498,9 @@ async function main() {
   // The relay's 503 when the RPC declined to queue: a short wait that IS worth a button.
   const busyRelay = classifyClaimError(sponsorError("/v2-claim", 503, '{"error":"the network is busy; try again shortly"}'));
   ok("a busy network (the relay's 503) reads as network-busy, and IS retryable", busyRelay.kind === "network-busy" && busyRelay.retryable === true);
+  // Seen live on 2026-12-15: Horizon gave no answer, and the person read the service's own sentence.
+  const noAnswer = classifyClaimError(sponsorError("/create-account", 400, '{"error":"could not check whether GD5O3V... exists: no answer within 6000 ms"}'));
+  ok("  ...and so does a new account nobody could look up in time", noAnswer.kind === "network-busy" && noAnswer.retryable === true);
   // The operator's halt, in the Worker's own words (apps/sponsor/src/worker.ts).
   const operatorHalt = classifyClaimError(sponsorError("/v2-claim", 503, '{"error":"sponsor temporarily halted"}'));
   ok("the operator's halt reads as paused, with no button", operatorHalt.kind === "paused" && operatorHalt.retryable === false);
