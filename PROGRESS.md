@@ -364,7 +364,8 @@ already sent.
 
 **Watchdog** (`apps/sponsor/src/lib/watchdog.ts`) - monitoring that actually runs. OpenZeppelin Monitor
 needs a separate always-on host we do not operate, so the tripwire ships as a **Cloudflare Cron Trigger
-every 15 minutes** on the Worker we already run. Three checks:
+every 15 minutes** on the Worker we already run. (Correction, 2026-12-15: since that day a second watcher
+on a separate host runs the Monitor's rules as well.) Three checks:
 
 - **Sponsor float** below `SPONSOR_MIN_XLM` (default 50), or the account unreadable.
 - **Sponsor-SOURCED value** - any `payment` / `path_payment_*` / `account_merge` / offer sourced by the
@@ -383,7 +384,8 @@ every 15 minutes** on the Worker we already run. Three checks:
   string match never matched), and `upgrade` emits no event at all.
 
 The OpenZeppelin Monitor JSON configs remain in `ops/monitor/` as a documented, **not-deployed** richer
-alternative.
+alternative. (Correction, 2026-12-15: their rules run on the second watcher's host since that day, on the
+ledgers they can match; `evidence/sow3/second-watcher.md`.)
 
 **Web dependencies.** Next.js bumped to **16.2.11**, closing 4 high and 6 moderate advisories (including
 a middleware bypass and SSRF in Server Actions); the dependency audit was clean that day. (Correction,
