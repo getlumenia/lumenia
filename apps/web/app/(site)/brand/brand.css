@@ -55,6 +55,7 @@
 .br-switch label:hover span { color: var(--pw-ink) }
 .br-switch input:checked + span { background: var(--pw-accent); color: var(--pw-on-accent) }
 .br-switch input:focus-visible + span { outline: 2px solid var(--pw-accent); outline-offset: 2px }
+@media (forced-colors: active) { .br-switch input:checked + span { outline: 2px solid Highlight; outline-offset: -2px } } /* a contrast theme drops the fill */
 /* A tile that downloads: the whole tile is the link, and the format waits in its corner. */
 .br-get { position: absolute; inset: 0; z-index: 2; border-radius: inherit }
 .br-get span {
