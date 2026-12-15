@@ -338,11 +338,13 @@
 .br-pairs span:last-child { text-align: right; font-variant-numeric: tabular-nums }
 @media (max-width: 1180px) { .br-wall-ink { grid-template-columns: repeat(12, minmax(0, 1fr)) } .br-ink:nth-child(-n + 3) { grid-column: span 4 } .br-ink:nth-last-child(-n + 3) { grid-column: span 4 } }
 @media (max-width: 760px) {
-  .br-wall-ink { grid-template-columns: 1fr 1fr }
+  .br-wall-ink { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .br-ink, .br-ink:nth-last-child(-n + 3) { grid-column: auto; min-height: 124px }
   .br-ink:nth-child(-n + 3) { grid-column: auto; min-height: 150px }
   .br-ink:first-child { grid-column: 1 / -1 }
   .br-ink:last-child { grid-column: 1 / -1 }
+  .br-ink:nth-child(-n + 3) { padding: 14px }
+  .br-ink:nth-child(-n + 3) b { font-size: 23px }
   .br-pairs { grid-template-columns: 1fr }
   .br-pairs li { gap: 12px; padding: 14px }
 }

@@ -24,7 +24,7 @@ export function InShort() {
         <>
           It is Lumenia.
           <br />
-          One word, capital L.
+          One word, capital&nbsp;L.
         </>
       }
       lead="Not Luminia, not Lumeria, never in capitals. Below are the words we use about ourselves. Take them as they are."
