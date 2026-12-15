@@ -119,13 +119,15 @@ export async function postedOnce<T>(tx: Transaction, network: string, run: () =>
 
 /**
  * The hash of `envelope` when it was posted here before; null when it was not, when it is not a
- * transaction, and when the store does not say. Reads only, and never throws.
+ * transaction, and when the store does not say. `mayRead` is asked only about a body that names a
+ * transaction, so junk does not use up the reads of whoever shares its address. Reads only, never throws.
  */
-export async function postedBefore(envelope: unknown, networkPassphrase: string, network: string): Promise<string | null> {
+export async function postedBefore(envelope: unknown, networkPassphrase: string, network: string, mayRead: () => boolean = () => true): Promise<string | null> {
   const kv = kvConfigFromEnv();
   if (!kv || typeof envelope !== "string") return null;
   try {
     const hash = TransactionBuilder.fromXDR(envelope, networkPassphrase).hash().toString("hex");
+    if (!mayRead()) return null;
     return (await storeCommand(kv, ["GET", markKey(network, hash)], STORE)) === null ? null : hash;
   } catch {
     return null;

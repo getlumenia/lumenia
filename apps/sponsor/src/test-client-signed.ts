@@ -569,7 +569,12 @@ async function lateRepeats(): Promise<void> {
     check("a halted route still answers the halt to a body with no transaction in it", junk.every((a) => a.status === 503), junk.map((a) => a.status).join(","));
     log.length = 0;
     const looks = () => log.filter((c) => c[0] === "GET" && c[1]!.startsWith("posted:")).length;
-    for (let i = 0; i < 100; i++) await post("/feebump", fresh(), "203.0.113.9");
+    for (let i = 0; i < 100; i++) await postBody("/feebump", i % 2 ? "{}" : JSON.stringify({ xdr: "AAAA" }), "203.0.113.9");
+    const neighbour = marked();
+    const recognised = await post("/feebump", neighbour, "203.0.113.9");
+    check("junk from one address uses up nobody's looks: a repeat from the same address is still recognised", looks() === 1 && recognised.status === 202, `${looks()} looks, ${recognised.status}`);
+    log.length = 0;
+    for (let i = 0; i < 100; i++) await post("/feebump", fresh(), "203.0.113.8");
     check("a hundred refused posts from one address make the store answer thirty looks, not a hundred", looks() === 30, `${looks()} looks`);
     const tx = marked();
     check("  ...while the late repeat of somebody else is still recognised", (await post("/feebump", tx)).status === 202 && looks() === 31);

@@ -447,10 +447,9 @@ const mayLook = (request: Request): boolean => !checkRateLimit(clientIp(request)
  */
 async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
   if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
-  if (!mayLook(request)) return answer;
   try {
     const { config } = serviceConfigFromEnv();
-    const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network);
+    const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network, () => mayLook(request));
     return hash ? answerUndecided(hash) : answer;
   } catch {
     return answer; // a body that names no transaction, or a service without its settings
