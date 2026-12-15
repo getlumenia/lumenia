@@ -42,7 +42,7 @@ export function Logo() {
     <Section
       id="logo"
       title="Drawn, not typed."
-      lead="The L runs on under the u, and the dot of the i is a small light. That is the whole logo, so please use the file as it is. SVG stays sharp at any size; PNG has a clear ground."
+      lead="The L runs on under the u, and the dot of the i is a small light. That is the whole logo, so please use the file as it is. SVG stays sharp at any size; PNG comes on a transparent background."
     >
       <ul className="br-logos">
         {VERSIONS.map((v) => (
@@ -119,7 +119,7 @@ export function Logo() {
           <div className="br-cap">
             <div>
               <h3 className="br-h3">The profile picture</h3>
-              <p className="br-p">The messenger stands a little smaller, so a round frame cuts nothing off.</p>
+              <p className="br-p">The messenger stands a little smaller, so a round frame leaves the face and the envelope whole.</p>
             </div>
             <div className="br-chips"><Chip path="logo/lumenia-profile-picture-800.png" of="the profile picture" /></div>
           </div>
@@ -151,7 +151,7 @@ export function Logo() {
           </div>
           <figcaption>
             <h3 className="br-h3">How small</h3>
-            <p className="br-p">72 px wide on a screen is the smallest the wordmark goes.</p>
+            <p className="br-p">Keep it 72 px wide or more on a screen. Only our own menus go smaller.</p>
           </figcaption>
         </figure>
       </div>
