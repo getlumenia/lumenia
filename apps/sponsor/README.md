@@ -6,7 +6,8 @@ It holds a hot Ed25519 signing key (testnet scope; a KMS raw-signer drops in beh
 with the anti-drain allowlist.
 
 **Live (testnet):** a single Cloudflare Worker at https://lumenia-sponsor.avakit.workers.dev —
-`GET /health` plus the POST endpoints below. Deploy = `cd apps/sponsor && npx wrangler deploy`.
+`GET /health` plus the POST endpoints below. Deploy = `cd apps/sponsor && npx wrangler deploy --tag "$(git rev-parse --short HEAD)"`, from a commit: `/health`
+names it, and the tools read what a Worker runs from there.
 (The old Vercel host and its esbuild `api/*.js` bundle have been deleted — the Worker is the
 only host.) Evidence: [../../EVIDENCE.md](../../EVIDENCE.md).
 

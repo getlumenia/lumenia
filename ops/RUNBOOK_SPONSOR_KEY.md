@@ -119,7 +119,7 @@ Steps 2 to 4 run in `apps/sponsor`.
    without `SPONSOR_ACCOUNT_ID`.
    a. In `wrangler.toml`, in the block for that network (vars do not inherit across envs):
       `KMS_REGION = "eu-central-1"` and `SPONSOR_ACCOUNT_ID = "<the existing sponsor address>"`.
-      Then `npx wrangler deploy` (testnet) or `npx wrangler deploy --env mainnet`. Still the hot
+      Commit, then `npx wrangler deploy --tag <commit>` (testnet) or the same with `--env mainnet`. Still the hot
       key, same account; `/health` now shows `accountSource: "SPONSOR_ACCOUNT_ID"`.
    b. The credentials and the key id, as secrets (add `--env mainnet` for the mainnet Worker):
       ```
@@ -220,8 +220,10 @@ Symptoms: a watchdog page (float, a forbidden sponsor-sourced operation, a chang
 hash, a governance event), fee spend spike, CloudTrail `Sign` calls you cannot attribute.
 
 The watchdog halts on its own on exactly two of these: **a forbidden operation sourced by the
-sponsor** (a payment or path payment, an account merge, an offer, a `create_claimable_balance` or
-a `set_options`) and **a changed escrow wasm hash**, the two signatures of a stolen key. Never on
+sponsor** (anything outside a short allowlist: a payment or path payment, an account merge, an offer,
+a `create_claimable_balance`, a `set_options`, an account opened with XLM in it, a call into another
+contract; on mainnet since 2026-12-15, until then a list of nine types) and **a changed escrow wasm
+hash** that `LUMENDROP_WASM_NEXT` did not announce, the two signatures of a stolen key. Never on
 the float, the capacity floor, the state expiry, a governance event or a failed check, because a
 halt also blocks the exit routes and must not strand recipients over a condition that is not a
 theft. An auto-halt writes `sponsor:halt:<network>` and a stamped reason next to it; `/health`
@@ -300,4 +302,22 @@ each rotation's `SetOptions`, and the drain in step 3.
   older than 3 hours, when the mainnet Worker reports `alerting.configured` other than true, or when
   a Worker is halted, cannot sign, or says the mail provider refused the last mail to the owner: the
   watchdog's liveness, its coverage and its delivery are monitored from a schedule that can run late.
-- OZ Monitor configs (ops/monitor) remain a documented, not-deployed richer alternative.
+  A second watcher on a separate host reads the same of both Workers every 15 minutes since 2026-12-15
+  (`ops/monitor/second-watcher/`). It has no pager token yet, so it logs what it finds and cannot page.
+- **Going back to an earlier version of a Worker:** `npx wrangler rollback <version id>` for testnet,
+  with `--env mainnet` for mainnet, and always with the id. Without one the command takes the version
+  before the latest, which may not be the one that is meant: every `wrangler secret put` makes a version
+  too. From the mainnet Worker of 2026-12-15 (`550fe84f`) the way back is
+  `npx wrangler rollback dd9408b4-685c-43fe-b3bf-0bae3ad064a3 --env mainnet`, and only until LumenDrop
+  0.3.0 is installed on mainnet. After that install never go back to it: it pins the code of 0.2.0 alone
+  and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the sponsor at its next run
+  (`RUNBOOK_GOVERNANCE.md`, section 3). Until then, going back also brings back every fault fixed since
+  2026-10-10, so deploy forward again as soon as the reason is gone.
+- **A replaced version has no address of its own** (`preview_urls = false` in
+  `apps/sponsor/wrangler.toml`, live on both networks since 2026-12-15). Until then every version ever
+  uploaded answered at one, with today's secrets and today's store, so a deploy that repaired something
+  left the code without the repair within reach. `pnpm -C apps/sponsor deploy-check --network <net>` asks
+  for the running version's after each deploy and fails unless the answer is 404; the comment above the
+  setting has the command for an older one.
+- The OpenZeppelin Monitor rules (`ops/monitor`) run on the second watcher's host since 2026-12-15: escrow
+  governance and value leaving the sponsor account, on both networks, every five minutes.

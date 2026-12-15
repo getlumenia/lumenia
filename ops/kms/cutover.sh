@@ -73,7 +73,7 @@ echo "account $ACCOUNT, signer kind $KIND, account source $SOURCE"
 if [ "$SOURCE" != "SPONSOR_ACCOUNT_ID" ]; then
   echo "The Worker does not name its account yet (SPONSOR_ACCOUNT_ID). KMS mode refuses to start without it." >&2
   echo "Add SPONSOR_ACCOUNT_ID = \"$ACCOUNT\" and KMS_REGION = \"eu-central-1\" to this network's block of" >&2
-  echo "apps/sponsor/wrangler.toml, deploy (npx wrangler deploy${ENVARGS[*]+ ${ENVARGS[*]}}), then run this again." >&2
+  echo "apps/sponsor/wrangler.toml, commit, deploy (npx wrangler deploy${ENVARGS[*]+ ${ENVARGS[*]}} --tag <commit>), then run this again." >&2
   exit 1
 fi
 if [ "$NET" = "mainnet" ]; then

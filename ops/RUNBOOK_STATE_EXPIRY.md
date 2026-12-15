@@ -48,7 +48,8 @@ USDC asset exactly as the apps build it) and pages when the soonest of the three
 page carries the three commands below, each labelled; a balance entry the RPC has no live copy of
 is its own page ("Escrow USDC balance entry not found") with the restore command, and so is a code
 entry since 2026-12-14 ("Escrow contract code entry not found"). Deploy both
-Workers for it to take effect: `npx wrangler deploy` (testnet) and `npx wrangler deploy --env mainnet`.
+Workers for it to take effect: `npx wrangler deploy --tag <commit>` (testnet) and the same with
+`--env mainnet`.
 
 ## The keeper extends this on its own (SOW 3 D3, 2026-12-11)
 

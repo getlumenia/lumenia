@@ -15,6 +15,10 @@
 | Pending | 0.4.0 `29828751...`, a macOS build, proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | nothing (0.2.0 has no proposals) |
 | Owner | `GDASCEED...`, 2-of-3, thresholds 2/2/2 | `GBHB3NAY...BUK2`, 2-of-3, thresholds 2/2/2 (since 2026-09-18) |
 
+The mainnet column still held on 2026-12-15: 0.2.0, and nothing proposed. Each Worker has been told
+which code may come next (`LUMENDROP_WASM_NEXT`, section 3, step 7): testnet's the 0.4.0 proposed there,
+mainnet's the released 0.3.0 (`a51afdd3...`), since its deploy at 19:42:07 UTC that day.
+
 The hashes every release must reproduce are in `contracts/lumen-drop/release-pins.txt`. A version
 is built only by `.github/workflows/contract-release.yml` on a `lumen-drop-v<version>` tag: the
 pinned stellar-cli builds it, the run fails unless the wasm's sha256 equals the pin, then attests
@@ -32,8 +36,15 @@ downloaded and checked.
 - `ops/mainnet-owner.sh` - every mainnet owner step below. Nothing runs without typing `MAINNET`;
   each transaction is appended to `evidence/sow3/mainnet-owner.md`. With `OWNER_KEYS="<identity>
   <identity>"` it signs with two stellar CLI identities; without it, it writes the unsigned
-  envelope to `evidence/sow3/mainnet-owner/` for signing elsewhere (Stellar Lab, LOBSTR), and
-  `send FILE` submits the signed result only if its transaction is the one the script built.
+  envelope to `evidence/sow3/mainnet-owner/` and stops. The first key signs here, the second in
+  Stellar Laboratory; the comment SIGNING at the top of the script has the steps. With one signature
+  of two Laboratory's page already says "All required signatures are included" and offers "Submit
+  transaction": it does not know that this account needs two.
+  - `check FILE` (since 2026-12-15) says what an envelope does, whose signatures it carries, and
+    whether it is ready to send. It reads only.
+  - `send FILE` refuses what `check` refuses: an envelope whose transaction differs from the one the
+    script built, one that is not signed by exactly two of the owner's keys, and an install the
+    mainnet Worker was not told about. Run `check` on every file before `send`.
 - `ops/testnet-owner-rehearsal.sh` - the same steps on testnet with throwaway keys.
 - `pnpm -C apps/sponsor governance-proof before|after|status` - the testnet proof: refusals for a
   stranger, the two-key pause, the proposal and its refusals (`before`); the install after the
@@ -63,7 +74,10 @@ downloaded and checked.
 7. **Announce the install to the Worker, BEFORE installing:** set `LUMENDROP_WASM_NEXT =
    "<hash>"` in that network's vars in `apps/sponsor/wrangler.toml` and deploy the Worker.
    Without it the watchdog sees an unexpected code change and halts the sponsor (the wasm
-   tripwire, `RUNBOOK_SPONSOR_KEY.md` section 4).
+   tripwire, `RUNBOOK_SPONSOR_KEY.md` section 4). On mainnet, commit the line first and deploy that
+   commit with its hash as the tag (`npx wrangler deploy --env mainnet --tag <commit>`): The
+   script reads the commit from the Worker's `/health` and neither signs nor sends an install it does
+   not announce.
 8. **Install:** `ops/mainnet-owner.sh install <version>` (two keys), at or after `not_before`. Under
    0.4.0 rules a proposal must be installed within 14 days of `not_before` (#24 `UpgradeLapsed`
    after that; propose again). Under 0.3.0 rules it waits until installed or cancelled. The watchdog
@@ -81,7 +95,14 @@ downloaded and checked.
 **The first mainnet install (0.2.0 to 0.3.0) is the exception:** 0.2.0 installs in one step,
 with no notice. `ops/mainnet-owner.sh install-030` does it (two keys), after steps 1 to 3 and 7
 for 0.3.0. It is the last instant upgrade the escrow accepts: from then on every change takes
-steps 1 to 9.
+steps 1 to 9. Steps 1 and 7 are done for it: 0.3.0 was released on 2026-12-14, and the mainnet Worker
+announces it since 2026-12-15, 19:42:07 UTC. The whole way from 0.2.0 to 0.4.0 was rehearsed that evening
+with the two released files on that day's mainnet state (`contracts/lumen-drop/rehearsal/README.md`).
+
+**After that install the mainnet Worker must never go back to version `dd9408b4`,** the 2026-10-10 build.
+It pins the code of 0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the
+sponsor at its next run. Until the install it is the version to go back to (the command is in
+`RUNBOOK_SPONSOR_KEY.md`, section 5); after it, correct what is wrong and deploy again.
 
 ## 4. Cancel a proposal
 
@@ -117,6 +138,9 @@ needs two owner keys. In an incident, halt the sponsor first, then pause if new 
 for wallets that call the contract directly.
 
 ## 7. What the watchdog says, and what to do
+
+The mainnet Worker has this watchdog since its deploy of 2026-12-15; the build before it knew only some of
+these pages.
 
 | Page | Severity | Do |
 |---|---|---|
@@ -175,8 +199,8 @@ threshold), in this order:
    leave one key with weight 2: the page would say "ONE key alone" and it would be right.
 2. Read what the ledger now holds: `pnpm -C apps/sponsor owner-pin --network <net>`. Check the line
    against what you meant to do, key by key.
-3. Paste the line into `LUMENDROP_OWNER_PIN` for that network and deploy that Worker (`npx wrangler
-   deploy` for testnet, `npx wrangler deploy --env mainnet` for mainnet).
+3. Paste the line into `LUMENDROP_OWNER_PIN` for that network, commit it and deploy that commit
+   (`npx wrangler deploy --tag <commit>` for testnet, the same with `--env mainnet` for mainnet).
 4. `pnpm -C apps/sponsor owner-pin --network <net> --check` exits 0, and the next watchdog run's
    "Escrow owner" line ends "As expected (pinned)".
 
