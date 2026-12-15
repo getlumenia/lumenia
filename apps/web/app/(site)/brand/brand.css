@@ -558,3 +558,12 @@
   .br-files td:nth-child(2) { grid-column: 1 / -1; grid-row: 2 }
   .br-files td:nth-child(3), .br-files td:nth-child(4) { display: none }
 }
+
+/* ---- On paper ---------------------------------------------------------------------------- */
+/* Nothing scrolls into view there, so nothing may wait for it. */
+@media print {
+  .br .rv, .br .br-keep { opacity: 1 !important; transform: none !important; transition: none !important }
+  .br-rail, .br-get, .br-copied { display: none !important }
+  .br-body { display: block }
+  .br-phones > ul { flex-wrap: wrap; overflow: visible; mask-image: none; -webkit-mask-image: none }
+}
