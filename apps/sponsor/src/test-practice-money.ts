@@ -49,6 +49,7 @@ function ledger(answers: Answer[], balances: DemoBalance[] = []) {
       const q = { claimant: () => q, order: () => q, limit: () => q, call: async () => ({ records: balances }) };
       return q;
     },
+    checkMemoRequired: async () => {},
     submitTransaction: async (tx: Transaction) => {
       sent.push(tx);
       const answer = answers[sent.length - 1] ?? "ok";

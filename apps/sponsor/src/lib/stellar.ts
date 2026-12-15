@@ -1,8 +1,8 @@
 /**
  * Thin Horizon helpers shared by the sponsor endpoints and the CLI.
  */
-import { Horizon, xdr } from "@stellar/stellar-sdk";
-import type { FeeCharge } from "./caps.js";
+import { AccountRequiresMemoError, Horizon, xdr } from "@stellar/stellar-sdk";
+import { PublicRefusal, type FeeCharge } from "./caps.js";
 import type { SponsorConfig } from "./config";
 import { failoverHorizon } from "./failover.js";
 
@@ -147,9 +147,8 @@ export const CLASSIC_BID_PER_OP_STROOPS = 1000;
  * asked (`ledgerFeeCharged`): a hash it does not know was never included and gives the bid back, an
  * included one counts what it was charged, and an unreadable answer counts the fee the result names
  * (a nominal figure for a transaction that was not included, which keeps the count high, never low).
- * Without a result: Horizon refused the request itself (a malformed envelope, its own rate limit) or
- * the SEP-29 guard stopped it before the POST, so core never saw it; unless result codes came without
- * their XDR, which names nothing, and the bid stays.
+ * Without a result: Horizon refused the request itself (a malformed envelope, its own rate limit), so
+ * core never saw it; unless result codes came without their XDR, which names nothing, and the bid stays.
  *
  * Answers whether the ledger included the transaction, or may have (`FailedOnLedgerError`).
  */
@@ -234,8 +233,6 @@ export function isFailedOnLedger(e: unknown): boolean {
  * check and a wait, a wrong "nothing moved" costs them the money twice.
  */
 function outcomeUnknown(e: unknown): boolean {
-  // Horizon's SEP-29 guard runs client-side, BEFORE the POST — nothing was submitted.
-  if ((e as Error | null | undefined)?.name === "AccountRequiresMemoError") return false;
   const res = (e as { response?: { status?: number; data?: { extras?: { result_codes?: unknown } } } })
     ?.response;
   if (res?.data?.extras?.result_codes) return false;
@@ -255,6 +252,24 @@ export function extrasDetail(extras: unknown): string {
   return JSON.stringify(rest);
 }
 
+export const WANTS_MEMO = "that account asks for a memo and the payment carries none; nothing was sent";
+export const PAYEE_UNREAD = "the account that is paid could not be read just now; nothing was sent, try again shortly";
+
+/**
+ * The SDK's memo check (SEP-29), before the submission and not inside it. It reads the account that is
+ * paid, and when that read failed there its error looked like a lost submission: a payment nobody had
+ * posted was answered "undecided", its bid stayed counted and its mark stood for two days. So was one
+ * without the memo its payee asks for: the SDK's error carries no name of its own to know it by. Both
+ * sentences are safe to show on any network.
+ */
+async function refuseMissingMemo(server: Horizon.Server, tx: Parameters<Horizon.Server["submitTransaction"]>[0]): Promise<void> {
+  try {
+    await server.checkMemoRequired(tx);
+  } catch (e) {
+    throw new PublicRefusal(e instanceof AccountRequiresMemoError ? WANTS_MEMO : PAYEE_UNREAD);
+  }
+}
+
 /**
  * Submit a tx, surfacing Horizon's `extras` (the useful part, its result codes) on failure.
  *
@@ -267,9 +282,15 @@ export async function submit(
   tx: Parameters<Horizon.Server["submitTransaction"]>[0],
   charge?: FeeCharge,
 ): Promise<{ hash: string; ledger: number; resultXdr?: string }> {
+  try {
+    await refuseMissingMemo(server, tx);
+  } catch (e) {
+    await charge?.notIncluded();
+    throw e;
+  }
   let res: Awaited<ReturnType<Horizon.Server["submitTransaction"]>>;
   try {
-    res = await server.submitTransaction(tx);
+    res = await server.submitTransaction(tx, { skipMemoRequiredCheck: true });
   } catch (e: unknown) {
     const extras = (e as { response?: { data?: { extras?: unknown } } })?.response?.data?.extras;
     const detail = extras ? extrasDetail(extras) : (e as Error).message;

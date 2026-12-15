@@ -1376,6 +1376,7 @@ async function main() {
     let lookups = 0;
     const horizonAnswering = (answer: () => unknown, lookup?: () => unknown) =>
       ({
+        checkMemoRequired: async () => {},
         submitTransaction: async () => answer(),
         transactions: () => ({
           transaction: () => ({

@@ -265,6 +265,7 @@ function fakeHorizon(missing: string[] = []) {
       if (missing.includes(pub)) throw Object.assign(new Error("Not Found"), { response: { status: 404 } });
       return new Account(pub, "7");
     },
+    checkMemoRequired: async () => {},
     submitTransaction: async () => {
       throw new Error("offline test: captured, not submitted");
     },

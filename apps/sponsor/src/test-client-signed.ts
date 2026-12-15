@@ -19,6 +19,7 @@
  * [7] the first post itself: what became of it here is its answer, whatever is left of its mark.
  * [8] a transaction the ledger included and FAILED: refused once, and no copy of it costs anything.
  * [9] somebody else's transaction, signed by a stranger who names themselves: no mark under its hash.
+ * [10] the account that is paid, read for its memo before the post: a refusal, never "undecided".
  *
  * RUN: pnpm --filter @lumenia/sponsor test:client-signed
  */
@@ -55,7 +56,7 @@ import { RESERVE_SCRIPT } from "./lib/reservation.js";
 import { sendLinkHandler } from "./lib/send.js";
 import { resetServiceCache } from "./lib/service.js";
 import type { SponsorSigner } from "./lib/signer.js";
-import { FailedOnLedgerError, SubmitUnconfirmedError } from "./lib/stellar.js";
+import { FailedOnLedgerError, PAYEE_UNREAD, SubmitUnconfirmedError, WANTS_MEMO } from "./lib/stellar.js";
 import { relayDepositHandler, relayReclaimHandler, type RelayDeps } from "./lib/soroban-relay.js";
 import { sweepHandler } from "./lib/sweep.js";
 import worker from "./worker.js";
@@ -379,6 +380,8 @@ async function pilotPlaces(): Promise<void> {
 /** Horizon and the RPC, on this machine: what each was asked, and what it answers. */
 async function localLedger() {
   const posts: string[] = [];
+  /** The account that is paid, as /accounts/ answers about it: not there, not readable, or asking for a memo. */
+  const payee: { is: "absent" | "unreadable" | "wants-memo" } = { is: "absent" };
   /** Included and failed: what every submission is answered while `on`, and what the ledger then says of its hash. */
   const fails = { on: false, result: "" };
   const rpc: { waiting: Array<() => void>; hold: boolean } = { waiting: [], hold: false };
@@ -401,8 +404,12 @@ async function localLedger() {
       return void send({ hash: hashOf.get(envelope), ledger: 7, successful: true });
     }
     if (url.startsWith("/claimable_balances")) return void send({ _links: {}, _embedded: { records: [{ id: BALANCE_ID }] } });
-    // The SDK asks whether an account that is paid wants a memo; these do not exist here.
-    if (url.startsWith("/accounts/")) return void refuse(404, { status: 404, title: "Resource Missing" });
+    // The SDK asks whether an account that is paid wants a memo.
+    if (url.startsWith("/accounts/")) {
+      const id = url.split(/[/?]/)[2];
+      if (payee.is === "wants-memo") return void send({ id, account_id: id, sequence: "1", _links: { data: { href: "/data/{key}", templated: true } }, data: { "config.memo_required": "MQ==" } });
+      return void (payee.is === "unreadable" ? refuse(503, { status: 503, title: "Over Capacity" }) : refuse(404, { status: 404, title: "Resource Missing" }));
+    }
     const { id, method } = JSON.parse(body) as { id: number; method: string };
     if (method !== "simulateTransaction") throw new Error(`unexpected RPC call ${method}`);
     if (rpc.hold) await new Promise<void>((go) => rpc.waiting.push(go));
@@ -411,7 +418,7 @@ async function localLedger() {
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const settings = { HORIZON_URL: url, SOROBAN_RPC_URL: url, HORIZON_FALLBACK_URL: "none", SOROBAN_RPC_FALLBACK_URL: "none" };
-  return { settings, posts, rpc, fails, close: () => server.close() };
+  return { settings, posts, rpc, fails, payee, close: () => server.close() };
 }
 
 async function copies(): Promise<void> {
@@ -697,6 +704,44 @@ async function strangersMark(): Promise<void> {
   }
 }
 
+/** The SDK reads the account that is paid before it posts, and that read can fail like any other. */
+async function paidAccount(): Promise<void> {
+  console.log("[10] a payment whose payee cannot be read, or wants a memo, is refused and leaves nothing");
+  const ledger = await localLedger();
+  const quiet = { error: console.error, warn: console.warn };
+  console.error = console.warn = () => {};
+  try {
+    const { store } = installStore();
+    onMainnetPilot(ledger.settings);
+    const me = wallet.publicKey();
+    const pay = (destination: string) => Operation.payment({ destination, asset: USDC, amount: "1", source: me });
+    const each: Array<[path: string, ops: xdr.Operation[]]> = [
+      ["/payout", [pay(exchange)]],
+      ["/sweep", [pay(home), Operation.changeTrust({ asset: USDC, limit: "0", source: me }), Operation.accountMerge({ destination: home, source: me })]],
+    ];
+    const fees = () => Number(store.get(feeDayKey(Date.now(), "mainnet")) ?? 0);
+    for (const [i, [path, ops]] of each.entries()) {
+      for (const [n, [is, sentence]] of ([["unreadable", PAYEE_UNREAD], ["wants-memo", WANTS_MEMO]] as const).entries()) {
+        const tx = signed(build(ops, { network: Networks.PUBLIC, sequence: String(850 + 10 * i + n) }), wallet);
+        const [spent, submitted] = [fees(), ledger.posts.length];
+        ledger.payee.is = is;
+        const said = await post(path, tx);
+        check(
+          `${path}, ${is}: refused in words, nothing posted, no bid kept and no mark`,
+          said.status === 400 && said.error === sentence && ledger.posts.length === submitted && fees() === spent && !store.has(`posted:mainnet:${tx.hash().toString("hex")}`),
+          `${said.status} ${said.error}, ${ledger.posts.length - submitted} posted, ${fees() - spent} stroops`,
+        );
+        ledger.payee.is = "absent";
+        const again = await post(path, tx);
+        check(`${path}, ${is}: the same transaction goes through once it can be`, again.status === 200 && ledger.posts.length === submitted + 1, `${again.status} ${again.error}`);
+      }
+    }
+  } finally {
+    Object.assign(console, quiet);
+    ledger.close();
+  }
+}
+
 /** The mark by itself, for the outcomes the routes above do not reach. */
 async function theMark(): Promise<void> {
   console.log("[5] the mark belongs to the post that left it");
@@ -791,6 +836,7 @@ async function main(): Promise<void> {
   await firstPosts();
   await failedOnLedger();
   await strangersMark();
+  await paidAccount();
   console.log(fail === 0 ? `\n✅ CLIENT SIGNATURE TESTS ${pass}/${pass}` : `\n❌ ${fail} FAILURES (${pass} passed)`);
   if (fail > 0) process.exit(1);
 }
