@@ -978,7 +978,11 @@ function CapsRow({ s }: { s: NetworkSafety }) {
       </li>,
     );
   }
-  if (r && r.waiting !== null && r.due !== null && r.parked !== null) {
+  // The service keeps its list of links to return on every network, also where the contract cannot return one
+  // yet: the version with limits of its own (0.4.0) is the first that can.
+  if (s.limits.state === "absent") {
+    items.push(<li key="r">Unclaimed links: this contract cannot send one back by itself yet. Once a link expires, its sender takes the money back.</li>);
+  } else if (r && r.waiting !== null && r.due !== null && r.parked !== null) {
     const last = r.lastSweep?.at ? `${spanWords(now - isoAt(r.lastSweep.at))} ago` : "none recorded";
     items.push(
       <li key="r">
