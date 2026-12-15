@@ -135,6 +135,17 @@ function ask(e: RefusedSend, look: Look): Promise<SubmitOutcome> {
   return look({ hashes: [innerHash], source, sequence, maxTime }, activeNetwork()).catch(() => "unknown" as const);
 }
 
+/**
+ * A transaction of this phone is on the ledger. A ledger takes one transaction of an account with one
+ * number, so whatever was refused before and signed with the same number can never land: it is let go
+ * here, with nobody asked. Left in the list it held back every later payment for as long as nobody
+ * answered, although this phone knew.
+ */
+export function numberIsUsed(by: Pick<SignedFacts, "innerHash" | "source" | "sequence">): void {
+  const dead = (x: RefusedSend) => !x.landed && x.signed.innerHash !== by.innerHash && x.signed.source === by.source && x.signed.sequence === by.sequence;
+  if (readRefused().some(dead)) change((all) => all.filter((x) => !dead(x)));
+}
+
 function settle(e: RefusedSend, outcome: SubmitOutcome): void {
   const same = (x: RefusedSend) => x.signed.innerHash === e.signed.innerHash;
   if (outcome === "failed") return change((all) => all.filter((x) => !same(x)));
@@ -145,9 +156,8 @@ function settle(e: RefusedSend, outcome: SubmitOutcome): void {
     saveSent(e.id, confirmedSentRecord(e.record));
     if (e.record.nonce) void sendEvent("request_paid", e.record.nonce); // the request it answered is paid
   }
-  // A ledger takes one transaction of an account with one number, so another try signed with it is dead.
-  const dead = (x: RefusedSend) => !same(x) && x.signed.source === e.signed.source && x.signed.sequence === e.signed.sequence;
-  change((all) => all.filter((x) => !dead(x)).map((x) => (same(x) ? { ...x, landed: true as const } : x)));
+  numberIsUsed(e.signed);
+  change((all) => all.map((x) => (same(x) ? { ...x, landed: true as const } : x)));
   announce(LANDED_EVENT);
 }
 

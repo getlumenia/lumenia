@@ -46,7 +46,7 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
-import { clearToPost, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
@@ -379,6 +379,7 @@ export default function SendOutPage() {
         setPending(null);
       };
       if (verdict === "confirmed") {
+        if (held.source && held.sequence) numberIsUsed({ innerHash: held.hash, source: held.source, sequence: held.sequence });
         clear();
         setAmount(held.amount);
         setHash(held.hash);
@@ -470,6 +471,8 @@ export default function SendOutPage() {
           }
         },
       });
+      const paid = handed.payment;
+      if (paid?.hash && paid.source && paid.sequence) numberIsUsed({ innerHash: paid.hash, source: paid.source, sequence: paid.sequence });
       void sendEvent("cashout_sent", account!.address, account!.address);
       try {
         // The ledger answered: the latch has done its job.

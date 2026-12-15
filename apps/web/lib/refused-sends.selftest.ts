@@ -28,6 +28,7 @@ import {
   lookAgain,
   mayStillLand,
   nextLookAt,
+  numberIsUsed,
   readRefused,
   setAside,
 } from "./refused-sends";
@@ -230,6 +231,19 @@ async function main(): Promise<void> {
     refusedLink(2, { sequence: "101" });
     const both = ledger("failed");
     ok("two refused tries with one number: each is asked about by its own hash", (await outcome(clearToPost(next(2), both.look, T))) === null && both.asked.length === 2 && new Set(both.asked).size === 2);
+
+    clean();
+    refusedLink(1);
+    refusedLink(2, { sequence: "101" });
+    refusedLink(3);
+    numberIsUsed({ innerHash: hex(9), source: ME, sequence: "101" });
+    ok("a payment that went through with that number: every refused try signed with it is let go, and nobody is asked", readRefused(T).map((e) => e.signed.sequence).join() === "103");
+    ok("  ...so the next payment is not held back by a ledger that does not answer", (await outcome(clearToPost({ source: ME, sequence: "102" }, never.look, T))) === null);
+    refusedLink(1);
+    numberIsUsed({ innerHash: hex(9), source: OTHER, sequence: "101" });
+    ok("  ...another account's number of the same value says nothing", readRefused(T).some((e) => e.signed.innerHash === hex(1)));
+    numberIsUsed({ innerHash: hex(1), source: ME, sequence: "101" });
+    ok("  ...and the try itself is not taken for its own rival", readRefused(T).some((e) => e.signed.innerHash === hex(1)));
     ok("only these errors are taken for it", !isEarlierSend(new Error("couldn't reach the sponsor")) && !isEarlierSend(null) && !isEarlierSend("x"));
     const words = [w.title("$5.00"), w.toPerson("$5.00", "Mehmet"), w.line, w.see, w.ok, w.stopped("$5.00"), w.unread];
     ok("the words are for a person: no machinery in any of them", words.every((s) => s.length > 0 && !/\b(wallet|crypto|usdc|stellar|blockchain|gas|on-chain|ledger|escrow|contract|transaction|sequence)\b/i.test(s) && !/[–—‘’“”]/.test(s)), words.join(" | "));
