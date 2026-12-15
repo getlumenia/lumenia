@@ -381,6 +381,8 @@ async function accountContract(): Promise<void> {
     ok("429 otp-budget surfaces the server's sentence and code", r instanceof rc.RecoveryRefusal && r.message === BUDGET && r.code === "otp-budget");
     const f = await throwsWith(() => rc.fetchBox(GOLDEN.email, "123456", { fetchImpl: b.fetchImpl }));
     ok("  ...on a fetch too", f instanceof rc.RecoveryRefusal && f.message === BUDGET);
+    const u = await throwsWith(() => rc.fetchBox(GOLDEN.email, "123456", { fetchImpl: s.fetchImpl }));
+    ok("a restore's code may have been used by a try whose answer was lost, and the words say so", u instanceof rc.RecoveryRefusal && /was used already\. Send a new one\.$/.test(u.message) && u.code === "bad-code");
   }
 
   console.log("\n[w2] fetch and check (contract 2.3, 2.4)");
