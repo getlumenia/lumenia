@@ -451,7 +451,7 @@
 .br-pieces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap) }
 .br-pieces .br-card { overflow: hidden; border: 1px solid var(--pw-line); box-shadow: none }
 .br-piece { display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: center; gap: 14px; min-height: 174px; margin: calc(clamp(20px, 2vw, 32px) * -1) calc(clamp(20px, 2vw, 32px) * -1) 20px; padding: 24px; background: var(--pw-paper) }
-.br-ui { display: inline-flex; align-items: center; height: 56px; padding: 0 28px; border-radius: 28px; font-size: 16px; font-weight: 600 }
+.br-ui { display: inline-flex; align-items: center; height: 56px; padding: 0 28px; border: 0; border-radius: 28px; font: inherit; font-size: 16px; font-weight: 600 }
 .br-ui-main { background: var(--pw-accent); color: var(--pw-on-accent) }
 .br-ui-quiet { box-shadow: inset 0 0 0 1px var(--pw-line); background: var(--pw-surface) }
 .br-ui-off { background: var(--pw-accent); color: var(--pw-on-accent); opacity: .5 }

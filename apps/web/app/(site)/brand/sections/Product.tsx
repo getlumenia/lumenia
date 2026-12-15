@@ -68,7 +68,9 @@ export function Product() {
           <div className="br-piece">
             <span className="br-ui br-ui-main">Take $25.00</span>
             <span className="br-ui br-ui-quiet">Copy link</span>
-            <span className="br-ui br-ui-off">Make the link</span>
+            <button type="button" disabled className="br-ui br-ui-off">
+              Make the link
+            </button>
           </div>
           <h3 className="br-h3">Buttons</h3>
           <p className="br-p">The main one is 48 to 56 px tall, so a thumb finds it. Its label is the action, with the amount in it.</p>
