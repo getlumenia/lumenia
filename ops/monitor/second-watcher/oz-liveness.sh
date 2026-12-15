@@ -5,7 +5,8 @@
 # nothing open (every 5 minutes), or by the monitor itself in its own loop (once a minute). For every
 # network this host watches (one symlink per network in $OZ_DIR/config/networks), the file must be
 # younger than LUMENIA_OZ_STALL_MINUTES (default 15). A stale or missing file opens or updates the GitHub
-# issue labelled oz-monitor-stalled; the first healthy run after a page resolves it.
+# issue labelled oz-monitor-stalled; the first healthy run after a page resolves it. No network at all, or a
+# link to a file that is gone, is a fault as well: install.sh turns this check off where none is wanted.
 #
 # Run by lumenia-oz-liveness.timer every 15 minutes. Prints one line per network; never a secret.
 # EXIT: 0 healthy (or resolved), 1 stalled (paged), 3 stalled and the pager failed.
@@ -32,9 +33,16 @@ problems=""
 stalled=""
 checked=0
 for cfg in "$oz_dir"/config/networks/*.json; do
-  [ -e "$cfg" ] || continue
+  [ -e "$cfg" ] || [ -L "$cfg" ] || continue
   slug=$(basename "$cfg" .json)
   checked=$((checked + 1))
+  if [ ! -e "$cfg" ]; then
+    echo "oz-liveness: $slug: its configuration is a link to a file that is gone"
+    stalled="$stalled $slug"
+    problems="$problems
+- $slug: its configuration is a link to a file that is gone, so nothing is watched there"
+    continue
+  fi
   file=$oz_dir/data/${slug}_last_block.txt
   if [ ! -f "$file" ]; then
     echo "oz-liveness: $slug: no checkpoint yet ($file is missing)"
@@ -57,8 +65,10 @@ for cfg in "$oz_dir"/config/networks/*.json; do
 done
 
 if [ "$checked" -eq 0 ]; then
-  echo "oz-liveness: no network is configured in $oz_dir/config/networks; nothing to check"
-  exit 0
+  echo "oz-liveness: no network is linked in $oz_dir/config/networks: nothing is watched"
+  stalled=" none"
+  problems="
+- no network is linked, so nothing is watched: run install.sh again"
 fi
 
 if [ -z "$problems" ]; then
