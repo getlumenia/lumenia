@@ -79,14 +79,24 @@ function isEntry(e: unknown): e is RefusedSend {
   );
 }
 
-/** Everything set aside on this network, oldest first; none when storage is blocked or holds something else. */
-export function readRefused(now = Date.now()): RefusedSend[] {
+function stored(): RefusedSend[] {
   try {
     const all = JSON.parse(localStorage.getItem(KEY()) ?? "[]") as unknown;
-    return Array.isArray(all) ? all.filter(isEntry).filter((e) => now - e.at < KEEP_MS) : [];
+    return Array.isArray(all) ? all.filter(isEntry) : [];
   } catch {
     return [];
   }
+}
+
+/**
+ * Everything set aside on this network, oldest first; none when storage is blocked or holds something
+ * else. One dated in the future was refused while this phone's clock was ahead, which is a reason a
+ * payment is refused for: it counts from now on.
+ */
+export function readRefused(now = Date.now()): RefusedSend[] {
+  return stored()
+    .map((e) => (e.at > now ? { ...e, at: now } : e))
+    .filter((e) => now - e.at < KEEP_MS);
 }
 
 /** Read, changed and written in one step, so another tab's entry is not lost to a list read earlier. */
@@ -143,6 +153,7 @@ function settle(e: RefusedSend, outcome: SubmitOutcome): void {
 
 /** Ask the ledger about everything here it has not ruled on. Never throws. */
 export async function lookAgain(look: Look = loadSubmitOutcome): Promise<void> {
+  if (stored().some((e) => e.at > Date.now())) change((all) => all); // dated anew, so it grows old from here
   for (const e of readRefused().filter((x) => !x.landed)) settle(e, await ask(e, look));
 }
 
@@ -155,11 +166,16 @@ const AGAIN_MS = 5 * 60_000;
 /**
  * When to look next while the app stays open, or null with nothing to look for. An entry older than
  * the six hours an undecided send holds back another one is left to the next time the app opens.
+ *
+ * Never further away than AGAIN_MS: a payment signed with a clock a month ahead runs out in a month,
+ * and a browser's timer takes 24 days at most. Past that it fires at once, and the app asked the ledger
+ * as fast as it answered for as long as it stayed open.
  */
 export function nextLookAt(now: number): number | null {
+  const latest = now + AGAIN_MS;
   const times = readRefused(now)
     .filter((e) => !e.landed && now - e.at < UNCONFIRMED_SEND_WINDOW_MS)
-    .map((e) => [e.at + FIRST_LOOK_MS, e.signed.maxTime * 1000 + LAST_LOOK_MARGIN_MS].find((t) => t > now) ?? now + AGAIN_MS);
+    .map((e) => Math.min(latest, [e.at + FIRST_LOOK_MS, e.signed.maxTime * 1000 + LAST_LOOK_MARGIN_MS].find((t) => t > now) ?? latest));
   return times.length > 0 ? Math.min(...times) : null;
 }
 

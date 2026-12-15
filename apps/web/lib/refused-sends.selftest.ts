@@ -251,6 +251,17 @@ async function main(): Promise<void> {
     ok("a payment with no end is looked for all the same", nextLookAt(T + 21_000) === T + 321_000);
     await lookAgain(ledger("landed").look);
     ok("one that landed needs no more looking", nextLookAt(T + 21_000) === null);
+
+    /* The clock was a month ahead, the sponsor refused the payment for it, the person set the clock right. */
+    clean();
+    const ahead = T + 30 * 86_400_000;
+    refusedLink(4, { maxTime: ahead / 1000 + 120 }, ahead);
+    const soon = nextLookAt(Date.now())! - Date.now();
+    ok("refused while this phone's clock was a month ahead: looked for in seconds, not at once and not in a month", soon > 15_000 && soon <= 20_000, soon);
+    await lookAgain(ledger("pending").look);
+    const dated = JSON.parse(store.get(netKey("lumenia.refused"))!) as { at: number }[];
+    ok("  ...it is dated anew, so it grows old from here", dated.length === 1 && dated[0]!.at <= Date.now() && dated[0]!.at > T - 60_000);
+    ok("  ...and is never left for longer than a browser's timer can wait", [21_000, 400_000, 3_600_000].every((s) => nextLookAt(Date.now() + s)! - Date.now() - s <= 300_000));
   }
 
   console.log("\n[e] storage, accounts, networks");
