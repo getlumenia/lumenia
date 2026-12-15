@@ -6,7 +6,7 @@ import { KIT, folder, weight } from "../files";
 import { Section } from "../parts/Section";
 
 const BRAND_REPOSITORY = "https://github.com/getlumenia/brand";
-const MAIL = "hello@getlumenia.com";
+const MAIL = "getlumenia@gmail.com";
 
 const GROUPS: Array<[dir: string, name: string, what: string, anchor: string]> = [
   ["logo", "Logo", "The wordmark in five versions, the small mark, the app icon, the profile picture", "logo"],
