@@ -45,10 +45,11 @@ Workers followed from commit `46afaf4`.
 - **A new brand page**, `/brand`: thirteen chapters on the logo, the messenger, colours, type, icons,
   pictures, the product's screens, motion, words and ready-made posts. Its 91 files can be taken one by
   one or as one ZIP, and colours and thin icons are copied at a press.
-- **`ops/mainnet-owner.sh sign`** takes the owner through both signatures of an envelope and sends it,
-  and `check FILE` says what an envelope does, whose signatures it carries and whether it is ready to
-  send. The script has a suite of its own now (`test:mainnet-owner`, 44 offline checks against a
-  stand-in ledger).
+- **`ops/mainnet-owner.sh next`** reads the ledger, says which of the owner's steps comes next and takes
+  it: the two uploads, 0.3.0, the proposal of 0.4.0, and 0.4.0 once its notice has run. `sign` takes one
+  envelope through both signatures, and `check FILE` says what an envelope does, whose signatures it
+  carries and whether it is ready to send. The script has a suite of its own now (`test:mainnet-owner`,
+  63 offline checks against a stand-in ledger).
 - **The upgrade rehearsal on the two released files.** Downloaded from the releases and checked against
   their pins and attestations, they were walked through on the mainnet escrow's state of 19:19:53 UTC:
   0.3.0 in one step, 0.4.0 proposed, refused one second early and installed at its notice, and the three
@@ -57,7 +58,7 @@ Workers followed from commit `46afaf4`.
   minutes and sends a testnet link from one account to another twice a day; the first one took 12.3 s
   from funding to claim. It has no pager token yet, so it logs what it finds and cannot page. The
   OpenZeppelin Monitor rules run there every five minutes on the ledgers they can match; its own loop would
-  have downloaded about 170 GB a day, and the released version cannot read today's RPC answers without the
+  have downloaded about 180 GB a day, and the released version cannot read today's RPC answers without the
   small relay it is given (`security/REMEDIATION_LOG.md`, PK-81).
 
 #### Changed
@@ -74,7 +75,7 @@ Workers followed from commit `46afaf4`.
 #### Fixed
 
 - **A replaced version of a Worker went on answering.** Every version ever uploaded had kept an address
-  of its own and ran there with today's secrets and today's store, so a deploy that repaired something
+  of its own and ran there with its old secrets and today's store, so a deploy that repaired something
   left the code without the repair within reach, on both networks. An independent review found it right
   before the mainnet deploy. `workers_dev = true` and `preview_urls = false` in
   `apps/sponsor/wrangler.toml` leave each Worker its own address only, and the seven old ones that were
@@ -87,9 +88,12 @@ Workers followed from commit `46afaf4`.
   signed with it on mainnet (`security/REMEDIATION_LOG.md`, PK-80).
 - **The second watcher could pass a ledger over** when the node that answered was a few ledgers behind,
   when an endpoint served the other network, or when an install that emits nothing was followed by another
-  change. It had missed nothing (`security/REMEDIATION_LOG.md`, PK-83).
-- **The address on the brand page and in the code of conduct receives mail.** The one they named had never
-  been set up, and a letter to it came back (pull request #82).
+  change, and after more than a week away its rules would not have started again. It had missed nothing
+  (`security/REMEDIATION_LOG.md`, PK-83).
+- **The address people are given receives mail.** The one on the brand page and in the code of conduct had
+  never been set up, and a letter to it came back (pull request #82). Our own mails were sent from that
+  address too, the one that opens real money for somebody among them, and it says "Reply to this email
+  anytime": every reply came back. Replies reach a person from each Worker's next deploy on.
 - **The risk page says where links cannot come back by themselves yet.** The mainnet service reports its
   list of links to return since that evening, and the page would have read as if the contract there could
   return them.
