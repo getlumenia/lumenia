@@ -12,7 +12,8 @@
  * colours from app/(site)/brand/palette.ts.
  *
  * The sources are brand-sources/ (the full-size originals) and public/brand-kit-assets/ (what the site
- * shows). Four things come from outside and stay as they are when their folder is not given:
+ * shows). Four things come from outside. Each is made when its folder is given and stays as it is when it
+ * is not, and its sources are all looked for before one old file goes:
  *   --social      the ready-made posts, drawn at exact size as <name>-<width>x<height>.png.
  *   --screens     photographs of the running app on practice money, app-phone-<look>-<screen>-1170x2532.png.
  *   --extension   the same for the browser extension's window.
@@ -45,16 +46,27 @@ interface Layer {
 
 const given = (flag: string) => {
   const i = process.argv.indexOf(flag);
-  return i < 0 ? null : resolve(process.argv[i + 1] ?? "");
+  if (i < 0) return null;
+  const folder = process.argv[i + 1] ?? "";
+  if (!folder || !existsSync(folder)) throw new Error(`${flag} needs a folder that is there`);
+  return resolve(folder);
 };
 const film = given("--film");
 const social = given("--social");
 const screens = given("--screens");
 const extension = given("--extension");
 
-const fresh = (folder: string) => {
-  rmSync(join(OUT, folder), { recursive: true, force: true });
-  mkdirSync(join(OUT, folder), { recursive: true });
+/** Takes the old files away, or only those whose name starts with `only`. */
+const fresh = (folder: string, only = "") => {
+  const dir = join(OUT, folder);
+  mkdirSync(dir, { recursive: true });
+  for (const old of readdirSync(dir)) if (old.startsWith(only)) rmSync(join(dir, old));
+};
+/** One source from outside. */
+const found = (folder: string, file: string) => {
+  const path = join(folder, file);
+  if (!existsSync(path)) throw new Error(`no ${file} in ${folder}`);
+  return path;
 };
 const put = (path: string, data: Buffer | string) => {
   mkdirSync(dirname(join(OUT, path)), { recursive: true });
@@ -250,40 +262,47 @@ async function grounds() {
 
 /** Screens with a money link in them are left out: the link carries its key. */
 const SCREENS = { start: "01-start", "you-are-in": "03-account-ready", "someone-asks": "17-someone-asks-you", split: "19-split-links", activity: "24-activity" };
-
-async function productScreens(from: string) {
-  fresh("screens");
-  const save = async (name: string, file: string) => put(`screens/${name}.png`, await sharp(join(from, file)).png({ compressionLevel: 9, palette: false }).toBuffer());
-  for (const look of ["light", "dark"]) {
-    for (const [name, shot] of Object.entries(SCREENS)) await save(`lumenia-app-${name}-${look}`, `app-phone-${look}-${shot}-1170x2532.png`);
-  }
+const LOOKS = ["light", "dark"];
+const APP: Array<[name: string, shot: string]> = [
+  ...LOOKS.flatMap((look) => Object.entries(SCREENS).map(([name, shot]): [string, string] => [`${name}-${look}`, `app-phone-${look}-${shot}-1170x2532.png`])),
   // The page that opens from a link is light for everybody.
-  await save("lumenia-app-money-for-you-light", "app-phone-light-09-money-for-you-1170x2532.png");
-  if (extension) {
-    for (const look of ["light", "dark"]) {
-      put(`screens/lumenia-extension-send-${look}.png`, await sharp(join(extension, `extension-popup-${look}-06-send-1080x1800.png`)).png({ compressionLevel: 9 }).toBuffer());
-    }
-  }
+  ["money-for-you-light", "app-phone-light-09-money-for-you-1170x2532.png"],
+];
+const EXTENSION = LOOKS.map((look): [string, string] => [`send-${look}`, `extension-popup-${look}-06-send-1080x1800.png`]);
+
+/** The app and the extension share a folder, so each takes away only its own. */
+async function photographs(of: "lumenia-app-" | "lumenia-extension-", from: string, shots: Array<[name: string, shot: string]>) {
+  const sources = shots.map(([name, shot]) => [name, found(from, shot)]);
+  fresh("screens", of);
+  for (const [name, file] of sources) put(`screens/${of}${name}.png`, await sharp(file).png({ compressionLevel: 9 }).toBuffer());
 }
 
 const POSTS = ["link-card", "link-card-night", "header", "linkedin-cover", "youtube-banner", "post-periwinkle", "square", "portrait", "portrait-ask", "story", "story-periwinkle", "cover", "cover-night"];
 
 async function posts(from: string) {
-  fresh("social");
   const all = readdirSync(from);
-  for (const name of POSTS) {
+  const sources = POSTS.map((name) => {
     const file = all.find((f) => new RegExp(`^lumenia-${name}-\\d+x\\d+\\.png$`).test(f));
     if (!file) throw new Error(`no ${name} in ${from}`);
-    put(`social/lumenia-${name}.jpg`, await sharp(join(from, file)).jpeg({ quality: 92, chromaSubsampling: "4:4:4", mozjpeg: true }).toBuffer());
-  }
+    return [name, join(from, file)];
+  });
+  fresh("social");
+  for (const [name, file] of sources) put(`social/lumenia-${name}.jpg`, await sharp(file).jpeg({ quality: 92, chromaSubsampling: "4:4:4", mozjpeg: true }).toBuffer());
 }
 
-/** Three moments of the film. The end of each melts into its start, so it repeats without a jump. */
+/** Three moments of the film, by their first and last picture. */
+const MOMENTS = [["light-arrives", 1, 136], ["tap", 166, 280], ["celebration", 313, 434]] as const;
+
+/** The end of each melts into its start, so it repeats without a jump. */
 function loops(from: string) {
-  fresh("loops");
   const melt = 24;
   const fps = 45; // the film's own pace
-  for (const [name, first, last] of [["light-arrives", 1, 136], ["tap", 166, 280], ["celebration", 313, 434]] as const) {
+  for (const [, first, last] of MOMENTS) {
+    for (let n = first; n <= last; n++) found(from, `f_${String(n).padStart(3, "0")}.webp`);
+  }
+  execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); // not there: stop here, with the old ones in place
+  fresh("loops");
+  for (const [name, first, last] of MOMENTS) {
     const n = last - first + 1;
     const cut =
       `[0]trim=end_frame=${n},setpts=PTS-STARTPTS,format=yuv444p,split[a][b];` +
@@ -367,7 +386,8 @@ async function main() {
   await icons();
   await pictures();
   if (film) loops(film);
-  if (screens) await productScreens(screens);
+  if (screens) await photographs("lumenia-app-", screens, APP);
+  if (extension) await photographs("lumenia-extension-", extension, EXTENSION);
   if (social) await posts(social);
   await list();
   execFileSync(process.execPath, [join(WEB, "scripts/brand-kit.mjs")], { stdio: "inherit" });
