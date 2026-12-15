@@ -87,6 +87,21 @@ function everyLatch(): [string, ClaimLatch | null][] {
   });
 }
 
+/** A relayed claim can land for a minute, and a browser's own repeat of one comes two minutes after it. */
+const UNDER_WAY_MS = 10 * 60_000;
+
+/**
+ * The accounts a claim was asked into a short while ago with no answer yet: they may be empty now and
+ * hold the money a moment later. A latch dated ahead of this clock counts too.
+ */
+export function claimsUnderWay(now = Date.now()): string[] {
+  try {
+    return everyLatch().flatMap(([, l]) => (l?.state === "attempted" && typeof l.payout === "string" && now - Number(l.at) < UNDER_WAY_MS ? [l.payout] : []));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * /home has moved the money of a link's account into this phone's own one, closed it and let its key go.
  * A link that paid it is told as in the account it went to: opened again, such a link used to say that its

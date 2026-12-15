@@ -92,12 +92,13 @@ export async function loadTotalUsd(
 /**
  * Does any of these accounts hold dollars, on any network this build serves? For the one screen that is
  * about to wipe their keys: a link claimed in real money leaves its account on that ledger while the app
- * may be reading the practice one, where the same account is empty or does not exist. Throws when one of
- * them could not be read.
+ * may be reading the practice one, where the same account is empty or does not exist. Asked of the
+ * primary (lib/failover.ts rule 9): a second provider a ledger behind shows an account that was paid a
+ * moment ago as empty, and here empty means "take the key". Throws when one of them could not be read.
  */
 export async function holdDollarsAnywhere(addresses: string[]): Promise<boolean> {
   const nets = [testnetConfig(), mainnetConfig()].filter((n): n is NetworkConfig => n !== null);
-  const held = await Promise.all(nets.flatMap((net) => addresses.map((a) => loadBalance(a, "any", net))));
+  const held = await Promise.all(nets.flatMap((net) => addresses.map((a) => loadBalance(a, "primary", net))));
   return held.some((b) => b !== null && usdToStroops(b.usd) > 0n);
 }
 

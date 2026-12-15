@@ -363,6 +363,31 @@ async function main(): Promise<void> {
     const homePage = readFileSync(new URL("../app/(app)/home/page.tsx", import.meta.url), "utf8");
     ok("/home says so wherever it lets a gathered account go", (homePage.match(/claimGatheredInto\(other\.address, home\);\s*await removeAccount\(other\.address\);/g) ?? []).length === 2 && (homePage.match(/await removeAccount\(/g) ?? []).length === 2);
 
+    const { whatLeavingTakes, stillAgreed } = await import("./leave-device");
+    const bound = { email: "a@x.io", at: 1, bound: true };
+    const mine = { pubkey: HOME, kind: "user" };
+    const fromLink = { pubkey: payout, kind: "throwaway" };
+    const look = (o: Partial<Parameters<typeof whatLeavingTakes>[0]> & { held: { pubkey: string; kind: string }[] }) =>
+      whatLeavingTakes({ accounts: async () => o.held, holdDollars: async () => false, underWay: () => [], records: () => ({ [HOME]: bound }), ...o });
+    const asked = await look({ held: [mine] });
+    const later = await look({ held: [mine, fromLink], holdDollars: async () => true });
+    ok("one backed-up account: one tap", asked.tier === "one-tap" && stillAgreed(asked, await look({ held: [mine] })));
+    ok("a link claimed in another tab after the question was put: the last press removes nothing, and asks for the typed word", later.tier === "typed" && later.claimMoney && !stillAgreed(asked, later));
+    ok("  ...also when that account is empty so far", !stillAgreed(asked, await look({ held: [mine, fromLink] })));
+    ok("a claim asked for a moment ago counts as money, though its account is still empty", (await look({ held: [mine, fromLink], underWay: () => [payout] })).tier === "typed");
+    ok("  ...so does an account nobody could read, and a keystore nobody could", (await look({ held: [mine, fromLink], holdDollars: async () => Promise.reject(new Error("429")) })).tier === "typed" && (await look({ held: [], accounts: async () => Promise.reject(new Error("blocked")) })).tier === "typed");
+    const agreed = await look({ held: [mine, fromLink], holdDollars: async () => true });
+    ok("a typed word covers what was listed, and no account added since", stillAgreed(agreed, agreed) && !stillAgreed(agreed, await look({ held: [mine, fromLink, { pubkey: "GNEW", kind: "user" }] })));
+    storage.clear();
+    const T = Date.now();
+    const latch = (id: string, state: "attempted" | "taken", at: number) => latches.writeClaimLatch(id.repeat(64), { state, payout: `G${id}`, link: "single", at });
+    latch("1", "attempted", T - 60_000);
+    latch("2", "attempted", T - 11 * 60_000);
+    latch("3", "taken", T);
+    latch("4", "attempted", T + 3_600_000);
+    storage.set("lumenia.v2claim.junk", "{damaged");
+    ok("which claims are under way: asked for in the last ten minutes, or by a clock that was ahead", latches.claimsUnderWay(T).sort().join() === "G1,G4", latches.claimsUnderWay(T).join());
+
     w = fresh();
     const claimed = Keypair.random().publicKey();
     readAt.length = 0;
@@ -370,7 +395,9 @@ async function main(): Promise<void> {
     ok("real dollars in a link's account are found while the app reads practice money", (await holdDollarsAnywhere([claimed])) === true && new Set(readAt.map((u) => new URL(u).host)).size === 2, readAt);
     ok("  ...and an account that is empty on both is empty", (await holdDollarsAnywhere([Keypair.random().publicKey()])) === false);
     const button = readFileSync(new URL("../components/brand/DisconnectButton.tsx", import.meta.url), "utf8");
-    ok("that is what 'Remove this account from this browser' asks, and an unread one counts as money", /withMoney = await holdDollarsAnywhere\(throwaways\)\.catch\(\(\) => true\);/.test(button));
+    const [arm, run] = [button.indexOf("async function arm("), button.indexOf("async function run(")];
+    ok("'Remove this account from this browser' asks all that, of the keystore itself", /whatLeavingTakes\(\{ accounts: listAccounts, holdDollars: holdDollarsAnywhere, underWay: claimsUnderWay, records: backupRecords,/.test(button));
+    ok("  ...when the question is put, and again before a key is touched", button.indexOf("await look(", arm) < run && button.indexOf("await look(", run) < button.indexOf("if (!stillAgreed(leaving, now))", run) && button.indexOf("if (!stillAgreed(leaving, now))", run) < button.indexOf("await clearKeystore();", run));
   }
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} CLAIM LOST SELF-TEST ${passed}/${passed + failed}\n`);

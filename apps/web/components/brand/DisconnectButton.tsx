@@ -17,7 +17,8 @@
  * link still on its way into the active account, went with it after one tap. The rule is now one
  * pure function over all of them (lib/leave-device.ts disconnectTier), and the active account's
  * backup is re-checked against the server when it can sign without asking (a "not mine" answer
- * forces the typed tier).
+ * forces the typed tier). What "all of them" is comes from the keystore, and is read again at the last
+ * press: this screen may have been open since before another tab claimed a link.
  *
  * A BACKUP IS NOT THE WHOLE STORY. It brings the account back, not the list of money links sent from
  * this browser: that list lives only here (localStorage `lumenia.sent`, per network), and it is the
@@ -38,13 +39,13 @@
  * than paying a second share.
  */
 import { useState } from "react";
-import { clearKeystore } from "../../lib/keystore";
-import { forgetAttemptedClaims } from "../../lib/claim-latch";
+import { clearKeystore, listAccounts } from "../../lib/keystore";
+import { claimsUnderWay, forgetAttemptedClaims } from "../../lib/claim-latch";
 import { forgetAllLinks } from "../../lib/sent-links";
 import { useWallet } from "../../lib/wallet";
 import { backupRecords, forgetAllBackupRecords, markBackedUp } from "../../lib/backup-record";
 import { checkMine } from "../../lib/recovery-client";
-import { disconnectTier, unconfirmedAccounts, type DisconnectTier } from "../../lib/leave-device";
+import { stillAgreed, whatLeavingTakes, type Leaving } from "../../lib/leave-device";
 import { shortAddress } from "../../lib/account-label";
 import { mainnetConfig, testnetConfig, type NetworkId } from "../../lib/network";
 import { escrowSendsLinksHome, holdDollarsAnywhere } from "../../lib/on-demand";
@@ -83,31 +84,30 @@ export function DisconnectButton() {
   const [hasLinks, setHasLinks] = useState(false);
   /** What nobody claims comes back to this account by itself, on every network this browser sent links on. */
   const [linksComeHome, setLinksComeHome] = useState(false);
-  const [tier, setTier] = useState<DisconnectTier>("typed");
-  const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
-  const [claimMoney, setClaimMoney] = useState(false);
+  /** What the sheet is asking about; null until it has been read. */
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
+  /** The active account, when the server has just said that its backup is not this account's. */
+  const [notMine, setNotMine] = useState<string[]>([]);
+  /** The last press found something else here than the sheet had asked about: nothing was removed. */
+  const [changed, setChanged] = useState(false);
 
-  const userAccounts = accounts.filter((a) => a.kind === "user").map((a) => a.address);
-  if (account && !userAccounts.includes(account.address)) userAccounts.unshift(account.address);
-  const many = userAccounts.length > 1;
+  const many = (leaving?.userAccounts ?? accounts.filter((a) => a.kind === "user")).length > 1;
+  const tier = leaving?.tier ?? "typed";
   const canGo = tier === "one-tap" || typed.trim().toUpperCase() === CONFIRM_WORD;
 
-  /** Decide the tier from what is known now, then re-check the active account's backup. */
+  const look = (untied: string[]): Promise<Leaving> =>
+    whatLeavingTakes({ accounts: listAccounts, holdDollars: holdDollarsAnywhere, underWay: claimsUnderWay, records: backupRecords, notMine: untied });
+
+  /** Re-check the active account's backup, then decide the tier from what is in the keystore now. */
   async function arm(): Promise<void> {
     const nets = networksWithLinks();
     setHasLinks(nets.length > 0);
     if (nets.length > 0) void allSendLinksHome(nets).then(setLinksComeHome);
     setArming(true);
     setChecking(true);
+    setChanged(false);
     try {
-      const throwaways = accounts.filter((a) => a.kind !== "user").map((a) => a.address);
-      let withMoney = false;
-      if (throwaways.length > 0) {
-        // On every network, not only the one the app is reading: the wipe takes the keys of all of them.
-        // Unknown counts as money: a failed read must never earn the one-tap tier.
-        withMoney = await holdDollarsAnywhere(throwaways).catch(() => true);
-      }
-      const notMine: string[] = [];
+      const untied: string[] = [];
       const record = account ? backupRecords()[account.address] : undefined;
       if (account && record?.email) {
         // Only when it can sign without asking: a locked account keeps what is recorded.
@@ -115,24 +115,31 @@ export function DisconnectButton() {
         if (signer) {
           const answer = await checkMine(record.email, signer);
           if (answer === "not-mine") {
-            notMine.push(account.address);
+            untied.push(account.address);
             markBackedUp(account.address, record.email, false);
           } else if (answer === "mine") {
             markBackedUp(account.address, record.email, true);
           }
         }
       }
-      const records = backupRecords();
-      setClaimMoney(withMoney);
-      setTier(disconnectTier({ userAccounts, records, throwawayWithMoney: withMoney, notMine }));
-      setUnconfirmed(unconfirmedAccounts({ userAccounts, records, notMine }));
+      setNotMine(untied);
+      setLeaving(await look(untied));
     } finally {
       setChecking(false);
     }
   }
 
   async function run(): Promise<void> {
+    if (!leaving) return;
     setBusy(true);
+    const now = await look(notMine);
+    if (!stillAgreed(leaving, now)) {
+      setLeaving(now);
+      setTyped("");
+      setChanged(true);
+      setBusy(false);
+      return;
+    }
     try {
       await clearKeystore();
       // The keys are gone, so a claim this browser asked for and never saw answered must not be
@@ -169,6 +176,11 @@ export function DisconnectButton() {
 
   return (
     <div className="mt-3 flex flex-col gap-2">
+      {changed && (
+        <p className="text-sm font-medium text-ink" role="status">
+          Something changed here while this was open, so nothing has been removed yet. Please read it again.
+        </p>
+      )}
       {hasLinks && (
         <p className="text-sm text-ink-soft">
           {linksComeHome
@@ -190,16 +202,16 @@ export function DisconnectButton() {
               ? "This removes every account on this browser. Any without a confirmed backup is gone for good, and nobody, including us, can undo it."
               : "This account has no confirmed backup. Removing it here ends your access to its money for good, and nobody, including us, can undo it."}
           </p>
-          {unconfirmed.length > 0 && (
+          {leaving !== null && leaving.unconfirmed.length > 0 && (
             <ul className="text-sm text-ink-soft">
-              {unconfirmed.map((a) => (
+              {leaving.unconfirmed.map((a) => (
                 <li key={a} className="font-mono text-xs">
                   {shortAddress(a)}: no confirmed backup
                 </li>
               ))}
             </ul>
           )}
-          {claimMoney && (
+          {leaving?.claimMoney && (
             <p className="text-sm text-ink-soft">Money from a link you claimed is still on its way into your account here.</p>
           )}
           <label className="text-sm text-ink-soft">
