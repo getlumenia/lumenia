@@ -456,6 +456,10 @@ async function main(): Promise<void> {
     ok("/send, a link: the check, then the link and its record", order(send, "await createV2Link(", "onPrepared:", "await clearToPost(kept.signed)", "rememberLink(", "saveSent(kept.id, kept.record)"));
     ok("/group: the same", order(group, "await createV2GroupLink(", "onPrepared:", "await clearToPost(kept.signed)", "rememberLink(", "saveSent(kept.id, kept.record)"));
     ok("/send-out: the check, then the latch", order(out, "await sendOut(", "onHandedOver:", "await clearToPost({ source, sequence })", "localStorage.setItem(PENDING_KEY()"));
+    ok("/send and /group leave an undecided send to the ledger: no clock of this phone gives one up", [send, group].every((s) => s.includes("await askAboutLink(u)") && !/Date\.now\(\) >= /.test(s)) && send.includes("await askAboutPayment(p.signed, p.hashes)"));
+    ok("  ...and each confirms through the one place that also frees the number", [send, group, source("app/(app)/sent/[id]/page.tsx")].every((s) => s.includes("confirmSend(") && !s.includes("confirmedSentRecord(")));
+    ok("/send keeps a payment to a person under what was signed", send.includes("kept.id = payIdOf(p.signed)") && !send.includes("sentIdOf(p.balanceId)"));
+    ok("the cash-out frees its number too, when it goes through and when it is found later", (out.match(/numberIsUsed\(/g) ?? []).length === 2);
     ok("each of the three sets a refused send aside", [send, group, out].every((s) => s.includes("setAside({ id:")));
     ok("  ...and none forgets one on a refusal's word", !/if \(kept\.record\) forgetSent\(/.test(send + group));
     ok("each takes its own words back when one lands after all", [send, group, out].every((s) => s.includes("useLandedAfterAll(")));

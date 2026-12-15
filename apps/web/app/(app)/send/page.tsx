@@ -54,6 +54,7 @@ import {
   forgetSent,
   openPay,
   openSend,
+  payIdOf,
   pendingPayRecord,
   pendingSentRecord,
   readSentRecords,
@@ -128,8 +129,6 @@ interface PayUncertain {
   id: string;
   amount: string;
   toName: string;
-  /** the claimable balance this payment creates, if it lands */
-  balanceId: string;
   hashes: string[];
   signed: SignedFacts;
   /** the request it answers, "" when it answers none */
@@ -138,7 +137,7 @@ interface PayUncertain {
 
 /** A direct payment's undecided screen, from its record; `hashes` when the answer named more than our own. */
 function undecidedPay(id: string, rec: SentRecord & { signed: SignedFacts }, hashes = [rec.signed.innerHash]): PayUncertain {
-  return { id, amount: rec.amount, toName: rec.toName ?? "", balanceId: rec.balanceId, hashes, signed: rec.signed, nonce: rec.nonce ?? "" };
+  return { id, amount: rec.amount, toName: rec.toName ?? "", hashes, signed: rec.signed, nonce: rec.nonce ?? "" };
 }
 
 /* The metadata half of a send, never the link itself, is lib/sent-links.ts SentRecord: a link's
@@ -155,7 +154,8 @@ interface RequestCtx {
 type Ready =
   /** `onlyHere`: this browser could not keep the link, so this screen is the only place it shows. */
   | { kind: "link"; link: string; balanceId: string; locked: boolean; seeded: boolean; expiry?: number; onlyHere?: boolean }
-  | { kind: "direct"; balanceId: string; toName: string };
+  /** `id`: its record, which /sent shows. */
+  | { kind: "direct"; id: string; toName: string };
 
 /** First name, capped — the submit button is nowrap and must survive 40-char names. */
 function shortName(name: string): string {
@@ -603,7 +603,7 @@ export default function SendPage() {
       void sendEvent("send_started", senderAid, senderAid);
 
       if (directTo) {
-        const result = await payToAddress({
+        await payToAddress({
           sponsorUrl: sponsorUrl(),
           signer,
           amount: amt.toFixed(2),
@@ -614,14 +614,14 @@ export default function SendPage() {
           onPrepared: async (p) => {
             kept.signed = p.signed;
             await clearToPost(kept.signed); // a refused try that went through after all stops this one here
-            kept.id = sentIdOf(p.balanceId);
+            kept.id = payIdOf(p.signed);
             kept.record = pendingPayRecord(p, { amount: amt.toFixed(2), toName: request!.name, toAddress: directTo, nonce: request!.nonce, now: Date.now() });
             saveSent(kept.id, kept.record);
           },
         });
         if (kept.record) confirmSend(kept.id, kept.record);
         if (request!.nonce) void sendEvent("request_paid", request!.nonce); // no nonce = paying a contact, not a request
-        setReady({ kind: "direct", balanceId: result.balanceId, toName: request!.name });
+        setReady({ kind: "direct", id: kept.id, toName: request!.name });
         return;
       }
 
@@ -840,7 +840,7 @@ export default function SendPage() {
       if (verdict === "landed") {
         confirmSend(p.id);
         if (p.nonce) void sendEvent("request_paid", p.nonce);
-        setReady({ kind: "direct", balanceId: p.balanceId, toName: p.toName });
+        setReady({ kind: "direct", id: p.id, toName: p.toName });
         setPayUncertain(null);
       } else if (verdict === "gone") {
         // Applied and refused, or past the point any ledger could include it: nothing moved.
@@ -958,7 +958,7 @@ export default function SendPage() {
         <h1 className="text-xl font-bold text-ink">{copy.pay.paidDirectTitle}</h1>
         <p className="text-ink-soft">{copy.pay.paidDirectBody(ready.toName)}</p>
         <Link
-          href={`/sent/${ready.balanceId.slice(-8)}`}
+          href={`/sent/${ready.id}`}
           className="text-sm font-semibold text-money underline-offset-2 hover:underline"
         >
           Track it →
