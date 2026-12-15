@@ -547,7 +547,7 @@
 .br-posts small { display: block; max-width: 44ch }
 
 /* ---- Files ------------------------------------------------------------------------------- */
-.br-kit { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; overflow: hidden; padding: clamp(28px, 3.6vw, 60px); border-radius: 22px; background: radial-gradient(60% 90% at 84% 30%, #8f81dc, #6e5fce 72%); color: #f6f4fd; --pw-muted: #e9e4fa; --pw-accent: #f6f4fd; --pw-accent-hover: #fff; --pw-on-accent: #4e40a8 }
+.br-kit { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; overflow: hidden; padding: clamp(28px, 3.6vw, 60px); border-radius: 22px; background: radial-gradient(60% 90% at 84% 30%, #8f81dc, #6e5fce 72%); color: #f6f4fd; --pw-muted: #f6f4fd; --pw-accent: #f6f4fd; --pw-accent-hover: #fff; --pw-on-accent: #4e40a8 }
 .br-kit .br-btn { margin-top: 24px }
 .br-kit-line { font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; font-size: clamp(28px, 3vw, 46px); line-height: 1.06; letter-spacing: -.022em; max-width: 14ch }
 .br-kit .mascot { margin: 0 4% calc(clamp(28px, 3.6vw, 60px) * -1) 0; flex: none }
@@ -561,7 +561,7 @@
 .br-files :is(td, thead th):last-child { padding-right: 0; text-align: right }
 .br-terms { gap: 28px clamp(28px, 4vw, 72px); margin-top: clamp(32px, 3.6vw, 56px) }
 @media (max-width: 760px) {
-  .br-kit { flex-direction: column; align-items: flex-start; padding-bottom: 0 }
+  .br-kit { flex-direction: column; align-items: flex-start; padding-bottom: 0; background: radial-gradient(90% 40% at 50% 84%, #8f81dc, #6e5fce 72%) } /* the light behind the messenger, not behind the words */
   .br-kit .mascot { margin: 6px auto 0 }
   .br-files thead { display: none }
   .br-files tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 13px 0; border-top: 1px solid var(--pw-line) }
