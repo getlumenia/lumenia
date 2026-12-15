@@ -38,6 +38,12 @@ const ROWS: Post[][] = [
   ],
 ];
 
+/** Width over height. */
+const shape = (p: Post) => {
+  const f = brandFile(`social/lumenia-${p.file}.jpg`);
+  return f.width! / f.height!;
+};
+
 export function Social() {
   return (
     <Section
@@ -51,10 +57,12 @@ export function Social() {
             {row.map((p) => {
               const path = `social/lumenia-${p.file}.jpg`;
               const f = brandFile(path);
+              // How much of the row's 1220 px this one takes: its shape against all the shapes beside it.
+              const share = shape(p) / row.reduce((sum, other) => sum + shape(other), 0);
               return (
-                <li key={p.file} style={{ "--r": (f.width! / f.height!).toFixed(4) } as CSSProperties}>
+                <li key={p.file} style={{ "--r": shape(p).toFixed(4) } as CSSProperties}>
                   <span className="br-post">
-                    <Image src={f.href} alt={p.alt} width={f.width} height={f.height} sizes="(max-width: 760px) 92vw, 560px" />
+                    <Image src={f.href} alt={p.alt} width={f.width} height={f.height} sizes={`(max-width: 760px) 92vw, ${Math.round(share * 1220)}px`} />
                     <Get path={path} of={p.name} />
                   </span>
                   <b>{p.name}</b>

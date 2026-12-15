@@ -56,7 +56,8 @@ export function Pictures() {
         {GROUNDS.map(([file, name]) => (
           <li key={file}>
             <span className="br-back">
-              <Image src={brandFile(`backgrounds/lumenia-background-${file}-wide.jpg`).href} alt="" fill sizes="(max-width: 760px) 92vw, 400px" />
+              {/* As it is: a smaller copy of a soft light breaks into blocks, and the file is 30 KB. */}
+              <Image src={brandFile(`backgrounds/lumenia-background-${file}-wide.jpg`).href} alt="" fill unoptimized />
               <b data-on={file}>{name}</b>
             </span>
             <div className="br-chips">
