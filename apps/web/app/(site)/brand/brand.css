@@ -181,7 +181,7 @@
 .br-say-line p { text-wrap: balance; font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; font-size: clamp(30px, 3vw, 44px); line-height: 1.08; letter-spacing: -.02em; color: var(--pw-accent) }
 .br-say-long { grid-row: span 1 }
 .br-facts { display: grid; align-content: center }
-.br-facts > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 20px; padding: 15px 0; border-top: 1px solid var(--pw-line) }
+.br-facts > div { display: grid; align-items: baseline; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 20px; padding: 15px 0; border-top: 1px solid var(--pw-line) }
 .br-facts > div:first-child { border-top: 0 }
 .br-facts dt { font-size: 14.5px; color: var(--pw-muted) }
 .br-facts dd { font-size: 16px; font-weight: 500 }
