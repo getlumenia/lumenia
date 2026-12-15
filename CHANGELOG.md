@@ -67,17 +67,23 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 - **Real money stays in sight.** A phone moved to real money only when the claim page itself had seen the
   claim succeed. With the answer lost, or the page closed too early, the app showed $0.00 of practice money
   over real dollars and refused to switch. It follows the money now, a phone that has been on real money can
-  always go back to it, and "Remove this account" looks on both networks before it wipes a key.
+  always go back to it, and "Remove this account" looks on both networks, and again at the last press, before
+  it wipes a key. An account brought back in another browser opens on the money it holds. A page that was
+  drawn for practice money sends none of the other after a second tab has switched.
 - **A payment that went through is never called one that did not.** When its connection drops, a browser can
   post a payment again by itself, two minutes later, and the page sees only the second answer, which was a
   refusal. The sponsor answers a repeat with the transaction to look up, and the app looks at the ledger
   before it says that nothing moved. Should such a send land after all, the app takes back what it said and
-  stops the next one. An undecided payment to a person survives a reload.
+  stops the next one. An undecided payment to a person survives a reload, only the ledger gives an undecided
+  send up and never the phone's clock, and what became of an earlier send is not shown as the answer to
+  another request. A cash-out goes back to one that is undecided, also from a second tab.
 - **A claim that paid is told as paid.** The escrow refuses a claim it has paid, so the same repeat read "we
   couldn't finish", and over a group link's last share "someone took the last share". The sponsor remembers
-  for a day which transaction a claim went out in, and the page looks at the new account first.
+  for a day which transactions a claim went out in and answers with the one that paid, and the page looks at
+  the new account first. That account has to hold what the link pays: a speck of dust proves nothing.
 - **A request that works once is given its answer again.** A name that was taken, a backup that was stored and
-  a transfer that was minted were refused when the browser asked twice: "that code is wrong or has expired".
+  a transfer that was minted were refused when the browser asked twice: "that code is wrong or has expired". A
+  copy that comes while the first is still being worked on waits for its answer.
 - **A copy of somebody's transaction costs them nothing.** A transaction on the ledger is public, and the
   network answers a copy of it with the first one's success, so each copy took another of its sender's
   places. The day's ways out are now counted by transaction, and every signed transaction is remembered for
