@@ -53,7 +53,7 @@
   "apps/web test:claimmeta": 65,
   "apps/web test:claimledger": 143,
   "apps/web test:claimhome": 206,
-  "apps/web test:pilotaccess": 241,
+  "apps/web test:pilotaccess": 243,
   "apps/web test:linkreturn": 90,
   "apps/web test:base-landing": 101,
   "apps/web test:safety": 181,

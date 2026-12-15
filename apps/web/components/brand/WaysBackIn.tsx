@@ -117,23 +117,33 @@ export function WaysBackIn() {
    * and the card says so in its own sentence. The errand only turns into an error when somebody
    * taps something it stops.
    */
-  const refreshLinks = useCallback(async () => {
-    if (!account) return;
+  const refreshLinks = useCallback(async (): Promise<Provider[] | null> => {
+    if (!account) return null;
     let signer: Signer;
     try {
       signer = await getSigner({ movesMoney: false }); // a signed proof, not a money movement
     } catch (e) {
       setSealed(sealedBy(e, account.phase));
       setLinked(null);
-      return;
+      return null;
     }
     setSealed(null);
-    try {
-      setLinked((await listLinks(signer)).map((l) => l.provider));
-    } catch {
-      setLinked(null);
-    }
+    const now = await listLinks(signer).then((links) => links.map((l) => l.provider), () => null);
+    setLinked(now);
+    return now;
   }, [account, getSigner]);
+
+  /**
+   * A refusal, unless it is already as the person asked: every connect and disconnect works once, so a
+   * first try whose answer was lost makes the second one read "we could not confirm that is yours".
+   */
+  const sayUnless = useCallback(
+    async (done: (now: Provider[]) => boolean, refusal: string): Promise<void> => {
+      const now = await refreshLinks();
+      if (now === null || !done(now)) setError(refusal);
+    },
+    [refreshLinks],
+  );
 
   useEffect(() => {
     void refreshLinks();
@@ -185,7 +195,8 @@ export function WaysBackIn() {
         setNote(`${returned.provider ? PROVIDER_LABEL[returned.provider] : "That"} is connected.`);
         await refreshLinks();
       } catch (e) {
-        if (live) setError((e as Error).message);
+        const provider = returned.provider;
+        if (live) await sayUnless((now) => Boolean(provider && now.includes(provider)), (e as Error).message);
       } finally {
         // Dropped either way, and not gated on `live`: a reload must not retry a ticket that is
         // already gone, whether or not this card is still on screen.
@@ -196,7 +207,7 @@ export function WaysBackIn() {
     return () => {
       live = false;
     };
-  }, [returned, account, accountSigner, refreshLinks]);
+  }, [returned, account, accountSigner, refreshLinks, sayUnless]);
 
   const connectPasskey = useCallback(async () => {
     if (!account) return;
@@ -222,16 +233,16 @@ export function WaysBackIn() {
       await refreshLinks();
     } catch (e) {
       const message = (e as Error).message;
-      setError(
-        /NotAllowed|abort|not allowed/i.test(message)
-          ? "No Face ID for Lumenia on this phone yet. Back your money up with Face ID first, then connect it here."
-          : message,
-      );
+      if (/NotAllowed|abort|not allowed/i.test(message)) {
+        setError("No Face ID for Lumenia on this phone yet. Back your money up with Face ID first, then connect it here.");
+      } else {
+        await sayUnless((now) => now.includes("passkey"), message);
+      }
     } finally {
       prf?.fill(0);
       setBusy(null);
     }
-  }, [account, accountSigner, refreshLinks]);
+  }, [account, accountSigner, refreshLinks, sayUnless]);
 
   const connectEmail = useCallback(async () => {
     if (!account) return;
@@ -251,11 +262,11 @@ export function WaysBackIn() {
       setCode("");
       await refreshLinks();
     } catch (e) {
-      setError((e as Error).message);
+      await sayUnless((now) => now.includes("email"), (e as Error).message);
     } finally {
       setBusy(null);
     }
-  }, [account, accountSigner, email, code, refreshLinks]);
+  }, [account, accountSigner, email, code, refreshLinks, sayUnless]);
 
   const connectOAuth = useCallback(
     async (provider: Provider) => {
@@ -285,12 +296,12 @@ export function WaysBackIn() {
         await detachMine(signer, provider);
         await refreshLinks();
       } catch (e) {
-        setError((e as Error).message);
+        await sayUnless((now) => !now.includes(provider), (e as Error).message);
       } finally {
         setBusy(null);
       }
     },
-    [accountSigner, refreshLinks],
+    [accountSigner, refreshLinks, sayUnless],
   );
 
   if (!account) return null;

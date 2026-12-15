@@ -628,6 +628,17 @@ async function connectReturns(): Promise<void> {
   const { CONNECT_RETURN_TTL_MS, dropConnectReturn, readConnectReturn, takeConnectReturn } = await import("./connect-return");
   const card = code(source("components", "brand", "WaysBackIn.tsx"));
   ok("the card reads the ticket through that module, and puts it in no address of its own", /takeConnectReturn\(\)/.test(card) && !/connected=/.test(card));
+  // Every connect and disconnect works once: the second press after a lost answer is refused over a thing that was done.
+  const handlers = card.slice(card.indexOf("const refreshLinks = useCallback"), card.indexOf("const rows = ORDER"));
+  ok(
+    "no refusal of a connect or a disconnect is shown before the list was read again",
+    (handlers.match(/await sayUnless\(/g) ?? []).length === 4 && /if \(now === null \|\| !done\(now\)\) setError\(refusal\);/.test(handlers) && (handlers.match(/catch \(e\) \{\s*setError\(/g) ?? []).length === 1 && /startConnect\(provider, account\.address\)\);\s*\} catch \(e\) \{\s*setError\(/.test(handlers),
+  );
+  const name = code(source("components", "brand", "HandleCard.tsx"));
+  ok(
+    "nor is one of a name taken or given up: the name this account holds is read first",
+    /const held = await handleOf\(account\.address\)\.catch\(\(\) => null\);\s*if \(held !== null && held === /.test(name) && /const held = await handleOf\(account\.address\)\.catch\(\(\) => name\);\s*if \(held === null\)/.test(name),
+  );
   const ticket = "ab".repeat(24);
   const read = readConnectReturn(`https://app.test/settings#connected=${ticket}&provider=github`);
   ok("the ticket is read from after the #", read?.ticket === ticket && read.provider === "github");
