@@ -14,3 +14,11 @@ ExecStart=%h/repo/ops/monitor/second-watcher/oz-liveness.sh
 TimeoutStartSec=5min
 NoNewPrivileges=yes
 UMask=0077
+# It shares its host: last in line for the processor and the disk, first to go if memory runs out, and
+# never more than this (README.md, "On a host with other services").
+Nice=19
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+MemoryMax=300M
+TasksMax=64
+Environment=TMPDIR=%h/tmp
