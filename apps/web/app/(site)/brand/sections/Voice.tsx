@@ -17,7 +17,7 @@ const LINES = ["Money home, in a link.", "You send. They just tap.", "Nothing to
 const STYLE: Array<[string, string]> = [
   ["Amounts", "$25.00, with both decimals and the sign in front."],
   ["Names", "First names, as their owners write them. \"Ana sent you $25.00.\""],
-  ["Time", "\"2 minutes ago\" for today, \"16 December\" after that."],
+  ["Time", "\"2m ago\", \"3h ago\", \"5d ago\". A date only where the day matters."],
   ["Buttons", "A verb and what it acts on: \"Take $25.00\", \"Copy link\"."],
   ["Bad news", "What happened, whether the money is safe, what to do next. In that order."],
   ["Never", "Exclamation marks, capitals for effect, \"seamless\", \"revolutionary\", a promise we can't show."],

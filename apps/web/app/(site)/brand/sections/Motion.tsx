@@ -25,7 +25,7 @@ export function Motion() {
     <Section
       id="motion"
       title="Things move once, for a reason."
-      lead="A step is taken away, money arrives, a finger lands. Each is one short movement that settles and stops. When a device asks for less motion, the finished picture is simply there."
+      lead="A step is taken away, money arrives, a finger lands. Each is one short movement that settles and stops. Only the messenger keeps breathing. When a device asks for less motion, the finished picture is simply there."
     >
       <ul className="br-demos">
         <Demo title="Take away" note="The line is drawn, the word steps back, the link stays. 0.6 seconds each.">
