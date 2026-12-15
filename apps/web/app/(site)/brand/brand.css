@@ -30,15 +30,16 @@
 .br-link svg { display: inline; vertical-align: -2px }
 .br-gap { margin-top: clamp(40px, 4.4vw, 68px) }
 
-/* ---- Controls ---------------------------------------------------------------------------- */
+/* ---- Controls ----------------------------------------------------------------------------
+   What changes under a pointer asks for one: on a touch screen a tapped button would stay lit. */
 .br-btn {
   display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 22px; border-radius: 14px;
   background: var(--pw-accent); color: var(--pw-on-accent); font-size: 16px; font-weight: 600; white-space: nowrap; text-decoration: none; transition: background .18s;
 }
-.br-btn:hover { background: var(--pw-accent-hover) }
+@media (hover: hover) { .br-btn:hover { background: var(--pw-accent-hover) } }
 .br-btn small { color: inherit; font-weight: 500 }
 .br-btn-quiet { background: none; color: var(--pw-ink); box-shadow: inset 0 0 0 1px var(--pw-line) }
-.br-btn-quiet:hover { background: var(--pw-surface) }
+@media (hover: hover) { .br-btn-quiet:hover { background: var(--pw-surface) } }
 .br-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: clamp(22px, 2.4vw, 34px) }
 .br-chips { display: flex; flex-wrap: wrap; gap: 8px }
 .br-chip {
@@ -46,13 +47,13 @@
   background: var(--pw-accent-soft); color: var(--pw-ink); font-size: 13.5px; font-weight: 600; text-decoration: none; transition: background .18s, color .18s;
 }
 .br-chip svg { color: var(--pw-accent); transition: color .18s }
-.br-chip:hover { background: var(--pw-accent); color: var(--pw-on-accent) }
-.br-chip:hover svg { color: inherit }
+@media (hover: hover) { .br-chip:hover { background: var(--pw-accent); color: var(--pw-on-accent) } }
+@media (hover: hover) { .br-chip:hover svg { color: inherit } }
 .br-switch { display: inline-flex; flex-wrap: wrap; flex: none; padding: 4px; border-radius: 12px; background: var(--pw-surface); box-shadow: inset 0 0 0 1px var(--pw-line) }
 .br-switch label { position: relative; cursor: pointer }
 .br-switch input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0 }
 .br-switch span { display: block; padding: 8px 14px; border-radius: 9px; font-size: 14px; font-weight: 600; line-height: 1.2; color: var(--pw-muted); transition: background .18s, color .18s }
-.br-switch label:hover span { color: var(--pw-ink) }
+@media (hover: hover) { .br-switch label:hover span { color: var(--pw-ink) } }
 .br-switch input:checked + span { background: var(--pw-accent); color: var(--pw-on-accent) }
 .br-switch input:focus-visible + span { outline: 2px solid var(--pw-accent); outline-offset: 2px }
 @media (forced-colors: active) { .br-switch input:checked + span { outline: 2px solid Highlight; outline-offset: -2px } } /* a contrast theme drops the fill */
@@ -69,7 +70,7 @@
 @media (hover: none) { .br-get span { right: 8px; bottom: 8px; opacity: 1; transform: none; gap: 0; padding: 8px; font-size: 0 } }
 .br-copied { font-size: 13px; font-weight: 600 }
 .br-copy { margin-top: auto; align-self: flex-start; min-height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--pw-accent-soft); color: var(--pw-ink); font: inherit; cursor: pointer; transition: background .18s, color .18s }
-.br-copy:hover { background: var(--pw-accent); color: var(--pw-on-accent) }
+@media (hover: hover) { .br-copy:hover { background: var(--pw-accent); color: var(--pw-on-accent) } }
 
 /* ---- The opening ------------------------------------------------------------------------- */
 .br-open {
@@ -397,8 +398,8 @@
 .br-lines { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px } /* four full rows of twenty-eight */
 .br-lines button { display: grid; justify-items: center; gap: 12px; width: 100%; padding: 22px 6px 14px; border: 0; border-radius: 14px; background: var(--pw-surface); box-shadow: inset 0 0 0 1px var(--pw-line); color: var(--pw-ink); font: inherit; font-size: 13px; cursor: pointer; transition: background .18s, color .18s }
 .br-lines button span { color: var(--pw-muted); transition: color .18s }
-.br-lines button:hover { background: var(--pw-accent); color: var(--pw-on-accent) }
-.br-lines button:hover span { color: inherit }
+@media (hover: hover) { .br-lines button:hover { background: var(--pw-accent); color: var(--pw-on-accent) } }
+@media (hover: hover) { .br-lines button:hover span { color: inherit } }
 .br-lines + .br-two { margin-top: clamp(36px, 4vw, 60px) }
 .br-keylines { display: block; height: 108px; max-width: 100%; margin-bottom: 22px }
 .br-kl-grid { stroke: color-mix(in srgb, var(--pw-accent) 22%, transparent); stroke-width: .8 }
@@ -455,7 +456,7 @@
 .br-demo-take p { position: relative; margin: 0; display: grid; place-items: center; font-family: "Sentient", "Sentient Fallback", Georgia, serif; font-weight: 600; letter-spacing: -.02em; font-size: clamp(28px, 2.9vw, 46px); line-height: 1.1 }
 .br-demo-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px }
 .br-again { border: 0; background: var(--pw-accent-soft); color: var(--pw-ink); font: inherit; font-size: 13.5px; font-weight: 600; padding: 8px 13px; border-radius: 10px; cursor: pointer; transition: background .18s, color .18s }
-.br-again:hover { background: var(--pw-accent); color: var(--pw-on-accent) }
+@media (hover: hover) { .br-again:hover { background: var(--pw-accent); color: var(--pw-on-accent) } }
 .br-m-away > span { grid-area: 1 / 1; white-space: nowrap }
 .br-m-old { position: relative; opacity: 0 }
 .br-m-old::after { content: ""; position: absolute; left: -.06em; right: -.06em; top: 56%; height: 3px; border-radius: 2px; background: #6e5fce; transform-origin: left }
@@ -492,7 +493,7 @@
 .br-loops video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover }
 .br-curves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap) }
 .br-curve { position: relative; display: grid; grid-template-columns: 84px 1fr; gap: 2px 20px; align-content: center; width: 100%; padding: 20px; border: 0; border-radius: 16px; background: var(--pw-surface); box-shadow: inset 0 0 0 1px var(--pw-line); color: var(--pw-ink); font: inherit; text-align: left; cursor: pointer; transition: box-shadow .18s }
-.br-curve:hover { box-shadow: inset 0 0 0 2px var(--pw-accent) }
+@media (hover: hover) { .br-curve:hover { box-shadow: inset 0 0 0 2px var(--pw-accent) } }
 .br-curve svg { grid-row: 1 / 4; width: 84px; height: 84px; overflow: visible }
 .br-curve-box { stroke: var(--pw-line); stroke-width: 2 } .br-curve-line { stroke: var(--pw-accent); stroke-width: 4; stroke-linecap: round }
 .br-curve b { align-self: end; font-size: 16px; font-weight: 600 }
@@ -518,9 +519,9 @@
 .br-style dd { margin-top: 5px; font-size: 15px; line-height: 1.55; color: var(--pw-muted) }
 .br-lines-we-use { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 .br-line { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; width: 100%; height: 100%; padding: 18px 20px; border: 0; border-radius: 14px; background: var(--pw-surface); box-shadow: inset 0 0 0 1px var(--pw-line); color: var(--pw-ink); font: 600 21px/1.2 "Sentient", "Sentient Fallback", Georgia, serif; letter-spacing: -.014em; text-align: left; cursor: pointer; transition: background .18s, color .18s }
-.br-line:hover { background: var(--pw-accent); color: var(--pw-on-accent) }
+@media (hover: hover) { .br-line:hover { background: var(--pw-accent); color: var(--pw-on-accent) } }
 .br-line .br-copied { font-family: "Switzer", "Switzer Fallback", system-ui, sans-serif; letter-spacing: 0; color: var(--pw-accent) }
-.br-line:hover .br-copied { color: inherit }
+@media (hover: hover) { .br-line:hover .br-copied { color: inherit } }
 @media (max-width: 860px) { .br-style { grid-template-columns: 1fr 1fr } .br-lines-we-use { grid-template-columns: 1fr } }
 @media (max-width: 560px) { .br-style { grid-template-columns: 1fr } .br-words td:first-child { width: 58% } .br-words td:last-child { padding-right: 0 } }
 
