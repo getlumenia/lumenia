@@ -580,7 +580,10 @@
 /* Nothing scrolls into view there, so nothing may wait for it. */
 @media print {
   .br .rv, .br .br-keep { opacity: 1 !important; transform: none !important; transition: none !important }
-  .br-rail, .br-get, .br-copied { display: none !important }
+  .br-away s::after { transform: none !important } /* without its line, the list reads as things you need */
+  .br-demo-stage *, .br-demo-stage *::after { animation: none !important } /* the last picture of each */
+  .br-rail, .br-get, .br-copy, .br-again, .br-copied { display: none !important }
+  :root:has(.br) header.site-theme { position: static } /* a fixed menu is printed again on every sheet */
   .br-body { display: block }
   .br-phones > ul { flex-wrap: wrap; overflow: visible; mask-image: none; -webkit-mask-image: none }
 }
