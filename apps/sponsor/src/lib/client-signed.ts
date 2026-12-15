@@ -11,7 +11,7 @@
  * It asks for the account's OWN key, not for any of its signers. Every Lumenia client signs with it
  * (the website refuses a connected wallet that signs with another, apps/web/lib/
  * wallets-kit-envelope.ts), and reading an account's signers would be a ledger read per request.
- * /cctp-burn holds its own, stricter form: exactly one signature (lib/cctp-outbound.ts, rule 2).
+ * /cctp-burn asks for more on top of it: exactly one signature (lib/cctp-outbound.ts, rule 2).
  */
 import { Buffer } from "node:buffer";
 import { Keypair, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
@@ -47,7 +47,12 @@ export function refuseUnsigned(tx: Transaction, account: string, now = Date.now(
  * would lie under the owner's hash, and the owner's first post would be taken for a copy.
  */
 export function refuseUnsignedEnvelope(envelope: string, networkPassphrase: string, account: string): Transaction {
-  const tx = TransactionBuilder.fromXDR(envelope, networkPassphrase);
+  let tx: ReturnType<typeof TransactionBuilder.fromXDR>;
+  try {
+    tx = TransactionBuilder.fromXDR(envelope, networkPassphrase);
+  } catch {
+    throw new PublicRefusal("that transaction does not parse");
+  }
   if (!(tx instanceof Transaction)) throw new PublicRefusal("send the signed transaction itself, not a fee bump");
   if (tx.source !== account) throw new PublicRefusal(NOT_ITS_OWN);
   refuseUnsigned(tx, account);

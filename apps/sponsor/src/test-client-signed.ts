@@ -304,6 +304,7 @@ function onMainnetPilot(extra: Record<string, string> = {}): void {
     LUMENDROP_CONTRACT: ESCROW,
     RATE_CAP: "1000",
     ACCOUNT_RATE_CAP: "1000",
+    CCTP_BURN_ENABLED: "1",
     ...extra,
   });
   resetServiceCache();
@@ -326,7 +327,7 @@ async function postBody(path: string, sent: string, from = `10.1.${(callers >> 8
 /** `tx` as each signed route is sent it, every field of every one of them, all naming `wallet`. */
 async function post(path: string, tx: Transaction, from?: string): Promise<Answer> {
   const me = wallet.publicKey();
-  const fields = { senderPublicKey: me, recipientPublicKey: me, balanceId: BALANCE_ID, throwawayPublicKey: me, homePublicKey: home, destination: exchange, amount: "1" };
+  const fields = { senderPublicKey: me, recipientPublicKey: me, sourcePublicKey: me, balanceId: BALANCE_ID, throwawayPublicKey: me, homePublicKey: home, destination: exchange, amount: "1" };
   return postBody(path, JSON.stringify({ xdr: tx.toXDR(), ...(path === "/sweep" ? { ...fields, balanceId: undefined } : fields) }), from);
 }
 
@@ -524,7 +525,7 @@ async function lateRepeats(): Promise<void> {
     store.set(`posted:mainnet:${tx.hash().toString("hex")}`, "its first post");
     return tx;
   };
-  const signedRoutes = ["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim"];
+  const signedRoutes = ["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim", "/cctp-burn"];
   const reasons: Array<{ when: string; settings: Record<string, string>; says: (a: Answer) => boolean }> = [
     { when: "while the sponsor is halted", settings: { SPONSOR_HALT: "1" }, says: (a) => a.status === 503 && a.error === "sponsor temporarily halted" },
     { when: "over the limiter", settings: { RATE_CAP: "0" }, says: (a) => a.status === 429 },
@@ -542,11 +543,13 @@ async function lateRepeats(): Promise<void> {
       for (const path of signedRoutes) {
         const tx = marked();
         const repeat = await post(path, tx);
-        if (!(repeat.status === 202 && repeat.error === "submit unconfirmed" && repeat.body.hash === tx.hash().toString("hex"))) wrong.push(`${path} repeat: ${repeat.status} ${repeat.error}`);
+        // A transfer to Base is known to Circle by another hash than the one its sender signed: none is named.
+        const named = path === "/cctp-burn" ? undefined : tx.hash().toString("hex");
+        if (!(repeat.status === 202 && repeat.error === "submit unconfirmed" && repeat.body.hash === named)) wrong.push(`${path} repeat: ${repeat.status} ${repeat.error}`);
         const first = await post(path, fresh());
         if (!says(first)) wrong.push(`${path} first post: ${first.status} ${first.error}`);
       }
-      check(`${when}: on all six routes a repeat is undecided, with its hash, and a first post is refused`, wrong.length === 0, wrong.join(" | "));
+      check(`${when}: on all seven routes a repeat is undecided, with its hash, and a first post is refused`, wrong.length === 0, wrong.join(" | "));
       for (const name of Object.keys(settings)) delete process.env[name];
     }
 
@@ -802,6 +805,20 @@ async function theMark(): Promise<void> {
     const behindWrites = await messageOf(() => postedOnce(tx, "testnet", () => Promise.reject(new Error("counter unavailable"))));
     check("a store that serves reads and refuses writes still tells a copy", /posted here before/.test(behindWrites) && store.get(markKey) === "the first post's", behindWrites);
     failing = null;
+
+    /* Away for the two questions about the mark, back by the time the copy is refused. */
+    let away = 3;
+    const answering = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: { body?: string }) => (away-- > 0 ? new Response("down", { status: 500 }) : answering(input, init as RequestInit))) as typeof fetch;
+    const lateAnswer = await messageOf(() => postedOnce(tx, "testnet", () => Promise.reject(new Error("the escrow says no"))));
+    away = 3;
+    const inWords = await messageOf(() => postedOnce(tx, "testnet", async () => ({ error: "not admitted to the pilot" })));
+    check("a post nobody could place is refused only after the store has been asked again: it was a copy", /posted here before/.test(lateAnswer) && /posted here before/.test(inWords), `${lateAnswer} | ${inWords}`);
+    store.clear();
+    away = 3;
+    const firstAfterAll = await messageOf(() => postedOnce(tx, "testnet", () => Promise.reject(new Error("the escrow says no"))));
+    check("  ...and the refusal stands when no other post left a mark", firstAfterAll === "the escrow says no", firstAfterAll);
+    globalThis.fetch = answering;
 
     losing = "SET";
     check("a mark whose answer was lost is still this post's: the transaction goes on, once", (await run(landed)).kept);

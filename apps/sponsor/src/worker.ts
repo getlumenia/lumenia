@@ -46,7 +46,7 @@ import {
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
-import { postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
+import { PostedBeforeError, postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
 import { answerBefore, keepAnswer, keepsAnswers, mayHideAnswer } from "./lib/same-answer.js";
 import { checkRateLimit, kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
@@ -394,7 +394,7 @@ const GRANT_ROUTES = new Set(["/pilot-approve", "/pilot-reject"]);
 const MAX_BODY_BYTES = 16 * 1024;
 
 /** The routes whose body carries a transaction its own account has signed (`xdr`). */
-const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim"]);
+const SIGNED_ROUTES = new Set(["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim", "/cctp-burn"]);
 
 /**
  * The requests that were the first post of their transaction. What became of one here is its answer,
@@ -431,6 +431,12 @@ async function sentOnce<T>(request: Request, config: SponsorConfig, tx: Transact
 const answerUndecided = (hash?: string): Response => json(202, { error: "submit unconfirmed", ...(hash ? { hash } : {}) });
 
 /**
+ * The same for a copy, by the hash its own account signed. Not for a transfer to Base: Circle knows that
+ * one only by the hash of the sponsor's envelope, so its page is given none and asks the ledger for it.
+ */
+const answerCopy = (path: string, hash: string): Response => answerUndecided(path === "/cctp-burn" ? undefined : hash);
+
+/**
  * How often one address may have a refusal looked at, counted in this isolate's memory. The look is a
  * store read behind posts that cost the store nothing otherwise: one with a field missing, or one that
  * the halt turned away. A browser repeats a post once.
@@ -446,11 +452,12 @@ const mayLook = (request: Request): boolean => !checkRateLimit(clientIp(request)
  * has nothing to ask.
  */
 async function unlessPostedBefore(request: Request, answer: Response): Promise<Response> {
-  if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(new URL(request.url).pathname)) return answer;
+  const path = new URL(request.url).pathname;
+  if (answer.status < 400 || request.method !== "POST" || firstPosts.has(request) || !SIGNED_ROUTES.has(path)) return answer;
   try {
     const { config } = serviceConfigFromEnv();
     const hash = await postedBefore((await readJson(request)).xdr, config.networkPassphrase, config.network, () => mayLook(request));
-    return hash ? answerUndecided(hash) : answer;
+    return hash ? answerCopy(path, hash) : answer;
   } catch {
     return answer; // a body that names no transaction, or a service without its settings
   }
@@ -934,9 +941,10 @@ const handlers = {
           if (rl.limited) return json(429, { error: rl.reason });
           // A plain burn is the Worker's to mint on Base: listed for the sweep as soon as it is sent, so neither a
           // claim screen that closes nor a relay that ends undecided loses it (best effort, a no-op without the minter key).
-          const out = await relayCctpBurnHandler(config, signer, { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey }, {
-            onPlainBurnSent: (hash) => notePlainBurn(config.network, hash),
-          });
+          const burn = { xdr: body.xdr, sourcePublicKey: body.sourcePublicKey };
+          const out = await signedOnce(request, config, burn.xdr, burn.sourcePublicKey, () =>
+            relayCctpBurnHandler(config, signer, burn, { onPlainBurnSent: (hash) => notePlainBurn(config.network, hash) }),
+          );
           // 202 when the transaction is on the network but was not seen to land: accepted, undecided, here is the hash.
           return json(out.confirmed ? 200 : 202, out);
         }
@@ -1864,6 +1872,7 @@ const handlers = {
        * reading is a second payment to an exchange. 202 says what is true: accepted, undecided,
        * here is the hash to settle it against the ledger. The web client already treats 202 and
        * the words "submit unconfirmed" as exactly that. */
+      if (e instanceof PostedBeforeError) return answerCopy(url, e.hash!);
       if (isSubmitUnconfirmed(e)) return answerUndecided((e as { hash?: string }).hash);
       /* The RPC declined to queue a relayed transaction (TRY_AGAIN_LATER): nothing is on the
        * network and the budget was given back. 503 with a public sentence, on every network: the

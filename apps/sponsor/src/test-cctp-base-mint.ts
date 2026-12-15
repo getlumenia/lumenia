@@ -2277,7 +2277,7 @@ section("13. the Worker routes and the cron");
   const src = readFileSync(fileURLToPath(new URL("./worker.ts", import.meta.url)), "utf8");
   check(
     "worker.ts: POST /cctp-burn has a plain burn listed for the sweep as soon as it is sent (test-cctp-outbound.ts says when and which)",
-    /relayCctpBurnHandler\(config, signer, \{ xdr: body\.xdr, sourcePublicKey: body\.sourcePublicKey \}, \{\s*onPlainBurnSent: \(hash\) => notePlainBurn\(config\.network, hash\),\s*\}\)/.test(src),
+    /relayCctpBurnHandler\(config, signer, burn, \{ onPlainBurnSent: \(hash\) => notePlainBurn\(config\.network, hash\) \}\)/.test(src),
   );
   check(
     "worker.ts: the status route answers through withWorkerMint and names its live signer's key, the quote answers with workerMintsAvailable",

@@ -131,7 +131,7 @@ import type { SponsorConfig, StellarNetwork } from "./config.js";
 import type { SponsorSigner } from "./signer.js";
 import { capsFromEnv, PublicRefusal, stroopsToUsdc, USDC_STROOPS } from "./caps.js";
 import { declaredResourceFee, feeBumpBase, payAndSubmit, simErrorHead, type RelayDeps, type RelayRpc } from "./soroban-relay.js";
-import { isSubmitUnconfirmed } from "./stellar.js";
+import { FailedOnLedgerError, isSubmitUnconfirmed } from "./stellar.js";
 import { failoverFetch, failoverRpc, fallbacksFor, registerEndpoints } from "./failover.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { storeFetch } from "./store-fetch.js";
@@ -838,7 +838,7 @@ export async function relayCctpBurnHandler(
     if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
       included = true;
       await budget.releaseAmount!();
-      throw new Error(`${label} tx FAILED`);
+      throw new FailedOnLedgerError(`${label} tx FAILED`);
     }
     const confirmed = got.status === rpc.Api.GetTransactionStatus.SUCCESS;
     const result: CctpBurnResult = {
