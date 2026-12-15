@@ -12,8 +12,8 @@ compatibility_date = "2025-05-01"
 compatibility_flags = ["nodejs_compat"]
 
 # The Worker answers on one address, its own. Cloudflare can give every version ever uploaded an address
-# as well (a "Version URL", <version>-<name>.<account>.workers.dev), where it runs with today's secrets and
-# today's store: with that on, a deploy that repairs something leaves the code without the repair within
+# as well (a "Version URL", <version>-<name>.<account>.workers.dev), where it runs with the secrets it was
+# uploaded with and today's store: with that on, a deploy that repairs something leaves the code without the repair within
 # reach. [env.mainnet] inherits both lines. Check after a deploy that the version before it is gone:
 #   curl -s -o /dev/null -w '%{http_code}\n' https://<old version>-lumenia-sponsor.avakit.workers.dev/health   (404)
 workers_dev = true
@@ -255,6 +255,10 @@ LUMENDROP_OWNER_PIN = "v1 owner=GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6R
 # Same as the testnet block: the team's hashed account ids to keep out of the event counters.
 # Set the team wallet(s) here before the event so seeded sends never read as organic ones.
 EVENTS_EXCLUDE_AIDS = "b8336d21766a3493"
+# The second watcher's canary on real money: two accounts it moves one cent between, twice a day, once the
+# owner has put something in them. Public keys. Being named here gives each a daily budget instead of the
+# pilot's lifetime one, and keeps their transfers out of every usage number (lib/canary-accounts.ts).
+CANARY_ACCOUNTS = "GBIGJN27HJ5XMEV7LHJNP7STCFTD7MGDY7W5HUYGKHZAKLQMIQ2XGKWD,GCRTRFYNOOXTME474YE62ICJMWKP3KR6EPXGTL5ITBTMMVDH735UGTGP"
 # Canary caps — real money. Raise only after an audit and a soak period.
 MAX_DROP_USDC = "5"
 MAX_DAY_USDC = "50"
@@ -301,8 +305,8 @@ SPONSOR_MIN_XLM = "3"
 # spendable at 1.50004 XLM per onboarding = 22 recipients left, so this fires until the top-up.
 SPONSOR_MIN_RECIPIENTS = "25"
 SPONSOR_MIN_TTL_DAYS = "21"
-# State-expiry keeper on mainnet: a DRY RUN until the owner sets a budget. With 0 it simulates the
-# extension at each slot and pages "Escrow state extension needs approval" with the measured cost
+# State-expiry keeper on mainnet: a DRY RUN until the owner sets a budget. With 0, once an entry is due,
+# it simulates the extension and pages "Escrow state extension needs approval" with the measured cost
 # instead of paying (the 2026-09-09 extension was 28.1 XLM for 3M ledgers of code). The per-run cap
 # is the ceiling once a budget is set; the day fee budget above is also weighed before any payment.
 KEEPER_MONTHLY_BUDGET_XLM = "0"
