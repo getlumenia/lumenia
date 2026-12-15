@@ -10,9 +10,9 @@ const MAIL = "hello@getlumenia.com";
 
 const GROUPS: Array<[dir: string, name: string, what: string, anchor: string]> = [
   ["logo", "Logo", "The wordmark in five versions, the small mark, the app icon, the profile picture", "logo"],
-  ["messenger", "The messenger", "Six poses on a clear ground", "messenger"],
+  ["messenger", "The messenger", "Six poses on a transparent background", "messenger"],
   ["colours", "Colours", "CSS variables, design tokens, an Adobe swatch file", "colour"],
-  ["icons", "Icons", "Sixteen clay tiles on a clear ground", "icons"],
+  ["icons", "Icons", "Sixteen clay tiles on a transparent background", "icons"],
   ["pictures", "Pictures", "Eight scenes", "pictures"],
   ["backgrounds", "Grounds", "Paper, periwinkle and night, in three shapes", "pictures"],
   ["screens", "The product", "The app and the extension, by day and after dark", "product"],
@@ -25,7 +25,7 @@ export function Files() {
     <Section id="files" title="Take what you need.">
       <div className="br-kit">
         <div>
-          <p className="br-kit-line">Everything on this page, in one folder.</p>
+          <p className="br-kit-line">Every file on this page, in one folder.</p>
           <p className="br-p">
             {KIT.count} files with plain names, and a short note that says what is what.
           </p>

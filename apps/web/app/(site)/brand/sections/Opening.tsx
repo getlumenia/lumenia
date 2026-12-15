@@ -17,7 +17,7 @@ export function Opening() {
           <h1 className="br-h1">The Lumenia brand</h1>
           <div>
             <p className="br-lead">
-              The logo, the messenger, colours, type, icons, pictures and words, each with the files to use.
+              The logo, the messenger, colours, type, icons, pictures and words, with the files to use.
               For anyone who writes about Lumenia or makes something with it.
             </p>
             <div className="br-actions">
