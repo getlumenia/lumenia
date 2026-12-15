@@ -92,6 +92,8 @@
     "test:signer-health": "tsx src/test-signer-health.ts",
     "test:canary": "tsx src/test-canary.ts",
     "test:mainnet-owner": "tsx src/test-mainnet-owner.ts",
+    "test:oz-follow": "tsx src/test-oz-follow.ts",
+    "oz-follow": "tsx src/cli/oz-follow.ts",
     "canary": "tsx src/cli/canary.ts",
     "heartbeat": "tsx src/cli/heartbeat.ts",
     "cctp-proof": "tsx src/cli/cctp-proof.ts",
