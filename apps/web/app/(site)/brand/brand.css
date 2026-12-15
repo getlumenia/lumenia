@@ -94,14 +94,14 @@
 .br-tile-m .mascot-frame { height: clamp(290px, 31vw, 470px) }
 .br-tile-m .mascot-halo { display: none }
 .br-tile-w a { background: #f5f3ef; box-shadow: inset 0 0 0 1px #e5dfe8; color: #6e5fce }
-.br-tile-w .br-wm { width: min(66%, 400px) }
+.br-tile-w .br-wm { width: min(66%, 400px); margin-bottom: 22px }
 .br-tile-s a { background: linear-gradient(160deg, #e8e3f7, #cfc6f5); align-items: start }
-.br-tile-s img { width: 74%; height: auto; margin-top: 13%; border-radius: clamp(18px, 2.2vw, 34px); box-shadow: 0 0 0 6px #1e1b22, 0 30px 60px -20px rgb(30 27 34 / .5) }
+.br-tile-s img { width: 74%; height: auto; margin-top: 9%; border-radius: clamp(18px, 2.2vw, 34px); box-shadow: 0 0 0 6px #1e1b22, 0 30px 60px -20px rgb(30 27 34 / .5) }
 .br-tile-t a { background: #15121c; color: #b7ace8; box-shadow: inset 0 0 0 1px #2c2536 }
-.br-tile-t b { font: 600 clamp(90px, 10vw, 160px)/.9 "Sentient", "Sentient Fallback", Georgia, serif; letter-spacing: -.04em }
+.br-tile-t b { margin-bottom: 24px; font: 600 clamp(84px, 9.4vw, 150px)/.9 "Sentient", "Sentient Fallback", Georgia, serif; letter-spacing: -.04em }
 .br-tile-t i { font-family: "Switzer", "Switzer Fallback", system-ui, sans-serif; font-style: normal; font-weight: 600; color: #edeaf3 }
 .br-tile-a a { background: #e8e3f7 }
-.br-tile-a img { width: min(58%, 128px); height: auto }
+.br-tile-a img { width: min(54%, 120px); height: auto; margin-bottom: 30px }
 .br-tile-p img { object-fit: cover }
 .br-tile-c a { display: flex; align-items: stretch; justify-content: stretch }
 .br-tile-c a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pw-ink) 11%, transparent) }
@@ -114,7 +114,7 @@
     grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: clamp(104px, 27vw, 210px);
     grid-template-areas: "m m m w w w" "m m m s s s" "m m m s s s" "t t t s s s" "a a a c c c" "p p p p p p" "p p p p p p" "i i i i i i";
   }
-  .br-tile-m .mascot-frame { height: clamp(250px, 66vw, 470px) }
+  .br-tile-m .mascot-frame { height: clamp(150px, 48vw, 410px) }
   .br-tile-s img { width: 78% }
 }
 /* On a phone a label would cover the small tiles, so there it is only read aloud. */
@@ -122,7 +122,8 @@
   :is(.br-tile-w, .br-tile-t, .br-tile-a, .br-tile-c, .br-tile-i) a > span { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
   .br-tile-i a { padding-bottom: 0 }
   .br-tile-i img { width: 17% }
-  .br-tile-a img { width: 40% }
+  .br-tile-a img { width: 40%; margin-bottom: 0 }
+  .br-tile-t b, .br-tile-w .br-wm { margin-bottom: 0 }
   .br-btn { gap: 8px; padding-inline: 16px; font-size: 15.5px }
 }
 
