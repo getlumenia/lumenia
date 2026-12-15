@@ -61,7 +61,7 @@ import {
   type InAppBrowser,
 } from "../../../../lib/webview";
 import { isSeededLink, sendEvent } from "../../../../lib/events";
-import { activeNetwork, resolveNetwork, setActiveNetwork, type NetworkConfig } from "../../../../lib/network";
+import { networkAsItIs, resolveNetwork, setActiveNetwork, type NetworkConfig } from "../../../../lib/network";
 
 const SPONSOR_URL = process.env.NEXT_PUBLIC_SPONSOR_URL ?? "https://lumenia-sponsor.avakit.workers.dev";
 /** The public record of the claim: its transaction, or the account it paid when only that one could say so. */
@@ -422,7 +422,7 @@ export default function V2ClaimButton({
   }
 
   async function claimWith(secret: string) {
-    const before = activeNetwork().id;
+    const asItWas = networkAsItIs();
     setState("claiming");
     setFailure(null);
     setStorageBlocked(false);
@@ -456,13 +456,14 @@ export default function V2ClaimButton({
             save: savePhase1,
             hasHome: async () => (await getHome()) !== null,
           });
-          /* THE APP FOLLOWS THE MONEY FROM HERE, not from the answer. The account just kept exists on this
+          /* THE APP FOLLOWS REAL MONEY FROM HERE, not from the answer. The account just kept exists on this
              link's network alone, and the claim is about to pay it. The answer can be lost (the line dies,
              the page is reloaded or closed), and a phone left reading the practice ledger then showed
              "$0.00" over real dollars, with the switch to real money refused as invite-only. A refusal
-             puts the old network back, further down. */
+             puts everything back, further down. Practice money waits for its answer: a practice claim that
+             comes to nothing must not take a phone away from the real money it holds. */
           keptAccount.current = true;
-          setActiveNetwork(net.id);
+          if (net.isMainnet) setActiveNetwork(net.id);
         },
       });
 
@@ -539,7 +540,7 @@ export default function V2ClaimButton({
       }
       const info = classifyClaimError(e);
       // Refused, and the account was looked at: no money of this link is coming to this phone.
-      if (!moneyMayArrive(info.kind)) setActiveNetwork(before);
+      if (!moneyMayArrive(info.kind)) asItWas();
       // The classifier redacts bearer material; the raw error must never reach a console on this
       // route, because the link secret is one string substitution away from anything built here.
       console.warn("[v2-claim] failed:", info.kind, "—", info.detail);

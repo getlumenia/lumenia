@@ -228,9 +228,30 @@ async function main(): Promise<void> {
     const page = readFileSync(new URL("../app/v2/c/[linkHex]/V2ClaimButton.tsx", import.meta.url), "utf8");
     const at = (s: string, from = 0) => page.indexOf(s, from);
     const ready = at("onAccountReady: async (publicKey, seed) => {");
-    const switched = at("setActiveNetwork(net.id);", ready);
-    ok("the claim page follows the link's network once the key is kept, before the claim is asked for", ready > 0 && at("await keepClaimKey(", ready) < switched && switched < at("if (outcome.kind !== \"claimed\")"));
-    ok("  ...and goes back only when the claim was ruled out", /if \(!moneyMayArrive\(info\.kind\)\) setActiveNetwork\(before\);/.test(page) && at("const before = activeNetwork().id;") < ready);
+    const switched = at("if (net.isMainnet) setActiveNetwork(net.id);", ready);
+    ok("the claim page follows real money once its key is kept, before the claim is asked for, and waits with practice money", ready > 0 && at("await keepClaimKey(", ready) < switched && switched < at("if (outcome.kind !== \"claimed\")"));
+    ok("  ...and puts the phone back as it was only when the claim was ruled out", /if \(!moneyMayArrive\(info\.kind\)\) asItWas\(\);/.test(page) && at("const asItWas = networkAsItIs();") < ready);
+    {
+      const g = globalThis as unknown as { window?: unknown; localStorage: unknown };
+      g.window = { localStorage: g.localStorage };
+      const onPublic = () => network.activeNetwork().id === "public";
+      const { mainnetSwitchBlock } = await import("./pilot-access");
+      const wayBack = () => mainnetSwitchBlock({ to: "public", mainnetApproved: false, pilotState: "none", account: { phase: 1 }, backedUp: false, beenThere: network.wasOnRealMoney() });
+      const back = network.networkAsItIs();
+      network.setActiveNetwork("public");
+      const during = onPublic() && network.wasOnRealMoney();
+      back();
+      ok("a real claim that came to nothing leaves the phone as it found it: practice money, and no mark", during && !onPublic() && !network.wasOnRealMoney() && wayBack() === "invite-only");
+      network.setActiveNetwork("public");
+      network.setActiveNetwork("testnet"); // a practice claim that went fine, later
+      ok("a phone that claimed real money and then practice money can still get back to the first", !onPublic() && network.wasOnRealMoney() && wayBack() === null);
+      storage.clear();
+      storage.set("lumenia.network", "public"); // a phone from before the mark existed
+      network.setActiveNetwork("testnet");
+      ok("  ...also one that was on real money before this version", wayBack() === null);
+      storage.clear();
+      delete g.window;
+    }
     ok("  ...'Check my account' opens on that network when this phone holds the account", /href="\/home"\s*onClick=\{openOnThisNetwork\}/.test(page) && /if \(net && keptAccount\.current\) setActiveNetwork\(net\.id\);/.test(page));
     ok("the receipt names the account when there is no transaction to name", /hash \? `tx\/\$\{hash\}` : `account\/\$\{account\}`/.test(page) && /explorer\(hash, paid,/.test(page));
 
