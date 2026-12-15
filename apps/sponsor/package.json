@@ -91,6 +91,7 @@
     "test:deploy-check": "tsx src/test-deploy-check.ts",
     "test:signer-health": "tsx src/test-signer-health.ts",
     "test:canary": "tsx src/test-canary.ts",
+    "test:mainnet-owner": "tsx src/test-mainnet-owner.ts",
     "canary": "tsx src/cli/canary.ts",
     "heartbeat": "tsx src/cli/heartbeat.ts",
     "cctp-proof": "tsx src/cli/cctp-proof.ts",

@@ -77,5 +77,6 @@
   "apps/sponsor test:reservation": 41,
   "apps/web test:refusedsends": 109,
   "apps/web test:claimlost": 67,
-  "apps/sponsor test:same-answer": 31
+  "apps/sponsor test:same-answer": 31,
+  "apps/sponsor test:mainnet-owner": 29
 }

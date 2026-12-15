@@ -117,6 +117,7 @@ jobs:
           node ops/counted.mjs apps/sponsor test:failover
           node ops/counted.mjs apps/sponsor test:canary
           node ops/counted.mjs apps/sponsor test:owner-watch
+          node ops/counted.mjs apps/sponsor test:mainnet-owner
           node ops/counted.mjs apps/sponsor test:heartbeat-workflow
           node ops/counted.mjs apps/sponsor test:watchdog-offline
           # No promise is kept between two requests outside lib/shared-read.ts (2026-12-14).
