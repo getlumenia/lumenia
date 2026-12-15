@@ -11,9 +11,9 @@
 - Signer seam: `apps/sponsor/src/lib/signer.ts` (`SponsorSigner`, sync or async `sign`).
 - **The account is not the signer** (SOW 2, D3): `SponsorConfig.sponsorAccountId`
   (`lib/config.ts`, env `SPONSOR_ACCOUNT_ID`) is the address that sources operations, pays
-  fee-bumps and owns the sponsored reserves; `signer.publicKey()` is only the key that signs. With
-  no `SPONSOR_ACCOUNT_ID` the two are the same address (the env hot-key shape, which is what both
-  Workers run until the cutover below). In KMS mode `SPONSOR_ACCOUNT_ID` is REQUIRED: without it
+  fee-bumps and owns the sponsored reserves; `signer.publicKey()` is only the key that signs. Both
+  Workers name the account since 2026-12-15 (`wrangler.toml`); until the cutover below it is still the
+  address of the key that signs. With no `SPONSOR_ACCOUNT_ID` the two are the same by definition. In KMS mode `SPONSOR_ACCOUNT_ID` is REQUIRED: without it
   the Worker refuses to start (every route answers 400, `/health` included) rather than fall back
   to the hot secret's address, which stops being right the moment section 2 step 7 deletes that
   secret. `/health` reports `account`, `signer.kind` (`"env"` or `"kms"`) with `signer.publicKey`,
@@ -118,7 +118,8 @@ Steps 2 to 4 run in `apps/sponsor`.
    `KMS_KEY_ID` goes in LAST: it is the switch into KMS mode, and KMS mode refuses to start
    without `SPONSOR_ACCOUNT_ID`.
    a. In `wrangler.toml`, in the block for that network (vars do not inherit across envs):
-      `KMS_REGION = "eu-central-1"` and `SPONSOR_ACCOUNT_ID = "<the existing sponsor address>"`.
+      `KMS_REGION = "eu-central-1"` and `SPONSOR_ACCOUNT_ID = "<the existing sponsor address>"`
+      (the second is there on both networks already).
       Commit, then `npx wrangler deploy --tag <commit>` (testnet) or the same with `--env mainnet`. Still the hot
       key, same account; `/health` now shows `accountSource: "SPONSOR_ACCOUNT_ID"`.
    b. The credentials and the key id, as secrets (add `--env mainnet` for the mainnet Worker):
@@ -315,7 +316,7 @@ each rotation's `SetOptions`, and the drain in step 3.
   2026-10-10, so deploy forward again as soon as the reason is gone.
 - **A replaced version has no address of its own** (`preview_urls = false` in
   `apps/sponsor/wrangler.toml`, live on both networks since 2026-12-15). Until then every version ever
-  uploaded answered at one, with today's secrets and today's store, so a deploy that repaired something
+  uploaded answered at one, with its old secrets and today's store, so a deploy that repaired something
   left the code without the repair within reach. `pnpm -C apps/sponsor deploy-check --network <net>` asks
   for the running version's after each deploy and fails unless the answer is 404; the comment above the
   setting has the command for an older one.

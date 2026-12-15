@@ -33,13 +33,16 @@ downloaded and checked.
 
 ## 2. The tools
 
-- `ops/mainnet-owner.sh` - every mainnet owner step below. Nothing runs without typing `MAINNET`;
+- `ops/mainnet-owner.sh` - every mainnet owner step below. Nothing is sent without typing `MAINNET`;
   each transaction is appended to `evidence/sow3/mainnet-owner.md`. With `OWNER_KEYS="<identity>
   <identity>"` it signs with two stellar CLI identities; without it, it writes the unsigned
   envelope to `evidence/sow3/mainnet-owner/` and stops. With one signature of two, Stellar
   Laboratory's page already says "All required signatures are included" and offers "Submit
   transaction": it does not know that this account needs two.
-  - `sign` (since 2026-12-15) takes the newest envelope through both signatures: the first key signs
+  - `next` (since 2026-12-15) is the one to use on the way to 0.4.0: it reads the ledger, says which of
+    the steps in sections 3 and 4 comes next, and takes it, both signatures included. It can be run
+    again after anything, and it is what to run again when the notice is over.
+  - `sign` takes the newest envelope through both signatures: the first key signs
     here, the text goes to the clipboard, the second key signs in Laboratory, and the script reads the
     result from the clipboard itself, checks it and sends it after `MAINNET` is typed.
   - `check FILE` says what an envelope does, whose signatures it carries, and whether it is ready to

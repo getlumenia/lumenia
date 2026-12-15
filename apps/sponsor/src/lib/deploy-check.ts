@@ -16,7 +16,7 @@
  *   - the return run (the second schedule) has run once after the deploy as well. Cloudflare sets
  *     the schedules after the code, so a refused one leaves new code live without it;
  *   - the version has no address of its own. With Cloudflare's Version URLs on, every version ever
- *     uploaded answers at `<version>-<worker>...` with today's secrets, the one just replaced
+ *     uploaded answers at `<version>-<worker>...` with the secrets it came with, the one just replaced
  *     included (PK-79); asking for the new one's shows whether they are off.
  * The $0.10 claim is the owner's step (real money) and is printed as the next step, not faked.
  */

@@ -7,7 +7,7 @@ to restore the entries. The contract does not extend these two entries itself: i
 calls only touch the per-drop entries, and on mainnet the network minimum (`minPersistentTtl` =
 2,073,600 ledgers) already exceeds the contract's bump, so it is a no-op there. On testnet
 the Worker's keeper does it since 2026-12-11 (section "The keeper extends this on its own"). On mainnet
-it runs since 2026-12-15 with a budget of 0: it would page with the cost and pays nothing, so there the
+the Worker has it since 2026-12-15 with a budget of 0: once an entry is due it pages the cost and pays nothing, so there the
 commands below are still the only way until the owner sets a budget.
 
 There is a **third entry with rent of its own**: the escrow's **USDC balance on the USDC Stellar
@@ -72,7 +72,7 @@ upgrade that is installed after its code archived would fail), and:
 | Network | `KEEPER_MONTHLY_BUDGET_XLM` | `KEEPER_MAX_RUN_XLM` | Meaning |
 |---|---|---|---|
 | testnet | 250 | 250 | pays on its own (157.34 XLM simulated 2026-12-11 for both code entries, the instance and the balance) |
-| mainnet | 0 | 50 | dry run: simulates at every slot and pages with the cost; the owner raises the budget to let it pay |
+| mainnet | 0 | 50 | dry run: once an entry is due it simulates and pages the cost; the owner raises the budget to let it pay |
 
 Each page is mailed at most once per 24 hours for the same thing; a successful extension mails
 "Escrow state extended by the keeper" with the transaction hash. One run at a time (a store lock).
