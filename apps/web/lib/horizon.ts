@@ -437,13 +437,18 @@ export async function loadBalanceClaimer(
  * the primary that lost it is the one most likely to be down. "It did not happen" is read off the
  * ledger time and the account, and those are asked of the primary alone, so the reads
  * never mix a fresh provider's clock with a stale provider's account. With the primary down the
- * answer is "landed", "pending" or "unknown", never "failed". `fetchImpl` and `primaryFetchImpl`
+ * answer is "landed", "pending" or "unknown", and "failed" for one reason only: some provider shows
+ * the transaction that used the number, and it is another one. That too is a record, not an absence.
+ * Without it one refused payment held back every later one for hours, on any connection the primary
+ * was turning away, after the number had long been used. `fetchImpl` and `primaryFetchImpl`
  * exist for the self-tests; one `fetchImpl` alone stands for one provider and answers every read.
  */
 export type SubmitOutcome = "landed" | "failed" | "pending" | "unknown";
 
 /** The reads behind "it did not happen": the primary alone, cooling down or not. */
 const primaryOnlyFetch: typeof fetch = (input, init) => failoverFetch(input, init, { primaryOnly: true });
+/** For the one record that says who used a number, from whichever provider has it. */
+const anyHistoryFetch: typeof fetch = (input, init) => failoverFetch(input, init, { historyFromAny: true });
 
 /** The ledger a new account was created in, read off a sequence number of its early life. */
 function createdInLedger(sequence: string): number | null {
@@ -490,6 +495,7 @@ export async function loadSubmitOutcome(
   const init = { headers: { accept: "application/json" } };
   const fromAny = (path: string) => fetchImpl(`${base}${path}`, init);
   const fromPrimary = (path: string) => primaryFetchImpl(`${base}${path}`, init);
+  const fromAnyHistory = (path: string) => (opts.fetchImpl ?? anyHistoryFetch)(`${base}${path}`, init);
 
   // 1. The primary's newest ledger, first. Without it this can still say "landed" or "pending", never "failed".
   let closedAt: number | null = null;
@@ -521,6 +527,14 @@ export async function loadSubmitOutcome(
     }
   }
 
+  /** Whose transaction used its number: this one, or another one of the same account that took its place. */
+  const byWhoTookIt = async (ask: typeof fromPrimary): Promise<SubmitOutcome> => {
+    const took = await numberTakenBy(ask, check.source, check.sequence).catch(() => null);
+    if (!took) return "unknown";
+    const ours = check.hashes.some((h) => took.hashes.includes(h.toLowerCase()));
+    return ours && took.successful ? "landed" : "failed";
+  };
+
   // 3. The source account's sequence number, from the primary.
   let used: boolean;
   try {
@@ -531,19 +545,17 @@ export async function loadSubmitOutcome(
       if (ledger === null || created === null) return "unknown";
       return ledger >= created + Math.ceil(marginS / 5) ? "landed" : "pending";
     }
-    if (!res.ok) return "unknown";
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const acc = (await res.json()) as { sequence?: unknown };
     used = BigInt(String(acc?.sequence)) >= BigInt(check.sequence);
   } catch {
-    return "unknown";
+    // The primary does not say. Another provider may still show who used the number, and that decides.
+    return check.closesSource ? "unknown" : byWhoTookIt(fromAnyHistory);
   }
   if (used) {
     if (check.closesSource) return "failed";
-    // 4. Its number is gone: this transaction, or another one of the same account that took its place.
-    const took = await numberTakenBy(fromPrimary, check.source, check.sequence).catch(() => null);
-    if (!took) return "unknown";
-    const ours = check.hashes.some((h) => took.hashes.includes(h.toLowerCase()));
-    return ours && took.successful ? "landed" : "failed";
+    // 4. Its number is gone: which transaction used it.
+    return byWhoTookIt(fromPrimary);
   }
   if (check.maxTime > 0 && closedAt !== null && closedAt > check.maxTime + marginS) return "failed";
   return "pending";

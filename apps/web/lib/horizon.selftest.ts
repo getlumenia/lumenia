@@ -341,6 +341,22 @@ async function submitOutcomes(): Promise<void> {
     "a second provider that is behind cannot make it 'failed' either: the primary has the record",
     (await outcome2(horizon({ closedAt: MAX_TIME + 999, tx: { [OUTER]: { status: 200, successful: true } } }), horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "101" } }))) === "landed",
   );
+  {
+    /* The primary turns this connection away (a room behind one Wi-Fi). Who used the number is a record,
+       so whichever provider shows it has answered; what no provider shows stays unknown. */
+    const away = () => horizon({ closedAt: "error", account: "throw" });
+    const used = (o: { inner?: string; ok?: boolean; sequence?: string }) => ({
+      hash: "ee".repeat(32), source_account: SOURCE, source_account_sequence: o.sequence ?? "101", successful: o.ok ?? true,
+      inner_transaction: { hash: o.inner ?? "11".repeat(32) },
+    });
+    ok("the primary away, and a second provider shows that another payment used the number: failed", (await outcome2(horizon({ list: [used({})] }), away())) === "failed");
+    ok("...shows that it was this one: landed, or failed with it", (await outcome2(horizon({ list: [used({ inner: INNER })] }), away())) === "landed" && (await outcome2(horizon({ list: [used({ inner: INNER, ok: false })] }), away())) === "failed");
+    ok("...does not show the number: unknown, however far its own clock and account are", (await outcome2(horizon({ closedAt: MAX_TIME + 999, account: { status: 200, sequence: "300" }, list: [used({ sequence: "300" })] }), away())) === "unknown");
+    const limited = horizon({ closedAt: "error", account: { status: 429 } });
+    ok("...the same when the primary answers 429", (await outcome2(horizon({ list: [used({})] }), limited)) === "failed");
+    const sweepLook = horizon({ list: [used({})] });
+    ok("a sweep is not settled this way: what closes an account is the primary's to say", (await outcome2(sweepLook, away(), { closesSource: true })) === "unknown" && !sweepLook.seen.some((u) => u.includes("/transactions?")));
+  }
   ok(
     "the primary down, the payment on a second provider's ledger: landed (a record is a fact)",
     (await outcome2(horizon({ tx: { [INNER]: { status: 200, successful: true } } }), horizon({ closedAt: "error", account: "throw" }))) === "landed",
