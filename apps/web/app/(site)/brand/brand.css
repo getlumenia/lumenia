@@ -326,7 +326,7 @@
 .br .br-ink:focus-visible { border-radius: 14px }
 .br-palette + .br-two { margin-top: clamp(36px, 4vw, 60px) }
 .br-share { display: flex; margin-top: 16px; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--pw-line) }
-.br-share span { flex: 1 1 0; min-width: 0; padding: 34px 0 10px 12px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums }
+.br-share span { min-width: 0; padding: 34px 0 10px; text-align: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums }
 .br-signals { display: grid; gap: 12px; margin-top: 20px }
 .br-signals li { display: flex; align-items: center; gap: 12px; font-size: 16px; font-variant-numeric: tabular-nums; color: var(--pw-muted) }
 .br-signals b { font-weight: 600; color: var(--pw-ink) }

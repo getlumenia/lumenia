@@ -50,7 +50,7 @@ export function Colour() {
           {SHARE.map((s) => (
             <div key={s.label} className="br-share" role="img" aria-label={`${s.label}: ${s.parts.map(([i, n]) => `${i.name} ${n} percent`).join(", ")}`}>
               {s.parts.map(([ink, n]) => (
-                <span key={ink.name} style={{ flexGrow: n, background: ink.hex, color: swatch(ink).on }}>
+                <span key={ink.name} style={{ flex: `0 0 ${n}%`, background: ink.hex, color: swatch(ink).on }}>
                   {n}%
                 </span>
               ))}
@@ -58,7 +58,7 @@ export function Colour() {
           ))}
         </div>
         <div className="br-card">
-          <h3 className="br-h3">Two signals</h3>
+          <h3 className="br-h3">Signals</h3>
           <p className="br-p">Amber warns, red says that something is wrong; after dark the red is lifted so it can be read. They are never decoration. There is no green: good news is periwinkle with a check.</p>
           <ul className="br-signals">
             {[...SIGNALS, ...NIGHT_SIGNALS].map((s) => (
