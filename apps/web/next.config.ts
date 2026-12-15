@@ -156,11 +156,16 @@ const nextConfig: NextConfig = {
       /* How long a browser may keep the site's own art without asking again. The default is "ask every
          time": a returning visitor sent a question for every picture, and the landing's film is made of
          hundreds. Later entries win over earlier ones for the same header.
-           - Pictures: a day, and then a month in which the old copy shows while a new one is fetched.
+           - Pictures, and the files the brand page hands out: a day, and then a month in which the old copy
+             shows while a new one is fetched.
            - Fonts and the film: for good. Their names never change meaning: a new cut of the film or of
              a font goes in under a NEW name, because a browser that has the old one will not look again. */
       {
         source: "/brand-kit-assets/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=2592000" }],
+      },
+      {
+        source: "/brand/:file+",
         headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=2592000" }],
       },
       {
