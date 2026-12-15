@@ -570,6 +570,12 @@
   .br-files td:nth-child(3), .br-files td:nth-child(4) { display: none }
 }
 
+/* ---- In a contrast theme ------------------------------------------------------------------ */
+/* It gives every box one colour. Here the colours are what is being shown, so these keep theirs. */
+@media (forced-colors: active) {
+  .br :is(.br-ink, .br-share span, .br-signals span, .br-pairs li, .br-tile-c i, .br-ground, .br-back) { forced-color-adjust: none }
+}
+
 /* ---- On paper ---------------------------------------------------------------------------- */
 /* Nothing scrolls into view there, so nothing may wait for it. */
 @media print {
