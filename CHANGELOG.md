@@ -64,9 +64,29 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
   post somebody else's with an unsigned transaction and hold its pilot place, its share of the day and a
   bid from the fee budget. It also never opens an account for one of its own channel accounts, which would
   have locked a reserve of ours.
+- **Real money stays in sight.** A phone moved to real money only when the claim page itself had seen the
+  claim succeed. With the answer lost, or the page closed too early, the app showed $0.00 of practice money
+  over real dollars and refused to switch. It follows the money now, a phone that has been on real money can
+  always go back to it, and "Remove this account" looks on both networks before it wipes a key.
+- **A payment that went through is never called one that did not.** When its connection drops, a browser can
+  post a payment again by itself, two minutes later, and the page sees only the second answer, which was a
+  refusal. The sponsor answers a repeat with the transaction to look up, and the app looks at the ledger
+  before it says that nothing moved. Should such a send land after all, the app takes back what it said and
+  stops the next one. An undecided payment to a person survives a reload.
+- **A claim that paid is told as paid.** The escrow refuses a claim it has paid, so the same repeat read "we
+  couldn't finish", and over a group link's last share "someone took the last share". The sponsor remembers
+  for a day which transaction a claim went out in, and the page looks at the new account first.
+- **A request that works once is given its answer again.** A name that was taken, a backup that was stored and
+  a transfer that was minted were refused when the browser asked twice: "that code is wrong or has expired".
 - **A copy of somebody's transaction costs them nothing.** A transaction on the ledger is public, and the
   network answers a copy of it with the first one's success, so each copy took another of its sender's
-  places. The day's ways out are now counted by transaction, and a send is remembered until it runs out.
+  places. The day's ways out are now counted by transaction, and every signed transaction is remembered for
+  two days, one the ledger failed included.
+- **A limit never keeps what was not used.** Answers lost between the sponsor and its store could use up all
+  five real-money sends of an account that had sent nothing. A place is now taken with a receipt, in one
+  step, and given back by it exactly once.
+- **A transfer to Base whose answer was lost** is found on the ledger and followed, also on a page opened
+  again. It read "your money stays here" over dollars that had left.
 - **Sign-in and backups.** A sign-in ticket is spent once and stays out of addresses and logs. Two first
   backups of one email never overwrite each other, a connected passkey is always bound to its own proof, a
   name is saved only when the store says so, and an approval link opens nothing on the other network.
@@ -78,10 +98,11 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 - **A refusal says what happened and what helps.** One connection's share of the day's new accounts is not
   everybody's, a spent day limit no longer says to try again, an opening whose answer was lost is no longer
   called a failure, and no screen prints the service's raw reply. A halt no longer says that links keep
-  working, and a group link says when an invited account has used its real-money sends.
+  working, a group link says when an invited account has used its real-money sends, a wrong clock is called a
+  wrong clock, and an answer of some machine in between is not taken for the sponsor's.
 - **The link checker knows the links we make today.** It called every link from Send, Group and the
-  extension invalid. It now asks the escrow, names a look-alike address, and never reads the key. A pasted
-  message with two different links gets no answer about either, and is told when one of them is not ours.
+  extension invalid. It now asks the escrow, names a look-alike address, and never reads the key. A message
+  with two different links, or with any address that is not ours to the last letter, gets no "still waiting".
 - **A conversion is settled by its own transaction,** not by any rise in the balance.
 - **The extension.** Forget asks when the backup was never confirmed, a ready link shows under its own money
   only, real money asks for a link password on its own, a take-back needs the transaction it names, and a
@@ -89,7 +110,9 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 - **The texts.** The landing, the guides, the terms, How it works and the store text say who can still
   change the escrow's code. The questions and `/safety` say what happens to a key if the site goes away. The
   privacy page lists three records it had left out.
-- **Smaller ones in the sponsor.** One bad channel key no longer stops every route, opening an account bids
+- **Smaller ones in the sponsor.** A cash-out without the memo its account asks for is refused in words, a
+  problem report is never lost with the store, a counter a browser sends twice is counted once, a refused
+  sign-up leaves no address behind, one bad channel key no longer stops every route, opening an account bids
   the headroom the other routes have, two practice payments that collide are both made, a mint on Base is
   written off only when every endpoint says so, and another wallet's page can read our federation server.
 
