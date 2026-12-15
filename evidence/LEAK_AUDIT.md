@@ -25,9 +25,10 @@ getlumenia.com that morning); row 11 holds on both Workers since their deploys o
 tagged `215cfb2`); before that, a refused relay simulation, payout or sweep on mainnet could log a full address or an amount.
 After the web deploy of `c961c69` on 2026-10-10 the private-link preview check passed against
 getlumenia.com again: the preview bots saw no amount and no name, and the page showed $0.20 read
-from the ledger. Both Workers run the sponsor code of `c961c69` since that day: the mainnet Worker
-as version `dd9408b4` (tagged `c961c69`), the testnet Worker as version `b7876a09` (tagged
-`e4f57db`, whose sponsor code is the same).
+from the ledger. Both Workers ran the sponsor code of `c961c69` from that day on: the mainnet Worker
+as version `dd9408b4` (tagged `c961c69`) until 2026-12-15, the testnet Worker as version `b7876a09`
+(tagged `e4f57db`, whose sponsor code is the same) until 2026-11-10. What runs now:
+[sow3/README.md](sow3/README.md).
 
 What this audit does not claim: the public ledger is public. Every deposit shows the sender's account,
 the amount and the time; every claim shows the account that received it. D2 changes what the link, the
