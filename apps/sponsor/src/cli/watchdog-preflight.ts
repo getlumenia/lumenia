@@ -7,9 +7,9 @@
  *
  * READ-ONLY. Store, mail and signer settings are taken out of the environment first and the run is
  * made without `autoHalt` and `heartbeat`, so it writes no halt, no cursor and no stamp, sends no
- * mail and signs nothing. What lives in the store (the fee counter, the parked returns, the channel
- * list) therefore reads as empty, and "cannot deliver alerts" is not counted: the mail settings are
- * Worker secrets, which /health reports.
+ * mail and signs nothing. What lives in the store (the fee counter, the parked returns) or in a Worker
+ * secret (the channel accounts, the mail settings) therefore reads as empty, and "cannot deliver alerts"
+ * is not counted: /health reports the mail settings.
  *
  * Exit 0: every check completed and nothing would page or halt. Exit 1 otherwise.
  */
