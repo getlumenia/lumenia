@@ -15,7 +15,7 @@
  */
 import { ipBucket, kvConfigFromEnv } from "./rate-limit.js";
 import { PublicRefusal } from "./caps.js";
-import { postResend, takeMailSlot } from "./mail-budget.js";
+import { postResend, REPLY_TO, takeMailSlot } from "./mail-budget.js";
 import { storeFetch } from "./store-fetch.js";
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -216,6 +216,7 @@ async function sendCodeEmail(email: string, code: string, purpose: OtpPurpose): 
     {
       from: process.env.RESEND_FROM ?? "Lumenia <onboarding@resend.dev>",
       to: [email],
+      reply_to: REPLY_TO,
       subject: `Your Lumenia code: ${code}`,
       html,
       text: `${lines.first} ${code}\n\n${lines.expiry}\n`,

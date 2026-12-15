@@ -41,7 +41,7 @@ import {
   type PilotSource,
   type PilotState,
 } from "./pilot.js";
-import { postResend, reserveMail } from "./mail-budget.js";
+import { postResend, REPLY_TO, reserveMail } from "./mail-budget.js";
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -565,6 +565,7 @@ export async function notifyPilotApproved(pubkey: string, email: string): Promis
     body: JSON.stringify({
       from: process.env.RESEND_FROM ?? "Lumenia <onboarding@resend.dev>",
       to: [clean],
+      reply_to: REPLY_TO,
       subject: "You're in: Lumenia is ready for real money",
       text: `You're approved for real money.\n\n${paragraphs.join("\n\n")}\n\nSwitch to real money: ${switchUrl}\n\nLumenia\n`,
       html,
@@ -623,6 +624,7 @@ export async function notifyPilotRejected(pubkey: string, email: string): Promis
     body: JSON.stringify({
       from: process.env.RESEND_FROM ?? "Lumenia <onboarding@resend.dev>",
       to: [clean],
+      reply_to: REPLY_TO,
       subject: "An update on your Lumenia pilot request",
       text: `Not approved for now.\n\n${forAccount}\n\n${p1}\n\n${p2}\n\n${p3}\n\nOpen practice mode: ${homeUrl}\n\nLumenia\n`,
       html,
