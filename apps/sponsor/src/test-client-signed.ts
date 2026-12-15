@@ -790,6 +790,12 @@ async function theMark(): Promise<void> {
 
     failing = "SET";
     check("a store that does not take the mark lets the transaction through: its places refuse where they must", (await postedOnce(tx, "testnet", async () => "ran")) === "ran");
+    /* The same store with the first post's mark in it: reads are served and writes refused (a replica before
+       its promotion, a database over its size). One refused write used to hide the read beside it. */
+    store.clear();
+    store.set(markKey, "the first post's");
+    const behindWrites = await messageOf(() => postedOnce(tx, "testnet", () => Promise.reject(new Error("counter unavailable"))));
+    check("a store that serves reads and refuses writes still tells a copy", /posted here before/.test(behindWrites) && store.get(markKey) === "the first post's", behindWrites);
     failing = null;
 
     losing = "SET";

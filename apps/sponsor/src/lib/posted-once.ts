@@ -25,13 +25,14 @@
  * included and failed keeps its mark: it can never land, and each copy of it was one more submission
  * with a bid of its own, until the day's fee budget refused somebody else's cash-out. A store that
  * cannot be read lets a transaction through: the places themselves refuse there, on mainnet, and a way
- * out is never closed by a store.
+ * out is never closed by a store. But then nobody knows whether this is a first post, so when it is
+ * refused the store is asked once more before the refusal goes out.
  */
 import { TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import { PublicRefusal } from "./caps.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { SubmitUnconfirmedError, isFailedOnLedger, isSubmitUnconfirmed } from "./stellar.js";
-import { storeCommand, storeCommands, takeBackInStore, type StoreConn } from "./store-command.js";
+import { storeCommand, takeBackInStore, type StoreConn } from "./store-command.js";
 
 const STORE = "posted-transaction store";
 /** Two days: longer than a device keeps a request it could not finish. Our own clients' transactions end within three minutes. */
@@ -55,23 +56,39 @@ const FORGET = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call(
 
 const markKey = (network: string, hash: string): string => `posted:${network}:${hash}`;
 
+/** Whose post this is, by the mark: the first one, a copy of an earlier one, or nobody can say. */
+type Post = "first" | "copy" | "unknown";
+
+async function whose(kv: StoreConn, key: string, value: string): Promise<Post> {
+  const held = await storeCommand(kv, ["GET", key], STORE).catch(() => null);
+  return held === null ? "unknown" : held === value ? "first" : "copy";
+}
+
 /**
- * Leave the mark. False only when it is certain that another post left one before.
+ * Leave the mark, and say whose post this is.
  *
  * A lost answer does not say whether the mark was left, so it is left once more, and what is there
  * after that says whose it is. Only that read is believed, never the second SET's own answer: when the
  * first one was slow and not lost, it may arrive just before the second, which then finds a mark there
- * and would call this post a copy of itself.
+ * and would call this post a copy of itself. The read is a request of its own, because a store can
+ * serve reads and refuse writes, and one refused command in a request hides the others' answers.
  */
-async function mark(kv: StoreConn, key: string, value: string): Promise<boolean> {
+async function mark(kv: StoreConn, key: string, value: string): Promise<Post> {
   const leave = ["SET", key, value, "NX", "EX", REMEMBER_SECONDS];
   try {
-    return (await storeCommand(kv, leave, STORE)) === "OK";
+    return (await storeCommand(kv, leave, STORE)) === "OK" ? "first" : "copy";
   } catch (e) {
     console.warn(`[posted-once] the mark was not answered: ${(e as Error).message}`);
   }
-  const held = await storeCommands(kv, [leave, ["GET", key]], STORE).then((answers) => answers[1], () => null);
-  return held === null || held === value;
+  await storeCommand(kv, leave, STORE).catch(() => null);
+  return whose(kv, key, value);
+}
+
+/** A copy of a transaction that was posted here before: undecided, by the hash its own account signed. */
+export class PostedBeforeError extends SubmitUnconfirmedError {
+  constructor(hash: string) {
+    super("this transaction was posted here before", hash);
+  }
 }
 
 export async function postedOnce<T>(tx: Transaction, network: string, run: () => Promise<T>): Promise<T> {
@@ -80,18 +97,24 @@ export async function postedOnce<T>(tx: Transaction, network: string, run: () =>
   const hash = tx.hash().toString("hex");
   const key = markKey(network, hash);
   const value = crypto.randomUUID();
-  if (!(await mark(kv, key, value))) throw new SubmitUnconfirmedError("this transaction was posted here before", hash);
+  const post = await mark(kv, key, value);
+  if (post === "copy") throw new PostedBeforeError(hash);
 
-  const forget = () => takeBackInStore(kv, ["EVAL", FORGET, 1, key, value], STORE);
+  /** Nothing was submitted: the mark goes, and the transaction can be posted again. */
+  const refused = async () => {
+    if (post === "unknown" && (await whose(kv, key, value)) === "copy") throw new PostedBeforeError(hash);
+    await takeBackInStore(kv, ["EVAL", FORGET, 1, key, value], STORE);
+  };
+  let out: T;
   try {
-    const out = await run();
-    // An answer with an `error` in it is a refusal from before anything was submitted.
-    if (out && typeof out === "object" && "error" in out) await forget();
-    return out;
+    out = await run();
   } catch (e) {
-    if (!isSubmitUnconfirmed(e) && !isFailedOnLedger(e)) await forget();
+    if (!isSubmitUnconfirmed(e) && !isFailedOnLedger(e)) await refused();
     throw e;
   }
+  // An answer with an `error` in it is a refusal from before anything was submitted.
+  if (out && typeof out === "object" && "error" in out) await refused();
+  return out;
 }
 
 /**
