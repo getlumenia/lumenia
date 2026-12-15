@@ -1,0 +1,445 @@
+{
+ "backgrounds/lumenia-background-night-square.jpg": {
+  "bytes": 14298,
+  "width": 1080,
+  "height": 1080
+ },
+ "backgrounds/lumenia-background-night-tall.jpg": {
+  "bytes": 22878,
+  "width": 1080,
+  "height": 1920
+ },
+ "backgrounds/lumenia-background-night-wide.jpg": {
+  "bytes": 33229,
+  "width": 2560,
+  "height": 1440
+ },
+ "backgrounds/lumenia-background-paper-square.jpg": {
+  "bytes": 11419,
+  "width": 1080,
+  "height": 1080
+ },
+ "backgrounds/lumenia-background-paper-tall.jpg": {
+  "bytes": 18986,
+  "width": 1080,
+  "height": 1920
+ },
+ "backgrounds/lumenia-background-paper-wide.jpg": {
+  "bytes": 30115,
+  "width": 2560,
+  "height": 1440
+ },
+ "backgrounds/lumenia-background-periwinkle-square.jpg": {
+  "bytes": 14538,
+  "width": 1080,
+  "height": 1080
+ },
+ "backgrounds/lumenia-background-periwinkle-tall.jpg": {
+  "bytes": 23281,
+  "width": 1080,
+  "height": 1920
+ },
+ "backgrounds/lumenia-background-periwinkle-wide.jpg": {
+  "bytes": 33651,
+  "width": 2560,
+  "height": 1440
+ },
+ "colours/lumenia-colours.ase": {
+  "bytes": 1674
+ },
+ "colours/lumenia-colours.css": {
+  "bytes": 860
+ },
+ "colours/lumenia-colours.json": {
+  "bytes": 3135
+ },
+ "icons/lumenia-icon-activity.png": {
+  "bytes": 53925,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-alerts.png": {
+  "bytes": 52797,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-arrived.png": {
+  "bytes": 48624,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-ask.png": {
+  "bytes": 41811,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-face-id.png": {
+  "bytes": 55223,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-home.png": {
+  "bytes": 52920,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-key.png": {
+  "bytes": 44061,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-link.png": {
+  "bytes": 49780,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-messages.png": {
+  "bytes": 50101,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-people.png": {
+  "bytes": 53362,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-receive.png": {
+  "bytes": 46609,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-send.png": {
+  "bytes": 46722,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-settings.png": {
+  "bytes": 55957,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-seven-days.png": {
+  "bytes": 48976,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-split.png": {
+  "bytes": 54250,
+  "width": 164,
+  "height": 164
+ },
+ "icons/lumenia-icon-you.png": {
+  "bytes": 57442,
+  "width": 164,
+  "height": 164
+ },
+ "logo/lumenia-app-icon-1024.png": {
+  "bytes": 501239,
+  "width": 1024,
+  "height": 1024
+ },
+ "logo/lumenia-app-icon-512.png": {
+  "bytes": 205649,
+  "width": 512,
+  "height": 512
+ },
+ "logo/lumenia-app-icon-rounded-1024.png": {
+  "bytes": 507078,
+  "width": 1024,
+  "height": 1024
+ },
+ "logo/lumenia-profile-picture-800.png": {
+  "bytes": 308135,
+  "width": 800,
+  "height": 800
+ },
+ "logo/lumenia-small-mark-1024.png": {
+  "bytes": 199795,
+  "width": 1024,
+  "height": 1024
+ },
+ "logo/lumenia-wordmark-on-dark-1024.png": {
+  "bytes": 47770,
+  "width": 1024,
+  "height": 286
+ },
+ "logo/lumenia-wordmark-on-dark-4096.png": {
+  "bytes": 417064,
+  "width": 4096,
+  "height": 1145
+ },
+ "logo/lumenia-wordmark-on-dark.svg": {
+  "bytes": 7161,
+  "width": 1391,
+  "height": 389
+ },
+ "logo/lumenia-wordmark-on-light-1024.png": {
+  "bytes": 47994,
+  "width": 1024,
+  "height": 286
+ },
+ "logo/lumenia-wordmark-on-light-4096.png": {
+  "bytes": 417980,
+  "width": 4096,
+  "height": 1145
+ },
+ "logo/lumenia-wordmark-on-light.svg": {
+  "bytes": 7161,
+  "width": 1391,
+  "height": 389
+ },
+ "logo/lumenia-wordmark-on-periwinkle-1024.png": {
+  "bytes": 46834,
+  "width": 1024,
+  "height": 286
+ },
+ "logo/lumenia-wordmark-on-periwinkle-4096.png": {
+  "bytes": 413052,
+  "width": 4096,
+  "height": 1145
+ },
+ "logo/lumenia-wordmark-on-periwinkle.svg": {
+  "bytes": 7097,
+  "width": 1391,
+  "height": 389
+ },
+ "logo/lumenia-wordmark-one-colour-ink-1024.png": {
+  "bytes": 22966,
+  "width": 1024,
+  "height": 242
+ },
+ "logo/lumenia-wordmark-one-colour-ink-4096.png": {
+  "bytes": 129657,
+  "width": 4096,
+  "height": 966
+ },
+ "logo/lumenia-wordmark-one-colour-ink.svg": {
+  "bytes": 6725,
+  "width": 1391,
+  "height": 328
+ },
+ "logo/lumenia-wordmark-one-colour-white-1024.png": {
+  "bytes": 18996,
+  "width": 1024,
+  "height": 242
+ },
+ "logo/lumenia-wordmark-one-colour-white-4096.png": {
+  "bytes": 101200,
+  "width": 4096,
+  "height": 966
+ },
+ "logo/lumenia-wordmark-one-colour-white.svg": {
+  "bytes": 6725,
+  "width": 1391,
+  "height": 328
+ },
+ "loops/lumenia-loop-celebration.mp4": {
+  "bytes": 238812
+ },
+ "loops/lumenia-loop-light-arrives.mp4": {
+  "bytes": 210822
+ },
+ "loops/lumenia-loop-tap.mp4": {
+  "bytes": 236582
+ },
+ "messenger/lumenia-messenger-celebrate.png": {
+  "bytes": 269363,
+  "width": 696,
+  "height": 703
+ },
+ "messenger/lumenia-messenger-heart.png": {
+  "bytes": 299408,
+  "width": 526,
+  "height": 712
+ },
+ "messenger/lumenia-messenger-messenger.png": {
+  "bytes": 250718,
+  "width": 563,
+  "height": 708
+ },
+ "messenger/lumenia-messenger-tap.png": {
+  "bytes": 283781,
+  "width": 508,
+  "height": 720
+ },
+ "messenger/lumenia-messenger-thumbs-up.png": {
+  "bytes": 257528,
+  "width": 575,
+  "height": 720
+ },
+ "messenger/lumenia-messenger-wave.png": {
+  "bytes": 224180,
+  "width": 650,
+  "height": 720
+ },
+ "pictures/lumenia-picture-an-open-door.jpg": {
+  "bytes": 194551,
+  "width": 1200,
+  "height": 896
+ },
+ "pictures/lumenia-picture-asking.jpg": {
+  "bytes": 161068,
+  "width": 1200,
+  "height": 896
+ },
+ "pictures/lumenia-picture-celebration.jpg": {
+  "bytes": 56002,
+  "width": 1200,
+  "height": 896
+ },
+ "pictures/lumenia-picture-home.jpg": {
+  "bytes": 205949,
+  "width": 1200,
+  "height": 896
+ },
+ "pictures/lumenia-picture-night-light.jpg": {
+  "bytes": 105304,
+  "width": 1376,
+  "height": 768
+ },
+ "pictures/lumenia-picture-passing-it-on.jpg": {
+  "bytes": 168056,
+  "width": 1200,
+  "height": 896
+ },
+ "pictures/lumenia-picture-ribbons.jpg": {
+  "bytes": 101351,
+  "width": 1200,
+  "height": 896
+ },
+ "pictures/lumenia-picture-the-tap.jpg": {
+  "bytes": 92113,
+  "width": 1200,
+  "height": 896
+ },
+ "screens/lumenia-app-activity-dark.png": {
+  "bytes": 98671,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-activity-light.png": {
+  "bytes": 98003,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-money-for-you-light.png": {
+  "bytes": 56548,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-someone-asks-dark.png": {
+  "bytes": 78656,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-someone-asks-light.png": {
+  "bytes": 77458,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-split-dark.png": {
+  "bytes": 113413,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-split-light.png": {
+  "bytes": 115668,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-start-dark.png": {
+  "bytes": 1024224,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-start-light.png": {
+  "bytes": 967688,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-you-are-in-dark.png": {
+  "bytes": 873641,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-app-you-are-in-light.png": {
+  "bytes": 811023,
+  "width": 1170,
+  "height": 2532
+ },
+ "screens/lumenia-extension-send-dark.png": {
+  "bytes": 159392,
+  "width": 1080,
+  "height": 1800
+ },
+ "screens/lumenia-extension-send-light.png": {
+  "bytes": 156071,
+  "width": 1080,
+  "height": 1800
+ },
+ "social/lumenia-cover-night.jpg": {
+  "bytes": 107635,
+  "width": 1920,
+  "height": 1080
+ },
+ "social/lumenia-cover.jpg": {
+  "bytes": 107945,
+  "width": 1920,
+  "height": 1080
+ },
+ "social/lumenia-header.jpg": {
+  "bytes": 102241,
+  "width": 1500,
+  "height": 500
+ },
+ "social/lumenia-link-card-night.jpg": {
+  "bytes": 61131,
+  "width": 1200,
+  "height": 630
+ },
+ "social/lumenia-link-card.jpg": {
+  "bytes": 60931,
+  "width": 1200,
+  "height": 630
+ },
+ "social/lumenia-linkedin-cover.jpg": {
+  "bytes": 46707,
+  "width": 1512,
+  "height": 256
+ },
+ "social/lumenia-portrait-ask.jpg": {
+  "bytes": 93810,
+  "width": 1080,
+  "height": 1350
+ },
+ "social/lumenia-portrait.jpg": {
+  "bytes": 81463,
+  "width": 1080,
+  "height": 1350
+ },
+ "social/lumenia-post-periwinkle.jpg": {
+  "bytes": 72529,
+  "width": 1200,
+  "height": 675
+ },
+ "social/lumenia-square.jpg": {
+  "bytes": 81581,
+  "width": 1080,
+  "height": 1080
+ },
+ "social/lumenia-story-periwinkle.jpg": {
+  "bytes": 105474,
+  "width": 1080,
+  "height": 1920
+ },
+ "social/lumenia-story.jpg": {
+  "bytes": 92889,
+  "width": 1080,
+  "height": 1920
+ },
+ "social/lumenia-youtube-banner.jpg": {
+  "bytes": 204480,
+  "width": 2560,
+  "height": 1440
+ }
+}

@@ -49,7 +49,7 @@ export function Footer() {
           />
         </div>
 
-        <nav className="foot-nav">
+        <nav className="foot-nav" aria-label="Footer">
           {COLS.map((c) => (
             <div className="foot-col" key={c.title}>
               <span className="foot-ct">{c.title}</span>
@@ -67,7 +67,7 @@ export function Footer() {
       </div>
 
       <div className="foot-bottom">
-        <span>Your money is never ours. That&rsquo;s the point.</span>
+        <span>Your money is never ours. That&apos;s the point.</span>
       </div>
     </footer>
   );

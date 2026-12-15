@@ -3,8 +3,10 @@
  *
  * The letters take the colour of the text around them, so one drawing serves paper, night and
  * periwinkle grounds; the light on the i is always the same. The shapes are those of
- * public/brand-kit-assets/wordmark-on-light.svg, the file the page hands out.
+ * public/brand/logo/lumenia-wordmark-on-light.svg, the file the page hands out.
  */
+import type { CSSProperties } from "react";
+
 const VIEW_BOX = "342.03 464 1391.41 389.21";
 /** The same box moved to the corner, for the place the drawing is used in. */
 const FRAME = "0 0 1391.41 389.21";
@@ -25,19 +27,19 @@ export function WordmarkArt() {
     // Zero size and not display:none: a gradient inside a hidden svg paints nothing in some browsers.
     <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
       <defs>
-        <radialGradient id="bb-lumen" cx="50%" cy="50%" r="50%">
+        <radialGradient id="br-lumen" cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="#FFF7DE" />
           <stop offset="28%" stopColor="#FDE7B0" stopOpacity="0.8" />
           <stop offset="65%" stopColor="#F9DCA0" stopOpacity="0.3" />
           <stop offset="100%" stopColor="#F9DCA0" stopOpacity="0" />
         </radialGradient>
-        <symbol id="bb-wordmark" viewBox={VIEW_BOX}>
+        <symbol id="br-wordmark" viewBox={VIEW_BOX}>
           <g fill="currentColor" fillRule="evenodd">
             {LETTERS.map((d) => (
               <path key={d.slice(0, 24)} d={d} />
             ))}
           </g>
-          <circle cx="1504" cy="556" r="92" fill="url(#bb-lumen)" />
+          <circle cx="1504" cy="556" r="92" fill="url(#br-lumen)" />
           <circle cx="1504" cy="556" r="21" fill="currentColor" />
           <circle cx="1497" cy="549" r="7" fill="#FFF7DE" opacity="0.95" />
         </symbol>
@@ -47,10 +49,10 @@ export function WordmarkArt() {
 }
 
 /** One use of it. Give it a width or a height in CSS; `label` only where nothing else names it. */
-export function Wordmark({ className, label }: { className?: string; label?: string }) {
+export function Wordmark({ className, label, style }: { className?: string; label?: string; style?: CSSProperties }) {
   return (
-    <svg className={className} viewBox={FRAME} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-      <use href="#bb-wordmark" />
+    <svg className={className} style={style} viewBox={FRAME} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      <use href="#br-wordmark" />
     </svg>
   );
 }
@@ -69,9 +71,9 @@ export function ClearSpace({ className, label }: { className?: string; label: st
   const height = LETTERS_HEIGHT + 2 * L;
   return (
     <svg className={className} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
-      <use href="#bb-wordmark" x={L} y={L - LIGHT_ABOVE} width={LETTERS_WIDTH} height={389.21} />
-      <g className="bb-clear-lines" fill="none">
-        <rect className="bb-clear-edge" x="2" y="2" width={width - 4} height={height - 4} rx="14" />
+      <use href="#br-wordmark" x={L} y={L - LIGHT_ABOVE} width={LETTERS_WIDTH} height={389.21} />
+      <g className="br-clear-lines" fill="none">
+        <rect className="br-clear-edge" x="2" y="2" width={width - 4} height={height - 4} rx="14" />
         <rect x={L} y={L} width={LETTERS_WIDTH} height={LETTERS_HEIGHT} />
         <path d={`M${L + 40} 0v${L}M${L + 18} 0h44M${L + 18} ${L}h44`} />
         <path d={`M0 ${2 * L - 40}h${L}M0 ${2 * L - 62}v44M${L} ${2 * L - 62}v44`} />

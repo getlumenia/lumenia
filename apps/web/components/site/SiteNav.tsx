@@ -154,6 +154,7 @@ export function SiteNav() {
       {/* The cell gap tightens below md: the phone row carries wordmark + menu + theme + CTA, which
           does not fit inside a 360px screen at gap-4. */}
       <nav
+        aria-label="Main"
         className="sn relative grid w-full max-w-[clamp(64rem,58vw,90rem)] grid-cols-[1fr_auto] items-center gap-2 px-4 py-2.5 md:grid-cols-[1fr_auto_1fr] md:gap-4"
         data-shown={shown}
       >
