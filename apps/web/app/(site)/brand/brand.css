@@ -489,7 +489,7 @@
 .br-curve i { font-style: normal; font-size: 14px; color: var(--pw-muted) }
 .br-curve .br-copied { position: absolute; right: 14px; top: 12px; opacity: 0; transition: opacity .18s }
 .br-curve:is(:hover, :focus-visible) .br-copied, .br-curve .br-copied[data-said] { opacity: 1 }
-@media (max-width: 1180px) { .br-curves { grid-template-columns: 1fr 1fr } }
+@media (max-width: 1180px) { .br-curves { grid-template-columns: 1fr } }
 @media (max-width: 760px) { .br-demos, .br-curves, .br-loops { grid-template-columns: 1fr } .br-demo-stage { aspect-ratio: 16 / 9 } .br-demo-take p { font-size: 38px } }
 
 /* ---- Voice ------------------------------------------------------------------------------- */
