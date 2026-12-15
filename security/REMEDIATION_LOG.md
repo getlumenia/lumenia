@@ -110,6 +110,11 @@ post-deploy check passed, and its first full watchdog run, at 19:45:17, paged no
 LumenDrop 0.2.0 with nothing proposed, testnet's 0.3.0 with 0.4.0 proposed. Both Workers still sign with an
 environment hot key, and the extension in the stores is still 0.1.5.
 
+Later that evening #82 (21:32:47 UTC, `eceb692`, the address people write to and the one their replies go to)
+and #81 (22:28:31, `8036bba`, this log among it) were merged. The website runs `8036bba`, and the testnet
+Worker since 22:29:14 (version `6b82a096`); its post-deploy check passed. The mainnet Worker stayed at
+`550fe84f`: its next deploy follows the owner's steps on the escrow.
+
 The 87 rows that said "fixed, testnet only" were then read again, each with the code it names. 58 are
 "fixed" now, because what mainnet lacked was the Worker's part, and since that deploy it has it. On mainnet
 they rest on the same code, the deploy check and the watchdog's run; the runs with real requests that the
@@ -151,8 +156,8 @@ Three notes apply to the whole log:
 
 Earlier versions of this log had one word more, "fixed, on the branch" ("fixed, uncommitted" before there
 were commits), for a fix that waited for its merge. Pull request #72 was merged on 2026-12-14 at 18:57 UTC,
-and on 2026-12-15 #76 at 16:45 UTC and #79 and #80 at 19:16 UTC. The commits that close PK-79 to PK-83 are
-newer. They are on the branch that carries this version of the log, and reach `main` together with it.
+and on 2026-12-15 #76 at 16:45 UTC, #79 and #80 at 19:16, and #81 at 22:28, which brought the commits that
+close PK-79 to PK-83.
 
 Severity is each review's own grade. P0 means "must be fixed before more real money is exposed",
 P1 "should be fixed", P2 "tidy-up". The 2026-11-08 and 2026-12-11 reviews used high, medium and
@@ -195,7 +200,7 @@ keeper's budget, and P0-21's pause was rehearsed on testnet alone.
 | P0-12 | 2026-10-20 | P0 | extension | "Forget this account" wiped the link records of accounts switched away from, the only take-back path for their escrowed money. | Scoped to the held account (`416327d`); shipped in extension 0.1.5 (`281d58f`). | fixed |
 | P0-13 | 2026-10-11 | P0 | watchdog | The stolen-key tripwire was a denylist of nine operation types. A funded `create_account`, a call into another contract, a `change_trust` or a liquidity-pool deposit by the sponsor never paged or halted. | An allowlist of sponsor-sourced shapes (`fade065`). | fixed |
 | P0-14 | 2026-10-11 | P0 | watchdog | The governance event names did not match what the OpenZeppelin modules emit, so a hostile ownership transfer started unpaged. | Names read from the vendored OpenZeppelin 0.7.2 source; `upgrade_proposed` pages CRITICAL (`fade065`). A second event inside the cooldown is now mailed too (PK-9). Mainnet's 0.2.0 emits the ownership and pause events. It has no notice period, and the contract publishes no event for an install there: the watchdog sees it as a changed code hash. | fixed |
-| P0-15 | 2026-10-11 | P0 | sponsor, mail | The mail-sending routes had no per-target cap and shared the mail quota with the watchdog's pages, so one client could exhaust it. | Day caps per route, per inbox and in total (`apps/sponsor/src/lib/mail-budget.ts`, `fade065`). **What remains:** each Worker counts its own, 80 a day by default, so one alone stays under the provider's free hundred and the two together do not, when they send with one key. `wrangler.toml` gives each of them 40 since 2026-12-15 (`MAIL_DAY_CAP_TOTAL`); it is in force on a network with that Worker's next deploy. | partly fixed |
+| P0-15 | 2026-10-11 | P0 | sponsor, mail | The mail-sending routes had no per-target cap and shared the mail quota with the watchdog's pages, so one client could exhaust it. | Day caps per route, per inbox and in total (`apps/sponsor/src/lib/mail-budget.ts`, `fade065`). **What remains:** each Worker counts its own, 80 a day by default, so one alone stays under the provider's free hundred and the two together do not, when they send with one key. `wrangler.toml` gives each of them 40 since 2026-12-15 (`MAIL_DAY_CAP_TOTAL`); it is in force on testnet since 22:29 UTC that day, and on mainnet with that Worker's next deploy. | partly fixed |
 | P0-16 | 2026-10-11 | P0 | sponsor, routes | Name lookups (`GET /handle`, `/handle-of`, `/federation`, the OAuth callback) had no limiter and reached the shared store. Exhausting the store fails mainnet's caps and pilot closed, while the halt read fails open. | Metered per IP, with a short cache (`fade065`). | fixed |
 | P0-17 | 2026-10-11 | P0 | name registry | Lookalikes of reserved names (a trailing underscore, a digit for a letter) could be claimed. | Skeleton matching of official and brand words (`apps/sponsor/src/lib/handles.ts`, `fade065`). | fixed |
 | P0-18 | 2026-10-20 | P0 | ops script | The mainnet demo script funded real escrow before the link secret was saved anywhere, and told the operator to overwrite the live sponsor secret. | `apps/sponsor/src/mainnet-demo.ts` (`fade065`). | fixed |

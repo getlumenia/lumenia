@@ -132,7 +132,7 @@ which file.
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `a34fc434` (tag `46afaf4`), deployed 2026-12-15 19:39:46 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (tag `c961c69`), from 2026-10-10 |
+| Sponsor Worker | version `6b82a096` (tag `8036bba`), deployed 2026-12-15 22:29:14 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (tag `c961c69`), from 2026-10-10 |
 | Sponsor signer | environment hot key | environment hot key |
 
 **The mainnet escrow lags this package.** It runs 0.2.0: the code can be changed with no notice, the

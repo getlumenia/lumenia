@@ -104,7 +104,7 @@ Each value below was read from the network or from the Workers' public `/health`
 | Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker (2026-12-15) | version `a34fc434` (tag `46afaf4`), deployed 2026-12-15 19:39:46 UTC; before it `d1409c56` (tag `5972b70`), from 16:50:24 UTC that day | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (commit `c961c69`), from 2026-10-10 13:16:32 UTC |
+| Sponsor Worker (2026-12-15) | version `6b82a096` (tag `8036bba`), deployed 2026-12-15 22:29:14 UTC; before it, that day, `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (commit `c961c69`), from 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
