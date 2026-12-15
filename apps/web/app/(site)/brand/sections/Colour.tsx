@@ -3,7 +3,7 @@ import { brandFile, weight } from "../files";
 import { Chip } from "../parts/Download";
 import { Palette, type Swatch } from "../parts/Palette";
 import { Part, Section } from "../parts/Section";
-import { DAY, NIGHT, SIGNALS, contrast, hsl, rgb, type Ink } from "../palette";
+import { DAY, NIGHT, NIGHT_SIGNALS, SIGNALS, contrast, hsl, rgb, type Ink } from "../palette";
 
 const LIGHT = "#F6F4FD";
 const DARK = "#1E1B22";
@@ -59,9 +59,9 @@ export function Colour() {
         </div>
         <div className="br-card">
           <h3 className="br-h3">Two signals</h3>
-          <p className="br-p">Amber warns, red says that something is wrong. They are never decoration. There is no green: good news is periwinkle with a check.</p>
+          <p className="br-p">Amber warns, red says that something is wrong; after dark the red is lifted so it can be read. They are never decoration. There is no green: good news is periwinkle with a check.</p>
           <ul className="br-signals">
-            {SIGNALS.map((s) => (
+            {[...SIGNALS, ...NIGHT_SIGNALS].map((s) => (
               <li key={s.name}>
                 <span style={{ background: s.hex }} aria-hidden="true" />
                 <b>{s.name}</b> {s.hex}

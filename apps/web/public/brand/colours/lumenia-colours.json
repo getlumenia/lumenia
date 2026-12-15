@@ -50,6 +50,16 @@
         "$type": "color",
         "$value": "#F6F4FD",
         "$description": "Pale. Words on periwinkle."
+      },
+      "warning": {
+        "$type": "color",
+        "$value": "#D98A2B",
+        "$description": "Amber. A warning."
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "#C4362B",
+        "$description": "Red. A problem."
       }
     },
     "night": {
@@ -102,18 +112,11 @@
         "$type": "color",
         "$value": "#1A1622",
         "$description": "Dark ink. Words on lavender."
-      }
-    },
-    "signal": {
-      "warning": {
-        "$type": "color",
-        "$value": "#D98A2B",
-        "$description": "Amber. A warning."
       },
       "danger": {
         "$type": "color",
-        "$value": "#C4362B",
-        "$description": "Red. A problem."
+        "$value": "#E5695F",
+        "$description": "Red, after dark. A problem, after dark."
       }
     }
   }

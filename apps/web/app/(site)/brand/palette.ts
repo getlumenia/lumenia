@@ -41,6 +41,8 @@ export const SIGNALS: Ink[] = [
   { name: "Amber", token: "warning", hex: "#D98A2B", role: "A warning" },
   { name: "Red", token: "danger", hex: "#C4362B", role: "A problem" },
 ];
+/** On the night ground the red above reaches 3.4 to 1 only, so the product lifts it there. */
+export const NIGHT_SIGNALS: Ink[] = [{ name: "Red, after dark", token: "danger", hex: "#E5695F", role: "A problem, after dark" }];
 
 const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 

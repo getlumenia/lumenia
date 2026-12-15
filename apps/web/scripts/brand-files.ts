@@ -24,7 +24,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { createRequire } from "node:module";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DAY, NIGHT, SIGNALS, type Ink } from "../app/(site)/brand/palette";
+import { DAY, NIGHT, NIGHT_SIGNALS, SIGNALS, type Ink } from "../app/(site)/brand/palette";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ART = join(WEB, "public/brand-kit-assets");
@@ -302,11 +302,11 @@ function colours() {
   const css = (inks: Ink[], pad: string) => inks.map((i) => `${pad}--lumenia-${i.token}: ${i.hex.toLowerCase()};`).join("\n");
   put(
     "colours/lumenia-colours.css",
-    `/* Lumenia, the colours. Day is the default; night follows the device. */\n:root {\n${css([...DAY, ...SIGNALS], "  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${css(NIGHT, "    ")}\n  }\n}\n`,
+    `/* Lumenia, the colours. Day is the default; night follows the device. */\n:root {\n${css([...DAY, ...SIGNALS], "  ")}\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n${css([...NIGHT, ...NIGHT_SIGNALS], "    ")}\n  }\n}\n`,
   );
   const tokens = (inks: Ink[]) => Object.fromEntries(inks.map((i) => [i.token, { $type: "color", $value: i.hex, $description: `${i.name}. ${i.role}.` }]));
-  put("colours/lumenia-colours.json", `${JSON.stringify({ lumenia: { day: tokens(DAY), night: tokens(NIGHT), signal: tokens(SIGNALS) } }, null, 2)}\n`);
-  put("colours/lumenia-colours.ase", ase([["Lumenia day", DAY], ["Lumenia night", NIGHT], ["Lumenia signals", SIGNALS]]));
+  put("colours/lumenia-colours.json", `${JSON.stringify({ lumenia: { day: tokens([...DAY, ...SIGNALS]), night: tokens([...NIGHT, ...NIGHT_SIGNALS]) } }, null, 2)}\n`);
+  put("colours/lumenia-colours.ase", ase([["Lumenia day", DAY], ["Lumenia night", NIGHT], ["Lumenia signals", [...SIGNALS, ...NIGHT_SIGNALS]]]));
 }
 
 /* ------------------------------------------------------------------- the list */
