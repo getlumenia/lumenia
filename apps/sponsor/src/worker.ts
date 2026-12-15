@@ -47,7 +47,7 @@ import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.
 import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
 import { PostedBeforeError, postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
-import { answerBefore, keepAnswer, keepsAnswers, mayHideAnswer } from "./lib/same-answer.js";
+import { keyOf, toldOnce, worksOnce } from "./lib/same-answer.js";
 import { checkRateLimit, kvConfigFromEnv } from "./lib/rate-limit.js";
 import { SIGNER_UNAVAILABLE_BODY, SignerUnavailableError, isSignerUnavailable } from "./lib/signer-health.js";
 import { flushSignLatency } from "./lib/sign-latency.js";
@@ -259,8 +259,28 @@ class BodyTooLarge extends Error {}
  * Read the body with the cap enforced on the bytes ACTUALLY READ. `content-length` is a claim,
  * not a measurement — a chunked request carries none at all — so the header check in `fetch` is
  * only an early-out, and this is what bounds what workerd ends up buffering.
+ *
+ * A body can be read once, and more than its route asks for it (the looks behind the routes), so what
+ * reading it came to is kept for as long as the request lives.
  */
 async function readCapped(request: Request): Promise<string> {
+  const before = texts.get(request);
+  if (before) {
+    if ("error" in before) throw before.error;
+    return before.text;
+  }
+  try {
+    const text = await readBody(request);
+    texts.set(request, { text });
+    return text;
+  } catch (error) {
+    texts.set(request, { error });
+    throw error;
+  }
+}
+const texts = new WeakMap<Request, { text: string } | { error: unknown }>();
+
+async function readBody(request: Request): Promise<string> {
   if (!request.body) return "";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -293,16 +313,9 @@ async function readCapped(request: Request): Promise<string> {
  */
 class BodyNotJson extends Error {}
 
-/** The body of a request that was read, for as long as the request lives (`unlessPostedBefore` asks again). */
-const bodies = new WeakMap<Request, Record<string, unknown>>();
-
 /** The body as an object. An empty body is an empty object: the route then names the field it needs. */
 async function readJson(request: Request): Promise<Record<string, unknown>> {
-  const kept = bodies.get(request);
-  if (kept) return kept;
-  const body = parseJson(await readCapped(request));
-  bodies.set(request, body);
-  return body;
+  return parseJson(await readCapped(request));
 }
 
 function parseJson(text: string): Record<string, unknown> {
@@ -464,27 +477,35 @@ async function unlessPostedBefore(request: Request, answer: Response): Promise<R
 }
 
 /**
- * The same for the requests that work once and carry no transaction: a 200 is kept for the request's own
- * copy, and a refusal of that copy becomes the answer the first one was given (lib/same-answer.ts).
+ * The same for the requests that work once and carry no transaction: what one was told is kept for its own
+ * copy, and a copy that is refused is told that instead (lib/same-answer.ts). Counted with the late looks
+ * above: past those the request is answered as it stands.
  */
-async function unlessAnsweredBefore(request: Request, answer: Response, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+async function unlessToldBefore(request: Request, answer: () => Promise<Response>, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
   const path = new URL(request.url).pathname;
-  const ours = answer.status === 200 ? keepsAnswers(path) : mayHideAnswer(path, answer.status);
-  if (request.method !== "POST" || !ours) return answer;
+  if (request.method !== "POST" || !worksOnce(path)) return answer();
+  let key: string | null = null;
   try {
-    const { config } = serviceConfigFromEnv();
-    const body = await readJson(request);
-    if (answer.status === 200) {
-      const kept = keepAnswer(config.network, path, body, await answer.clone().json());
-      if (ctx?.waitUntil) ctx.waitUntil(kept);
-      else await kept;
-      return answer;
-    }
-    const before = mayLook(request) ? await answerBefore(config.network, path, body) : null;
-    return before ? json(200, before) : answer;
+    key = await keyOf(serviceConfigFromEnv().config.network, path, await readJson(request));
   } catch {
-    return answer;
+    /* a body that is not JSON, or a service without its settings: the route says so */
   }
+  if (!key || !mayLook(request)) return answer();
+  const pending: Promise<unknown>[] = [];
+  let own: Response | null = null;
+  const told = await toldOnce(
+    path,
+    key,
+    async () => {
+      own = await answer();
+      return { status: own.status, body: (await own.clone().json().catch(() => ({}))) as Record<string, unknown> };
+    },
+    (work) => void (ctx?.waitUntil ? ctx.waitUntil(work) : pending.push(work)),
+  );
+  await Promise.all(pending);
+  const route = own as Response | null;
+  // Its own answer goes out as the route wrote it, headers included.
+  return route && route.status === told.status ? route : json(told.status, told.body);
 }
 
 /**
@@ -1046,7 +1067,6 @@ const handlers = {
           try {
             const text = await readCapped(request);
             body = text ? (JSON.parse(text) as unknown) : undefined;
-            if (body && typeof body === "object" && !Array.isArray(body)) bodies.set(request, body as Record<string, unknown>);
           } catch (e) {
             if (e instanceof BodyTooLarge) throw e;
             body = undefined; // not JSON: the handler answers 400 bad_request and logs it
@@ -2089,7 +2109,8 @@ export default {
    * lib/soroban-relay.ts). test-cancelled-request.ts proves both in the real runtime.
    */
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
-    const answered = async () => unlessAnsweredBefore(request, await unlessPostedBefore(request, await handlers.fetch(request, env, ctx)), ctx);
+    hydrateEnv(env);
+    const answered = () => unlessToldBefore(request, async () => unlessPostedBefore(request, await handlers.fetch(request, env, ctx)), ctx);
     const work = withSubrequestMeter(answered).finally(() => flushLatencyAfter(ctx));
     ctx?.waitUntil?.(work.then(() => undefined, () => undefined));
     return work;
