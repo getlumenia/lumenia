@@ -75,9 +75,8 @@ P1-61 wait for a step of the owner's. PK-29 to PK-37, found on the way, were add
 then read once more before its merge, by reviewers that had not written it: seven findings, PK-38 to
 PK-44, of which the second half of PK-38 is in the deployed Workers as well. P1-58 was closed by the
 tags pushed that night, and the thirty-six rows that had waited for the merge of pull request #72 were
-moved: to "fixed", or to "fixed, testnet only" where the Worker has its own half (FO-1, FO-3, FO-4). When this was written
-neither Worker ran these commits; the website carries them from the merge of that branch on. No other
-row was re-read that day.
+moved: to "fixed", or to "fixed, testnet only" where the Worker has its own half (FO-1, FO-3, FO-4). No
+other row was re-read that day.
 
 On 2026-12-15 the commits that had closed those findings were read once more, with the routes and
 screens beside them: four readers that had written none of it, and for each a second one whose task was
@@ -91,7 +90,14 @@ The same afternoon a third read went over those commits, and over what people do
 tabs, another browser, a clock that is wrong, a server a ledger behind. PK-66 to PK-78 came of it, each
 shown by a run of the real code, and they are closed by the commits from `204ccde` on. Most are faults of the
 fixes before them, or of their edges. PK-66, PK-67, PK-69, PK-72 and PK-73, and in part PK-70 and PK-75, are
-older, and are on the live website until this branch is merged. No other row was re-read that day.
+older, and were on the live website until that evening.
+
+That pull request, #76, was merged on 2026-12-15 at 16:45:31 UTC (`5972b70`). The website has run it since
+16:46:21, and the testnet Worker since 16:50:24 (version `d1409c56`). The 67 rows that had waited for it were
+moved: to "fixed" where the website, the workflows and the documents carry the whole fix, to "fixed, testnet
+only" where the Worker has its own half, and to "owner action" for the four whose fix is in the extension,
+which people get with its next upload to the browsers' stores. P1-48, P1-51 and P1-61 were brought up to
+date. No other row was re-read that day.
 
 Three notes apply to the whole log:
 
