@@ -141,7 +141,10 @@
 .br-rail-kit:hover { text-decoration: underline; text-underline-offset: 4px }
 @media (max-width: 1080px) {
   .br-body { display: block }
-  .br-rail { z-index: 20; top: 66px; display: block; padding: 10px 0; margin-inline: calc(clamp(20px, 4vw, 64px) * -1); background: color-mix(in srgb, var(--pw-paper) 96%, transparent); border-bottom: 1px solid var(--pw-line) }
+  .br-rail { z-index: 20; top: 66px; display: block; padding: 10px 0; margin-inline: calc(clamp(20px, 4vw, 64px) * -1); border-bottom: 1px solid var(--pw-line);
+    /* Solid, and the strip above it too, up to the top of the screen: what passes behind would show around the site's menu. */
+    background: var(--pw-paper); box-shadow: 0 -33px 0 var(--pw-paper), 0 -66px 0 var(--pw-paper) }
+  .br-open { padding-bottom: 72px }
   .br-rail ol { display: flex; gap: 4px; margin: 0; padding-inline: clamp(20px, 4vw, 64px); overflow-x: auto; scrollbar-width: none }
   .br-rail ol::-webkit-scrollbar { display: none }
   .br-rail li { flex: none }
