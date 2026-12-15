@@ -55,9 +55,9 @@ import {
   askFrom,
   confirmedSentRecord,
   forgetSent,
-  markSentConfirmed,
   openPay,
   openSend,
+  payIdOf,
   pendingPayRecord,
   pendingSentRecord,
   readSentRecords,
@@ -66,6 +66,7 @@ import {
   type SentRecord,
   shownStatus,
 } from "./sent-links";
+import { confirmSend } from "./refused-sends";
 
 let passed = 0;
 let failed = 0;
@@ -324,14 +325,16 @@ function sentRecords(): void {
   );
   const unbounded = pendingSentRecord({ ...single, retrySafeAfter: Number.POSITIVE_INFINITY }, { from: "", locked: false, now: t });
   ok("a deposit with no upper time bound stores no deadline, rather than one JSON would turn into null", !("retrySafeAfter" in unbounded) && unbounded.phase === "submitted");
+  ok("what was signed is kept with it, so the ledger can be asked by it and not by this phone's clock", pending.signed?.innerHash === single.innerHash && pending.signed.source === funder && pending.signed.sequence === single.sequence && pending.signed.maxTime * 1000 === single.retrySafeAfter && unbounded.signed?.maxTime === 0);
 
   const confirmed = confirmedSentRecord(pending);
   ok(
     "confirmed: the phase flips, the deadline goes, everything else stays (the date it was first written included)",
-    confirmed.phase === "confirmed" && !("retrySafeAfter" in confirmed) && confirmed.balanceId === linkHex && confirmed.at === pending.at && confirmed.locked === true && confirmed.expiry === pending.expiry,
+    confirmed.phase === "confirmed" && !("retrySafeAfter" in confirmed) && !("signed" in confirmed) && confirmed.balanceId === linkHex && confirmed.at === pending.at && confirmed.locked === true && confirmed.expiry === pending.expiry,
   );
   ok("  ...and the pending record is untouched by it", pending.phase === "submitted" && pending.retrySafeAfter === single.retrySafeAfter);
   ok("the record id is the last eight characters of the drop id", sentIdOf(linkHex) === "abababab" && sentIdOf("00".repeat(36)) === "00000000");
+  ok("  ...and of a payment to a person, of what was signed: two payments with one number make one balance id", payIdOf({ innerHash: `${"0".repeat(56)}12345678` }) === "12345678");
 
   // --- the refusal: a submitted record younger than the window is the open send -------------------
   const legacy: SentRecord = { balanceId: "ef".repeat(32), hasLink: true, amount: "1.00", from: "", at: new Date(t).toISOString() };
@@ -387,18 +390,18 @@ function sentRecords(): void {
     saveSent("a1", pending);
     ok("saved as submitted, it is read back as the open send, from the network-scoped key", openSend(readSentRecords(), t)?.id === "a1" && [...store.keys()].every((k) => k.startsWith("lumenia.sent.")));
     ok("  ...and the stored text never holds the link", ![...store.values()].some((v) => v.includes("SECRETKEY")));
-    markSentConfirmed("a1");
+    confirmSend("a1");
     ok("marked confirmed in place: no open send, the record still there with its first date", openSend(readSentRecords(), t) === null && readSentRecords().a1?.phase === "confirmed" && readSentRecords().a1?.at === pending.at);
     saveSent("b2", pendingPot);
     forgetSent("b2");
     ok("forgotten: gone, the others untouched", readSentRecords().b2 === undefined && readSentRecords().a1?.phase === "confirmed");
     saveSent("p3", paying);
     ok("an undecided payment has paid nobody yet, so it makes no contact", loadContacts().length === 0);
-    markSentConfirmed("p3");
+    confirmSend("p3");
     ok("  ...and once it is confirmed it does", loadContacts().map((c) => `${c.name} ${c.address} ${c.lastAmount}`).join() === "Ana GASKER 5.00");
     forgetSent("p3");
     ok("a confirmed payment is never forgotten: only an undecided one can turn out not to have moved", readSentRecords().p3?.phase === "confirmed");
-    markSentConfirmed("zz");
+    confirmSend("zz");
     forgetSent("zz");
     ok("confirming or forgetting an id that is not there changes nothing", Object.keys(readSentRecords()).join() === "a1,p3");
     store.set([...store.keys()][0]!, "[1,2]");

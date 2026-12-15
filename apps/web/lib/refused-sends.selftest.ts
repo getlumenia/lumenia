@@ -7,22 +7,26 @@
  *   [d] when to look next
  *   [e] storage that is damaged or blocked, and the other network
  *   [f] the real payment, refused while its first copy was still on its way, and then tried again
- *   [g] the screens: each one checks before it keeps anything, and sets aside where it used to forget
+ *   [g] two people paid with one number: neither payment takes the other one's record
+ *   [h] an undecided send, asked about (lib/open-send.ts): the ledger rules, never this phone's clock
+ *   [i] the screens: each one checks before it keeps anything, and sets aside where it used to forget
  *
  * RUN: pnpm --filter @lumenia/web test:refusedsends   (offline, no keys, no network)
  */
 import { readFileSync } from "node:fs";
 import { Account, Horizon, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { loadContacts } from "./contacts";
 import { copy } from "./copy";
 import type { SubmitOutcome } from "./horizon";
 import type { PreparedDeposit } from "./lumendrop";
 import { USDC_ISSUER, testnetConfig } from "./network";
+import { askAboutLink, askAboutPayment, payStatus, ruledBy } from "./open-send";
 import {
   LANDED_EVENT,
   REFUSED_EVENT,
   acknowledge,
   clearToPost,
-  depositFacts,
+  confirmSend,
   isEarlierSend,
   landedAfterAll,
   lookAgain,
@@ -34,7 +38,7 @@ import {
 } from "./refused-sends";
 import { netKey } from "./scoped-store";
 import { payToAddress } from "./send";
-import { pendingPayRecord, pendingSentRecord, readSentRecords, saveSent, sentIdOf, type SentRecord } from "./sent-links";
+import { confirmedSentRecord, depositFacts, openPay, payIdOf, pendingPayRecord, pendingSentRecord, readSentRecords, saveSent, sentIdOf, type SentRecord } from "./sent-links";
 import { localSignerFromSeed } from "./signer";
 import type { SignedFacts } from "./unconfirmed";
 
@@ -138,7 +142,7 @@ async function main(): Promise<void> {
     setAside({ id, amount: "5.00", signed: facts(1), record: linkRecord(1) }, T + 5);
     ok("the same send twice is one entry", readRefused(T).length === 1);
     setAside({ id, amount: "2.00", signed: facts(77, { sequence: "101" }) }, T + 5);
-    ok("two tries that share a record id, as two payments signed with one number do, are two entries", readRefused(T).map((x) => x.signed.innerHash).join() === `${hex(1)},${hex(77)}`);
+    ok("what was signed tells two tries apart, whatever id they came with", readRefused(T).map((x) => x.signed.innerHash).join() === `${hex(1)},${hex(77)}`);
     for (let n = 2; n <= 25; n++) refusedLink(n, {}, T + n);
     ok("the newest twenty are kept", readRefused(T + 30).length === 20 && readRefused(T + 30)[0]!.id === sentIdOf(hex(6)));
     ok("after thirty days one is let go", readRefused(T + 31 * 86_400_000).length === 0);
@@ -175,12 +179,13 @@ async function main(): Promise<void> {
 
     clean();
     const pay = payRecord(4, "req-4");
-    setAside({ id: sentIdOf(pay.balanceId), amount: "5.00", signed: facts(4), record: pay }, T);
+    const payId = payIdOf(facts(4));
+    setAside({ id: payId, amount: "5.00", signed: facts(4), record: pay }, T);
     await Promise.all([lookAgain(ledger("landed").look), lookAgain(ledger("landed").look)]);
     await new Promise((r) => setTimeout(r, 20));
     ok("two looks at once settle it once", told.landed === 1 && landedAfterAll(T).length === 1);
     ok("  ...a payment that answered a request counts it as paid, once", beacons.length === 1 && JSON.parse(beacons[0]!).event === "request_paid", beacons.join());
-    ok("  ...and its record no longer carries the request or what was signed", !("nonce" in readSentRecords()[sentIdOf(pay.balanceId)]!) && !("signed" in readSentRecords()[sentIdOf(pay.balanceId)]!));
+    ok("  ...and its record no longer carries the request or what was signed", !("nonce" in readSentRecords()[payId]!) && !("signed" in readSentRecords()[payId]!));
 
     clean();
     setAside({ id: "0000cafe", amount: "7", signed: facts(5) }, T);
@@ -236,14 +241,17 @@ async function main(): Promise<void> {
     refusedLink(1);
     refusedLink(2, { sequence: "101" });
     refusedLink(3);
-    numberIsUsed({ innerHash: hex(9), source: ME, sequence: "101" });
-    ok("a payment that went through with that number: every refused try signed with it is let go, and nobody is asked", readRefused(T).map((e) => e.signed.sequence).join() === "103");
+    const paid = linkRecord(9);
+    confirmSend("another", { ...paid, signed: facts(9, { sequence: "101" }) });
+    ok("a payment that went through with that number: every refused try signed with it is let go, and nobody is asked", readRefused(T).map((e) => e.signed.sequence).join() === "103" && readSentRecords().another?.phase === "confirmed");
     ok("  ...so the next payment is not held back by a ledger that does not answer", (await outcome(clearToPost({ source: ME, sequence: "102" }, never.look, T))) === null);
     refusedLink(1);
     numberIsUsed({ innerHash: hex(9), source: OTHER, sequence: "101" });
     ok("  ...another account's number of the same value says nothing", readRefused(T).some((e) => e.signed.innerHash === hex(1)));
     numberIsUsed({ innerHash: hex(1), source: ME, sequence: "101" });
     ok("  ...and the try itself is not taken for its own rival", readRefused(T).some((e) => e.signed.innerHash === hex(1)));
+    confirmSend("nothing-here");
+    ok("confirming a record that was never kept changes nothing", !("nothing-here" in readSentRecords()));
     ok("only these errors are taken for it", !isEarlierSend(new Error("couldn't reach the sponsor")) && !isEarlierSend(null) && !isEarlierSend("x"));
     const words = [w.title("$5.00"), w.toPerson("$5.00", "Mehmet"), w.line, w.see, w.ok, w.stopped("$5.00"), w.unread];
     ok("the words are for a person: no machinery in any of them", words.every((s) => s.length > 0 && !/\b(wallet|crypto|usdc|stellar|blockchain|gas|on-chain|ledger|escrow|contract|transaction|sequence)\b/i.test(s) && !/[–—‘’“”]/.test(s)), words.join(" | "));
@@ -341,7 +349,7 @@ async function main(): Promise<void> {
           to: person,
           onPrepared: async (p) => {
             await clearToPost(p.signed);
-            kept = { id: sentIdOf(p.balanceId), signed: p.signed, record: pendingPayRecord(p, { amount: "5.00", toName: "Mehmet", toAddress: person, nonce: "", now: Date.now() }) };
+            kept = { id: payIdOf(p.signed), signed: p.signed, record: pendingPayRecord(p, { amount: "5.00", toName: "Mehmet", toAddress: person, nonce: "", now: Date.now() }) };
             saveSent(kept.id, kept.record);
           },
         }),
@@ -369,7 +377,75 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log("\n[g] the screens");
+  console.log("\n[g] two people paid with one number");
+  {
+    /* Two payments signed before the first one was seen carry one sequence number, so they make one and
+       the same balance. The second one's record used to take the first one's place, and go with it. */
+    const pay = (n: number, name: string, to: string): SentRecord =>
+      pendingPayRecord({ balanceId: `00000000${hex(500)}`, signed: facts(n, { sequence: "101" }) }, { amount: "5.00", toName: name, toAddress: to, nonce: "", now: T });
+    const ayse = payIdOf(facts(51));
+    const can = payIdOf(facts(52));
+    const refuse = () => setAside({ id: can, amount: "5.00", signed: facts(52, { sequence: "101" }), record: pay(52, "Can", OTHER) }, T);
+
+    clean();
+    saveSent(ayse, pay(51, "Ayse", ME));
+    saveSent(can, pay(52, "Can", OTHER));
+    ok("both are kept, each under its own id, though they make the same balance", ayse !== can && Object.keys(readSentRecords()).length === 2);
+    refuse();
+    ok("the second is refused: the undecided first one is still there to be asked about", openPay(readSentRecords(), T)?.rec.toName === "Ayse");
+    confirmSend(ayse);
+    ok("  ...and once it is found, it is listed and the refused one is dead", loadContacts().map((c) => c.name).join() === "Ayse" && readRefused(T).length === 0);
+
+    clean();
+    saveSent(ayse, confirmedSentRecord(pay(51, "Ayse", ME)));
+    saveSent(can, pay(52, "Can", OTHER));
+    refuse();
+    ok("the first was paid and confirmed, and a server one ledger behind gave its number out again: its record stays", readSentRecords()[ayse]?.phase === "confirmed" && loadContacts().map((c) => c.name).join() === "Ayse");
+  }
+
+  console.log("\n[h] an undecided send, asked about");
+  {
+    const asked: string[] = [];
+    const read = (o: { escrow?: boolean | "unknown" | Error; outcome?: SubmitOutcome | Error; balance?: "pending" | "settled" | "unknown" | Error; now?: number }) => {
+      const give = <X>(what: string, v: X | Error | undefined) => {
+        asked.push(what);
+        if (v === undefined) throw new Error(`${what} must not be asked`);
+        if (v instanceof Error) throw v;
+        return v;
+      };
+      return {
+        escrow: async () => give("escrow", o.escrow),
+        outcome: async () => give("outcome", o.outcome),
+        balance: async () => give("balance", o.balance),
+        now: () => o.now ?? T,
+      };
+    };
+    const link = { linkHex: hex(1), payer: ME, group: false, signed: facts(1), safeAt: T + 120_000 };
+    const late = T + 3 * 3_600_000;
+    ok("the escrow has it: it went through, and nothing else is asked", (await askAboutLink(link, read({ escrow: true }))) === "landed" && asked.join() === "escrow");
+    ok("this phone's clock is past the deadline and the escrow read empty, but a ledger can still take it: wait", (await askAboutLink(link, read({ escrow: false, outcome: "pending", now: late }))) === "wait");
+    ok("  ...the deposit is in a ledger that server has not read yet: it went through", (await askAboutLink(link, read({ escrow: false, outcome: "landed", now: late }))) === "landed");
+    ok("  ...only the ledger's own word gives it up", (await askAboutLink(link, read({ escrow: false, outcome: "failed" }))) === "gone");
+    ok("the escrow does not answer and the ledger does", (await askAboutLink(link, read({ escrow: new Error("no signal"), outcome: "landed" }))) === "landed");
+    ok("nobody answers: unknown, however late it is", (await askAboutLink(link, read({ escrow: "unknown", outcome: new Error("no signal"), now: late }))) === "unknown");
+    const old = { ...link, signed: undefined };
+    ok("a record from before that kept no deposit: the escrow alone, and well past the deadline", (await askAboutLink(old, read({ escrow: false, now: T + 121_000 }))) === "wait" && (await askAboutLink(old, read({ escrow: false, now: T + 420_000 }))) === "gone" && (await askAboutLink(old, read({ escrow: "unknown", now: late }))) === "unknown");
+    ok("the person who waits is told when the ledger will have ruled", ruledBy(link) === T + 180_000 && ruledBy(old) === T + 420_000 && ruledBy({ signed: facts(1, { maxTime: 0 }), safeAt: 0 }) === Number.POSITIVE_INFINITY);
+
+    const pay = { balanceId: `00000000${hex(500)}`, signed: facts(51, { sequence: "101" }) };
+    asked.length = 0;
+    const other = await payStatus(pay, read({ outcome: "failed", balance: "pending" }));
+    ok("/sent, a payment that lost its number to another one: not called delivered off the balance the other one made", other.status === "unconfirmed" && !other.landed && asked.join() === "outcome");
+    const there = await payStatus(pay, read({ outcome: "landed", balance: "pending" }));
+    const taken = await payStatus(pay, read({ outcome: "landed", balance: "settled" }));
+    ok("  ...one that went through shows its balance, waiting or taken, and is confirmed", there.landed && there.status === "pending" && taken.landed && taken.status === "settled");
+    ok("  ...and one nobody can say anything about is unknown", (await payStatus(pay, read({ outcome: "unknown" }))).status === "unknown" && (await payStatus(pay, read({ outcome: "landed", balance: new Error("no signal") }))).status === "unknown");
+    const seen: string[][] = [];
+    await askAboutPayment(facts(1), ["aa", hex(1)], { outcome: async (c) => (seen.push(c.hashes), "landed") });
+    ok("the sponsor's own hash is asked by too when its answer named one", seen[0]?.join() === `aa,${hex(1)}`);
+  }
+
+  console.log("\n[i] the screens");
   {
     const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
     const order = (src: string, ...marks: string[]) => marks.reduce((at, m) => (at < 0 ? -1 : src.indexOf(m, at + 1)), 0) > 0;

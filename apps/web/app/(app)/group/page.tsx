@@ -37,7 +37,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword } from "../../../lib/signer-error";
-import { createV2GroupLink, loadTotalUsd, v2DepositLanded, warmLedger } from "../../../lib/on-demand";
+import { createV2GroupLink, loadTotalUsd, warmLedger } from "../../../lib/on-demand";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { getTestMoney } from "../../../lib/receive";
 import {
@@ -59,9 +59,8 @@ import { eventMode } from "../../../lib/event-mode";
 import { copy } from "../../../lib/copy";
 import {
   askFrom,
-  confirmedSentRecord,
+  depositFacts,
   forgetSent,
-  markSentConfirmed,
   openSend,
   pendingSentRecord,
   readSentRecords,
@@ -75,7 +74,8 @@ import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
-import { clearToPost, depositFacts, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { clearToPost, confirmSend, isEarlierSend, setAside } from "../../../lib/refused-sends";
+import { askAboutLink } from "../../../lib/open-send";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import type { SignedFacts } from "../../../lib/unconfirmed";
 
@@ -208,6 +208,8 @@ export default function GroupPage() {
     total: string;
     expiry: number;
     locked: boolean;
+    /** what was signed for it, which the ledger is asked by; absent on a record older than that. */
+    signed?: SignedFacts;
     /** before this, an empty escrow is not evidence: the signed deposit is still includable */
     safeAt: number;
     /** This browser could not keep the link (see `ready`). */
@@ -419,7 +421,7 @@ export default function GroupPage() {
       });
 
       // The sponsor's 200, or the escrow holding the pot: the record is confirmed; the link is already kept.
-      if (kept.record) saveSent(kept.id, confirmedSentRecord(kept.record));
+      if (kept.record) confirmSend(kept.id, kept.record);
       void sendEvent("send_link_created", account!.address, account!.address);
       setWord(""); // it lives in the link's derivation now; keep it out of memory
       setReady({
@@ -454,6 +456,7 @@ export default function GroupPage() {
           total,
           expiry: at,
           locked: wantWord,
+          signed: kept.signed ?? undefined,
           safeAt: Number.isFinite(e.retrySafeAfter) ? e.retrySafeAfter : Date.now() + RETRY_SAFE_AFTER_MS,
           onlyHere: !kept.stored,
         });
@@ -514,6 +517,7 @@ export default function GroupPage() {
       total: open.rec.amount,
       expiry: open.rec.expiry ?? 0,
       locked: Boolean(open.rec.locked),
+      signed: open.rec.signed,
       safeAt: open.rec.retrySafeAfter ?? Number.POSITIVE_INFINITY,
     };
     setNotYet("");
@@ -522,16 +526,16 @@ export default function GroupPage() {
     return true;
   }
 
-  /* The escrow's answer for an unconfirmed pot: it holds it, and the record is confirmed and the
-     link is real; it can no longer land, and that is said, the record dropped and a new one
-     allowed; anything else, and the screen stays exactly here. */
+  /* The ledger's answer for an unconfirmed pot (lib/open-send.ts): it is there, and the record is
+     confirmed and the link is real; it can no longer land, and that is said, the record dropped and a
+     new one allowed; anything else, and the screen stays exactly here. */
   async function recheck(u: NonNullable<typeof uncertain>) {
     setRechecking(true);
     setNotYet("");
     try {
-      const landed = await v2DepositLanded(u.linkHex, u.payer, { group: u.group });
-      if (landed === true) {
-        markSentConfirmed(u.id);
+      const verdict = await askAboutLink(u);
+      if (verdict === "landed") {
+        confirmSend(u.id);
         if (u.group && u.link) {
           setReady({
             link: u.link,
@@ -548,13 +552,13 @@ export default function GroupPage() {
           // A one-to-one link, or a pot this device could not recall: /sent/[id] draws both from the record.
           router.push(`/sent/${u.id}`);
         }
-      } else if (landed === false && Date.now() >= u.safeAt) {
+      } else if (verdict === "gone") {
         forgetSent(u.id);
         setUncertain(null);
         setError("That one didn't go through. Nothing left your account, you can try again.");
       } else {
         setNotYet(
-          landed === "unknown"
+          verdict === "unknown"
             ? "We couldn't check just now. Nothing has changed, try again in a moment."
             : "It hasn't arrived yet, and it can still get there. Check again in a few minutes.",
         );

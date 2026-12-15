@@ -10,7 +10,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { loadLinkStatus, loadPool, loadV2LinkState } from "../../../../lib/on-demand";
-import { askFrom, markSentConfirmed, recallLink, shownStatus, type SentPhase } from "../../../../lib/sent-links";
+import { askFrom, recallLink, shownStatus, type SentPhase } from "../../../../lib/sent-links";
+import { payStatus } from "../../../../lib/open-send";
+import { confirmSend } from "../../../../lib/refused-sends";
+import type { SignedFacts } from "../../../../lib/unconfirmed";
 import { formatUsd } from "../../../../lib/money";
 import { copy as uiCopy } from "../../../../lib/copy";
 import { cameBackWords, settledWords } from "../../../../lib/taken-back";
@@ -47,6 +50,8 @@ interface SentRecord {
   tookBackUsd?: string;
   /** "submitted": handed to the sponsor and not yet seen in the escrow; "confirmed" or absent: it is there (lib/sent-links.ts). */
   phase?: SentPhase;
+  /** Submitted only: what this device signed. */
+  signed?: SignedFacts;
   /** Unix seconds the link stops paying out (lib/sent-links.ts); the date "comes back by itself" names. */
   expiry?: number;
 }
@@ -153,18 +158,19 @@ export default function SentPage() {
        stops the reader asking the wrong view, finding nothing, and reporting money that is still
        on the link as received. The local record is the only place the share count lives. */
     const group = typeof r.slots === "number";
-    const read = isV2 && account
-      ? loadV2LinkState(r.balanceId, askFrom(r, account.address), { group }).then((state) => {
-          setHolder(state.contract);
-          return state.status;
-        })
-      : loadLinkStatus(r.balanceId);
-    // A record the sponsor never confirmed reads an empty escrow as "not confirmed yet", never as
-    // settled; a drop that is there proves the deposit landed, so the record is confirmed here too.
-    void read
-      .then((answer) => {
-        const shown = shownStatus(r, answer);
-        if (shown.landed) markSentConfirmed(id);
+    const ask = async () => {
+      // A payment to a person not seen settled: asked about by what was signed (lib/open-send.ts says why).
+      if (!isV2 && r.phase === "submitted" && r.signed) return payStatus({ balanceId: r.balanceId, signed: r.signed });
+      if (!isV2 || !account) return shownStatus(r, await loadLinkStatus(r.balanceId));
+      const state = await loadV2LinkState(r.balanceId, askFrom(r, account.address), { group });
+      setHolder(state.contract);
+      // A record the sponsor never confirmed reads an empty escrow as "not confirmed yet", never as
+      // settled; a drop that is there proves the deposit landed, so the record is confirmed here too.
+      return shownStatus(r, state.status);
+    };
+    void ask()
+      .then((shown) => {
+        if (shown.landed) confirmSend(id);
         setLinkStatus(shown.status);
       })
       .catch(() => setLinkStatus("unknown"));

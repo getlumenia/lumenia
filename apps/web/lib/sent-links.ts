@@ -161,7 +161,8 @@ export async function forgetAllLinks(): Promise<void> {
 
 /* ------------------------------- the record half: `lumenia.sent` -------------------------------
  * The metadata half of every send, in plain localStorage under the network key (lib/scoped-store.ts),
- * one entry per record id: the last eight characters of the drop id or of the claimable balance id.
+ * one entry per record id: the last eight characters of the drop id, of a classic link's claimable
+ * balance id, or of what was signed for a payment to a person (`payIdOf`).
  * /send and /group write it; /sent/[id], /notifications, lib/contacts.ts, lib/notifications.ts,
  * loadReclaimableV2 and the forget-this-device warning read it. None of them holds the link itself:
  * that is the encrypted store above, keyed by the same id, and `hasLink` is the record's only word
@@ -179,8 +180,10 @@ export async function forgetAllLinks(): Promise<void> {
  *
  * A DIRECT PAY's record is written twice too, since 2026-12-15, for the same reason: its undecided
  * state lived in React alone, so the back button or a second tap on the request link showed the form
- * again, with the same amount, and paying it signed a second payment. What settles it is the
- * transaction itself (lib/horizon.ts loadSubmitOutcome), so the record carries what was `signed`.
+ * again, with the same amount, and paying it signed a second payment.
+ *
+ * What settles an undecided record is the transaction itself (lib/open-send.ts), so it carries what was
+ * `signed` until it is confirmed.
  */
 
 export type SentPhase = "submitted" | "confirmed";
@@ -221,7 +224,7 @@ export interface SentRecord {
   expiry?: number;
   /** The recipient needs a password (or the group's word) before the money moves. */
   locked?: boolean;
-  /** A direct pay, submitted only: what this device signed, so the ledger can be asked what became of it. */
+  /** Submitted only: what this device signed, so the ledger can be asked what became of it. Absent on a link written before 2026-12-15. */
   signed?: SignedFacts;
   /** A direct pay, submitted only: the request it answers, which counts as paid when the payment is found. */
   nonce?: string;
@@ -289,6 +292,17 @@ export function sentIdOf(balanceId: string): string {
   return balanceId.slice(-8);
 }
 
+/**
+ * The record id of a payment straight to somebody's account: the last eight characters of what was
+ * SIGNED, never of the balance the payment makes. A claimable balance's id is made from the payer and
+ * its sequence number, and a payment signed before the one in front of it has been seen carries the
+ * same number: kept under the balance's id, the second record took the first one's place and left with
+ * it when the ledger refused the second, so a payment that had gone through was known to nobody.
+ */
+export function payIdOf(signed: Pick<SignedFacts, "innerHash">): string {
+  return signed.innerHash.slice(-8);
+}
+
 /** Every record on this network, or none when storage is blocked or holds something else. */
 export function readSentRecords(): Record<string, SentRecord> {
   try {
@@ -310,6 +324,11 @@ export function saveSent(id: string, rec: SentRecord): void {
   }
 }
 
+/** What the ledger is asked by about a deposit, from what createV2Link and createV2GroupLink hand over. */
+export function depositFacts(p: Pick<PreparedDeposit, "innerHash" | "sender" | "sequence" | "retrySafeAfter">): SignedFacts {
+  return { innerHash: p.innerHash, source: p.sender, sequence: p.sequence, maxTime: Number.isFinite(p.retrySafeAfter) ? Math.floor(p.retrySafeAfter / 1000) : 0 };
+}
+
 /**
  * The record written in a deposit's `onPrepared` hook: signed, about to be posted, not yet seen.
  * Never the link. A deposit without an upper time bound stores no deadline at all (JSON would turn
@@ -329,6 +348,7 @@ export function pendingSentRecord(
     at: new Date(ctx.now).toISOString(),
     ...(p.group ? { slots: p.slots, perShare: p.amount } : {}),
     phase: "submitted",
+    signed: depositFacts(p),
     ...(Number.isFinite(p.retrySafeAfter) ? { retrySafeAfter: p.retrySafeAfter } : {}),
     expiry: p.expiry,
     locked: ctx.locked,
@@ -362,16 +382,10 @@ export function confirmedSentRecord(rec: SentRecord): SentRecord {
   return { ...rest, phase: "confirmed" };
 }
 
-/** Confirm a stored record in place; nothing happens when there is none (storage was blocked when it was written). */
-export function markSentConfirmed(id: string): void {
-  const rec = readSentRecords()[id];
-  if (rec) saveSent(id, confirmedSentRecord(rec));
-}
-
 /**
- * Remove a record whose deposit provably never moved: refused before submission, or read empty past its
- * deadline. Only an undecided one: two payments signed with one sequence number share an id, and the
- * verdict on the one that could not land must not take away the record of the one that did.
+ * Remove a record whose send provably never moved: refused before submission, or ruled out by the ledger
+ * (lib/open-send.ts). Only an undecided one: a verdict on a send must never take away what is known to
+ * have gone through.
  */
 export function forgetSent(id: string): void {
   try {
@@ -415,7 +429,7 @@ export const UNCONFIRMED_SEND_WINDOW_MS = 6 * 60 * 60_000;
  * state, so it holds across a navigation, a reload and a tab the Send pill opens fresh.
  */
 export function openSend(all: Record<string, SentRecord>, now: number): { id: string; rec: SentRecord } | null {
-  return newestOpen(all, now, (rec) => !rec.signed);
+  return newestOpen(all, now, (rec) => !rec.toAddress);
 }
 
 /**
@@ -424,7 +438,7 @@ export function openSend(all: Record<string, SentRecord>, now: number): { id: st
  * payment to a person is no reason to refuse a pot.
  */
 export function openPay(all: Record<string, SentRecord>, now: number): { id: string; rec: SentRecord & { signed: SignedFacts } } | null {
-  return newestOpen(all, now, (rec) => Boolean(rec.signed)) as ReturnType<typeof openPay>;
+  return newestOpen(all, now, (rec) => Boolean(rec.toAddress && rec.signed)) as ReturnType<typeof openPay>;
 }
 
 function newestOpen(all: Record<string, SentRecord>, now: number, wanted: (rec: SentRecord) => boolean): { id: string; rec: SentRecord } | null {

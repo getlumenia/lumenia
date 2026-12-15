@@ -27,8 +27,7 @@ import { formatUsd } from "./money";
 import { activeNetwork } from "./network";
 import { loadSubmitOutcome } from "./on-demand";
 import { netKey } from "./scoped-store";
-import { UNCONFIRMED_SEND_WINDOW_MS, confirmedSentRecord, forgetSent, saveSent, type SentRecord } from "./sent-links";
-import type { PreparedDeposit } from "./lumendrop";
+import { UNCONFIRMED_SEND_WINDOW_MS, confirmedSentRecord, forgetSent, readSentRecords, saveSent, type SentRecord } from "./sent-links";
 import type { SubmitOutcome } from "./horizon";
 import type { SignedFacts } from "./unconfirmed";
 
@@ -43,11 +42,7 @@ export const REFUSED_EVENT = "lumenia:refused-sends";
 /** One of them is on the ledger after all. The screen that said otherwise takes its words back. */
 export const LANDED_EVENT = "lumenia:landed-after-all";
 
-/**
- * One refused try. What tells two of them apart is the hash of what was signed, never `id`: a claimable
- * balance's id is made from the payer and its sequence number, so two tries signed with one number,
- * which is what pressing again after a refusal gives, share a record id.
- */
+/** One refused try. What tells two of them apart is the hash of what was signed. */
 export interface RefusedSend {
   /** The sent record's id, or the end of the payment's hash for a cash-out, which has no record. */
   id: string;
@@ -109,11 +104,6 @@ function change(edit: (all: RefusedSend[]) => RefusedSend[], now = Date.now()): 
   announce(REFUSED_EVENT);
 }
 
-/** What the ledger is asked by about a deposit, from what createV2Link and createV2GroupLink hand over. */
-export function depositFacts(p: Pick<PreparedDeposit, "innerHash" | "sender" | "sequence" | "retrySafeAfter">): SignedFacts {
-  return { innerHash: p.innerHash, source: p.sender, sequence: p.sequence, maxTime: Number.isFinite(p.retrySafeAfter) ? Math.floor(p.retrySafeAfter / 1000) : 0 };
-}
-
 /** Set a refused send aside. Its record leaves the sent list, which must not show money that was never sent. */
 export function setAside(send: Pick<RefusedSend, "id" | "amount" | "signed" | "record">, now = Date.now()): void {
   change((all) => [...all.filter((e) => e.signed.innerHash !== send.signed.innerHash), { ...send, at: now }], now);
@@ -144,6 +134,13 @@ function ask(e: RefusedSend, look: Look): Promise<SubmitOutcome> {
 export function numberIsUsed(by: Pick<SignedFacts, "innerHash" | "source" | "sequence">): void {
   const dead = (x: RefusedSend) => !x.landed && x.signed.innerHash !== by.innerHash && x.signed.source === by.source && x.signed.sequence === by.sequence;
   if (readRefused().some(dead)) change((all) => all.filter((x) => !dead(x)));
+}
+
+/** The ledger has this send: its record is a confirmed one from here on, and its number is spent. */
+export function confirmSend(id: string, rec: SentRecord | undefined = readSentRecords()[id]): void {
+  if (!rec) return; // storage was blocked when it was written
+  saveSent(id, confirmedSentRecord(rec));
+  if (rec.signed) numberIsUsed(rec.signed);
 }
 
 function settle(e: RefusedSend, outcome: SubmitOutcome): void {
