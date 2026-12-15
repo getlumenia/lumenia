@@ -72,25 +72,27 @@ export default function Brand() {
   return (
     <div className="pg br">
       <WordmarkArt />
-      <Opening />
-      <div className="br-wide br-body">
-        <Rail chapters={CHAPTERS} kit={{ href: KIT.href, weight: weight(KIT.bytes) }} />
-        <main className="br-main">
-          <InShort />
-          <Story />
-          <Logo />
-          <Messenger />
-          <Colour />
-          <Type />
-          <Icons />
-          <Pictures />
-          <Product />
-          <Motion />
-          <Voice />
-          <Social />
-          <Files />
-        </main>
-      </div>
+      <main>
+        <Opening />
+        <div className="br-wide br-body">
+          <Rail chapters={CHAPTERS} kit={{ href: KIT.href, weight: weight(KIT.bytes) }} />
+          <div className="br-main">
+            <InShort />
+            <Story />
+            <Logo />
+            <Messenger />
+            <Colour />
+            <Type />
+            <Icons />
+            <Pictures />
+            <Product />
+            <Motion />
+            <Voice />
+            <Social />
+            <Files />
+          </div>
+        </div>
+      </main>
       <Footer />
     </div>
   );
