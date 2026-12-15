@@ -43,9 +43,9 @@ export function CopyButton({
   }
 
   return (
-    <button type="button" className={className} style={style} onClick={copy} aria-label={name}>
+    <button type="button" className={className} style={style} onClick={copy} aria-label={name} data-said={said ? "" : undefined}>
       {children}
-      <span className="br-copied" data-said={said ? "" : undefined} aria-live="polite">
+      <span className="br-copied" aria-live="polite">
         {said ?? idle}
       </span>
     </button>
