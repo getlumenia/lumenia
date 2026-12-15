@@ -146,8 +146,15 @@ export async function askToJoin(opts: {
  * and no state, and it also answered that way when it DROPPED the ask (an email another wallet had
  * used). So a result with no state is checked against /pilot-status before anything is said:
  * pending (or further) is what it looks like, "none" means the ask did not go through, and a status
- * that cannot be read is said as such. Any other result passes through untouched.
+ * that cannot be read is said as such.
+ *
+ * And a refusal may be about the SECOND post of an ask that was filed: the answer to the first was lost,
+ * and the proof or the code it carried is spent. So those refusals are checked too, and only "pending"
+ * counts: an approved account that asks for more sends and mistypes the code is approved all the same,
+ * and nothing was filed for it. Any other result passes through untouched.
  */
+const SPENT: readonly AskRefusalCode[] = ["bad-proof", "bad-code", "failed"];
+
 export async function settleAsk(opts: {
   host: string;
   pubkey: string;
@@ -155,9 +162,10 @@ export async function settleAsk(opts: {
   fetchImpl?: FetchLike;
 }): Promise<AskResult> {
   const { host, pubkey, result, fetchImpl } = opts;
-  if (!result.ok || result.state !== null) return result;
+  if (result.ok ? result.state !== null : !SPENT.includes(result.code)) return result;
   const read = await askPilotStatus({ sponsorUrl: host, pubkey, ...(fetchImpl ? { fetchImpl } : {}) });
   const standing = pilotStanding(read);
+  if (!result.ok) return standing === "pending" ? { ok: true, state: "pending", filed: false, already: true } : result;
   if (standing === "pending") return { ...result, state: "pending" };
   if (standing === "approved" || standing === "no-sends" || standing === "open") return { ...result, state: "approved" };
   if (standing === "declined" || standing === "revoked") return { ...result, state: "rejected" };

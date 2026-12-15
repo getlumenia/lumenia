@@ -434,6 +434,19 @@ async function theAsk(): Promise<void> {
     ok("an ok the status cannot confirm: said as such", !unconfirmed.ok && unconfirmed.message === ask.ASK_UNCONFIRMED);
     const untouched = { ok: true as const, state: "pending" as const, filed: false, already: true };
     ok("a result that has its state is not re-read", (await ask.settleAsk({ host: ask.pilotHost(), pubkey: pk, result: untouched, fetchImpl: down.fetchImpl })) === untouched && down.calls.length === 1);
+
+    // The answer to the first post was lost, and what it carried is spent: the second one is refused.
+    const standing = (state: string, approved = false) => recorder(() => json(200, { pilot: true, state, approved, used: 0, limit: 5, revoked: false }));
+    const refused = (code: "bad-proof" | "bad-code" | "failed" | "email-taken" | "rate-limited") => ({ ok: false as const, code, message: "refused" });
+    const settle = (result: Parameters<typeof ask.settleAsk>[0]["result"], s: ReturnType<typeof recorder>) => ask.settleAsk({ host: ask.pilotHost(), pubkey: pk, result, fetchImpl: s.fetchImpl });
+    for (const code of ["bad-proof", "bad-code", "failed"] as const) {
+      const r2 = await settle(refused(code), standing("pending"));
+      ok(`refused (${code}) over a request that is pending: it was filed, and that is said`, r2.ok && r2.state === "pending" && ask.askView(r2, false) === "already");
+    }
+    ok("a wrong code from an approved account that asks for more sends stays a wrong code", (await settle(refused("bad-code"), standing("approved", true))).ok === false);
+    ok("  ...so does one from an account that never asked, and one the status cannot say anything about", !(await settle(refused("bad-code"), standing("none"))).ok && !(await settle(refused("failed"), recorder(() => json(503, {})))).ok);
+    const taken = standing("pending");
+    ok("a refusal that is about the email or the limit is not looked behind", !(await settle(refused("email-taken"), taken)).ok && !(await settle(refused("rate-limited"), taken)).ok && taken.calls.length === 0);
   }
   {
     const TAKEN = "That email backs up another Lumenia account. Ask with the email that backs up this one.";
