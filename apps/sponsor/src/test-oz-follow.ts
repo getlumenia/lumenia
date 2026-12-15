@@ -1,5 +1,5 @@
 /**
- * The second watcher's follower (lib/oz-follow.ts, cli/oz-follow.ts), offline.
+ * The second watcher's follower (lib/oz-follow.ts, lib/oz-relay.ts, cli/oz-follow.ts), offline.
  *
  * It decides which ledgers the OpenZeppelin Monitor gets to see, so a ledger it leaves out is one no
  * rule is ever tried on. The suite holds it to the rule files as they are in ops/monitor, and to four
@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { restored, startRelay } from "./lib/oz-relay.js";
 import { couldMatch, EVENTS_PAGE, follow, lookOf, readVerdict, Refused, rpcAt, SPAN, type FollowState, type Judge, type Look, type MonitorFile, type Rpc } from "./lib/oz-follow.js";
 
 let pass = 0;
@@ -182,7 +183,27 @@ async function main(): Promise<void> {
   await refusedBy("getHealth").catch((e: Error) => (message = e.message));
   check("an error never shows the RPC's address", message === "getHealth: no");
 
-  console.log("\n[6] the command itself");
+  console.log("\n[6] the address the monitor is given: today's answers, with the one field v1.7.0 insists on");
+  const today = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { events: [{ id: "1", ledger: 7 }, { id: "2", inSuccessfulContractCall: false }], cursor: "c", latestLedger: 9 } });
+  const put = JSON.parse(restored("getEvents", today)) as { result: { events: Array<{ inSuccessfulContractCall: boolean }>; cursor: string } };
+  check("the missing field comes back as true, one that is there stays as it is", put.result.events[0]!.inSuccessfulContractCall === true && put.result.events[1]!.inSuccessfulContractCall === false && put.result.cursor === "c");
+  check("no other answer is touched, nor one that is not JSON", restored("getTransactions", today) === today && restored("getEvents", "<html>") === "<html>" && restored("getEvents", '{"error":{"code":1}}') === '{"error":{"code":1}}');
+  const passed: string[] = [];
+  const relay = await startRelay("https://rpc.example/secret-key", (async (url: string, init: RequestInit) => {
+    passed.push(`${url} ${String(init.body)}`);
+    if (passed.length > 1) throw new Error("down");
+    return new Response(today, { status: 200 });
+  }) as typeof fetch);
+  const through = await fetch(relay.url, { method: "POST", body: '{"method":"getEvents","params":{"a":1}}' });
+  check("a request goes on unchanged and its answer comes back whole", passed[0] === 'https://rpc.example/secret-key {"method":"getEvents","params":{"a":1}}' && through.status === 200 && (await through.text()).includes('"inSuccessfulContractCall":true'));
+  const away = await fetch(relay.url, { method: "POST", body: '{"method":"getEvents"}' });
+  const said = await away.text();
+  check("an RPC that is away is an error the monitor sees, without the address", away.status === 502 && !said.includes("secret-key") && said.includes("did not answer"));
+  check("it listens on this machine only", relay.url.startsWith("http://127.0.0.1:"));
+  await relay.close();
+  check("and is gone after the run", await fetch(relay.url).then(() => false, () => true));
+
+  console.log("\n[7] the command itself");
   const home = mkdtempSync(join(tmpdir(), "oz-follow-"));
   const answers = chain({ latest: 4110, events: [at(4100, ESCROW, [symbol("paused")])] });
   const server = createServer((req, res) => {
@@ -202,7 +223,7 @@ async function main(): Promise<void> {
     writeFileSync(join(home, "oz/config/networks/stellar_testnet.json"), "{}");
     for (const f of [GOVERNANCE, OUTFLOW]) symlinkSync(join(MONITORS, f), join(home, "oz/config/monitors", f));
     const bin = join(home, "oz/bin/openzeppelin-monitor");
-    writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\necho "INFO Monitor execution completed successfully"\necho "INFO Found matches total=1"\n`);
+    writeFileSync(bin, `#!/bin/sh\necho "$@" >>"${home}/asked"\n[ ! -e "${home}/broken" ] || { echo "ERROR Error sending notifications: Script execution failed"; }\ncurl -fsS -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getEvents","params":{"startLedger":4100,"endLedger":4101,"filters":[{"type":"contract","contractIds":["${ESCROW}"]}],"pagination":{"limit":10}}}' "$LUMENIA_OZ_TESTNET_RPC_URL" | grep -q '"inSuccessfulContractCall":true' || { echo "ERROR missing field"; exit 1; }\necho "INFO Monitor execution completed successfully"\necho "INFO Found matches total=1"\n`);
     chmodSync(bin, 0o755);
     const run = (...more: string[]): Promise<{ code: number | null; out: string }> =>
       new Promise((ok) => {
