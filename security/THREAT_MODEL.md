@@ -588,10 +588,9 @@ remains.
 - **Tamper.6.R.4**: secret scanning and push protection are on (GitHub settings, read
   2026-12-11), and a gitleaks workflow runs on pushes.
 - **Residual (open):**
-  - 104 open Dependabot alerts on 2026-12-14, before that day's merges, 2 of them critical. One critical
-    is in a development-only dependency, the other in a crate outside this package. 88 still apply to the
-    branch that follows pull request #72.
-  - No Dependabot pull request has been merged since 2026-09-27; 13 are open (P1-51).
+  - 100 open Dependabot alerts on 2026-12-15, 3 of them critical: two in development tools, one of those
+    for Windows only, and one in a crate outside this package.
+  - No Dependabot pull request has been merged since 2026-09-27; 14 are open (P1-51).
   - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
   - In the weekly contract-security workflow Scout still cannot build, and the fuzzer's nightly
     toolchain is unpinned. Since 2026-12-14 its mutation and scanner jobs fail when they find
