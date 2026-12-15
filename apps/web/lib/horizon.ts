@@ -7,7 +7,7 @@
 import type { Horizon } from "@stellar/stellar-sdk";
 import { failoverFetch } from "./failover";
 import { failoverHorizon, primaryHorizon } from "./failover-clients";
-import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, USDC_ISSUER, type NetworkConfig } from "./network";
+import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, mainnetConfig, testnetConfig, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
 
 export interface Balance {
@@ -89,17 +89,28 @@ export async function loadTotalUsd(
   return { usd: stroopsToUsd(total), perAccount };
 }
 
+/**
+ * Does any of these accounts hold dollars, on any network this build serves? For the one screen that is
+ * about to wipe their keys: a link claimed in real money leaves its account on that ledger while the app
+ * may be reading the practice one, where the same account is empty or does not exist. Throws when one of
+ * them could not be read.
+ */
+export async function holdDollarsAnywhere(addresses: string[]): Promise<boolean> {
+  const nets = [testnetConfig(), mainnetConfig()].filter((n): n is NetworkConfig => n !== null);
+  const held = await Promise.all(nets.flatMap((net) => addresses.map((a) => loadBalance(a, "any", net))));
+  return held.some((b) => b !== null && usdToStroops(b.usd) > 0n);
+}
+
 /** The account's USDC balance, or null if the account doesn't exist yet. */
-export async function loadBalance(address: string, from: "any" | "primary" = "any"): Promise<Balance | null> {
+export async function loadBalance(address: string, from: "any" | "primary" = "any", net: NetworkConfig = activeNetwork()): Promise<Balance | null> {
   try {
     // "primary": for the caller about to say that nothing arrived (lib/failover.ts rule 9). A second
     // provider a few ledgers behind still shows the balance from before.
-    const acc = await (from === "primary" ? primaryHorizon(activeNetwork().horizonUrl) : server()).loadAccount(address);
+    const acc = await (from === "primary" ? primaryHorizon(net.horizonUrl) : server(net)).loadAccount(address);
     /* Pinned by issuer, not by code. Picking "the first USDC" showed a practice account's old
      * self-issued dollars as its balance after the 2026-09-06 repoint to Circle's testnet issuer,
      * and the cash-out screen then let the person try to send dollars they did not hold. The
      * balance shown is the balance the product can move; anything else is named as what it is. */
-    const net = activeNetwork();
     const pinned = USDC_ISSUER[net.id];
     const lines = acc.balances.filter((b) => "asset_code" in b && b.asset_code === "USDC") as {
       balance: string;

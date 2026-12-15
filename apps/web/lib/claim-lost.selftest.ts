@@ -10,7 +10,7 @@
  *   [a] the claim that just paid: whatever the last answer was, it is told as paid
  *   [b] what must stay a failure
  *   [c] the link opened or tapped again after a lost answer
- *   [d] which network the app reads afterwards
+ *   [d] which network the app reads afterwards, and what is asked before this phone's keys are wiped
  *
  * RUN: pnpm --filter @lumenia/web test:claimlost   (offline, no keys, no network)
  */
@@ -76,6 +76,7 @@ async function main(): Promise<void> {
   const network = await import("./network");
   const ld = await import("./lumendrop");
   const { classifyClaimError, moneyMayArrive } = await import("./claim-error");
+  const { holdDollarsAnywhere } = await import("./horizon");
   const net = network.testnetConfig();
   const sponsor = Keypair.random();
   const sender = Keypair.random().publicKey();
@@ -219,7 +220,7 @@ async function main(): Promise<void> {
     ok("a spent link this phone never asked for: the relayer is not asked at all", stranger.kind === "already-claimed" && w.posts.length === 0, stranger);
   }
 
-  console.log("\n[d] the network the app reads");
+  console.log("\n[d] the network the app reads, and the keys about to be wiped");
   {
     const may = ["uncertain", "offline", "unknown", "already-yours"] as const;
     const never = ["already-claimed", "pool-empty", "expired", "link-mismatch", "group-failed", "busy", "network-busy", "day-limit", "connection-limit", "paused", "link-invalid", "refused"] as const;
@@ -232,6 +233,15 @@ async function main(): Promise<void> {
     ok("  ...and goes back only when the claim was ruled out", /if \(!moneyMayArrive\(info\.kind\)\) setActiveNetwork\(before\);/.test(page) && at("const before = activeNetwork().id;") < ready);
     ok("  ...'Check my account' opens on that network when this phone holds the account", /href="\/home"\s*onClick=\{openOnThisNetwork\}/.test(page) && /if \(net && keptAccount\.current\) setActiveNetwork\(net\.id\);/.test(page));
     ok("the receipt names the account when there is no transaction to name", /hash \? `tx\/\$\{hash\}` : `account\/\$\{account\}`/.test(page) && /explorer\(hash, paid,/.test(page));
+
+    w = fresh();
+    const claimed = Keypair.random().publicKey();
+    readAt.length = 0;
+    realMoney.set(claimed, 10_000_000n);
+    ok("real dollars in a link's account are found while the app reads practice money", (await holdDollarsAnywhere([claimed])) === true && new Set(readAt.map((u) => new URL(u).host)).size === 2, readAt);
+    ok("  ...and an account that is empty on both is empty", (await holdDollarsAnywhere([Keypair.random().publicKey()])) === false);
+    const button = readFileSync(new URL("../components/brand/DisconnectButton.tsx", import.meta.url), "utf8");
+    ok("that is what 'Remove this account from this browser' asks, and an unread one counts as money", /withMoney = await holdDollarsAnywhere\(throwaways\)\.catch\(\(\) => true\);/.test(button));
   }
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} CLAIM LOST SELF-TEST ${passed}/${passed + failed}\n`);

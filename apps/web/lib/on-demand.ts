@@ -38,6 +38,7 @@ function later<F extends (...args: never[]) => Promise<unknown>>(pick: () => Pro
 
 export const loadBalance = later(async () => (await import("./horizon")).loadBalance);
 export const loadTotalUsd = later(async () => (await import("./horizon")).loadTotalUsd);
+export const holdDollarsAnywhere = later(async () => (await import("./horizon")).holdDollarsAnywhere);
 export const loadXlmBalance = later(async () => (await import("./horizon")).loadXlmBalance);
 export const loadActivity = later(async () => (await import("./horizon")).loadActivity);
 export const loadActivityForAccounts = later(async () => (await import("./horizon")).loadActivityForAccounts);

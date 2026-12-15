@@ -1175,7 +1175,7 @@ async function main(): Promise<void> {
         /fetchImpl = failoverFetch\b[\s\S]*fetchImpl = failoverFetch\b/,
         /failoverFetch\(input, init, \{ primaryOnly: true \}\)/,
         /fromPrimary\("\/ledgers\?order=desc&limit=1"\)[\s\S]*fromPrimary\(`\/accounts\//,
-        /primaryHorizon\(activeNetwork\(\)\.horizonUrl\)/,
+        /from === "primary" \? primaryHorizon\(net\.horizonUrl\) : server\(net\)/,
       ],
     ],
     ["lib/sponsor.ts", [/failoverHorizon\(HORIZON_URL\)[\s\S]*failoverHorizon\(HORIZON_URL\)/]],

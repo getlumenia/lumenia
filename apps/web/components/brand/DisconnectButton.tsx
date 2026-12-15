@@ -47,7 +47,7 @@ import { checkMine } from "../../lib/recovery-client";
 import { disconnectTier, unconfirmedAccounts, type DisconnectTier } from "../../lib/leave-device";
 import { shortAddress } from "../../lib/account-label";
 import { mainnetConfig, testnetConfig, type NetworkId } from "../../lib/network";
-import { escrowSendsLinksHome, loadTotalUsd } from "../../lib/on-demand";
+import { escrowSendsLinksHome, holdDollarsAnywhere } from "../../lib/on-demand";
 
 const CONFIRM_WORD = "REMOVE";
 
@@ -103,10 +103,9 @@ export function DisconnectButton() {
       const throwaways = accounts.filter((a) => a.kind !== "user").map((a) => a.address);
       let withMoney = false;
       if (throwaways.length > 0) {
+        // On every network, not only the one the app is reading: the wipe takes the keys of all of them.
         // Unknown counts as money: a failed read must never earn the one-tap tier.
-        withMoney = await loadTotalUsd(throwaways)
-          .then((t) => t.perAccount.some((p) => Number.parseFloat(p.usd) > 0))
-          .catch(() => true);
+        withMoney = await holdDollarsAnywhere(throwaways).catch(() => true);
       }
       const notMine: string[] = [];
       const record = account ? backupRecords()[account.address] : undefined;
