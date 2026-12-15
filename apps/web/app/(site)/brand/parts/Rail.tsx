@@ -37,7 +37,8 @@ export function Rail({ chapters, kit }: { chapters: ReadonlyArray<readonly [stri
     const list = row.current;
     const now = list?.querySelector<HTMLElement>("[aria-current]");
     if (!list || !now || list.scrollWidth <= list.clientWidth) return;
-    list.scrollTo({ left: now.offsetLeft - list.clientWidth / 2 + now.offsetWidth / 2, behavior: "smooth" });
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    list.scrollTo({ left: now.offsetLeft - list.clientWidth / 2 + now.offsetWidth / 2, behavior: still ? "auto" : "smooth" });
   }, [here]);
 
   return (
