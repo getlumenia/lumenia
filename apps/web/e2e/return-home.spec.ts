@@ -208,12 +208,21 @@ async function runSweep(): Promise<void> {
   expect(res.ok, `the scheduled run answered (HTTP ${res.status})`).toBe(true);
 }
 
-/** Wait until the escrow holds nothing for the link any more. */
+/**
+ * Wait until the escrow holds nothing for the link any more. A read that fails is read again: one lost
+ * request to the RPC (seen 2026-12-19, 37 s after the sweep had sent the link home) says nothing about
+ * the escrow. Only the deadline fails the wait, and it names the last read that failed.
+ */
 async function untilEmpty(escrow: string, linkHex: string, group: boolean, seconds: number): Promise<void> {
   const deadline = Date.now() + seconds * 1000;
+  let lastError = "";
   for (;;) {
-    if ((await stored(escrow, linkHex, group)).held === 0n) return;
-    if (Date.now() > deadline) throw new Error(`the escrow still holds ${linkHex.slice(0, 8)} after ${seconds} s`);
+    try {
+      if ((await stored(escrow, linkHex, group)).held === 0n) return;
+    } catch (e) {
+      lastError = (e as Error).message.split("\n")[0] ?? "";
+    }
+    if (Date.now() > deadline) throw new Error(`the escrow still holds ${linkHex.slice(0, 8)} after ${seconds} s${lastError ? ` (the last failed read: ${lastError})` : ""}`);
     await sleep(3_000);
   }
 }
