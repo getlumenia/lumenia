@@ -141,6 +141,16 @@ within_a_minute() { # COMMAND...
   return 1
 }
 local_time() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M", time.localtime(int(sys.argv[1]))))' "$1"; }
+# After an install, what the escrow says about itself, read back and written down: nothing is pending and
+# the owner did not change (SOW 3 D1). Read-only; an answer the RPC does not give is written down as such.
+read_back() { # WHAT HASH
+  local pend owner said
+  pend="$(read_only pending_upgrade || echo '(no answer)')"
+  owner="$(read_only get_owner | tr -d '"' || echo '(no answer)')"
+  if [ "$pend" = null ] && [ "$owner" = "$OWNER" ]; then said="nothing pending, the owner unchanged"; else said="NOT as expected: read the escrow before anything else"; fi
+  log_row "read back $1" "none (read)" "no transaction" "runs ${2:0:12}..., pending_upgrade $pend, get_owner $owner: $said"
+  echo "   read back: pending_upgrade $pend, get_owner $owner ($said)"
+}
 
 checked_wasm() { # VERSION -> path of a wasm whose hash is the release pin
   local v="$1" f pin
@@ -385,6 +395,7 @@ send_ready() { # FILE, signers label
   [ "$CALL" = upgrade ] || return 0
   within_a_minute runs "$CODE" || { echo "   the escrow does not run ${CODE:0:12}... yet: read '$0 status' in a minute" >&2; exit 1; }
   echo "   the escrow runs ${CODE:0:12}... now"
+  read_back "after the install" "$CODE"
   echo "   for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
 }
 
@@ -570,6 +581,7 @@ install-030)
   echo "   reminder: LUMENDROP_WASM_NEXT = \"$(sha "$f")\" must be live on the mainnet Worker first"
   run_owner "install 0.3.0 (one step, over 0.2.0)" upgrade --new_wasm_hash "$(sha "$f")" --operator "$OWNER"
   [ "$SENT" = 0 ] || [ "$(installed_code)" = "$(sha "$f")" ] || { echo "the escrow does not run 0.3.0 after the install" >&2; exit 1; }
+  [ "$SENT" = 0 ] || read_back "after the install" "$(sha "$f")"
   [ "$SENT" = 0 ] || echo "   NEXT: set LUMENDROP_WASM_HASH = \"$(sha "$f")\" for the mainnet Worker, delete LUMENDROP_WASM_NEXT, deploy"
   ;;
 propose)
@@ -590,6 +602,7 @@ install)
   echo "   reminder: LUMENDROP_WASM_NEXT = \"$(sha "$f")\" must be live on the mainnet Worker first"
   run_owner "install $v" upgrade --new_wasm_hash "$(sha "$f")" --operator "$OWNER"
   [ "$SENT" = 0 ] || [ "$(installed_code)" = "$(sha "$f")" ] || { echo "the escrow does not run $v after the install" >&2; exit 1; }
+  [ "$SENT" = 0 ] || read_back "after the install" "$(sha "$f")"
   [ "$SENT" = 0 ] || echo "   NEXT: set LUMENDROP_WASM_HASH = \"$(sha "$f")\" for the mainnet Worker, delete LUMENDROP_WASM_NEXT, deploy"
   ;;
 pause)
