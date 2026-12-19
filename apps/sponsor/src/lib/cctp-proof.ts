@@ -12,11 +12,14 @@
  * account and fee-bumped by POST /cctp-burn, then GET /cctp-burn/status until the mint on Base is
  * seen. Every wait is timed against the clocks that matter: the burn's ledger close (Stellar), the
  * first poll that saw Circle's attestation and the mint, and the Base block that holds the mint.
+ * Around the transfer it reads what the SOW's evidence names besides the hashes: the USDC of the
+ * account on Stellar and of the recipient on Base before and after, and Circle's own record of the
+ * burn (Iris, "status complete"). Those reads never stop a run: what cannot be read is written n/a.
  *
  * Nothing here holds a key: the caller passes `sign`. All I/O is injected, so test-cctp-proof.ts
  * plays the sponsor, the RPC and Base.
  */
-import { Address, Operation, TransactionBuilder, nativeToScVal, rpc, xdr, type Transaction } from "@stellar/stellar-sdk";
+import { Address, Operation, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
 import type { StellarNetwork } from "./config.js";
 import {
   CCTP_APPROVE_METHOD,
@@ -24,6 +27,7 @@ import {
   CCTP_BURN_WITH_HOOK_METHOD,
   CCTP_FORWARD_HOOK_HEX,
   CCTP_OUT_BASE_DOMAIN,
+  CCTP_OUT_SOURCE_DOMAIN,
   CCTP_OUT_STANDARD_FINALITY,
   checkMintRecipient,
   cctpOutPins,
@@ -74,6 +78,29 @@ export interface ProofResult {
   /** The Base block that holds the mint (ISO), when it could be read. */
   baseBlockAt: string | null;
   links: { stellar: string; base: string | null };
+  /** USDC before the approve and after the mint was seen: the account on Stellar (seven decimals), the recipient on Base (six). */
+  balances: { stellarBefore: string | null; stellarAfter: string | null; baseBefore: string | null; baseAfter: string | null };
+  /** Circle's own record of the burn, read from Iris after the mint was seen. */
+  circle: IrisRecord | null;
+  /** The whole Iris answer, kept for the evidence (public data, no secret). */
+  circleRaw: unknown;
+}
+
+/** What Circle's attestation service says about a burn: the record the SOW asks for ("status complete"). */
+export interface IrisRecord {
+  status: string | null;
+  cctpVersion: number | null;
+  sourceDomain: string | null;
+  destinationDomain: string | null;
+  finalityThresholdExecuted: string | null;
+  amount: string | null;
+  maxFee: string | null;
+  feeExecuted: string | null;
+  mintRecipient: string | null;
+  forwardState: string | null;
+  forwardTxHash: string | null;
+  destinationMintTxHash: string | null;
+  eventNonce: string | null;
 }
 
 export class ProofError extends Error {
@@ -94,6 +121,7 @@ const stroopsOf = (dec: string): bigint => {
   return BigInt(m[1]!) * 10_000_000n + BigInt((m[2] ?? "").padEnd(7, "0") || "0");
 };
 const base = (u: string) => u.replace(/\/$/, "");
+const usdc6 = (units: bigint) => `${units / 1_000_000n}.${(units % 1_000_000n).toString().padStart(6, "0")}`;
 
 async function getJson(d: ProofDeps, path: string, step: string): Promise<Record<string, unknown>> {
   const res = await d.fetch(`${base(d.sponsorUrl)}${path}`, { headers: { accept: "application/json" } });
@@ -176,6 +204,80 @@ async function landed(d: ProofDeps, hash: string, step: string, timeoutMs: numbe
   throw new ProofError(`not seen on the ledger within ${Math.round(timeoutMs / 1000)} s (${hash})`, step);
 }
 
+/** Pure: the first message of an Iris answer as an IrisRecord (null when there is none). */
+export function irisRecordOf(body: unknown): IrisRecord | null {
+  const messages = (body as { messages?: unknown } | null)?.messages;
+  const m = Array.isArray(messages) ? (messages[0] as Record<string, unknown> | undefined) : undefined;
+  if (!m || typeof m !== "object") return null;
+  const dm = (m.decodedMessage ?? {}) as Record<string, unknown>;
+  const b = (dm.decodedMessageBody ?? {}) as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : null);
+  return {
+    status: s(m.status),
+    cctpVersion: typeof m.cctpVersion === "number" ? m.cctpVersion : null,
+    sourceDomain: s(dm.sourceDomain),
+    destinationDomain: s(dm.destinationDomain),
+    finalityThresholdExecuted: s(dm.finalityThresholdExecuted),
+    amount: s(b.amount),
+    maxFee: s(b.maxFee),
+    feeExecuted: s(b.feeExecuted),
+    mintRecipient: s(b.mintRecipient),
+    forwardState: s(m.forwardState),
+    forwardTxHash: s(m.forwardTxHash),
+    destinationMintTxHash: s(m.destinationMintTxHash),
+    eventNonce: s(m.eventNonce),
+  };
+}
+
+/** Circle's record of a Stellar burn, from Iris: a few tries, null when it cannot be read. */
+export async function readIris(irisUrl: string, burnHash: string, f: typeof fetch, sleep: (ms: number) => Promise<void>): Promise<{ record: IrisRecord; raw: unknown } | null> {
+  for (let i = 0; i < 3; i++) {
+    try {
+      // Iris knows a Stellar burn by its hash in lowercase hex without 0x (with 0x it answers 404).
+      const res = await f(`${irisUrl.replace(/\/+$/, "")}/v2/messages/${CCTP_OUT_SOURCE_DOMAIN}?transactionHash=${burnHash.toLowerCase()}`, { headers: { accept: "application/json" } });
+      if (res.ok) {
+        const raw = (await res.json()) as unknown;
+        const record = irisRecordOf(raw);
+        if (record) return { record, raw };
+      }
+    } catch {
+      /* asked again below */
+    }
+    await sleep(2000);
+  }
+  return null;
+}
+
+/** An address's USDC on Base in six-decimal units, by eth_call balanceOf (null when it cannot be read). */
+export async function baseUsdcOf(rpcUrl: string, token: string, holder: string, f: typeof fetch): Promise<bigint | null> {
+  try {
+    const data = `0x70a08231${holder.toLowerCase().replace(/^0x/, "").padStart(64, "0")}`;
+    const res = await f(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: token, data }, "latest"] }) });
+    const body = (await res.json()) as { result?: unknown };
+    return typeof body.result === "string" && /^0x[0-9a-f]+$/i.test(body.result) ? BigInt(body.result) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The account's USDC on Stellar in seven-decimal units, from the token contract's own balance (null when it cannot be read). */
+async function stellarUsdcOf(d: ProofDeps, sac: string): Promise<bigint | null> {
+  try {
+    const source = await d.rpc.getAccount(d.source);
+    const tx = new TransactionBuilder(source, { fee: INCLUSION_FEE, networkPassphrase: passphraseOf(d.network) })
+      .addOperation(Operation.invokeContractFunction({ contract: sac, function: "balance", args: [new Address(d.source).toScVal()] }))
+      .setTimeout(60)
+      .build();
+    const sim = await d.rpc.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) return null;
+    const retval = (sim as rpc.Api.SimulateTransactionSuccessResponse).result?.retval;
+    const v = retval ? (scValToNative(retval) as unknown) : null;
+    return typeof v === "bigint" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The Base block time of a transaction, by JSON-RPC (null when it cannot be read). */
 export async function baseBlockTime(rpcUrl: string, txHash: string, f: typeof fetch): Promise<number | null> {
   const call = async (method: string, params: unknown[]) => {
@@ -208,6 +310,9 @@ export async function runCctpProof(d: ProofDeps, input: ProofInput, opts: { poll
   const quote = await getJson(d, "/cctp-burn/quote", "quote");
   const plan = planProof(input.amountStroops, quote);
   log(`plan: ${usdc(input.amountStroops)} USDC to ${recipient} on ${pins.base.name}, ${plan.mode === "forwarded" ? `Circle forwards, max fee ${usdc(plan.maxFeeStroops)}` : "the Worker mints, no fee"}`);
+
+  const stellarBefore = await stellarUsdcOf(d, pins.usdcSac);
+  const baseBefore = await baseUsdcOf(pins.base.rpcUrl, pins.base.usdc, recipient, d.fetch);
 
   const me = new Address(d.source).toScVal();
   const i128 = (v: bigint) => nativeToScVal(v, { type: "i128" });
@@ -264,6 +369,9 @@ export async function runCctpProof(d: ProofDeps, input: ProofInput, opts: { poll
   const mintTxHash = typeof last.mintTxHash === "string" ? last.mintTxHash : null;
   const baseAt = mintTxHash ? await baseBlockTime(pins.base.rpcUrl, mintTxHash, d.fetch) : null;
   const links = (last.links ?? {}) as Record<string, unknown>;
+  const stellarAfter = await stellarUsdcOf(d, pins.usdcSac);
+  const baseAfter = await baseUsdcOf(pins.base.rpcUrl, pins.base.usdc, recipient, d.fetch);
+  const iris = mintedSeen === null ? null : await readIris(pins.irisUrl, burnHash, d.fetch, d.sleep);
   return {
     network: d.network,
     sponsorUrl: d.sponsorUrl,
@@ -282,10 +390,27 @@ export async function runCctpProof(d: ProofDeps, input: ProofInput, opts: { poll
     received: typeof last.received === "string" ? last.received : null,
     baseBlockAt: baseAt === null ? null : iso(baseAt),
     links: { stellar: `${pins.stellarExplorerTx}${burnHash}`, base: typeof links.base === "string" ? links.base : mintTxHash ? `${pins.base.explorerTx}${mintTxHash}` : null },
+    balances: {
+      stellarBefore: stellarBefore === null ? null : usdc(stellarBefore),
+      stellarAfter: stellarAfter === null ? null : usdc(stellarAfter),
+      baseBefore: baseBefore === null ? null : usdc6(baseBefore),
+      baseAfter: baseAfter === null ? null : usdc6(baseAfter),
+    },
+    circle: iris?.record ?? null,
+    circleRaw: iris?.raw ?? null,
   };
 }
 
 const secs = (a: string | null, b: string | null) => (a && b ? `${((Date.parse(b) - Date.parse(a)) / 1000).toFixed(1)} s` : "n/a");
+const pair = (a: string | null, b: string | null) => `${a ?? "n/a"} -> ${b ?? "n/a"}`;
+
+/** Circle's record in one line, and whether it names the mint this run saw. */
+function circleLine(r: ProofResult): string {
+  const c = r.circle;
+  if (!c) return "n/a (Iris did not answer)";
+  const same = c.destinationMintTxHash && r.mintTxHash ? (c.destinationMintTxHash.toLowerCase() === r.mintTxHash.toLowerCase() ? "the mint above" : "NOT the mint above") : "no mint named";
+  return `status ${c.status ?? "n/a"}, domains ${c.sourceDomain ?? "n/a"} to ${c.destinationDomain ?? "n/a"}, finality ${c.finalityThresholdExecuted ?? "n/a"}, amount ${c.amount ?? "n/a"}, fee ${c.feeExecuted ?? "n/a"} of at most ${c.maxFee ?? "n/a"}, forwardState ${c.forwardState ?? "none"}, mint ${c.destinationMintTxHash ?? "n/a"} (${same})`;
+}
 
 /** The evidence block for one run (markdown, no secrets). */
 export function formatProof(r: ProofResult): string {
@@ -307,6 +432,9 @@ export function formatProof(r: ProofResult): string {
     `| Received on Base | ${r.received ?? "n/a"} USDC |`,
     `| Burn close to Base block | ${secs(r.burnClosedAt, r.baseBlockAt)} |`,
     `| Burn seen to mint seen (wall clock) | ${secs(r.burnSeenAt, r.mintedSeenAt)} |`,
+    `| Circle's record (Iris) | ${circleLine(r)} |`,
+    `| USDC of the account on Stellar, before and after | ${pair(r.balances.stellarBefore, r.balances.stellarAfter)} |`,
+    `| USDC of the recipient on Base, before and after | ${pair(r.balances.baseBefore, r.balances.baseAfter)} |`,
     "",
   ].join("\n");
 }
