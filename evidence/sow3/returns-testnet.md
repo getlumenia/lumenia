@@ -125,3 +125,27 @@ transactions for good).
 - ok: no authorization is attached to the call
 - ok: the escrow's own event says the same: this link, this sender, this amount, in this transaction
 
+## testnet PASS, link 5f1d6879, read 2026-12-19 22:54:33 UTC
+
+| | |
+|---|---|
+| Link (its public key) | `5f1d6879b300f9f9e10aaf37dc43b4490d6465030885b9d7965a9ce1d08320b4` |
+| Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` |
+| Sender the escrow stored | `GAKBWXQ3UAPFWRRPGVY3BFAKBUVCCFR5WTBPL2IDEX5BUVAZWZTZYM4Z` |
+| Made | 2026-12-19 21:16:31 UTC, tx `361021082285627753cbd86c686d62694e45b9a1df25215743a380522df9adc0` |
+| Expired | 2026-12-19 21:18:57 UTC |
+| Returned | 2026-12-19 21:33:36 UTC, 14 min 39 s after the expiry, ledger 6338472, tx `0b3439c68f2fc0890407a524370125fe8baa2a3ddc1ffa771d42752f91ed13f0` |
+| Paid back | 0.30 USDC to `GAKBWXQ3UAPFWRRPGVY3BFAKBUVCCFR5WTBPL2IDEX5BUVAZWZTZYM4Z` |
+| Sent by | source `GC5UQNMY4UC3XLFQG62BLC2QJEQ6XVV4JMN4VGDBAMLNP2XPMVZ4DRUJ`, fee 0.0008708 XLM paid by `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL` (the sponsor) |
+| Signatures | 2, none of them the sender's |
+
+- ok: the transaction succeeded
+- ok: it makes one call, return_drop on the escrow, for this link and nothing else
+- ok: it closed after the expiry the escrow stored
+- ok: it made one payment, from the escrow to the sender the escrow stored
+- ok: it paid the whole amount, so nobody had claimed the link
+- ok: every signature on it is the fee payer's or the source account's
+- ok: the sender signed nothing: not the fee payer, not the source, not among the signatures
+- ok: no authorization is attached to the call
+- ok: the escrow's own event says the same: this link, this sender, this amount, in this transaction
+
