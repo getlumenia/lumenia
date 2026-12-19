@@ -14,7 +14,8 @@
  *     --amount N                 USDC, six decimals at most (default 1.00 on mainnet, 0.50 on testnet)
  *     --sponsor URL              override the network's sponsor
  *     --dry-run                  read /health and the quote and print the plan; sign nothing
- *     --write                    append the result to evidence/sow3/cctp-<network>-proof.md
+ *     --write                    append the result to evidence/sow3/cctp-<network>-proof.md, and keep
+ *                                Circle's whole Iris answer in evidence/sow3/iris-<network>-<burn>.json
  *
  *   EXIT: 0 minted on Base, 1 failed or not minted in 30 minutes, 2 usage.
  */
@@ -83,6 +84,11 @@ try {
     if (!existsSync(file)) writeFileSync(file, `# Stellar to Base proof, ${network} (SOW 3 D3)\n\nWritten by \`pnpm -C apps/sponsor cctp-proof\`, one block per run, newest last.\n\n`);
     appendFileSync(file, `${block}\n`);
     console.log(`written: ${file}`);
+    if (r.circleRaw) {
+      const raw = resolve(root, `evidence/sow3/iris-${network}-${r.burnHash.slice(0, 8)}.json`);
+      writeFileSync(raw, `${JSON.stringify(r.circleRaw, null, 1)}\n`);
+      console.log(`written: ${raw}`);
+    }
   }
   process.exit(r.mintedSeenAt ? 0 : 1);
 } catch (e) {
