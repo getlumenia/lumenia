@@ -212,7 +212,7 @@ WEB_URL=http://localhost:3005 SPONSOR_REISSUE=1 BASE_LANDING_RECORD=1 \
 Every figure in the table was read back from Horizon, from Base Sepolia's public RPC and from the
 Worker's status route after the run, not copied from the test's own output.
 
-**Circle's own record of this burn**, read back from the sandbox Iris API on 2026-12-19 at 00:50 UTC
+**Circle's own record of this burn**, read back from the sandbox Iris API on 2026-12-19 at 00:08 UTC
 (`GET https://iris-api-sandbox.circle.com/v2/messages/27?transactionHash=0e9754484bea2e37fa642b141310b70c8c5c9f49ec1f3c5bb2cb6c8de2ad79c8`,
 the whole answer in [iris-run5.json](iris-run5.json)):
 

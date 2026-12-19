@@ -4,7 +4,7 @@ Every item the SOW's success criteria name, where its evidence is, and what stil
 Sprint 2026-12-01 to 2026-12-30. "Owner" marks a step that needs the owner's keys, money or
 accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository can close those.
 
-## Where it stands (2026-12-19, 00:30 UTC)
+## Where it stands (2026-12-19, 00:10 UTC)
 
 | | Testnet | Mainnet |
 |---|---|---|

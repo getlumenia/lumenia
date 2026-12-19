@@ -201,7 +201,7 @@ made on the host at 21:33 UTC and wait for their first XLM.
 
 The first heartbeat is the GitHub workflow `watchdog-heartbeat.yml`, scheduled at minutes 7 and 37 of every
 hour. The second is the timer on the separate host, every 15 minutes. Both ask each Worker's `/health`.
-Read on 2026-12-19 at 00:55 UTC: the host's from its own journal (read-only, as its unprivileged user), GitHub's
+Read on 2026-12-19 at 00:10 UTC: the host's from its own journal (read-only, as its unprivileged user), GitHub's
 from `gh run list --workflow watchdog-heartbeat.yml`.
 
 | Day (UTC) | Second watcher, runs | GitHub heartbeat, runs |
