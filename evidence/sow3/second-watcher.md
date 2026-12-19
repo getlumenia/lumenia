@@ -196,3 +196,24 @@ is likely to be this one.
 
 **Not yet:** a page that went out (the token is the owner's), and the mainnet canary, whose two accounts were
 made on the host at 21:33 UTC and wait for their first XLM.
+
+## 7. Run history next to the first heartbeat's (2026-12-15 19:40 to 2026-12-19 00:07 UTC)
+
+The first heartbeat is the GitHub workflow `watchdog-heartbeat.yml`, scheduled at minutes 7 and 37 of every
+hour. The second is the timer on the separate host, every 15 minutes. Both ask each Worker's `/health`.
+Read on 2026-12-19 at 00:55 UTC: the host's from its own journal (read-only, as its unprivileged user), GitHub's
+from `gh run list --workflow watchdog-heartbeat.yml`.
+
+| Day (UTC) | Second watcher, runs | GitHub heartbeat, runs |
+|---|---|---|
+| 2026-12-15, from 19:40 | 18 | 0 |
+| 2026-12-16 | 96 | 2 |
+| 2026-12-17 | 96 | 5 |
+| 2026-12-18 | 96 | 5 |
+| 2026-12-19, to 00:07 | 1 | 0 |
+| **Total** | **307**, each "testnet: ok" and "mainnet: ok", none failed | **12**, all `success`, all by the schedule |
+| Time between two runs | median 15 min, longest 15.5 min | median 6.0 h, longest 10.9 h (from 2026-12-16 07:58) |
+
+GitHub runs a schedule when it has room, not when it is asked: 48 runs a day were asked for and between two and
+five came. The second watcher closes that gap. It still cannot page: every run says that no pager token is
+configured (section 5, step 2), so a problem it saw would be in its journal, and nobody would be told.
