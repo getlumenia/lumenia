@@ -23,7 +23,7 @@
   "apps/sponsor test:deploy-check": 38,
   "apps/sponsor test:cctp-outbound": 201,
   "apps/sponsor test:cctp-base-mint": 327,
-  "apps/sponsor test:cctp-proof": 23,
+  "apps/sponsor test:cctp-proof": 29,
   "apps/sponsor test:failover": 109,
   "apps/sponsor test:canary": 105,
   "apps/sponsor test:owner-watch": 104,
