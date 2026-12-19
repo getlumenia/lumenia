@@ -116,6 +116,7 @@ jobs:
           node ops/counted.mjs apps/sponsor test:cctp-proof
           node ops/counted.mjs apps/sponsor test:failover
           node ops/counted.mjs apps/sponsor test:canary
+          node ops/counted.mjs apps/sponsor test:canary-report
           node ops/counted.mjs apps/sponsor test:owner-watch
           node ops/counted.mjs apps/sponsor test:mainnet-owner
           node ops/counted.mjs apps/sponsor test:oz-follow

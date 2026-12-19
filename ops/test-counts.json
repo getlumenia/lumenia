@@ -79,5 +79,6 @@
   "apps/web test:claimlost": 67,
   "apps/sponsor test:same-answer": 31,
   "apps/sponsor test:mainnet-owner": 78,
-  "apps/sponsor test:oz-follow": 117
+  "apps/sponsor test:oz-follow": 117,
+  "apps/sponsor test:canary-report": 17
 }
