@@ -37,6 +37,7 @@ were mailed (they would have been swallowed by the 18:00 ones before the fix). O
 `pnpm -C apps/sponsor test:watchdog-offline` (396/396, including a second proposal inside the
 cooldown being mailed and a re-read of the same event not).
 
-The 0.4.0 proposal is on chain and readable by anyone: `pending_upgrade` returns
+The 0.4.0 proposal was on chain and readable by anyone until its install on 2026-12-18 at 22:42:45
+UTC (since then `pending_upgrade` returns nothing). Until the install it returned
 `{wasm_hash: 29828751..., proposed_at: 1797012551 (18:09:11), not_before: 1797617351 (2026-12-18 18:09:11)}`.
 The mainnet proposal will be the first one paged by the fixed code.

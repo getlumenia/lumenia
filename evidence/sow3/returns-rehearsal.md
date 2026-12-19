@@ -1,11 +1,11 @@
 # Unclaimed links coming back by themselves: the rehearsal on LumenDrop 0.4.0
 
-SOW 3 D2. Recorded on testnet on 2026-12-14, before 0.4.0 can be installed on the shared testnet
-escrow (2026-12-18 18:09 UTC at the earliest, the end of its seven-day notice).
+SOW 3 D2. Recorded on testnet on 2026-12-14, before 0.4.0 could be installed on the shared testnet
+escrow (it was, on 2026-12-18 at 22:42:45 UTC, after its seven-day notice).
 
 ## What was run, and what it is not
 
-The wasm is the one proposed on the shared testnet escrow (`29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`),
+The wasm is the one proposed on the shared testnet escrow on 2026-12-11 and installed there on 2026-12-18 (`29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`),
 installed on two private testnet escrows whose owner is a throwaway key:
 
 | | Contract | Deployed in |
@@ -154,8 +154,9 @@ suite, the browser spec, or both.
 
 ## 6. Still to do
 
-- **From 2026-12-18 18:09 UTC, the shared testnet escrow.** The install with two of three keys,
-  `governance-proof after`, then this spec against the deployed Worker on its own schedule, with a
-  recording, and one link left for the full seven days (back around 2026-12-25).
+- **The shared testnet escrow.** Done on 2026-12-18: the install with two of three keys (22:42:45
+  UTC), `governance-proof after`, and the sweep's first returns (`returns-testnet.md`). Under way:
+  this spec against the deployed Worker on its own schedule, with a recording. Left for the full
+  seven days: one link made on getlumenia.com (`8eb9d28f...`), which expires 2026-12-25 22:52:23 UTC.
 - **Mainnet (owner).** The install of 0.4.0 at least seven days after its proposal, one link nobody
   opens, and `pnpm -C apps/sponsor return-proof --network mainnet --link ... --write` for it.
