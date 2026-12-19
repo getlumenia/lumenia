@@ -120,7 +120,7 @@ if (a === "contract" && b === "invoke") {
   for (let i = 1; i < call.length; i += 2) args.push(call[i] === "--new_wasm_hash" ? { bytes: call[i + 1] } : { address: call[i + 1] });
   if (!argv.includes("--build-only")) {
     if (call[0] === "pending_upgrade" && digest(now()) === digest(${JSON.stringify(OLD)})) process.exit(1);
-    process.stdout.write(JSON.stringify(call[0] === "pending_upgrade" ? pending() : null) + "\\n");
+    process.stdout.write(JSON.stringify(call[0] === "pending_upgrade" ? pending() : call[0] === "get_owner" ? process.env.OWNER_IS || "GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2" : null) + "\\n");
     process.exit(0);
   }
   if (process.env.BUILD === "fails") { process.stderr.write("error: account not found\\n"); process.exit(1); }
@@ -332,6 +332,7 @@ try {
   const log = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
   check("the log has the failure and the success, each with its transaction", /FAILED: transaction submission timeout/.test(log) && !log.includes("/somebody/") && /\| signed elsewhere \| `[0-9a-f]{64}` \| ok \|/.test(log), log);
   check("...and each was written down before it left, so an interrupted wait leaves a trace", (log.match(/sent, waiting for the ledger/g) ?? []).length === 2, log);
+  check("...and after the install the escrow's own answers are written down: nothing pending, the owner unchanged", /\| read back after the install \| none \(read\) \| `no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2: nothing pending, the owner unchanged \|/.test(log) && r.out.includes("read back: pending_upgrade null"), log);
 
   console.log("\nthe proposal after it");
   r = run(["propose", "0.4.0"]);
@@ -413,12 +414,14 @@ try {
   check("an RPC that is away is not read as 'nothing installed'", r.code === 1 && r.out.includes("run this again in a minute") && sent() === "", r.out);
   r = run(["next"], {}, "MAINNET\nq\n");
   check("stopped at the first signature: both files are on the ledger and nothing is installed", r.code === 1 && sent() === "upload by lumenia-payer\nupload by lumenia-payer\n" && r.out.includes("stopped; nothing was sent"), r.out);
+  const mark = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8").length;
   r = run(["next"], { PAYER_XLM: "1.0" }, "\nMAINNET\n\nMAINNET\n");
   const evening = "upload by lumenia-payer\nupload by lumenia-payer\nupgrade\npropose_upgrade\n";
   check("run again it pays for nothing twice, installs 0.3.0 and proposes 0.4.0, with two signatures each", r.code === 0 && sent() === evening && existsSync(join(ledger, "pending")), r.out);
   check("...shows the three refusals, and says when to come back", ["#15", "#16", "#13"].every((n) => r.out.includes(n)) && !r.out.includes("UNEXPECTED") && r.out.includes("It can be installed from 20"), r.out);
   const told = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
   check("...with every step in the log, each written down before it left", (told.match(/refused, as it must be/g) ?? []).length === 3 && /\| upload 0\.3\.0 \| lumenia-payer \(payer\) \| `wasm [0-9a-f]{64}` \| sent, waiting for the ledger \|/.test(told) && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
+  check("...and the 0.3.0 install is read back before the proposal: nothing pending, the owner unchanged", (told.slice(mark).match(/\| read back after the install \| none \(read\) \| `no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g) ?? []).length === 1 && told.slice(mark).indexOf("read back after the install") < told.slice(mark).lastIndexOf("propose"), told);
   r = run(["next"]);
   check("before the notice has run there is nothing to do, and it says so", r.code === 0 && r.out.includes("Nothing to do until then") && sent() === evening, r.out);
   const waiting = JSON.parse(readFileSync(join(ledger, "pending"), "utf8")) as { not_before: number; wasm_hash: string };
@@ -426,8 +429,9 @@ try {
   r = run(["next"], {}, "\nMAINNET\n");
   check("after it, a Worker that does not expect 0.4.0 stops it before anybody signs", r.code === 1 && r.out.includes("would halt the sponsor") && !r.out.includes("the first signature") && sent() === evening, r.out);
   settings(sha(V4));
-  r = run(["next"], { TAG: git("rev-parse", "--short", "HEAD") }, "\nMAINNET\n");
+  r = run(["next"], { TAG: git("rev-parse", "--short", "HEAD"), OWNER_IS: "GSOMEBODYELSE" }, "\nMAINNET\n");
   check("a Worker that does: 0.4.0 is installed, and it says what is left", r.code === 0 && sent() === `${evening}upgrade\n` && r.out.includes("== The escrow runs 0.4.0") && r.out.includes("limits-lower"), r.out);
+  check("...and an owner that is not the one it was written for is said and written down, not passed over", r.out.includes("get_owner GSOMEBODYELSE (NOT as expected") && readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8").includes("get_owner GSOMEBODYELSE: NOT as expected"), r.out);
   fresh();
   writeFileSync(join(ledger, "installed"), V3);
   writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha("somebody's code") }));
