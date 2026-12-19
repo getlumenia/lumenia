@@ -24,10 +24,10 @@ execute seven days later, with the same hash** (the timelock, since 0.3.0). Paus
   for 0.3.0 and 0.4.0 are pinned in [`release-pins.txt`](release-pins.txt) (testnet runs macOS
   builds of the same source, named there as comments) and the mainnet 0.2.0 hash is recorded in
   `EVIDENCE.md`.
-  Read from the ledger on 2026-12-11: **testnet runs 0.3.0 (the timelock, wasm `eaa7113b...`)
-  with 0.4.0 (this source: self-returning links and the limits, wasm `29828751...`) proposed and
-  installable from 2026-12-18 18:09:11 UTC; mainnet still runs 0.2.0 (wasm `38941538...`), whose
-  `upgrade` is one-step, with nothing proposed. 0.4.0 is installed nowhere yet.** Check the pins
+  Read from the ledger on 2026-12-18: **testnet runs 0.4.0 (this source: self-returning links and
+  the limits, wasm `29828751...`), installed 2026-12-18 22:42:45 UTC after its seven-day notice,
+  with nothing proposed; mainnet still runs 0.2.0 (wasm `38941538...`), whose `upgrade` is one-step,
+  with nothing proposed. 0.4.0 runs on testnet only.** Check the pins
   and the escrow's own `pending_upgrade` before trusting any sentence here about what is live.
 
 ## Interface
@@ -152,9 +152,10 @@ the delay, which this design refuses).
 ### Upgrade procedure (for a multisig owner)
 
 Run on testnet on 2026-12-11 with two of three owner keys: steps 1 and 2, the refusals of step 3
-(an early install, a different hash, a second proposal) and step 5, then the 0.4.0 proposal that
-is pending now (`evidence/sow3/testnet-owner-rehearsal.md`, `evidence/sow3/governance-proof.md`).
-Step 4 has not completed on any network: the first seven-day wait ends 2026-12-18 18:09:11 UTC.
+(an early install, a different hash, a second proposal) and step 5, then the 0.4.0 proposal
+(`evidence/sow3/testnet-owner-rehearsal.md`, `evidence/sow3/governance-proof.md`). Step 4 ran on
+testnet on 2026-12-18: 0.4.0 was installed with two of three keys at 22:42:45 UTC, seven days after
+its proposal (`evidence/sow3/governance-proof.md`).
 Nothing below has been run on mainnet yet.
 
 1. **Build and upload the new wasm.** `stellar contract build --locked`, then
@@ -356,7 +357,7 @@ sha256-pinned in `.github/workflows/ci.yml`, and runs this build on every push) 
 and the `wasm32v1-none` target. The CLI writes its own version into the wasm's `contractmetav0`
 section (`cliver`, shown by `stellar contract info meta --wasm ...`), so the same source and rustc
 give a different sha256 under a different CLI: on 2026-11-10 one checkout of 0.2.0 built
-`4b5780eb...cb68b` with 27.1.0 (the testnet pin in `apps/sponsor/wrangler.toml`) and
+`4b5780eb...cb68b` with 27.1.0 (the testnet pin in `apps/sponsor/wrangler.toml` until 2026-12-11) and
 `956cb6ee...a72a` with 30.0.1, the two files differing in nothing but that string. To
 source-verify a deployed hash, build with the CLI and rustc that deployment recorded
 (`EVIDENCE.md`). The mainnet bytecode was reproduced this way on 2026-11-10: the on-chain meta
@@ -370,7 +371,7 @@ built 0.3.0 to `a51afdd3...` and 0.4.0 to `f09e9f14...` on the Linux runner (ubu
 x86_64), where macOS arm64 gives `eaa7113b...` and `29828751...` for the same commits, rustc and
 CLI: the same sizes (23,108 and 34,602 bytes), other bytes. [`release-pins.txt`](release-pins.txt)
 therefore pins what the public runner builds, which is what the release workflow attests and
-the only wasm proposed on mainnet; to reproduce a pin, build on Linux x86_64. Testnet runs the
-two macOS builds, installed and proposed before the public build existed. They are the same programs
+the only wasm proposed on mainnet; to reproduce a pin, build on Linux x86_64. Testnet ran the
+macOS build of 0.3.0 and runs that of 0.4.0 since 2026-12-18, both made before the public build existed. They are the same programs
 with their functions in another order: `python3 ops/wasm-program.py A.wasm B.wasm` compares two
 builds that way, and CI does it on every push.

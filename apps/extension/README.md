@@ -11,7 +11,7 @@ money.
 This folder is version **0.1.6**, in development and not submitted to either store. It adds what
 LumenDrop 0.4.0 makes possible: on an escrow that sends unclaimed links home by itself, a link reads
 "Came back" with the transaction that returned it, and the waiting note names the day it comes back.
-On every older escrow (both networks run one today) it reads exactly like 0.1.5. Both stores serve
+On every older escrow (mainnet runs one today; testnet runs 0.4.0 since 2026-12-18) it reads exactly like 0.1.5. Both stores serve
 0.1.5 (addons.mozilla.org since 2026-11-18, the Chrome Web Store since 2026-11-20). "Published
 builds" below says what each published version does differently from this source.
 

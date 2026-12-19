@@ -129,7 +129,9 @@ Steps 1, 3, 4 and 5 of this list are done (section 6).
    `~/etc/pager.env`; watch the repository's issues in GitHub. Until then the watcher logs and cannot page.
 3. Done: the public RPC endpoints are enough for the way the rules run now.
 4. Done: the testnet canary's two accounts and its timer.
-5. Done: the replays. The first real alert follows the next governance event on either network.
+5. Done: the replays. The next governance event, the testnet install of 0.4.0 (ledger 6322022,
+   2026-12-18 22:42:45 UTC), was matched by the rules at 22:47:22 UTC. Its page could not go out
+   without the token (step 2), and the unit reports itself failed until it can.
 6. The mainnet canary, in the order of the kit README's "Enabling the mainnet canary": the two
    accounts and their XLM and cent, pilot approval, `CANARY_ACCOUNTS` on the mainnet Worker (since
    2026-12-14 an account listed there has six transactions a UTC day instead of five for life, so the
@@ -166,7 +168,7 @@ written and not sent):
 | 6197549, 6197550 | `paused`, `unpaused` | 1 match each |
 | 6197553 | `upgrade_proposed` | 1 match (`upgrade_proposed(Bytes32,Map<String,U64>)`), transaction `b3e4d6db...` |
 | 6197778 | `upgrade_cancelled` | 1 match |
-| 6197780 | `upgrade_proposed`, the one that stands today | 1 match |
+| 6197780 | `upgrade_proposed`, the 0.4.0 proposal (installed on 2026-12-18) | 1 match |
 | 6198294, 6198296 | `paused`, `unpaused` | 1 match each |
 
 The follower found the seven ledgers with events among 70,000 by itself. 6197546 was given by hand at
@@ -174,4 +176,44 @@ The follower found the seven ledgers with events among 70,000 by itself. 6197546
 event for a change of code and finds all eight: asked again at 20:48 UTC from this repository, read only,
 about the 78,814 ledgers from 6190000 on, it named those eight and no other.
 
-**Not yet:** a page that went out (the token is the owner's), and the mainnet canary.
+**Updated at 22:29 UTC** to `main` at `8036bba`, which has the repairs of PK-83: the rules stood still for the
+second it took to link their files, went on from their old place, and looked both networks through to the
+newest ledger. The configuration check passed, and every other service on the host had the same process id and
+start time afterwards.
+
+**The first live match, 2026-12-18.** LumenDrop 0.4.0 was installed on the testnet escrow at 22:42:45 UTC
+(ledger 6322022, transaction `e1de6ba5...`). The rules' run of 22:47:22 UTC on the watcher's host logged:
+
+```
+[oz-follow] testnet: ledger 6322022, lumendrop_governance: WAITS, its page did not go out (try 1)
+[oz-follow] testnet: looked through ledger 6322075 of 6322075, 1 judged, 1 waiting
+```
+
+The rule matched within five minutes of the ledger; the page has nowhere to go until the token is there, so
+the follower keeps it waiting, goes on with newer ledgers, and its unit reports itself failed on every run
+until the page is out (by design: a page that cannot go out is a fault). The first page the token lets out
+is likely to be this one.
+
+**Not yet:** a page that went out (the token is the owner's), and the mainnet canary, whose two accounts were
+made on the host at 21:33 UTC and wait for their first XLM.
+
+## 7. Run history next to the first heartbeat's (2026-12-15 19:40 to 2026-12-19 00:07 UTC)
+
+The first heartbeat is the GitHub workflow `watchdog-heartbeat.yml`, scheduled at minutes 7 and 37 of every
+hour. The second is the timer on the separate host, every 15 minutes. Both ask each Worker's `/health`.
+Read on 2026-12-19 at 00:10 UTC: the host's from its own journal (read-only, as its unprivileged user), GitHub's
+from `gh run list --workflow watchdog-heartbeat.yml`.
+
+| Day (UTC) | Second watcher, runs | GitHub heartbeat, runs |
+|---|---|---|
+| 2026-12-15, from 19:40 | 18 | 0 |
+| 2026-12-16 | 96 | 2 |
+| 2026-12-17 | 96 | 5 |
+| 2026-12-18 | 96 | 5 |
+| 2026-12-19, to 00:07 | 1 | 0 |
+| **Total** | **307**, each "testnet: ok" and "mainnet: ok", none failed | **12**, all `success`, all by the schedule |
+| Time between two runs | median 15 min, longest 15.5 min | median 6.0 h, longest 10.9 h (from 2026-12-16 07:58) |
+
+GitHub runs a schedule when it has room, not when it is asked: 48 runs a day were asked for and between two and
+five came. The second watcher closes that gap. It still cannot page: every run says that no pager token is
+configured (section 5, step 2), so a problem it saw would be in its journal, and nobody would be told.
