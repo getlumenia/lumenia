@@ -212,6 +212,27 @@ WEB_URL=http://localhost:3005 SPONSOR_REISSUE=1 BASE_LANDING_RECORD=1 \
 Every figure in the table was read back from Horizon, from Base Sepolia's public RPC and from the
 Worker's status route after the run, not copied from the test's own output.
 
+**Circle's own record of this burn**, read back from the sandbox Iris API on 2026-12-19 at 00:08 UTC
+(`GET https://iris-api-sandbox.circle.com/v2/messages/27?transactionHash=0e9754484bea2e37fa642b141310b70c8c5c9f49ec1f3c5bb2cb6c8de2ad79c8`,
+the whole answer in [iris-run5.json](iris-run5.json)):
+
+| Field | Value |
+|---|---|
+| `status` | `complete` |
+| `cctpVersion` | 2 |
+| source and destination domain | 27 (Stellar) to 6 (Base) |
+| `minFinalityThreshold`, `finalityThresholdExecuted` | 2000, 2000 (standard finality) |
+| amount, `maxFee`, `feeExecuted` | 300000, 52294, 52294 (USDC with six decimals: $0.30, of which $0.052294 was Circle's fee) |
+| `mintRecipient` | `0x18762f1cb5871147ab83598956f695fa5dc4d03d`, the address the screen showed |
+| `forwardState` | `COMPLETE` (the Worker's status read `CONFIRMED` during the run) |
+| `forwardTxHash` = `destinationMintTxHash` | `0x55a369f26d1274a131ac04b3217db03ff05bbf9cd1f7a68c42828c52a9e2a09b`, the mint in the table above |
+| `eventNonce` | `0xe422f09d69665eed1a0302131377f54629d3517fec2d1a06d7c223e79c66cf81` |
+| attestation | 130 bytes, signed by Circle's sandbox attesters |
+
+The recording of this run, from the claim to "Arrived on Base Sepolia", is
+[base-landing-testnet.mp4](base-landing-testnet.mp4) (80 s, 430 by 900, made from the webm named in the
+table above with ffmpeg, H.264, without sound).
+
 ### Run 6: the deployed Worker mints on Base itself, and the recipient leaves
 
 Recorded 2026-12-14 between 08:40 and 10:03 UTC. The review of the Worker's own mint

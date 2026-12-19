@@ -258,6 +258,8 @@ It starts at LEDGER on every configured network, so give it an `--oz-dir` that l
 
 Ledgers 6197546 (the `upgrade()` that installed 0.3.0), 6197549 (`paused`), 6197550 (`unpaused`),
 6197553 (`upgrade_proposed`) and 6197778 (`upgrade_cancelled`) are all on testnet on 2026-12-11 and
-leave the public RPC's seven-day window around 2026-12-18. They were replayed on 2026-12-15 on the
-watcher's host, with the released binary, and each matched. Evidence: `evidence/sow3/second-watcher.md`,
+left the public RPC's seven-day window around 2026-12-18. They were replayed on 2026-12-15 on the
+watcher's host, with the released binary, and each matched. The newest real case, the 0.4.0 install on
+testnet (ledger 6322022, 2026-12-18), was matched live at 22:47:22 UTC; it stays in the window until
+about 2026-12-25. Evidence: `evidence/sow3/second-watcher.md`,
 section 6.

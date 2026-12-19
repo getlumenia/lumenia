@@ -21,19 +21,42 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
-### SOW 3: where it runs (2026-12-15)
+### SOW 3: where it runs (2026-12-18)
 
 The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and
 2026-12-15 (#76). The website runs all of it since 2026-12-15 16:46 UTC, and both Workers since that
-evening, from one commit (`46afaf4`): testnet as version `a34fc434` since 19:39:46 UTC (after
-`d1409c56`, tag `5972b70`, from 16:50), mainnet as version `550fe84f` since 19:42:07 UTC. The testnet
-escrow runs LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **The mainnet
+evening: mainnet as version `550fe84f` (commit `46afaf4`) since 19:42:07 UTC, testnet as version
+`6b82a096` (commit `8036bba`, with #81 and #82) since 22:29:14, after two earlier ones that day, and as
+`b48e3ee9` (commit `0ea5978`, pinned to LumenDrop 0.4.0) since 2026-12-18 22:44:29 UTC. The testnet escrow runs
+LumenDrop 0.4.0 since 2026-12-18 22:42:45 UTC, installed by two of its owner's three keys after the seven-day
+notice; nothing is proposed on it. **The mainnet
 escrow has none of it yet:** it still runs LumenDrop 0.2.0 and nothing is proposed on it, so an upgrade
 there needs no notice, the contract holds no limits, and a link nobody claims waits until its sender
 takes it back. Every mainnet step that is left (the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00
 transfer to Base) is the owner's and is listed in the evidence index. On real money the new screens
 stay quiet until then: the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link
 comes back by itself only when the escrow answers that it can.
+
+### SOW 3: LumenDrop 0.4.0 runs on testnet (2026-12-18)
+
+#### Changed
+
+- **The testnet escrow runs LumenDrop 0.4.0** since 2026-12-18 22:42:45 UTC, seven days after its
+  proposal: two of its owner's three keys installed it (`e1de6ba5...`, ledger 6,322,022). The second
+  half of the governance proof passed, 12 of 12: a link made under 0.3.0 was claimed under 0.4.0, an
+  expired link was sent home by a stranger and a second return of it was refused
+  ([evidence/sow3/governance-proof.md](evidence/sow3/governance-proof.md)).
+- **The testnet Worker is pinned to it** (version `b48e3ee9`, commit `0ea5978`, 22:44:29 UTC) and
+  announces no next code; its deploy check passed. Mainnet is unchanged: 0.2.0, nothing proposed.
+- **Links come back by themselves on testnet.** `return-backfill` listed the 21 open links that no list
+  named, and the sweep's first run, at 22:48:29 UTC, sent two expired links home with nobody signing
+  ([evidence/sow3/returns-testnet.md](evidence/sow3/returns-testnet.md)). One link made on
+  getlumenia.com lives the full seven days, so its return can be read on 2026-12-25.
+
+#### Added
+
+- `RETURN_HOME_WEEK=1` in `apps/web/e2e/return-home.spec.ts`: one link with the app's own week, nothing
+  set back, for the deployed sweep to send home a week later.
 
 ### SOW 3: the mainnet Worker, the brand page, the owner's script (2026-12-15, evening)
 
@@ -94,7 +117,8 @@ Workers followed from commit `46afaf4`.
 - **The address people are given receives mail.** The one on the brand page and in the code of conduct had
   never been set up, and a letter to it came back (pull request #82). Our own mails were sent from that
   address too, the one that opens real money for somebody among them, and it says "Reply to this email
-  anytime": every reply came back. Replies reach a person from each Worker's next deploy on.
+  anytime": every reply came back. Replies reach a person from each Worker's next deploy on: on testnet
+  since 22:29 UTC that evening.
 - **The risk page says where links cannot come back by themselves yet.** The mainnet service reports its
   list of links to return since that evening, and the page would have read as if the contract there could
   return them.
@@ -261,7 +285,7 @@ testnet deploy is in
 - **A refusal says what was wrong** where the relay used to answer with the text of a crash: a trustline on
   a liquidity pool, and a fee bump sent in place of the transaction.
 
-### SOW 3, D2: LumenDrop 0.4.0 (proposed on testnet on 2026-12-11, installable from 2026-12-18)
+### SOW 3, D2: LumenDrop 0.4.0 (proposed on testnet on 2026-12-11, installed there on 2026-12-18)
 
 #### Added
 
@@ -316,7 +340,7 @@ testnet deploy is in
 
 #### Added
 
-- **LumenDrop 0.3.0 runs on testnet** since 2026-12-11, installed by its owner, which is a 2-of-3
+- **LumenDrop 0.3.0 ran on testnet** from 2026-12-11 until 0.4.0 replaced it on 2026-12-18, installed by its owner, which is a 2-of-3
   account since the same day. The rehearsal there: a proposal, an early upgrade refused, a wrong
   hash refused, a second proposal refused, a cancel, and a pause and unpause with two of three
   keys ([evidence/sow3/governance-proof.md](evidence/sow3/governance-proof.md)).

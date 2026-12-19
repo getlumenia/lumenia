@@ -110,14 +110,14 @@ these levels describe **real dollars**, bounded by the caps above.
 Row by row, with the evidence, in [`evidence/sow3/README.md`](evidence/sow3/README.md). Which version
 runs where right now is read live on the risk page, <https://getlumenia.com/safety>. The website and both
 sponsor Workers run their part of it since 2026-12-15. The first two points live in the contract itself. The
-notice is on testnet since 2026-12-11. Returns and limits run nowhere yet: testnet can install 0.4.0 from
-2026-12-18. Mainnet's escrow has neither until it gets its next versions.
+notice is on testnet since 2026-12-11. Returns and limits run on testnet since 2026-12-18 (LumenDrop
+0.4.0). Mainnet's escrow has neither until it gets its next versions.
 
 - **A seven-day notice in front of every change of the escrow's code** (LumenDrop 0.3.0). An upgrade is
   proposed on the ledger with the hash of the new code, waits seven days and can be withdrawn. Mainnet
   gets this with its first install of 0.3.0; until then the "no timelock" above is the truth there.
 - **An expired link goes home with nobody signing, and limits are kept in the contract** (0.4.0,
-  proposed on testnet). Raising a limit needs the same seven days; lowering one is instant.
+  on testnet since 2026-12-18). Raising a limit needs the same seven days; lowering one is instant.
 - **More that the watchdog reads:** the escrow's owner account and its signers against a pinned line,
   the issuer's freeze and clawback flags, the escrow's balance against its own events and every link's
   payments against what was paid into it, expired links that did not go home, and the accounts that

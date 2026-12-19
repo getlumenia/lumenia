@@ -206,3 +206,37 @@ Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and 
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-15T20:00:16.926Z, deploy 2026-12-15T19:42:07Z |
 | one return run after the deploy | pass | last return run 2026-12-15T20:03:16.182Z |
+
+## testnet, version 6b82a096-0752-4e77-a254-b3932fd16cfe, checked 2026-12-15 22:33 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=6b82a096-0752-4e77-a254-b3932fd16cfe |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| the signer is env | pass | kind=env |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | none sent yet |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-15T22:30:21.391Z, deploy 2026-12-15T22:29:14Z |
+| one return run after the deploy | pass | last return run 2026-12-15T22:33:29.208Z |
+
+## testnet, version b48e3ee9-917b-4f86-9f88-fbf72c0ca882, checked 2026-12-18 22:48 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=b48e3ee9-917b-4f86-9f88-fbf72c0ca882 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| the signer is env | pass | kind=env |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-18T22:45:28.997Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-18T22:45:21.506Z, deploy 2026-12-18T22:44:29Z |
+| one return run after the deploy | pass | last return run 2026-12-18T22:48:29.198Z |

@@ -2,7 +2,7 @@
 
 This is the authoritative list of the properties the LumenDrop escrow must hold, for the code this
 package is frozen at (Cargo version 0.4.0; wasm sha256 `f09e9f14...` as the public runner builds it
-and `29828751...` as built on macOS and proposed on testnet, see [README.md](README.md)).
+and `29828751...` as built on macOS, which testnet runs since 2026-12-18, see [README.md](README.md)).
 The 23 statements are the same, word for word in substance, as the "Invariant specification" in
 [`contracts/lumen-drop/README.md`](../contracts/lumen-drop/README.md); this file adds where each one
 is enforced in the source and which tests check it. The numbers are stable: the tests cite them.

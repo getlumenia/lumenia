@@ -22,7 +22,7 @@
 #
 # version  sha256 of the public build                                        where it runs
 0.3.0      a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366  nowhere yet; the mainnet install is next
-0.4.0      f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc  nowhere yet; proposed on mainnet after the 0.3.0 install
+0.4.0      f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc  nowhere yet (testnet runs its macOS build, below); proposed on mainnet after the 0.3.0 install
 #
 # What is behind a pin, as CI's contract-pin job reads it on every push. "source" is the commit the
 # version's tag names. "program" is the fingerprint ops/wasm-program.py gives, which reads the
@@ -32,8 +32,8 @@
 # program 0.3.0  88e438a980939d15aa1635fa4e48c5ebd8fb348f41142b0b3794068805993e1b
 # program 0.4.0  801dce3c6b3d988417cdaff31854c5e8c2516a6ebb9962270e94af27c5d3036e
 #
-# Not pins: the macOS arm64 builds of the same source that TESTNET runs. They were made, installed
-# and proposed before a public build existed. No public build gives their bytes and they carry no
+# Not pins: the macOS arm64 builds of the same source that TESTNET has run (0.4.0 runs there now).
+# They were made, installed and proposed before a public build existed. No public build gives their bytes and they carry no
 # attestation.
-#   0.3.0  eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1  testnet since 2026-12-11 (install 6a90311a...)
-#   0.4.0  29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  proposed on testnet 2026-12-11 18:09 UTC (d1cf1883...), installable from 2026-12-18 18:09 UTC
+#   0.3.0  eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1  testnet 2026-12-11 (install 6a90311a...) to 2026-12-18
+#   0.4.0  29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06  testnet since 2026-12-18 22:42 UTC (install e1de6ba5...), proposed 2026-12-11 18:09 UTC (d1cf1883...)

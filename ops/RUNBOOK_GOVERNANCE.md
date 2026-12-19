@@ -6,26 +6,27 @@
 > never blocks a claim or a return. Every owner call needs two of the owner account's three keys.
 > Written for both networks; the mainnet steps are run by the owner, never by an automated job.
 
-## 1. Where it stands (read from the ledger 2026-12-11)
+## 1. Where it stands (read from the ledger 2026-12-18)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Running code | 0.3.0 `eaa7113b...`, a macOS build (since 2026-12-11) | 0.2.0 `38941538...` (one-step upgrades, no notice) |
-| Pending | 0.4.0 `29828751...`, a macOS build, proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | nothing (0.2.0 has no proposals) |
+| Running code | 0.4.0 `29828751...`, a macOS build (since 2026-12-18 22:42:45 UTC; 0.3.0 `eaa7113b...` from 2026-12-11) | 0.2.0 `38941538...` (one-step upgrades, no notice) |
+| Pending | nothing (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18: tx `e1de6ba5...`, ledger 6,322,022) | nothing (0.2.0 has no proposals) |
 | Owner | `GDASCEED...`, 2-of-3, thresholds 2/2/2 | `GBHB3NAY...BUK2`, 2-of-3, thresholds 2/2/2 (since 2026-09-18) |
 
-The mainnet column still held on 2026-12-15: 0.2.0, and nothing proposed. Each Worker has been told
-which code may come next (`LUMENDROP_WASM_NEXT`, section 3, step 7): testnet's the 0.4.0 proposed there,
-mainnet's the released 0.3.0 (`a51afdd3...`), since its deploy at 19:42:07 UTC that day.
+The mainnet column still held on 2026-12-18: 0.2.0, and nothing proposed. The mainnet Worker has been
+told which code may come next (`LUMENDROP_WASM_NEXT`, section 3, step 7): the released 0.3.0
+(`a51afdd3...`), since its deploy at 19:42:07 UTC on 2026-12-15. The testnet Worker pins 0.4.0 since
+2026-12-18 22:44:29 UTC (version `b48e3ee9`) and announces no next code.
 
 The hashes every release must reproduce are in `contracts/lumen-drop/release-pins.txt`. A version
 is built only by `.github/workflows/contract-release.yml` on a `lumen-drop-v<version>` tag: the
 pinned stellar-cli builds it, the run fails unless the wasm's sha256 equals the pin, then attests
 the build (SEP-55) and publishes `lumen_drop-<version>.wasm` on the release.
 
-The pins are the public runner's hashes (Linux x86_64). The two builds testnet runs are macOS
-builds of the same source, made before the public build existed: the Linux runner gives other
+The pins are the public runner's hashes (Linux x86_64). The two builds testnet has run (0.3.0, then
+0.4.0 since 2026-12-18) are macOS builds of the same source, made before the public build existed: the Linux runner gives other
 bytes for the same commit (CI, 2026-12-13), so they are not pins and carry no attestation. They are
 the same programs, with their functions in another order (`ops/wasm-program.py`, checked by CI since
 2026-12-14). On mainnet, propose and install only a file that `ops/mainnet-owner.sh fetch`

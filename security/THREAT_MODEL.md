@@ -21,7 +21,8 @@ This model covers two things:
   residuals were brought up to date on 2026-12-12 (the owner watch, the issuer's flags, the return
   backlog, the halt in the heartbeat workflow); each says so. The mainnet Worker was deployed on
   2026-12-15 at 19:42:07 UTC, and every entry that named its old build was brought up to date that
-  evening.
+  evening. Testnet installed LumenDrop 0.4.0 on 2026-12-18, and the entries that named its 0.3.0 or
+  the pending proposal were brought up to date then.
 
 It is our own work, written with AI assistance. It is not a third-party audit, and no
 third-party audit has been done yet.
@@ -35,8 +36,9 @@ Each mitigation carries one of these status words:
 - **testnet Worker**: live on the testnet sponsor only: switched off on mainnet (transfers to Base), or
   needed on one network alone (the protocol tripwire). Until 2026-12-15, 19:42:07 UTC the word also
   stood for what the mainnet sponsor did not have yet, because it ran the 2026-10-10 build (version
-  `dd9408b4`, commit `c961c69`). Both sponsors run the same commit since then (`46afaf4`, mainnet
-  version `550fe84f`).
+  `dd9408b4`, commit `c961c69`). The mainnet sponsor runs `46afaf4` since then (version `550fe84f`);
+  the testnet sponsor runs `0ea5978` since 2026-12-18 (version `b48e3ee9`), `main`'s code with its own
+  0.4.0 pin.
 - **web**: in the web app on `main`, which the web host deploys.
 - **code only**: on `main`, and not deployed or installed anywhere yet.
 - **pull request #72**: in the web app since that request was merged; getlumenia.com runs it since
@@ -89,7 +91,7 @@ and a mainnet one, which runs a capped, hand-approved pilot.
 - A recipient may land the money on Base through Circle CCTP. The recipient signs the burn and the
   sponsor fee-bumps it. This is off for real money.
 
-### 1.2 Deployment state (2026-12-11)
+### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18)
 
 Each value below was read from the network or from the Workers' public `/health`:
 
@@ -100,11 +102,11 @@ Each value below was read from the network or from the Workers' public `/health`
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Running code | LumenDrop 0.3.0, sha256 `eaa7113b...89e1`, installed 2026-12-11 | LumenDrop 0.2.0, sha256 `38941538...ec6a` |
-| Pending upgrade | 0.4.0 (`29828751...9b06`), proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC | none (0.2.0 has no notice step; it upgrades in one step) |
+| Running code | LumenDrop 0.4.0, sha256 `29828751...9b06`, installed 2026-12-18 22:42:45 UTC (0.3.0, `eaa7113b...89e1`, from 2026-12-11) | LumenDrop 0.2.0, sha256 `38941538...ec6a` |
+| Pending upgrade | none (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18) | none (0.2.0 has no notice step; it upgrades in one step) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker (2026-12-15) | version `a34fc434` (tag `46afaf4`), deployed 2026-12-15 19:39:46 UTC; before it `d1409c56` (tag `5972b70`), from 16:50:24 UTC that day | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (commit `c961c69`), from 2026-10-10 13:16:32 UTC |
+| Sponsor Worker (2026-12-18) | version `b48e3ee9` (tag `0ea5978`), deployed 2026-12-18 22:44:29 UTC; before it `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (commit `c961c69`), from 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | environment hot key `GDQFGINJ...XDLL` | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
@@ -614,7 +616,8 @@ remains.
     2026-12-12: none of its code is in the contract's wasm (TOOL_OUTPUTS.md, row 16), and both
     advisory configs carry a dated note. What stays open is the reading itself, which has to be
     repeated on every SDK bump (PK-2).
-  - Testnet has macOS builds of 0.3.0 (installed) and 0.4.0 (proposed), which carry no attestation.
+  - Testnet runs the macOS build of 0.4.0 since 2026-12-18 (that of 0.3.0 before it); neither carries an
+    attestation.
     They are the same programs as the public builds and have other bytes (PK-19); mainnet is to get
     only released files.
 
@@ -950,8 +953,9 @@ remains.
     nobody. The watchdog now pages a parked link and a link more than six hours overdue
     (DoS.8.M.1, PK-18; testnet since version `f30c0ad0`, mainnet since version `550fe84f`). The page
     tells a person; it does not make a refused return succeed.
-  - Neither escrow has a return yet (mainnet's 0.2.0, testnet's 0.3.0): an expired link waits until its
-    sender takes it back, and until 0.4.0 runs the watchdog only notes it and pages nobody.
+  - Mainnet's escrow has no return yet (0.2.0): an expired link waits there until its sender takes it
+    back, and the watchdog only notes it and pages nobody. Testnet's escrow runs 0.4.0 since 2026-12-18:
+    the sweep returns such links, and a parked or overdue one pages (PK-18).
 
 **DoS.9, kill switch misuse or failure (High)**
 
@@ -1064,8 +1068,8 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
 **Elevation.1, owner quorum compromise or a malicious upgrade (Critical)**
 
 - **Elevation.1.R.1**: the owner is a 2-of-3 account on both networks (Horizon, 2026-12-11).
-- **Elevation.1.R.2** (contract; testnet runs 0.3.0 with 0.4.0 pending, installable from
-  2026-12-18 18:09:11 UTC): two-step upgrades with a 7-day notice, from 0.3.0 (invariants 11, 15
+- **Elevation.1.R.2** (contract; testnet runs 0.4.0 since 2026-12-18 22:42:45 UTC, installed after
+  its seven-day notice, with nothing pending): two-step upgrades with a 7-day notice, from 0.3.0 (invariants 11, 15
   to 17 and 23).
   - `propose_upgrade` records the hash and `not_before`. Only one proposal can be pending at a
     time.
@@ -1080,7 +1084,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
 - **Elevation.1.R.4**: watching (MONITORING_PLAN.md).
   - `upgrade_proposed` and `limits_proposed` page CRITICAL.
   - Any change of the running code hash halts the sponsor, unless it was announced in
-    `LUMENDROP_WASM_NEXT` (testnet: the proposed 0.4.0; mainnet, since 2026-12-15: the released 0.3.0).
+    `LUMENDROP_WASM_NEXT` (testnet: none since its 0.4.0 re-pin of 2026-12-18; mainnet, since 2026-12-15: the released 0.3.0).
     An announced change is paged.
   - Pause and ownership events page.
   - Status: both Workers, mainnet since 2026-12-15. The mainnet build before it had the code-hash halt,

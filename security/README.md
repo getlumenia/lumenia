@@ -104,13 +104,13 @@ What was tested and rehearsed on testnet is what mainnet will get, its functions
 | Item | Value |
 |---|---|
 | LumenDrop 0.4.0 wasm, the public build (release pin), sha256 | `f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc` (34,602 bytes) |
-| LumenDrop 0.4.0 wasm, the macOS arm64 build (proposed on testnet), sha256 | `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06` (34,602 bytes) |
+| LumenDrop 0.4.0 wasm, the macOS arm64 build (testnet since 2026-12-18), sha256 | `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06` (34,602 bytes) |
 | Wasm metadata | `binver: 0.4.0`, `source_repo: github:getlumenia/lumenia`, `rsver: 1.96.0`, `cliver: 30.0.1#f2a7b741...` |
 | `contracts/lumen-drop/src/lib.rs`, sha256 | `3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6` |
 | `contracts/lumen-drop/src/test.rs`, sha256 | `692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538` (two earlier values, see below) |
 | `contracts/lumen-drop/Cargo.lock`, sha256 | `07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291` |
 | LumenDrop 0.3.0 wasm, the public build (release pin; the mainnet install is next), sha256 | `a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366` (23,108 bytes) |
-| LumenDrop 0.3.0 wasm, the macOS arm64 build (testnet today), sha256 | `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes) |
+| LumenDrop 0.3.0 wasm, the macOS arm64 build (testnet from 2026-12-11 to 2026-12-18), sha256 | `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes) |
 | LumenDrop 0.2.0 wasm (mainnet today), sha256 | `38941538...ec6a`, the full value in `apps/sponsor/wrangler.toml` (`LUMENDROP_WASM_HASH`, mainnet block) |
 
 `src/lib.rs` and `Cargo.lock` have not changed since the first tool run on 2026-12-11. `src/test.rs`
@@ -125,14 +125,14 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
 which file.
 
-### What runs where (2026-12-15)
+### What runs where (2026-12-18)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Code running | 0.3.0. 0.4.0 proposed 2026-12-11 18:09:11 UTC, installable from 2026-12-18 18:09:11 UTC. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
+| Code running | 0.4.0, installed 2026-12-18 22:42:45 UTC by two of three keys after its seven-day notice. Nothing proposed. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `a34fc434` (tag `46afaf4`), deployed 2026-12-15 19:39:46 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (tag `c961c69`), from 2026-10-10 |
+| Sponsor Worker | version `b48e3ee9` (tag `0ea5978`, pinned to 0.4.0), deployed 2026-12-18 22:44:29 UTC; before it `6b82a096` (tag `8036bba`), from 2026-12-15 22:29:14 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (tag `c961c69`), from 2026-10-10 |
 | Sponsor signer | environment hot key | environment hot key |
 
 **The mainnet escrow lags this package.** It runs 0.2.0: the code can be changed with no notice, the
@@ -140,8 +140,9 @@ contract holds no limits, and a link nobody claims waits until its sender takes 
 0.3.0 comes first there, then 0.4.0 after a notice of seven days; on 2026-12-15 nothing was proposed.
 THREAT_MODEL.md and MONITORING_PLAN.md say, row by row, where mainnet differs.
 
-**The mainnet Worker does not lag any more.** Both Workers run the same commit since 2026-12-15,
-19:42:07 UTC. Until then mainnet's ran the 2026-10-10 build, without the 2026-11-10 fixes or any later
+**The mainnet Worker does not lag any more.** It runs `46afaf4` since 2026-12-15,
+19:42:07 UTC, and the testnet Worker runs `0ea5978` since 2026-12-18 (`main`'s code with its own 0.4.0
+pin). Until then mainnet's ran the 2026-10-10 build, without the 2026-11-10 fixes or any later
 one (REMEDIATION_LOG.md, PK-10). Until that evening older versions also went on answering, each at an
 address of its own; that is switched off on both networks (PK-79).
 
@@ -174,7 +175,7 @@ gh attestation verify lumen_drop-0.4.0.wasm --repo getlumenia/lumenia
 ### What the networks run
 
 ```bash
-# testnet (macOS builds): eaa7113b... today, 29828751... once 0.4.0 is installed
+# testnet (macOS builds): 29828751... (0.4.0) since 2026-12-18; eaa7113b... (0.3.0) before
 stellar contract fetch --id CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3 \
   --network testnet --out-file testnet.wasm
 shasum -a 256 testnet.wasm
