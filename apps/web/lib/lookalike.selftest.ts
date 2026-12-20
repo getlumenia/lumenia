@@ -25,11 +25,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Account, MuxedAccount } from "@stellar/stellar-sdk";
+import { Account, MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 import { firstUseOf, knownAddresses, loadContacts, SAVED_DESTINATION_KEY } from "./contacts";
 import { coincidenceBits, LOOKALIKE_BITS, namesakes, resembles, sharedEnds, shownName, standingOf, type KnownAddress } from "./lookalike";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
+import { baseAccountOf } from "./strkey";
 
 let passed = 0;
 let failed = 0;
@@ -108,6 +109,42 @@ function main() {
   ok("two and three are not", !resembles(TEST_B, made(TEST_B, SIGNER_B, 2, 3)));
   ok("a plain address and a longer one are never compared", !resembles(PAYER, `${PAYER}${"A".repeat(13)}`));
   ok("something shorter than an address is not an address", !resembles("GABC", "GABD"));
+
+  console.log("\n== a muxed address is an account and a tag (lib/strkey.ts baseAccountOf) ==");
+  {
+    let wrong = "";
+    for (let i = 0; i < 200; i++) {
+      const g = StrKey.encodeEd25519PublicKey(Buffer.from(Array.from({ length: 32 }, () => Math.floor(Math.random() * 256))));
+      const id = (BigInt(Math.floor(Math.random() * 2 ** 53)) * BigInt(i + 1)).toString();
+      const m = mux(g, id);
+      if (baseAccountOf(m) !== g || baseAccountOf(g) !== g) wrong = `${m} ${g}`;
+    }
+    ok("200 random accounts and tags: the account the library reads out of each M", wrong === "", wrong);
+    const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let differ = "";
+    let damaged = 0;
+    for (const m of [mux(PAYER, "104882913"), mux(SPONSOR, "7"), mux(TEST_A, "18446744073709551615")]) {
+      for (let i = 0; i < m.length; i++) {
+        const bad = m.slice(0, i) + ALPHABET[(ALPHABET.indexOf(m[i]!) + 1 + ((i * 7) % 31)) % 32]! + m.slice(i + 1);
+        damaged++;
+        if ((baseAccountOf(bad) !== null) !== StrKey.isValidMed25519PublicKey(bad)) differ = bad;
+      }
+      const spare = m.slice(0, 68) + ALPHABET[ALPHABET.indexOf(m[68]!) ^ 1]!;
+      if ((baseAccountOf(spare) !== null) !== StrKey.isValidMed25519PublicKey(spare)) differ = spare;
+    }
+    ok(`${damaged} damaged M addresses and three with the spare bit set: the library's verdict on each`, differ === "", differ);
+    ok("a G is its own account, and anything else is none", baseAccountOf(PAYER) === PAYER && baseAccountOf(made(PAYER, SPONSOR, 1, 4)) === null && baseAccountOf("M") === null && baseAccountOf(5) === null);
+  }
+  const M1 = mux(SPONSOR, "104882913");
+  const M2 = mux(SPONSOR, "104882914");
+  const saved = (address: string): KnownAddress => ({ address, kind: "saved", since: "2026-12-01T10:00:00.000Z" });
+  ok("two tags on one exchange account share most of their characters", sharedEnds(M1, M2).lead >= 52, JSON.stringify(sharedEnds(M1, M2)));
+  ok("  ...yet another tag on the saved account is that account: known, never a lookalike", standingOf(M2, [own(OWNER), saved(M1)]).kind === "known" && standingOf(mux(SPONSOR, "7"), [saved(M1)]).kind === "known");
+  ok("  ...and so is the plain account inside it", standingOf(SPONSOR, [saved(M1)]).kind === "known");
+  ok("an M wrapping a copy of a paid account is a lookalike of it", standingOf(mux(PAYER_COPY, "5"), [paid(PAYER, "Ayse")]).kind === "lookalike");
+  ok("a G copy of the account inside a saved M is a lookalike of it", standingOf(PAYER_COPY, [saved(mux(PAYER, "9"))]).kind === "lookalike");
+  ok("an M of one of the device's own accounts is its own", standingOf(mux(TEST_A, "1"), [own(TEST_A)]).kind === "own");
+  ok("the same account under another tag is not its own namesake", namesakes("Ayse", mux(PAYER, "3"), [paid(PAYER, "Ayse")]).length === 0);
 
   console.log("\n== what the device knows about an account it is asked to pay ==");
   ok("nothing known: new", standingOf(TEST_A, []).kind === "new");
