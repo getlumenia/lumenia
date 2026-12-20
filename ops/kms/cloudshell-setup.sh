@@ -36,7 +36,8 @@ ALIAS="alias/lumenia-sponsor-$NET"
 echo "account $ACCOUNT, region $REGION, network $NET"
 
 if ! aws iam get-user --user-name "$USER_NAME" >/dev/null 2>&1; then
-  aws iam create-user --user-name "$USER_NAME" --tags Key=purpose,Value="lumenia sponsor signer ($NET)" >/dev/null
+  # IAM tag values allow letters, digits, spaces and _ . : / = + - @ only: no parentheses (2026-12-20, the first run).
+  aws iam create-user --user-name "$USER_NAME" --tags Key=purpose,Value="lumenia sponsor signer for $NET" >/dev/null
   echo "created IAM user $USER_NAME"
 else
   echo "IAM user $USER_NAME exists"
