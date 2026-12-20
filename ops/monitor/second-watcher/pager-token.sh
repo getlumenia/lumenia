@@ -56,6 +56,14 @@ case "$answer" in y | Y | yes) ;; *) exit 0 ;; esac
 echo "This is a test: the second watcher can open a page." |
   "$here/run.sh" page --label watcher-test --title "Test: the second watcher can page" --fingerprint test \
     --env-file "$env_file" --state-dir "$state_dir" || no "the token is kept, but GitHub refused the issue: give it Issues: Read and write"
-"$here/run.sh" page --label watcher-test --resolve "The test worked; nothing to do." --env-file "$env_file" --state-dir "$state_dir" ||
-  no "the test page is open and could not be closed: close it by hand"
+# GitHub lists a new issue under its label a little after it is made: on 2026-12-20 a close right
+# after the open found none, and this line still said "closed". Ask a few times, and say what happened.
+closed=""
+for _ in 1 2 3 4 5 6; do
+  out="$("$here/run.sh" page --label watcher-test --resolve "The test worked; nothing to do." --env-file "$env_file" --state-dir "$state_dir" 2>&1)" ||
+    no "the test page is open and could not be closed: close it by hand"
+  case "$out" in *": closed"*) closed=yes; break ;; esac
+  sleep 5
+done
+[ -n "$closed" ] || no "the test page is open: GitHub did not list it in 30 s. The token works; close the issue by hand"
 echo "the test page was opened and closed"
