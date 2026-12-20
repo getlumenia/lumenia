@@ -1,24 +1,28 @@
 /**
  * LookalikeStop: what /send and /r show instead of a pay button when the account they were asked to
- * pay is not one this phone knows but was built to pass for one (lib/lookalike.ts). A refusal with
- * its reason and a way forward, never a warning to tap through, and never a "pay anyway": the words
- * come from refusalWords, and the way forward is a money link, which needs no account address and
- * so cannot be pointed at a copy. Rendered by client screens only (it takes a click handler).
+ * pay is a copy of one this phone knows (opened after it), or resembles one and the ledger could not
+ * be asked which was opened first (lib/lookalike.ts). A refusal with its reason and a way forward,
+ * never a warning to tap through, and never a "pay anyway": the words come from refusalWords, and
+ * the way forward is a money link, which needs no account address and so cannot be pointed at a copy.
+ * Rendered by client screens only (it takes a click handler).
  */
 import Link from "next/link";
 import { copy } from "@/lib/copy";
-import { refusalWords, type Standing } from "@/lib/lookalike";
+import { refusalWords, type Refusal } from "@/lib/lookalike";
 
 export function LookalikeStop({
   standing,
   firstName,
   pay,
+  onRetry,
 }: {
-  standing: Extract<Standing, { kind: "lookalike" }>;
+  standing: Refusal;
   /** How the calling screen shortens a name, so the same person reads the same on it. */
   firstName: (name: string) => string;
   /** The person a money link can still pay, and how the screen starts one: a place to go, or a step on the same screen. */
   pay?: { name: string; href: string } | { name: string; onClick: () => void };
+  /** Asks the ledger again, for a check that could not be made. */
+  onRetry?: () => void;
 }) {
   const words = refusalWords(standing, firstName, pay?.name);
   const quiet = "text-sm font-semibold text-money underline-offset-2 hover:underline";
@@ -30,6 +34,11 @@ export function LookalikeStop({
           {line}
         </p>
       ))}
+      {standing.kind === "unsure" && onRetry && (
+        <button type="button" onClick={onRetry} className={quiet}>
+          {copy.lookalike.checkAgain}
+        </button>
+      )}
       {pay &&
         ("href" in pay ? (
           <Link href={pay.href} className={quiet}>

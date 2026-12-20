@@ -150,7 +150,7 @@ export const copy = {
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
-    /* WHERE A DIRECT PAY GOES, said from this phone's own records (lib/lookalike.ts).
+    /* WHERE A DIRECT PAY GOES, said from this phone's own records (lib/lookalike.ts directPayLines).
        The line used to name the account by its last four characters, and four characters at each
        end of an account are free to imitate (measured on mainnet, 2026-12-20). What cannot be
        imitated is the account itself, so the line says whether this phone has paid that very
@@ -240,9 +240,10 @@ export const copy = {
    * AN ACCOUNT BUILT TO PASS FOR ONE THIS PHONE KNOWS (lib/lookalike.ts). Said the same way wherever
    * money is about to leave: paying a request, paying a person again, sending out to an exchange.
    * It is a refusal, not a warning to tap through: by accident two accounts share their ends about
-   * once in 500,000 pairs, and on purpose it costs nothing. Every refusal says what is wrong, why,
-   * and a way forward a copy cannot use: a money link needs no account address, and an exchange's
-   * own deposit page is where its address comes from.
+   * once in 500,000 pairs, and on purpose it costs nothing. Which of the two is the copy is the
+   * ledger's to say (the one opened later), so a refusal never rests on which one this phone paid
+   * first. Every refusal says what is wrong, why, and a way forward a copy cannot use: a money link
+   * needs no account address, and an exchange's own deposit page is where its address comes from.
    */
   lookalike: {
     title: "This account only looks like one you know",
@@ -250,14 +251,24 @@ export const copy = {
     ofOwn: "your own account",
     ofSaved: "the address this phone sent money out to before",
     body: (of: string) =>
-      `It starts and ends like ${of}, but it is a different account. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
+      `It starts and ends like ${of}, but it is a different account, opened after that one. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
     payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
     payByLinkCta: "Pay with a money link",
     copyAgain: "Copy the address again from the exchange's own deposit page.",
     ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
+    // The ledger could not be asked which of the two was opened first: nothing is paid until it can.
+    unsureTitle: "This account could not be checked yet",
+    unsureWhy: (of: string) => `It starts and ends like ${of}, so this phone checks which of the two was opened first.`,
+    unsure: "This phone could not check this account just now, so it will not send to it yet. Try again in a minute.",
+    checkAgain: "Check again",
     // /contacts, on a row that lost its "Pay again".
-    listed: (of: string) => `This account starts and ends like ${of}, but it is a different account. It may be a copy made to take your money.`,
+    listed: (of: string) => `This account starts and ends like ${of}, but it was opened later. It may be a copy made to take your money.`,
+    listedUnsure:
+      "It starts and ends like another account this phone knows, and this phone could not check which was opened first. Try again in a minute.",
     sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
+    // /send, paying the older account of two when this phone has the newer one on record.
+    copyOnRecord: (of: string, short: string) =>
+      `Careful: ${of} (${short}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.`,
   },
   cashOut: {
     title: "Use your money",

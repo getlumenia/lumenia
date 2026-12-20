@@ -26,6 +26,7 @@ import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword, isWrongWalletAccount } from "../../../lib/signer-error";
 import {
   createV2Link,
+  loadAccountOpenedAt,
   loadBalance,
   loadTotalUsd,
   payToAddress,
@@ -47,7 +48,7 @@ import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
-import { nameKey, namesakes, standingOf, type KnownAddress } from "../../../lib/lookalike";
+import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutUnknown, type Ages, type KnownAddress } from "../../../lib/lookalike";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -350,14 +351,30 @@ export default function SendPage() {
     }
   }, []);
 
-  /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts
-     and the ones it paid before, read from its own storage and never from the link. Null until the
-     accounts are read, and the pay button waits for it. */
+  /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts,
+     the ones it paid before and the address it sent money out to, read from its own storage and
+     never from the link. And, only when the account resembles one of those, when each was opened,
+     read from the ledger: the one opened later is the copy. The pay button waits for both (payGate). */
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
+  const [ages, setAges] = useState<Ages>(NO_AGES);
+  const [agesAsked, setAgesAsked] = useState(0);
   useEffect(() => {
     if (status !== "ready") return;
     setKnown(knownAddresses(accounts));
   }, [status, accounts]);
+  useEffect(() => {
+    const to = request?.to;
+    if (!to || !known) return;
+    const needed = agesNeeded(to, known);
+    if (needed.length === 0) return; // the usual payment: nothing on record looks like it, nothing to ask
+    let alive = true;
+    void readAges(needed, loadAccountOpenedAt).then((read) => {
+      if (alive) setAges((had) => mergeAges(had, read));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [request?.to, known, agesAsked]);
 
   /* REAL MONEY STARTS LOCKED. A bearer link is cash: anyone who reads it in the chat, a forward or
      a shoulder can take the money, and on mainnet that money is not coming back from a faucet. So
@@ -573,14 +590,16 @@ export default function SendPage() {
       return setError(`During the pilot you can send up to $${PILOT_TX_CAP_USD} at a time.`);
     }
     const directTo = request?.to; // paying a returning asker straight to her account
-    /* ASKED AGAIN AT THE MOMENT OF PAYING, from storage and not from what the screen drew: a payment
-       another tab recorded since then counts (lib/lookalike.ts). A refusal goes into the screen's own
-       state, so the refusal is drawn in place of the form, with its reason; a line under the old
-       note and a live button would contradict itself. */
+    /* ASKED AGAIN AT THE MOMENT OF PAYING, from storage and the ledger and not from what the screen
+       drew: a payment another tab recorded since then counts (lib/lookalike.ts). A refusal goes into
+       the screen's own state, so the refusal is drawn in place of the form, with its reason and its
+       way forward; a line under the old note and a live button would contradict itself. */
     if (directTo) {
       const fresh = knownAddresses(accounts);
-      if (standingOf(directTo, fresh).kind === "lookalike") {
+      const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), loadAccountOpenedAt));
+      if (payGate(directTo, fresh, freshAges).kind !== "go") {
         setKnown(fresh);
+        setAges(freshAges);
         return;
       }
     }
@@ -1074,16 +1093,24 @@ export default function SendPage() {
     );
   }
 
-  // Where a direct pay goes, by what this phone knows of that account and not by what the link says.
-  const standing = request?.to && known ? standingOf(request.to, known) : null;
-  if (request && standing?.kind === "lookalike") {
-    return <LookalikeStop standing={standing} firstName={shortName} pay={{ name: shortName(request.name), onClick: () => payByLinkInstead(request) }} />;
+  /* WHERE A DIRECT PAY GOES, by what this phone knows of that account and what the ledger says of
+     it, never by what the link says (lib/lookalike.ts payGate). A copy, or an account that resembles
+     one on record when the ledger could not be asked, is refused before the form is drawn. */
+  const gate = request?.to ? payGate(request.to, known, ages) : null;
+  if (request && gate?.kind === "stop") {
+    return (
+      <LookalikeStop
+        standing={gate.standing}
+        firstName={shortName}
+        pay={{ name: shortName(request.name), onClick: () => payByLinkInstead(request) }}
+        onRetry={() => {
+          setAges((had) => withoutUnknown(had));
+          setAgesAsked((n) => n + 1);
+        }}
+      />
+    );
   }
-  /* Said in red: an account this phone paid under another name (a request can borrow any name), and
-     another account this phone paid under the request's name, whether this account is new or known. */
-  const otherName = standing?.kind === "known" && standing.known.kind === "paid" && nameKey(standing.known.name ?? "") !== nameKey(request?.name ?? "");
-  const sameName =
-    request?.to && known && (standing?.kind === "new" || standing?.kind === "known") ? namesakes(request.name, request.to, known) : [];
+  const lines = request?.to && gate?.kind === "go" ? directPayLines(gate.standing, { name: request.name, to: request.to }, known ?? [], shortName, shortAddress) : [];
 
   return (
     <div className="flex flex-col gap-5 py-4">
@@ -1097,26 +1124,13 @@ export default function SendPage() {
           </p>
         )}
         {/* The one attacker-independent signal on a direct pay: whether this phone has paid that
-            very account before. Its last four characters, which this line used to show, are free
-            to imitate. */}
-        {request?.to && standing && (
-          <p className={`mt-1 text-sm ${otherName ? "text-danger" : "text-ink-soft"}`} data-testid="direct-note">
-            {standing.kind === "own"
-              ? copy.pay.directOwn
-              : standing.kind === "known"
-                ? standing.known.kind === "saved"
-                  ? copy.pay.directSaved
-                  : otherName
-                    ? copy.pay.directKnownAs(shortName(standing.known.name ?? ""), shortName(request.name))
-                    : copy.pay.directKnown(shortName(request.name))
-                : copy.pay.directNew(shortName(request.name), shortAddress(request.to))}
+            very account before, and under which name. Its last four characters, which this line
+            used to show, are free to imitate. */}
+        {lines.map((line) => (
+          <p key={line.id} className={`mt-1 text-sm ${line.tone === "danger" ? "text-danger" : "text-ink-soft"}`} data-testid={line.id}>
+            {line.text}
           </p>
-        )}
-        {sameName.length > 0 && request && (
-          <p className="mt-1 text-sm text-danger" data-testid="direct-namesake">
-            {copy.pay.directNamesake(shortName(request.name))}
-          </p>
-        )}
+        ))}
         {balance !== null && (
           <p className="mt-1 text-sm text-ink-soft">
             You have <AmountDisplay value={balance} size="md" tone="ink" className="!text-base" /> to send.
@@ -1393,7 +1407,7 @@ export default function SendPage() {
               guaranteed-underfunded pay before the "more than you have" guard
               has anything to compare against. */}
           <PrimaryButton
-            loading={busy || (paying && (balance === null || (Boolean(request?.to) && known === null)))}
+            loading={busy || (paying && (balance === null || gate?.kind === "wait"))}
             loadingLabel={paying ? (busy ? "Paying…" : "One moment…") : "Making your link…"}
             onClick={send}
           >

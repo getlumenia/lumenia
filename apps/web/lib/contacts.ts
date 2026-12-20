@@ -18,7 +18,7 @@ export interface Contact {
   address: string;
   lastAmount: string;
   lastAt: string; // ISO
-  /** The first time this device paid the account (ISO): what tells an account from its imitation. */
+  /** The first time this device paid the account (ISO). Not what tells an account from its copy: the ledger is (lib/lookalike.ts). */
   firstAt: string;
   count: number;
 }

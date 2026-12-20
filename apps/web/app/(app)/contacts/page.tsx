@@ -5,13 +5,13 @@
  * never a server address book. Each row lets you pay them again (straight to their account) or ask
  * them for money. Honest empty state; nothing here leaves the browser.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
-import { nameKey, ofKnown, standingOf } from "../../../lib/lookalike";
+import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, readAges, type Ages } from "../../../lib/lookalike";
+import { loadAccountOpenedAt } from "../../../lib/on-demand";
 import { shortAddress } from "../../../lib/account-label";
-import { copy } from "../../../lib/copy";
 import { formatUsd } from "../../../lib/money";
 import { PersonChip } from "../../../components/brand/PersonChip";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
@@ -28,6 +28,26 @@ export default function ContactsPage() {
   useEffect(() => {
     setContacts(loadContacts());
   }, []);
+
+  /* Two things a row of first names hides (lib/lookalike.ts peopleRows): an account built to pass
+     for another one this phone knows, which loses its pay button once the ledger says it was opened
+     later (and both lose it while the ledger cannot say), and two different accounts under one name,
+     which are told apart by their short address. Only rows that resemble another account cost a
+     read; the usual list asks the ledger nothing. Above the early returns, like every hook. */
+  const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);
+  const [ages, setAges] = useState<Ages>(NO_AGES);
+  useEffect(() => {
+    if (!known) return;
+    const needed = peopleAgesNeeded(contacts, known);
+    if (needed.length === 0) return;
+    let alive = true;
+    void readAges(needed, loadAccountOpenedAt).then((read) => {
+      if (alive) setAges((had) => mergeAges(had, read));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [contacts, known]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
 
@@ -46,12 +66,7 @@ export default function ContactsPage() {
     );
   }
 
-  /* Two things a row of first names hides (lib/lookalike.ts): an account built to pass for an older
-     one in this list, which loses its pay button, and two different accounts under one name, which
-     are told apart by their short address. */
-  const known = knownAddresses(accounts);
-  const timesShown = new Map<string, number>();
-  for (const c of contacts) timesShown.set(nameKey(c.name), (timesShown.get(nameKey(c.name)) ?? 0) + 1);
+  const rows = peopleRows(contacts, known ?? [], ages, firstWord, shortAddress);
 
   return (
     <div className="flex flex-col gap-4 py-4">
@@ -61,10 +76,8 @@ export default function ContactsPage() {
       </header>
 
       <div className="flex flex-col gap-3">
-        {contacts.map((c) => {
-          const standing = standingOf(c.address, known);
-          const copied = standing.kind === "lookalike";
-          const shared = (timesShown.get(nameKey(c.name)) ?? 0) > 1;
+        {contacts.map((c, i) => {
+          const row = rows[i]!;
           return (
             <MoneyCard key={c.address} className="flex flex-col gap-3 p-4">
               <div className="flex items-center justify-between gap-3">
@@ -74,20 +87,18 @@ export default function ContactsPage() {
                   {c.count > 1 ? ` · ${c.count}×` : ""}
                 </p>
               </div>
-              {/* Which account it copies, said from the standing: one of this phone's own accounts is
-                  never a row in this list, so "an older one in this list" could be false. */}
-              {standing.kind === "lookalike" && (
+              {row.flag && (
                 <p className="text-sm text-danger" data-testid="contact-lookalike">
-                  {copy.lookalike.listed(ofKnown(standing.known, firstWord))}
+                  {row.flag}
                 </p>
               )}
-              {!copied && shared && (
+              {row.sameName && (
                 <p className="text-xs text-ink-soft" data-testid="contact-same-name">
-                  {copy.lookalike.sameName(shortAddress(c.address))}
+                  {row.sameName}
                 </p>
               )}
               <div className="flex gap-2">
-                {!copied && (
+                {row.payAgain && (
                   <Link
                     href={`/send?to=${encodeURIComponent(c.address)}&reqName=${encodeURIComponent(c.name)}`}
                     className="flex h-10 flex-1 items-center justify-center rounded-full bg-money text-sm font-semibold text-primary-foreground"

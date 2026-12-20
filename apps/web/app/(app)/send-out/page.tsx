@@ -29,7 +29,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
-import { loadBalance } from "../../../lib/on-demand";
+import { loadAccountOpenedAt, loadBalance } from "../../../lib/on-demand";
 import {
   checkDestination,
   guessOtherNetwork,
@@ -47,7 +47,7 @@ import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
 import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY } from "../../../lib/contacts";
-import { destinationRefusal, standingOf } from "../../../lib/lookalike";
+import { agesNeeded, destinationRefusal, readAges, standingOf } from "../../../lib/lookalike";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
@@ -223,12 +223,16 @@ export default function SendOutPage() {
   /**
    * THE PASTED ADDRESS AGAINST WHAT THIS PHONE KNOWS (lib/lookalike.ts): its own accounts, the people
    * it paid, and the address it sent out to before (lib/contacts.ts knownAddresses). One of its own
-   * accounts is a mistake. An address that is none of them but starts and ends like one was built
-   * to be mistaken for it, and it is refused. Read from storage when asked, so it holds at the
-   * review and again at the send.
+   * accounts is a mistake. An address that is none of them but starts and ends like one is asked
+   * about on the ledger: opened after it, it was built to be mistaken for it, and it is refused;
+   * when the ledger cannot say, nothing is sent yet. Compared by account, so another reference tag
+   * on the same exchange account (a muxed M... address) is the same account. Read when asked, so it
+   * holds at the review and again at the send. Never throws: a read that fails is an unknown age.
    */
-  function refusedDestination(address: string): string | null {
-    return destinationRefusal(standingOf(address, knownAddresses(accounts)));
+  async function refusedDestination(address: string): Promise<string | null> {
+    const known = knownAddresses(accounts);
+    const ages = await readAges(agesNeeded(address, known), loadAccountOpenedAt);
+    return destinationRefusal(standingOf(address, known, ages));
   }
 
   function useSaved() {
@@ -360,11 +364,12 @@ export default function SendOutPage() {
     }
     if (memoTooLong) return setError(`That tag is too long. ${MEMO_TEXT_MAX_BYTES} characters at most.`);
     if (memoNotANumber) return setError("A number tag can only contain digits.");
-    const refused = refusedDestination(destination.address);
-    if (refused) return setError(refused);
 
     setChecking(true);
     try {
+      // What this phone knows comes first: a copy of a known address is refused before the ledger is asked anything else about it.
+      const refused = await refusedDestination(destination.address);
+      if (refused) return setError(refused);
       /* The asset comes from this build, not from /health. A check that never RAN is not a check
          that passed: the issuer used to be read off the sponsor at mount, and a single failed read
          walked the user to the confirm screen with no existence check, no trustline check and no
@@ -444,17 +449,20 @@ export default function SendOutPage() {
       setPending(held);
       return void settlePending(held);
     }
+    // Taken before the ask below waits, so a second tap in the meantime finds this send running.
+    sending.current = true;
+    setBusy(true);
     // Asked again at the send itself: the review may have been drawn before a payment was recorded.
-    const refused = refusedDestination(destination.address);
+    const refused = await refusedDestination(destination.address);
     if (refused) {
+      sending.current = false;
+      setBusy(false);
       setStep("form");
       return setError(refused);
     }
-    sending.current = true;
     setError("");
     setNeedsPassword(false);
     setNeedsBackup(false);
-    setBusy(true);
     /** What was signed and handed over, for a refusal that has to be asked about again. */
     const handed: { payment: PendingPayout | null } = { payment: null };
     try {
