@@ -49,7 +49,14 @@ export interface ProofDeps {
   now(): number;
   sleep(ms: number): Promise<void>;
   log?(line: string): void;
+  /** Horizon, asked only when the sponsor's answer to a POST is lost (default: the network's own). */
+  horizonUrl?: string;
 }
+
+const HORIZON: Record<StellarNetwork, string> = {
+  testnet: "https://horizon-testnet.stellar.org",
+  mainnet: "https://horizon.stellar.org",
+};
 
 export interface ProofInput {
   amountStroops: bigint;
@@ -172,13 +179,26 @@ function passphraseOf(n: StellarNetwork): string {
   return n === "mainnet" ? "Public Global Stellar Network ; September 2015" : "Test SDF Network ; September 2015";
 }
 
+/**
+ * POST one signed call to the sponsor, ONCE. A POST is never repeated: the sponsor may have put the
+ * first one on the ledger, and a second burn would burn again. When its answer is lost (the
+ * connection drops, as it did in testnet run 7 after the burn had landed, or a proxy answers in place
+ * of the sponsor), the call is looked for on the ledger by the hash of what was signed instead
+ * (lostAnswer below).
+ */
 async function relay(d: ProofDeps, tx: Transaction, kind: "approve" | "burn"): Promise<string> {
-  const res = await d.fetch(`${base(d.sponsorUrl)}/cctp-burn`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ xdr: tx.toXDR(), sourcePublicKey: d.source }),
-  });
-  const text = await res.text();
+  let res: Response;
+  let text: string;
+  try {
+    res = await d.fetch(`${base(d.sponsorUrl)}/cctp-burn`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ xdr: tx.toXDR(), sourcePublicKey: d.source }),
+    });
+    text = await res.text();
+  } catch {
+    return lostAnswer(d, tx, kind);
+  }
   let body: Record<string, unknown> = {};
   try {
     body = JSON.parse(text) as Record<string, unknown>;
@@ -187,7 +207,48 @@ async function relay(d: ProofDeps, tx: Transaction, kind: "approve" | "burn"): P
   }
   const hash = typeof body.hash === "string" && /^[0-9a-f]{64}$/i.test(body.hash) ? body.hash.toLowerCase() : null;
   if ((res.status === 200 || res.status === 202) && hash) return hash;
+  // A 5xx that is not the sponsor's own JSON refusal came from something in front of it (a gateway
+  // timeout, for one): whether the call was posted is unknown, so it is looked for, not retried.
+  if (res.status >= 500 && typeof body.error !== "string") return lostAnswer(d, tx, kind);
   throw new ProofError(`the sponsor answered HTTP ${res.status}: ${text.slice(0, 240)}`, `relay ${kind}`);
+}
+
+/**
+ * The sponsor's answer to a POST is lost: find the call on the ledger by the hash of the signed
+ * transaction (Horizon finds a fee bump by its inner transaction's hash too), until the call's own
+ * time bounds have passed and it can no longer land. Returns the hash the ledger knows it by.
+ */
+async function lostAnswer(d: ProofDeps, tx: Transaction, kind: "approve" | "burn"): Promise<string> {
+  const step = `relay ${kind}`;
+  const inner = tx.hash().toString("hex");
+  const horizon = base(d.horizonUrl ?? HORIZON[d.network]);
+  const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
+  // Past maxTime no ledger accepts it; 15 s more covers a ledger that closes late. Never less than
+  // 30 s of looking, whatever the clocks say (the time bounds were set from this machine's clock).
+  const until = Math.max(d.now() + 30_000, maxTime > 0 ? (maxTime + 15) * 1000 : d.now() + 200_000);
+  (d.log ?? (() => {}))(`the sponsor's answer to the ${kind} was lost: looking for ${inner} on the ledger (never posting it again)`);
+  for (;;) {
+    try {
+      const res = await d.fetch(`${horizon}/transactions/${inner}`, { headers: { accept: "application/json" } });
+      if (res.ok) {
+        const got = (await res.json()) as { hash?: unknown; successful?: unknown };
+        if (typeof got.hash === "string" && /^[0-9a-f]{64}$/i.test(got.hash)) {
+          if (got.successful !== true) throw new ProofError(`the ledger turned it down (${got.hash.toLowerCase()})`, step);
+          return got.hash.toLowerCase();
+        }
+      }
+    } catch (e) {
+      if (e instanceof ProofError) throw e;
+      /* not reachable just now: ask again */
+    }
+    if (d.now() > until) {
+      throw new ProofError(
+        `the sponsor's answer was lost and ${inner} is not on the ledger after its time bounds, so it can no longer land: nothing moved, and nothing was posted twice. Run the proof again.`,
+        step,
+      );
+    }
+    await d.sleep(3000);
+  }
 }
 
 async function landed(d: ProofDeps, hash: string, step: string, timeoutMs: number): Promise<number | null> {
