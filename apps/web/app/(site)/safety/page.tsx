@@ -1356,6 +1356,14 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             person it is for. If nobody claims it, it can go back to the sender once it expires.
           </li>
           <li>
+            <strong>A request link names the account to pay, and anyone can write one.</strong> The app refuses an account that
+            only starts and ends like one this browser knows: one of its own accounts, an account it paid, or the address it
+            last sent money out to. It also says when this browser has not paid an account before. Such copies are real: on the
+            public network, tiny payments from them arrived ten seconds after each of our own transfers on 20 Dec 2026. The app
+            cannot tell a stranger&apos;s honest new account from a scammer&apos;s, and another browser or a restored account has
+            no record of who it paid, so check a new account with the person first.
+          </li>
+          <li>
             <strong>The owner can install new code.</strong> Whether that needs notice depends on the version running; the
             &quot;How much notice a change needs&quot; line above says which applies right now.
           </li>

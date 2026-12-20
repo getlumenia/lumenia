@@ -21,6 +21,28 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
+### An account built to look like one you know (2026-12-20)
+
+Pull request #97. Measured on mainnet on 2026-12-20: ten seconds after each of our own transfers, a
+stranger sent 0.0001 XLM from an address with the same first four and last four characters as the
+other side of the transfer. Such a copy waits in an account's history for someone to copy it, and a
+request link can name one.
+
+#### Fixed
+
+- **A pay screen no longer names an account by its last four characters,** which a copy shares. It
+  says whether this browser has paid that very account before.
+- **Paying a request, paying someone again and sending out to an exchange refuse an account that only
+  looks like one this browser knows:** one of its own accounts, an account it paid, or the address it
+  last sent money out to. The check runs before the pay button and again before anything is signed
+  (`apps/web/lib/lookalike.ts`, `test:lookalike`). Left: a copy of an account this browser does not
+  know is not caught, and a restored account or another browser has no record of who it paid.
+
+#### Changed
+
+- The README's honest limits, the risk page's known limits and the cash-out guide say that a request
+  link names the account to pay, that anyone can write one, and what the check cannot see.
+
 ### SOW 3: where it runs (2026-12-18)
 
 The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and
