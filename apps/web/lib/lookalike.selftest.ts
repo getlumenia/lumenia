@@ -152,6 +152,7 @@ function main() {
       three: sent(PAYER, "Ayse", "2026-12-09T10:00:00.000Z"),
       undecided: sent(SPONSOR, "Mehmet", "2026-12-10T10:00:00.000Z", "submitted"),
       old: sent(SIGNER_B, "\u202enaJ\u202c", "2026-12-07T10:00:00.000Z"),
+      back: { ...sent(OWNER, "Kim", "2026-12-08T10:00:00.000Z"), tookBackUsd: "5.00" },
       link: { amount: "5.00", at: "2026-12-11T10:00:00.000Z" },
     }),
   );
@@ -163,6 +164,7 @@ function main() {
   const known = knownAddresses([{ address: TEST_A, kind: "user" }]);
   ok("its own accounts, then the people it paid, each with the first day", known.length === 3 && known[0]!.kind === "own" && known[1]!.kind === "paid" && known[1]!.since === "2026-12-01T10:00:00.000Z");
   ok("a payment that was never confirmed makes nobody known", !known.some((x) => x.address === SPONSOR));
+  ok("a payment whose money came back paid nobody, and makes nobody known", !known.some((x) => x.address === OWNER));
   // The device also holds two accounts claim links produced, whose keys their makers hold too.
   const withLinks = knownAddresses([
     { address: TEST_A, kind: "user" },

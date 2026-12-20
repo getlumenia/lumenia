@@ -28,6 +28,8 @@ interface SentRecord {
   toName?: string;
   toAddress?: string;
   phase?: string;
+  /** The money came back to the sender (lib/taken-back.ts): nobody was paid. */
+  tookBackUsd?: string;
 }
 
 /** People you've paid via their request, most-recent first, one row per person. */
@@ -42,6 +44,7 @@ export function loadContacts(): Contact[] {
   for (const rec of Object.values(all)) {
     if (!rec.toAddress || !rec.toName) continue; // only direct pays carry a person + address
     if (rec.phase === "submitted") continue; // not known to have gone through: nobody was paid yet
+    if (rec.tookBackUsd) continue; // the money came back: nobody was paid, and nobody became known
     // A record keeps the name as its link wrote it, from before names were cleaned on the way in.
     const name = clampAskName(rec.toName);
     if (!name) continue;
