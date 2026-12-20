@@ -7,9 +7,9 @@ allowlisted **mainnet pilot** has been moving real Circle USDC since 2026-07-26 
 wallets only, $5 per transfer, $50 per day. Treat anything reaching the mainnet deployment as a
 real-money finding.
 
-**The full policy — scope table, severity scale, and the honest posture (no professional audit yet,
-sponsor key still an env hot key) — lives in [/SECURITY.md](../SECURITY.md). This page is the short
-version; where they could ever differ, that one is canonical.**
+**The full policy, with the scope table, the severity scale and the honest posture (no professional
+audit yet, the mainnet sponsor key still an env hot key), lives in [/SECURITY.md](../SECURITY.md). This
+page is the short version; where they could ever differ, that one is canonical.**
 
 ## Reporting a vulnerability
 
