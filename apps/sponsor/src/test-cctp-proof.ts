@@ -56,13 +56,15 @@ const config = makeConfig({ network: "testnet", sponsorSecret: sponsorKp.secret(
 const sponsorSigner = signerFromSecret(sponsorKp.secret());
 const policy = cctpOutPolicyFromEnv("testnet");
 
-function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unknown]; statuses?: unknown[]; base?: boolean; iris?: boolean; irisMint?: string } = {}) {
+function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unknown]; burnLost?: "drop" | "gateway"; landsAfter?: number; neverLands?: boolean; statuses?: unknown[]; base?: boolean; iris?: boolean; irisMint?: string } = {}) {
   let t = 1_800_000_000_000;
   const posted: { fn: string; contract: string; tx: Transaction }[] = [];
   const order: string[] = [];
   const asked: string[] = [];
   let burned = false;
   let baseReads = 0;
+  let lookups = 0;
+  const OUTER = "c".repeat(64);
   const MINT = "0x" + "e".repeat(64);
   const statuses = [...(o.statuses ?? [
     { state: "pending-attestation", steps: { burned: true, attested: false, minted: false } },
@@ -102,6 +104,8 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
         order.push(fn);
         if (fn !== "approve") burned = true;
         if (fn !== "approve" && o.burnReply) return json(...o.burnReply);
+        if (fn !== "approve" && o.burnLost === "drop") throw new TypeError("fetch failed");
+        if (fn !== "approve" && o.burnLost === "gateway") return new Response("<html>502 Bad Gateway</html>", { status: 502 });
         return json(200, { kind: fn === "approve" ? "approve" : "burn", hash: (fn === "approve" ? "a" : "b").repeat(64), confirmed: true });
       }
       if (url.startsWith("https://sponsor.test/cctp-burn/status?hash=")) { order.push("status"); t += 1000; return json(200, statuses.shift() ?? statuses[statuses.length - 1] ?? {}); }
@@ -113,6 +117,14 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
         if (m.method === "eth_call") return json(200, { result: "0x" + (baseReads++ === 0 ? 1_000_000 : 1_450_000).toString(16).padStart(64, "0") });
         return json(200, { result: { timestamp: "0x" + Math.floor((t - 2000) / 1000).toString(16) } });
       }
+      // Horizon, asked by the burn's inner hash once the sponsor's answer is lost.
+      if (url.startsWith("https://horizon-testnet.stellar.org/transactions/")) {
+        lookups += 1;
+        const inner = url.split("/").pop()!;
+        const signed = posted.find((p) => p.fn !== "approve");
+        if (o.neverLands || !signed || inner !== signed.tx.hash().toString("hex") || lookups <= (o.landsAfter ?? 2)) return json(404, { status: 404 });
+        return json(200, { hash: OUTER, successful: true, inner_transaction: { hash: inner } });
+      }
       if (url.startsWith(`${pins.irisUrl}/v2/messages/27?transactionHash=`)) {
         asked.push(url);
         if (o.iris === false) return json(404, {});
@@ -121,7 +133,7 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
       return json(404, {});
     }) as typeof fetch,
   };
-  return { deps, posted, order, asked };
+  return { deps, posted, order, asked, lookups: () => lookups, OUTER };
 }
 
 console.log("\n[2] a forwarded run");
@@ -197,6 +209,29 @@ console.log("\n[4] what stops a run");
   ok("no mint inside the timeout: the result says so instead of passing", r.mintedSeenAt === null && formatProof(r).includes("NOT MINTED YET"));
   ok("...Circle is not asked, and a Base that does not answer leaves its balances n/a", r.circle === null && r.balances.baseBefore === null && r.balances.baseAfter === null && formatProof(r).includes("| USDC of the recipient on Base, before and after | n/a -> n/a |"));
 }
+console.log("\n[9] the sponsor's answer to the burn is lost (testnet run 7, 2026-12-20)");
+{
+  const { deps, posted, lookups, OUTER } = play({ burnLost: "drop", landsAfter: 2 });
+  const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
+  ok("a dropped connection after the burn: the run finds the burn on the ledger by the hash it signed, and passes", r.burnHash === OUTER && r.mintedSeenAt !== null && formatProof(r).includes("testnet PASS"));
+  ok("...the burn was posted once, never again", posted.filter((p) => p.fn !== "approve").length === 1 && lookups() === 3);
+}
+{
+  const { deps, posted, OUTER } = play({ burnLost: "gateway", landsAfter: 0 });
+  const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
+  ok("a gateway's 502 in place of the sponsor's answer is looked for on the ledger, not taken as a refusal", r.burnHash === OUTER && posted.filter((p) => p.fn !== "approve").length === 1);
+}
+{
+  const { deps, posted } = play({ burnLost: "drop", neverLands: true });
+  ok("a lost answer and nothing on the ledger past the call's time bounds: the run stops and says nothing moved",
+    await rejectsWith(runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }), /relay burn: .*can no longer land: nothing moved, and nothing was posted twice/));
+  ok("...and still posted the burn only once", posted.filter((p) => p.fn !== "approve").length === 1);
+}
+{
+  const { deps } = play({ burnReply: [503, { error: "busy, try again" }] });
+  ok("the sponsor's own JSON 503 is still a refusal, not a lost answer", await rejectsWith(runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }), /relay burn: the sponsor answered HTTP 503/));
+}
+
 ok("ProofError names its step", new ProofError("x", "quote").message === "quote: x");
 
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"} test-cctp-proof: ${pass}/${pass + fail}`);
