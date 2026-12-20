@@ -17,14 +17,17 @@ export function LookalikeStop({
   firstName,
   pay,
   onRetry,
+  retrying = false,
 }: {
   standing: Refusal;
   /** How the calling screen shortens a name, so the same person reads the same on it. */
   firstName: (name: string) => string;
   /** The person a money link can still pay, and how the screen starts one: a place to go, or a step on the same screen. */
   pay?: { name: string; href: string } | { name: string; onClick: () => void };
-  /** Asks the ledger again, for a check that could not be made. */
+  /** Asks the ledger again, for a check that could not be made. Offered only while asking again can answer it. */
   onRetry?: () => void;
+  /** Asking again: the refusal stays, with a busy button, until the answer replaces it. */
+  retrying?: boolean;
 }) {
   const words = refusalWords(standing, firstName, pay?.name);
   const quiet = "text-sm font-semibold text-money underline-offset-2 hover:underline";
@@ -36,9 +39,9 @@ export function LookalikeStop({
           {line}
         </p>
       ))}
-      {standing.kind === "unsure" && onRetry && (
-        <button type="button" onClick={onRetry} className={quiet}>
-          {copy.lookalike.checkAgain}
+      {standing.kind === "unsure" && !standing.lasting && onRetry && (
+        <button type="button" onClick={onRetry} disabled={retrying} aria-busy={retrying} className={quiet}>
+          {retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}
         </button>
       )}
       {pay &&

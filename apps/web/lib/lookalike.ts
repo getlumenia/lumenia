@@ -237,11 +237,6 @@ export function mergeAges(had: Ages, read: Ages): Ages {
   return new Map([...had, ...read]);
 }
 
-/** `had` without the answers that were unknown, so the next look asks the ledger again. */
-export function withoutUnknown(had: Ages): Ages {
-  return new Map([...had].filter(([, at]) => at !== null));
-}
-
 /**
  * The ledger an account was first opened in, as far as the ledger shows it: its oldest record when
  * the account was opened in that ledger, otherwise the opening it has now. Null when the ledger shows

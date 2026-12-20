@@ -48,7 +48,7 @@ import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
-import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutRequest, withoutUnknown, type Ages, type KnownAddress } from "../../../lib/lookalike";
+import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -358,6 +358,8 @@ export default function SendPage() {
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
+  /** "Check again" was pressed: the refusal stays, busy, until the new answer replaces the old one. */
+  const [retrying, setRetrying] = useState(false);
   useEffect(() => {
     if (status !== "ready") return;
     setKnown(knownAddresses(accounts));
@@ -369,7 +371,9 @@ export default function SendPage() {
     if (needed.length === 0) return; // the usual payment: nothing on record looks like it, nothing to ask
     let alive = true;
     void readAges(needed, loadAccountOpening).then((read) => {
-      if (alive) setAges((had) => mergeAges(had, read));
+      if (!alive) return;
+      setAges((had) => mergeAges(had, read));
+      setRetrying(false);
     });
     return () => {
       alive = false;
@@ -1103,8 +1107,9 @@ export default function SendPage() {
         standing={gate.standing}
         firstName={shortName}
         pay={{ name: shortName(request.name), onClick: payByLinkInstead }}
+        retrying={retrying}
         onRetry={() => {
-          setAges((had) => withoutUnknown(had));
+          setRetrying(true);
           setAgesAsked((n) => n + 1);
         }}
       />
@@ -1131,6 +1136,13 @@ export default function SendPage() {
             {line.text}
           </p>
         ))}
+        {/* While the ledger is asked about an account that resembles one on record, say so: the pay
+            button waits, and a form with no word about the account would read as if it had passed. */}
+        {request?.to && gate?.kind === "wait" && (
+          <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking">
+            {copy.lookalike.checkingAccount}
+          </p>
+        )}
         {balance !== null && (
           <p className="mt-1 text-sm text-ink-soft">
             You have <AmountDisplay value={balance} size="md" tone="ink" className="!text-base" /> to send.

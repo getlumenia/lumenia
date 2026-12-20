@@ -277,6 +277,10 @@ export const copy = {
     lastingWhy: (like: string) =>
       `It ${like}, and this phone cannot tell which of the two was opened first, so it will not send to it.`,
     checkAgain: "Check again",
+    // While it asks again, the refusal stays on screen: the account has not passed anything yet.
+    checking: "Checking...",
+    // /send, while the ledger is asked about an account that resembles one on record; the pay button waits.
+    checkingAccount: "Checking this account...",
     // /contacts, on a row that lost its "Pay again".
     listed: (like: string) => `This account ${like}, but it is newer. It may be a copy made to take your money.`,
     listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,

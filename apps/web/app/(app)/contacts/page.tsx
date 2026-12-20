@@ -13,6 +13,7 @@ import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, readAges, type Ages }
 import { loadAccountOpening } from "../../../lib/on-demand";
 import { shortAddress } from "../../../lib/account-label";
 import { formatUsd } from "../../../lib/money";
+import { copy } from "../../../lib/copy";
 import { PersonChip } from "../../../components/brand/PersonChip";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
 
@@ -36,18 +37,25 @@ export default function ContactsPage() {
      read; the usual list asks the ledger nothing. Above the early returns, like every hook. */
   const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
+  /* A row whose check could not be made offers "Check again" (lib/lookalike.ts PersonRow.retry), which
+     asks the ledger again; the row keeps its words, busy, until the answer replaces them. A row the
+     ledger cannot order offers nothing: asking again would give the same answer. */
+  const [agesAsked, setAgesAsked] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   useEffect(() => {
     if (!known) return;
     const needed = peopleAgesNeeded(contacts, known);
     if (needed.length === 0) return;
     let alive = true;
     void readAges(needed, loadAccountOpening).then((read) => {
-      if (alive) setAges((had) => mergeAges(had, read));
+      if (!alive) return;
+      setAges((had) => mergeAges(had, read));
+      setRetrying(false);
     });
     return () => {
       alive = false;
     };
-  }, [contacts, known]);
+  }, [contacts, known, agesAsked]);
 
   if (status === "loading") return <p className="py-10 text-center text-ink-soft">Loading…</p>;
 
@@ -91,6 +99,21 @@ export default function ContactsPage() {
                 <p className="text-sm text-danger" data-testid="contact-lookalike">
                   {row.flag}
                 </p>
+              )}
+              {row.retry && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRetrying(true);
+                    setAgesAsked((n) => n + 1);
+                  }}
+                  disabled={retrying}
+                  aria-busy={retrying}
+                  className="self-start text-sm font-semibold text-money underline-offset-2 hover:underline"
+                  data-testid="contact-check-again"
+                >
+                  {retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}
+                </button>
               )}
               {row.sameName && (
                 <p className="text-xs text-ink-soft" data-testid="contact-same-name">

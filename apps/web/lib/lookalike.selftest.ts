@@ -78,7 +78,6 @@ import {
   sharedEnds,
   standingOf,
   withoutRequest,
-  withoutUnknown,
   type Ages,
   type Cleared,
   type KnownAddress,
@@ -352,8 +351,11 @@ async function main() {
     ok("  ...stops while the ledger cannot say", payGate(PAYER_COPY, [real], ages([PAYER, null], [PAYER_COPY, null])).kind === "stop");
     ok("  ...lets the real account go, though its copy was paid first", payGate(PAYER, [copyPaidFirst], OPENED).kind === "go");
     ok("  ...and lets an account that resembles nothing go at once, with no openings at all", payGate(SPONSOR, [real], NO_AGES).kind === "go");
-    const retried = withoutUnknown(ages([PAYER, openedIn(5)], [PAYER_COPY, null]));
-    ok("asking again drops the unknowns, so the gate waits for a new answer", retried.size === 1 && payGate(PAYER_COPY, [real], retried).kind === "wait");
+    // Asking again keeps what was read until the new answer replaces it: the refusal stays on screen,
+    // and the screen never falls back to a pay form that reads as if the account had passed.
+    const unreadNow = ages([PAYER, openedIn(5)], [PAYER_COPY, null]);
+    ok("while it asks again, the refusal stays: an unknown is kept until a new answer replaces it", payGate(PAYER_COPY, [real], unreadNow).kind === "stop");
+    ok("  ...and the new answer decides", payGate(PAYER_COPY, [real], mergeAges(unreadNow, ages([PAYER_COPY, openedIn(6)]))).kind === "stop" && payGate(PAYER, [paid(PAYER_COPY, "Ayse")], mergeAges(ages([PAYER, openedIn(5)], [PAYER_COPY, null]), ages([PAYER_COPY, openedIn(6)]))).kind === "go");
     ok("a later answer replaces an earlier one", mergeAges(ages([PAYER, null]), ages([PAYER, openedIn(7)])).get(PAYER)?.now === 7);
   }
 
@@ -680,6 +682,7 @@ async function main() {
   const ask = read("r", "[id]", "PayAskClient.tsx");
   const out = read("send-out", "page.tsx");
   const list = read("contacts", "page.tsx");
+  const panel = readFileSync(join(app, "..", "..", "components", "brand", "LookalikeStop.tsx"), "utf8");
   /** Each mark appears, in this order. */
   const order = (text: string, ...marks: string[]) => {
     let at = -1;
@@ -706,6 +709,18 @@ async function main() {
       !ask.includes("req: ask.nonce, reqName: ask.name") &&
       /function payByLinkInstead\(\) \{\s*const rest = withoutRequest\(window\.location\.search\);\s*window\.history\.replaceState\(\{\}, "", `\$\{window\.location\.pathname\}\$\{rest \? `\?\$\{rest\}` : ""\}`\);\s*setRequest\(null\);\s*\}/.test(send) &&
       send.includes("pay={{ name: shortName(request.name), onClick: payByLinkInstead }}"),
+  );
+  ok(
+    "a refusal that asking again can answer stays on screen while it asks, busy; one that it cannot answer offers no 'Check again'",
+    /\{standing\.kind === "unsure" && !standing\.lasting && onRetry && \(/.test(panel) &&
+      panel.includes("{retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}") &&
+      [send, ask].every((s) => /retrying=\{retrying\}\s*onRetry=\{\(\) => \{\s*setRetrying\(true\);\s*setAgesAsked\(\(n\) => n \+ 1\);\s*\}\}/.test(s) && !s.includes("withoutUnknown")),
+  );
+  ok(
+    "/send says it is checking the account while the gate waits, and /contacts can ask again for a row whose check could not be made",
+    /\{request\?\.to && gate\?\.kind === "wait" && \(\s*<p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking">\s*\{copy\.lookalike\.checkingAccount\}/.test(send) &&
+      /\{row\.retry && \(\s*<button\s+type="button"\s+onClick=\{\(\) => \{\s*setRetrying\(true\);\s*setAgesAsked\(\(n\) => n \+ 1\);/.test(list) &&
+      list.includes("}, [contacts, known, agesAsked]);"),
   );
   ok("/contacts offers Pay again only on a row peopleRows lets go", list.includes("const rows = peopleRows(contacts, known ?? [], ages,") && order(list, "{row.payAgain && (", "Pay again"));
   ok(

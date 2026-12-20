@@ -22,7 +22,7 @@ import { sendEvent } from "../../../../lib/events";
 import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
 import { knownAddresses } from "../../../../lib/contacts";
-import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, readAges, withoutUnknown, type Ages } from "../../../../lib/lookalike";
+import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, readAges, type Ages } from "../../../../lib/lookalike";
 import { loadAccountOpening } from "../../../../lib/on-demand";
 import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
 import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
@@ -53,6 +53,8 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
+  /** "Check again" was pressed: the refusal stays, busy, until the new answer replaces the old one. */
+  const [retrying, setRetrying] = useState(false);
   const to = ask?.to;
   useEffect(() => {
     if (!to || !known) return;
@@ -60,7 +62,9 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
     if (needed.length === 0) return;
     let alive = true;
     void readAges(needed, loadAccountOpening).then((read) => {
-      if (alive) setAges((had) => mergeAges(had, read));
+      if (!alive) return;
+      setAges((had) => mergeAges(had, read));
+      setRetrying(false);
     });
     return () => {
       alive = false;
@@ -99,8 +103,9 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
         standing={gate.standing}
         firstName={shortName}
         pay={{ name: shortName(ask.name), href: byLink }}
+        retrying={retrying}
         onRetry={() => {
-          setAges((had) => withoutUnknown(had));
+          setRetrying(true);
           setAgesAsked((n) => n + 1);
         }}
       />
