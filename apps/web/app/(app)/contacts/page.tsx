@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
 import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, readAges, type Ages } from "../../../lib/lookalike";
-import { loadAccountOpenedAt } from "../../../lib/on-demand";
+import { loadAccountOpening } from "../../../lib/on-demand";
 import { shortAddress } from "../../../lib/account-label";
 import { formatUsd } from "../../../lib/money";
 import { PersonChip } from "../../../components/brand/PersonChip";
@@ -41,7 +41,7 @@ export default function ContactsPage() {
     const needed = peopleAgesNeeded(contacts, known);
     if (needed.length === 0) return;
     let alive = true;
-    void readAges(needed, loadAccountOpenedAt).then((read) => {
+    void readAges(needed, loadAccountOpening).then((read) => {
       if (alive) setAges((had) => mergeAges(had, read));
     });
     return () => {

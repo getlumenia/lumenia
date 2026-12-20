@@ -10,6 +10,7 @@ import { failoverHorizon, primaryHorizon } from "./failover-clients";
 import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, mainnetConfig, testnetConfig, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
 import { isAccountAddress } from "./strkey";
+import type { Opening } from "./lookalike";
 
 export interface Balance {
   /** USDC balance the recipient holds, as a decimal string. Only the pinned issuer's dollars count. */
@@ -406,31 +407,49 @@ export async function loadBalanceClaimer(
 }
 
 /**
- * When an account was opened, in ms since 1970: the time of the first operation the ledger's history
- * holds for it, which is the operation that created it. Null when that cannot be read, and when the
- * account does not exist (Horizon answers 404, or an empty list).
+ * When an account was opened, as the ledger shows it, for lib/lookalike.ts (its Opening type says
+ * what each half means), asked only when an account resembles one this device knows. Two reads:
  *
- * What lib/lookalike.ts asks, and only when an account resembles one this device knows: a copy is
- * made after its maker saw the real account move, so it is always opened later (measured on mainnet,
- * 2026-12-20: 5 seconds to 3 hours later). A list of history is the PRIMARY's alone to answer
- * (lib/failover.ts rule 8, which failoverFetch knows by the path): a provider that keeps less
- * history would put the first operation later than it was. A primary that keeps less than an
- * account's whole life (SDF's public Horizon keeps about a year) shows the oldest move it still
- * keeps instead of the opening; that move is still earlier than any copy made in answer to a recent
- * one, and an account with no move in that window answers null.
+ *   - THE ACCOUNT ITSELF (/accounts/<G>): an account opened in ledger N starts with sequence number
+ *     N << 32, and nothing lowers a sequence number (a bump only raises it; an account closed and
+ *     opened again starts from the later ledger). So `sequence >> 32` can make an account look
+ *     younger than it is, never older, and it needs no history: it is right for an account opened
+ *     years ago. Horizon's 404 is "not an account now" (never opened, or closed since); a second
+ *     provider's 404 is not taken for one (lib/failover.ts rule 7).
+ *   - THE OLDEST RECORD OF ITS HISTORY (/accounts/<G>/operations?order=asc, the first few records):
+ *     NOT its opening in general. Horizon lists every operation that NAMES an address, and a claimable
+ *     balance can name any address before anyone opened it: on testnet on 2026-12-20 an address that
+ *     was never opened (/accounts answers 404) listed a create_claimable_balance as its first
+ *     operation. So the oldest record counts as the account's first opening only when a create_account
+ *     of this very address is in that same ledger (a sponsored opening lists begin_sponsoring first,
+ *     in the same transaction). Read from the PRIMARY alone (rule 8): a provider that keeps less
+ *     history would show a later record as the oldest. A 404 is a history with nothing in it.
  *
- * Kept for the session once read: an account is opened once. A null is never kept, so the next ask
- * tries again. `fetchImpl` and `cache` exist for the self-test; the screens reach this through
+ * Null when either read fails (offline, a timeout, a server error, a body that is not what Horizon
+ * sends): that is "could not check", and the next ask reads again. An answer for an account that is
+ * open is kept for the session; one for an account that is not open is not, so a later look sees it
+ * opened. `fetchImpl` and `cache` exist for the self-test; the screens reach this through
  * lib/on-demand.ts and pass neither.
  */
-const OPENED_AT = new Map<string, number>();
+const OPENINGS = new Map<string, Opening>();
 
-export async function loadAccountOpenedAt(
+/**
+ * The ledger in the upper 32 bits of a sequence number (the ledger its account was opened in) or of
+ * an operation id (the ledger it is in), written as Horizon writes both: a decimal string. Null for
+ * anything else.
+ */
+function ledgerOf(value: unknown): number | null {
+  if (typeof value !== "string" || !/^\d{1,19}$/.test(value)) return null;
+  const ledger = Number(BigInt(value) >> 32n);
+  return Number.isSafeInteger(ledger) ? ledger : null;
+}
+
+export async function loadAccountOpening(
   address: string,
   net: Pick<NetworkConfig, "horizonUrl"> = activeNetwork(),
-  opts: { timeoutMs?: number; fetchImpl?: typeof fetch; cache?: Map<string, number> } = {},
-): Promise<number | null> {
-  const { timeoutMs = 10_000, fetchImpl = failoverFetch, cache = OPENED_AT } = opts;
+  opts: { timeoutMs?: number; fetchImpl?: typeof fetch; cache?: Map<string, Opening> } = {},
+): Promise<Opening | null> {
+  const { timeoutMs = 10_000, fetchImpl = failoverFetch, cache = OPENINGS } = opts;
   if (!isAccountAddress(address)) return null;
   const base = net.horizonUrl.replace(/\/$/, "");
   const key = `${base} ${address}`;
@@ -438,19 +457,35 @@ export async function loadAccountOpenedAt(
   if (kept !== undefined) return kept;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
+  const ask = (path: string) => fetchImpl(`${base}${path}`, { signal: abort.signal, headers: { accept: "application/json" } });
   try {
-    const res = await fetchImpl(`${base}/accounts/${encodeURIComponent(address)}/operations?order=asc&limit=1`, {
-      signal: abort.signal,
-      headers: { accept: "application/json" },
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { _embedded?: { records?: unknown } };
-    const records = body?._embedded?.records;
-    const first = Array.isArray(records) ? (records[0] as { created_at?: unknown } | undefined) : undefined;
-    const at = typeof first?.created_at === "string" ? Date.parse(first.created_at) : Number.NaN;
-    if (!Number.isFinite(at)) return null;
-    cache.set(key, at);
-    return at;
+    const at = `/accounts/${encodeURIComponent(address)}`;
+    const [account, history] = await Promise.all([ask(at), ask(`${at}/operations?order=asc&limit=10`)]);
+    let now: number | null = null;
+    if (account.status !== 404) {
+      if (!account.ok) return null;
+      now = ledgerOf(((await account.json()) as { sequence?: unknown } | null)?.sequence);
+      if (now === null) return null;
+    }
+    let first: Opening["first"] = null;
+    if (history.status !== 404) {
+      if (!history.ok) return null;
+      const records = ((await history.json()) as { _embedded?: { records?: unknown } } | null)?._embedded?.records;
+      if (!Array.isArray(records)) return null;
+      if (records.length > 0) {
+        const ledgerOfRecord = (r: unknown) => ledgerOf((r as { id?: unknown } | null)?.id);
+        const ledger = ledgerOfRecord(records[0]);
+        if (ledger === null) return null;
+        const opened = records.some((r) => {
+          const op = r as { type?: unknown; account?: unknown } | null;
+          return ledgerOfRecord(r) === ledger && op?.type === "create_account" && op.account === address;
+        });
+        first = { ledger, opened };
+      }
+    }
+    const opening: Opening = { now, first };
+    if (now !== null) cache.set(key, opening);
+    return opening;
   } catch {
     return null; // offline, aborted, refused, or a body that is not JSON
   } finally {

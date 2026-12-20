@@ -29,7 +29,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
-import { loadAccountOpenedAt, loadBalance } from "../../../lib/on-demand";
+import { loadAccountOpening, loadBalance } from "../../../lib/on-demand";
 import {
   checkDestination,
   guessOtherNetwork,
@@ -231,7 +231,7 @@ export default function SendOutPage() {
    */
   async function refusedDestination(address: string): Promise<string | null> {
     const known = knownAddresses(accounts);
-    const ages = await readAges(agesNeeded(address, known), loadAccountOpenedAt);
+    const ages = await readAges(agesNeeded(address, known), loadAccountOpening);
     return destinationRefusal(standingOf(address, known, ages));
   }
 

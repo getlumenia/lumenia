@@ -244,27 +244,38 @@ export const copy = {
    * ledger's to say (the one opened later), so a refusal never rests on which one this phone paid
    * first. Every refusal says what is wrong, why, and a way forward a copy cannot use: a money link
    * needs no account address, and an exchange's own deposit page is where its address comes from.
+   * A refusal promises a later answer only when asking again can give one.
    */
   lookalike: {
     title: "This account only looks like one you know",
     ofPaid: (was: string) => `the account this phone paid before as ${was}`,
     ofOwn: "your own account",
     ofSaved: "the address this phone sent money out to before",
-    body: (of: string) =>
-      `It starts and ends like ${of}, but it is a different account, opened after that one. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
+    /* How it resembles {of}, true of what the person can compare: "starts and ends like" only when the
+       two addresses as written share both ends. A muxed address holds its account in the middle, and a
+       match at one end only does not "start and end" alike. */
+    like: (of: string, plain: boolean) => (plain ? `starts and ends like ${of}` : `is made to look like ${of}`),
+    // A copy is newer: opened after the one it copies, or not open at all.
+    body: (like: string) =>
+      `It ${like}, but it is a different account, and a newer one. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
     payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
     payByLinkCta: "Pay with a money link",
     copyAgain: "Copy the address again from the exchange's own deposit page.",
     ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
     // The ledger could not be asked which of the two was opened first: nothing is paid until it can.
     unsureTitle: "This account could not be checked yet",
-    unsureWhy: (of: string) => `It starts and ends like ${of}, so this phone checks which of the two was opened first.`,
+    unsureWhy: (like: string) => `It ${like}, so this phone checks which of the two was opened first.`,
     unsure: "This phone could not check this account just now, so it will not send to it yet. Try again in a minute.",
+    // The ledger was asked and cannot order the two (one was paid before it was opened, or never was):
+    // asking again gives the same answer, so nothing here says "try again".
+    lastingTitle: "This account looks like another one you know",
+    lastingWhy: (like: string) =>
+      `It ${like}, and this phone cannot tell which of the two was opened first, so it will not send to it.`,
     checkAgain: "Check again",
     // /contacts, on a row that lost its "Pay again".
-    listed: (of: string) => `This account starts and ends like ${of}, but it was opened later. It may be a copy made to take your money.`,
-    listedUnsure:
-      "It starts and ends like another account this phone knows, and this phone could not check which was opened first. Try again in a minute.",
+    listed: (like: string) => `This account ${like}, but it is newer. It may be a copy made to take your money.`,
+    listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,
+    listedLasting: (like: string) => `This account ${like}, and this phone cannot tell which of the two was opened first.`,
     sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
     // /send, paying the older account of two when this phone has the newer one on record.
     copyOnRecord: (of: string, short: string) =>

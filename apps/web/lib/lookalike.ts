@@ -17,19 +17,30 @@
  * worth refusing is an account that shares its ends with one this device knows and is not it.
  *
  * WHICH OF TWO SUCH ACCOUNTS IS THE COPY IS THE LEDGER'S TO SAY. A copy is made after its maker saw
- * the real account move, so it is always opened later: the measured copies were opened 5 seconds
- * (the test accounts) and about 3 hours (the payer) after the accounts they copy. This device's
- * records cannot say it. The order in which it first paid two accounts is the order in which
- * somebody asked it to, and a forged request can come first: an imitation paid once from here would
- * then pass for the original, and the real account would be refused for good. So when an account
- * resembles one on record, the ledger is asked when each was opened (lib/horizon.ts
- * loadAccountOpenedAt, through lib/on-demand.ts):
- *   - the account asked about was opened later: it is the copy, and it is refused ("lookalike");
- *   - it was opened earlier: the one on record is the copy (an own account never is), the account
+ * the real account, so it is opened later: the measured copies were opened 5 seconds (the test
+ * accounts) and about 3 hours (the payer) after the accounts they copy, and closed again once the
+ * dust was sent. This device's records cannot say it. The order in which it first paid two accounts
+ * is the order in which somebody asked it to, and a forged request can come first: an imitation paid
+ * once from here would then pass for the original, and the real account would be refused for good.
+ * So when an account resembles one on record, the ledger is asked when each was opened
+ * (lib/horizon.ts loadAccountOpening, through lib/on-demand.ts):
+ *   - the account asked about was opened later, or is not open at all: it is the copy, and it is
+ *     refused ("lookalike");
+ *   - it was opened first: the one on record is the copy (an own account never is), the account
  *     asked about is what it would have been without it, and the standing names the copy so the
- *     screens can warn about it;
- *   - either time cannot be read: nothing is decided and nothing is paid ("unsure"). Never trust on
- *     an unknown.
+ *     screens can warn about it. Only when the one on record was opened before anything named it:
+ *     an account that was paid or named before it was opened had its address out before it existed,
+ *     so a copy could be opened before it, and its opening proves nothing ("unsure", for good);
+ *   - the ledger cannot order them (the same ledger, or the one on record was never opened): nothing
+ *     is paid ("unsure", for good), and an opening that could not be read: nothing is paid yet
+ *     ("unsure", until a read works). Never trust on an unknown.
+ * WHEN AN ACCOUNT WAS OPENED is what its sequence number says, never the first record that names it
+ * (see Opening): anyone can name any address in a claimable balance, before it exists, for a fee.
+ * What the ledger cannot know is when an address was first SHOWN to someone: a request link can name
+ * an account that is not open yet, and a copy made from that link can be opened first. The rule above
+ * refuses both whenever the ledger shows the real one was paid or named before it opened; an account
+ * shown in a link before it opened, and then opened before anything paid it, is the case it cannot
+ * see (the README's honest limits say so).
  * Only a resemblance costs a read. A payment to an account that resembles nothing asks the ledger
  * nothing.
  *
@@ -68,12 +79,35 @@ export interface KnownAddress {
   since?: string;
 }
 
-/** When each account was opened, as the ledger says (ms since 1970), by its G... address; null when it could not be read. */
-export type Ages = ReadonlyMap<string, number | null>;
+/**
+ * When an account was opened, as the ledger shows it (lib/horizon.ts loadAccountOpening), in ledger
+ * numbers: the ledger closes every few seconds and its numbers only grow.
+ *
+ * `now` comes from the account itself. An account opened in ledger N starts with sequence number
+ * N * 2^32, and nothing lowers a sequence number (a bump only raises it, and an account closed and
+ * opened again starts from the later ledger), so nobody can make an account look older than it is.
+ *
+ * `first` comes from its history, and is NOT its opening in general: the history lists every record
+ * that NAMES an address, and a claimable balance can name an address before anyone opened it, for a
+ * fee (on testnet on 2026-12-20 an address that was never opened listed one). So the oldest record
+ * says when the account was first opened only when the account was opened in that same ledger.
+ */
+export interface Opening {
+  /** The ledger that opened the account as it is now; null when it is not an account now (never opened, or closed since). */
+  now: number | null;
+  /**
+   * The oldest ledger whose records name it, and whether the account was opened in that ledger.
+   * Null when its history holds nothing (never named, or older than the history kept).
+   */
+  first: { ledger: number; opened: boolean } | null;
+}
+
+/** What the ledger says of each account's opening, by its G... address; null when it could not be read. */
+export type Ages = ReadonlyMap<string, Opening | null>;
 export const NO_AGES: Ages = new Map();
 
-/** Reads when an account was opened; null when it cannot say. In the screens, lib/on-demand.ts loadAccountOpenedAt. */
-export type AgeReader = (address: string) => Promise<number | null>;
+/** Reads when an account was opened; null when it cannot say. In the screens, lib/on-demand.ts loadAccountOpening. */
+export type AgeReader = (address: string) => Promise<Opening | null>;
 
 export type Standing =
   /** One of the device's own accounts. Never a copy. */
@@ -82,10 +116,16 @@ export type Standing =
   | { kind: "known"; known: KnownAddress; copies: KnownAddress[] }
   /** Nothing on this device is this account. `copies`: as above. */
   | { kind: "new"; copies: KnownAddress[] }
-  /** Not that account: one that shares its ends with it and was opened after it. */
-  | { kind: "lookalike"; known: KnownAddress; lead: number; tail: number }
-  /** It shares its ends with an account on record, and the ledger could not say which was opened first. */
-  | { kind: "unsure"; known: KnownAddress };
+  /**
+   * Not that account: one that shares its ends with it and was opened after it, or is not open at
+   * all. `plain`: the two addresses as written start and end alike (not only the accounts inside them).
+   */
+  | { kind: "lookalike"; known: KnownAddress; lead: number; tail: number; plain: boolean }
+  /**
+   * It shares its ends with an account on record, and the ledger did not say which was opened first.
+   * `lasting`: asking again cannot change that (see standingOf); otherwise an opening could not be read.
+   */
+  | { kind: "unsure"; known: KnownAddress; lasting: boolean; plain: boolean };
 
 /** A standing nothing may be paid under. */
 export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" }>;
@@ -164,20 +204,32 @@ export function agesNeeded(address: string, known: readonly KnownAddress[]): str
   return [...new Set([baseOf(address), ...others.map((k) => baseOf(k.address))])];
 }
 
-/** Asks the ledger about each address once. A reader that fails, or answers with something that is not a time, gives null. */
-export async function readAges(addresses: readonly string[], read: AgeReader): Promise<Map<string, number | null>> {
+/** A ledger number as the ledger writes one (an account opened at the network's start reads 0). */
+const isLedger = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
+/** Is this what lib/horizon.ts loadAccountOpening answers? Anything else is an opening that could not be read. */
+export function isOpening(x: unknown): x is Opening {
+  if (typeof x !== "object" || x === null) return false;
+  const { now, first } = x as Partial<Opening>;
+  if (now !== null && !isLedger(now)) return false;
+  if (first === null) return true;
+  return typeof first === "object" && first !== undefined && isLedger(first.ledger) && typeof first.opened === "boolean";
+}
+
+/** Asks the ledger about each address once. A reader that fails, or answers with something that is not an opening, gives null. */
+export async function readAges(addresses: readonly string[], read: AgeReader): Promise<Map<string, Opening | null>> {
   const unique = [...new Set(addresses)];
-  const times = await Promise.all(
+  const openings = await Promise.all(
     unique.map(async (address) => {
       try {
-        const at = await read(address);
-        return typeof at === "number" && Number.isFinite(at) ? at : null;
+        const opening = await read(address);
+        return isOpening(opening) ? opening : null;
       } catch {
         return null;
       }
     }),
   );
-  return new Map(unique.map((address, i) => [address, times[i] ?? null]));
+  return new Map(unique.map((address, i) => [address, openings[i] ?? null]));
 }
 
 /** `had`, with what was read since. A later answer replaces an earlier one. */
@@ -191,8 +243,42 @@ export function withoutUnknown(had: Ages): Ages {
 }
 
 /**
+ * The ledger an account was first opened in, as far as the ledger shows it: its oldest record when
+ * the account was opened in that ledger, otherwise the opening it has now. Null when the ledger shows
+ * no opening at all (named, perhaps paid, and never opened).
+ */
+export function firstOpened(opening: Opening): number | null {
+  return opening.first?.opened ? opening.first.ledger : opening.now;
+}
+
+/**
+ * How the account asked about (`mine`) stands against one on record that it resembles (`theirs`, `k`):
+ *   "newer"    it was opened after that one, or it is not open at all: it is the copy;
+ *   "older"    it was opened first, and that one was opened before anything named it: that one is the
+ *              copy (or it is an own account, which never is);
+ *   "unclear"  the ledger cannot order them, and asking again will not change that;
+ *   "unread"   an opening could not be read.
+ * Its own opening is the one it has NOW (an account closed and opened again counts from the later
+ * one), so it can only look newer than it is; the one on record counts from its FIRST opening.
+ */
+function orderOf(mine: Opening | null | undefined, theirs: Opening | null | undefined, k: KnownAddress): "newer" | "older" | "unclear" | "unread" {
+  if (!mine || !theirs) return "unread";
+  const opened = mine.now ?? Number.POSITIVE_INFINITY; // not an account now: if it ever opens, it opens later
+  const before = firstOpened(theirs);
+  if (before === null) return "unclear"; // the one on record never opened: there is nothing to compare with
+  if (opened > before) return "newer";
+  if (opened === before) return "unclear"; // the same ledger: nobody can say which came first
+  if (k.kind === "own") return "older";
+  // Opened first. The one on record is its copy only if its opening is the first the ledger saw of it:
+  // paid or named before it was opened (this phone's own payment counts), its address was out before
+  // it existed, and a copy made from it could be older than it. And a history that no longer reaches
+  // its opening cannot say.
+  return theirs.first?.opened ? "older" : "unclear";
+}
+
+/**
  * What this device knows about an account somebody asks it to pay. `ages` holds the ledger's
- * opening times for agesNeeded(address, known); an age that is missing or null is unknown.
+ * openings for agesNeeded(address, known); one that is missing or null is unknown.
  */
 export function standingOf(address: string, known: readonly KnownAddress[], ages: Ages = NO_AGES): Standing {
   const base = baseOf(address);
@@ -200,24 +286,21 @@ export function standingOf(address: string, known: readonly KnownAddress[], ages
   if (record?.kind === "own") return { kind: "own", known: record };
   const others = resemblingKnown(address, known)
     .map((k) => ({ k, ...sharedEnds(base, baseOf(k.address)) }))
-    .map((o) => ({ ...o, bits: coincidenceBits(o.lead, o.tail) }))
+    .map((o) => ({ ...o, bits: coincidenceBits(o.lead, o.tail), order: orderOf(ages.get(base), ages.get(baseOf(o.k.address)), o.k) }))
     .sort((x, y) => y.bits - x.bits);
   if (others.length === 0) return record ? { kind: "known", known: record, copies: [] } : { kind: "new", copies: [] };
+  // As written: both are plain account addresses, and they share characters at both ends a person compares.
+  const plain = (o: (typeof others)[number]) => address === base && o.k.address === baseOf(o.k.address) && o.lead >= 3 && o.tail >= 2;
 
-  const opened = ages.get(base) ?? null;
-  const ageOf = (k: KnownAddress) => ages.get(baseOf(k.address)) ?? null;
-  // Opened after an account it resembles: the copy of it. Refused, whatever else is or is not known.
-  const older = others.find((o) => {
-    const theirs = ageOf(o.k);
-    return opened !== null && theirs !== null && opened > theirs;
-  });
-  if (older) return { kind: "lookalike", known: older.k, lead: older.lead, tail: older.tail };
-  // An age that could not be read, or two opened in the same second: nobody can say which is the copy.
-  const unclear = others.find((o) => {
-    const theirs = ageOf(o.k);
-    return opened === null || theirs === null || theirs === opened;
-  });
-  if (unclear) return { kind: "unsure", known: unclear.k };
+  // Opened after an account it resembles (or not open at all): the copy of it. Refused, whatever else is or is not known.
+  const newer = others.find((o) => o.order === "newer");
+  if (newer) return { kind: "lookalike", known: newer.k, lead: newer.lead, tail: newer.tail, plain: plain(newer) };
+  // Nothing on the ledger orders the two, and nothing will: refused, and the words do not promise a later answer.
+  const unclear = others.find((o) => o.order === "unclear");
+  if (unclear) return { kind: "unsure", known: unclear.k, lasting: true, plain: plain(unclear) };
+  // An opening that could not be read: refused until a read works.
+  const unread = others.find((o) => o.order === "unread");
+  if (unread) return { kind: "unsure", known: unread.k, lasting: false, plain: plain(unread) };
   // Opened before every account it resembles: those on record are the copies, the closest first. An own account never is.
   const copies: KnownAddress[] = [];
   const seen = new Set<string>();
@@ -307,24 +390,38 @@ export function ofKnown(known: KnownAddress, firstName: (name: string) => string
   return copy.lookalike.ofPaid(firstName(known.name ?? ""));
 }
 
+/** How a refused account resembles the one on record, in words true of what the person sees (lib/copy.ts like). */
+function likeKnown(standing: Refusal, firstName: (name: string) => string): string {
+  return copy.lookalike.like(ofKnown(standing.known, firstName), standing.plain);
+}
+
+/** What a refusal says is wrong and why, without its way forward. */
+function refusalReason(standing: Refusal, firstName: (name: string) => string): { title: string; lines: string[] } {
+  const like = likeKnown(standing, firstName);
+  if (standing.kind === "lookalike") return { title: copy.lookalike.title, lines: [copy.lookalike.body(like)] };
+  if (standing.lasting) return { title: copy.lookalike.lastingTitle, lines: [copy.lookalike.lastingWhy(like)] };
+  return { title: copy.lookalike.unsureTitle, lines: [copy.lookalike.unsureWhy(like), copy.lookalike.unsure] };
+}
+
 /**
  * What /send and /r draw instead of a pay button: a title, then its lines. `payName`: the person a
  * money link can still pay, which needs no account address and so cannot be pointed at a copy.
  */
 export function refusalWords(standing: Refusal, firstName: (name: string) => string, payName?: string): { title: string; lines: string[] } {
-  const of = ofKnown(standing.known, firstName);
-  const lines = standing.kind === "lookalike" ? [copy.lookalike.body(of)] : [copy.lookalike.unsureWhy(of), copy.lookalike.unsure];
+  const { title, lines } = refusalReason(standing, firstName);
   if (payName) lines.push(copy.lookalike.payByLink(payName));
-  return { title: standing.kind === "lookalike" ? copy.lookalike.title : copy.lookalike.unsureTitle, lines };
+  return { title, lines };
 }
 
 /** What /send-out says instead of opening its review, or null when the address may go on to the ledger's checks. */
 export function destinationRefusal(standing: Standing): string | null {
   const asKept = (name: string) => name;
   if (standing.kind === "own") return copy.lookalike.ownAccount;
-  if (standing.kind === "lookalike") return `${copy.lookalike.body(ofKnown(standing.known, asKept))} ${copy.lookalike.copyAgain}`;
-  if (standing.kind === "unsure") return `${copy.lookalike.unsureWhy(ofKnown(standing.known, asKept))} ${copy.lookalike.unsure}`;
-  return null;
+  if (standing.kind !== "lookalike" && standing.kind !== "unsure") return null;
+  const { lines } = refusalReason(standing, asKept);
+  // Asking again is the way forward only while an opening could not be read; otherwise the exchange's own page is.
+  if (standing.kind === "lookalike" || standing.lasting) lines.push(copy.lookalike.copyAgain);
+  return lines.join(" ");
 }
 
 /** A line /send shows above a direct pay's button: its words, its tone, and the test id it carries. */
@@ -374,8 +471,10 @@ export function directPayLines(
 /** One row of /contacts: whether it keeps "Pay again", and what it says about itself. */
 export interface PersonRow {
   payAgain: boolean;
-  /** Why "Pay again" is off: a copy, or a check that could not be made. */
+  /** Why "Pay again" is off: a copy, a check that cannot tell, or a check that could not be made. */
   flag: string | null;
+  /** The check could not be made: asking again may answer it. */
+  retry: boolean;
   /** Two accounts under one name: which one this is. */
   sameName: string | null;
 }
@@ -387,8 +486,8 @@ export function peopleAgesNeeded(people: readonly { address: string }[], known: 
 
 /**
  * The rows of /contacts. Of two accounts here that resemble each other the one opened later loses
- * "Pay again" and says it may be a copy; while the ledger cannot say, both lose it and say why. A
- * row waiting for that answer has no "Pay again" yet.
+ * "Pay again" and says it may be a copy; while the ledger cannot say, both lose it and say why, and
+ * whether asking again can help. A row waiting for that answer has no "Pay again" yet.
  */
 export function peopleRows(
   people: readonly { address: string; name: string }[],
@@ -401,12 +500,14 @@ export function peopleRows(
   for (const p of people) names.set(nameKey(p.name), (names.get(nameKey(p.name)) ?? 0) + 1);
   return people.map((p) => {
     const gate = payGate(p.address, known, ages);
-    if (gate.kind === "wait") return { payAgain: false, flag: null, sameName: null };
+    if (gate.kind === "wait") return { payAgain: false, flag: null, retry: false, sameName: null };
     if (gate.kind === "stop") {
-      const flag = gate.standing.kind === "lookalike" ? copy.lookalike.listed(ofKnown(gate.standing.known, firstName)) : copy.lookalike.listedUnsure;
-      return { payAgain: false, flag, sameName: null };
+      const s = gate.standing;
+      const like = likeKnown(s, firstName);
+      const flag = s.kind === "lookalike" ? copy.lookalike.listed(like) : s.lasting ? copy.lookalike.listedLasting(like) : copy.lookalike.listedUnsure(like);
+      return { payAgain: false, flag, retry: s.kind === "unsure" && !s.lasting, sameName: null };
     }
     const shared = (names.get(nameKey(p.name)) ?? 0) > 1;
-    return { payAgain: true, flag: null, sameName: shared ? copy.lookalike.sameName(short(p.address)) : null };
+    return { payAgain: true, flag: null, retry: false, sameName: shared ? copy.lookalike.sameName(short(p.address)) : null };
   });
 }

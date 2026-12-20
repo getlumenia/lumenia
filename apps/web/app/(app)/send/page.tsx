@@ -26,7 +26,7 @@ import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword, isWrongWalletAccount } from "../../../lib/signer-error";
 import {
   createV2Link,
-  loadAccountOpenedAt,
+  loadAccountOpening,
   loadBalance,
   loadTotalUsd,
   payToAddress,
@@ -368,7 +368,7 @@ export default function SendPage() {
     const needed = agesNeeded(to, known);
     if (needed.length === 0) return; // the usual payment: nothing on record looks like it, nothing to ask
     let alive = true;
-    void readAges(needed, loadAccountOpenedAt).then((read) => {
+    void readAges(needed, loadAccountOpening).then((read) => {
       if (alive) setAges((had) => mergeAges(had, read));
     });
     return () => {
@@ -596,7 +596,7 @@ export default function SendPage() {
        way forward; a line under the old note and a live button would contradict itself. */
     if (directTo) {
       const fresh = knownAddresses(accounts);
-      const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), loadAccountOpenedAt));
+      const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), loadAccountOpening));
       if (payGate(directTo, fresh, freshAges).kind !== "go") {
         setKnown(fresh);
         setAges(freshAges);

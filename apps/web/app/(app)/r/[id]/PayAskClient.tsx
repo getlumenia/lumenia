@@ -23,7 +23,7 @@ import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
 import { knownAddresses } from "../../../../lib/contacts";
 import { agesNeeded, mergeAges, NO_AGES, payGate, readAges, withoutUnknown, type Ages } from "../../../../lib/lookalike";
-import { loadAccountOpenedAt } from "../../../../lib/on-demand";
+import { loadAccountOpening } from "../../../../lib/on-demand";
 import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
 import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
@@ -59,7 +59,7 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
     const needed = agesNeeded(to, known);
     if (needed.length === 0) return;
     let alive = true;
-    void readAges(needed, loadAccountOpenedAt).then((read) => {
+    void readAges(needed, loadAccountOpening).then((read) => {
       if (alive) setAges((had) => mergeAges(had, read));
     });
     return () => {
