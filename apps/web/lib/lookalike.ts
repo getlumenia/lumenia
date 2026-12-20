@@ -405,12 +405,35 @@ function refusalReason(standing: Refusal, firstName: (name: string) => string): 
 
 /**
  * What /send and /r draw instead of a pay button: a title, then its lines. `payName`: the person a
- * money link can still pay, which needs no account address and so cannot be pointed at a copy.
+ * money link can still pay, which needs no account address and so cannot be pointed at a copy. The
+ * link answers no request (payByLinkHref), and the words say to send it in a chat the person already
+ * has: whoever wrote a refused request chose the account in it, and may be the one waiting for a link.
  */
 export function refusalWords(standing: Refusal, firstName: (name: string) => string, payName?: string): { title: string; lines: string[] } {
   const { title, lines } = refusalReason(standing, firstName);
-  if (payName) lines.push(copy.lookalike.payByLink(payName));
+  if (payName) lines.push(copy.lookalike.payByLink(payName), copy.lookalike.linkYourself(payName));
   return { title, lines };
+}
+
+/**
+ * Where the way forward from a refused request goes: /send with the amount and nothing else. Not the
+ * request's id and not its name, so the link made there answers no request: its card does not say
+ * "send this link back to" the name in a request whose writer may be the forger, and its share text is
+ * not "the money you asked for".
+ */
+export function payByLinkHref(amount: string): string {
+  return `/send?${new URLSearchParams({ a: amount }).toString()}`;
+}
+
+/**
+ * /send's query once its way forward is taken on the same screen: without the account, the request's
+ * id and its name (the same reasons as payByLinkHref), so neither the link nor a reload of the page
+ * brings the refused request back. Everything else stays.
+ */
+export function withoutRequest(search: string): string {
+  const q = new URLSearchParams(search);
+  for (const key of ["to", "req", "reqName"]) q.delete(key);
+  return q.toString();
 }
 
 /** What /send-out says instead of opening its review, or null when the address may go on to the ledger's checks. */

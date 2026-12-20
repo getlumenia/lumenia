@@ -259,6 +259,11 @@ export const copy = {
     body: (like: string) =>
       `It ${like}, but it is a different account, and a newer one. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
     payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
+    /* A refused request is most often a forged one, and a money link pays whoever opens it first. So
+       the link answers no request, and this line says where it goes: never back into the chat the
+       request came from, whose writer chose the account in it. */
+    linkYourself: (name: string) =>
+      `Send the link to ${name} yourself, in a chat you already use with them. Whoever chose this account may not be ${name}.`,
     payByLinkCta: "Pay with a money link",
     copyAgain: "Copy the address again from the exchange's own deposit page.",
     ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",

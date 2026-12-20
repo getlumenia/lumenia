@@ -69,6 +69,7 @@ import {
   NO_AGES,
   payGate,
   peopleAgesNeeded,
+  payByLinkHref,
   peopleRows,
   readAges,
   refusalWords,
@@ -76,6 +77,7 @@ import {
   resemblingKnown,
   sharedEnds,
   standingOf,
+  withoutRequest,
   withoutUnknown,
   type Ages,
   type Cleared,
@@ -576,7 +578,16 @@ async function main() {
           "It starts and ends like the account this phone paid before as Ayse, but it is a different account, and a newer one. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.",
       JSON.stringify(refused),
     );
-    ok("  ...and a way forward a copy cannot use: a money link", refused.lines.at(-1) === "You can still pay Ayse with a money link: a link needs no account address.");
+    ok("  ...and a way forward a copy cannot use: a money link", refused.lines.at(-2) === "You can still pay Ayse with a money link: a link needs no account address.");
+    ok(
+      "  ...sent in a chat the person already has, never back to whoever wrote the request",
+      refused.lines.at(-1) === "Send the link to Ayse yourself, in a chat you already use with them. Whoever chose this account may not be Ayse.",
+    );
+    ok("  ...and the link answers no request: the amount, and not the request's id or name", payByLinkHref("0.20") === "/send?a=0.20");
+    ok(
+      "  ...and /send taking that way on the same screen drops the account, the request's id and its name, and keeps the rest",
+      withoutRequest(`?a=0.20&req=abcd&reqName=Ayse&to=${PAYER_COPY}&seeded=1`) === "a=0.20&seeded=1" && withoutRequest("") === "",
+    );
     ok("  ...never 'ask them for a new request', which names the same account again", !JSON.stringify(refused).includes("new request"));
     const oneEnd = made(PAYER, OWNER, 1, 4);
     const tailWords = refusalWords(stop(standingOf(oneEnd, [real], ages([PAYER, openedIn(5)], [oneEnd, openedIn(6)]))), first);
@@ -588,7 +599,8 @@ async function main() {
       "the refusal while an opening could not be read: what could not be done, and to try again",
       unsure.title === copy.lookalike.unsureTitle &&
         unsure.lines.includes("This phone could not check this account just now, so it will not send to it yet. Try again in a minute.") &&
-        unsure.lines.at(-1) === copy.lookalike.payByLink("Ayse"),
+        unsure.lines.at(-2) === copy.lookalike.payByLink("Ayse") &&
+        unsure.lines.at(-1) === copy.lookalike.linkYourself("Ayse"),
       JSON.stringify(unsure),
     );
     const cannot = refusalWords(stop(standingOf(PAYER_COPY, [real], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))), first, "Ayse");
@@ -597,7 +609,7 @@ async function main() {
       cannot.title === copy.lookalike.lastingTitle &&
         cannot.lines[0] === "It starts and ends like the account this phone paid before as Ayse, and this phone cannot tell which of the two was opened first, so it will not send to it." &&
         !/try again|just now/i.test(cannot.lines.join(" ")) &&
-        cannot.lines.at(-1) === copy.lookalike.payByLink("Ayse"),
+        cannot.lines.at(-2) === copy.lookalike.payByLink("Ayse"),
       JSON.stringify(cannot),
     );
     ok("a copy of its own account is named as such", refusalWords(stop(standingOf(TEST_A_COPY, [own(TEST_A)], OPENED)), first).lines[0]!.includes("your own account"));
@@ -688,6 +700,13 @@ async function main() {
   );
   ok("  ...never as a one-line error under a live button", !send.includes("setError(copy.lookalike"));
   ok("/r refuses before its pay button, and holds the button while the gate waits", order(ask, 'if (account && gate?.kind === "stop") {', "<LookalikeStop", "<PrimaryButton") && ask.includes('loading={status === "loading" || gate?.kind === "wait"}'));
+  ok(
+    "the way forward from a refusal makes a link that answers no request, on /r and on /send",
+    ask.includes("const byLink = payByLinkHref(ask.amount);") &&
+      !ask.includes("req: ask.nonce, reqName: ask.name") &&
+      /function payByLinkInstead\(\) \{\s*const rest = withoutRequest\(window\.location\.search\);\s*window\.history\.replaceState\(\{\}, "", `\$\{window\.location\.pathname\}\$\{rest \? `\?\$\{rest\}` : ""\}`\);\s*setRequest\(null\);\s*\}/.test(send) &&
+      send.includes("pay={{ name: shortName(request.name), onClick: payByLinkInstead }}"),
+  );
   ok("/contacts offers Pay again only on a row peopleRows lets go", list.includes("const rows = peopleRows(contacts, known ?? [], ages,") && order(list, "{row.payAgain && (", "Pay again"));
   ok(
     "/send-out asks at the review and again at the send, through destinationRefusal",

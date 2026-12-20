@@ -48,7 +48,7 @@ import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
-import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutUnknown, type Ages, type KnownAddress } from "../../../lib/lookalike";
+import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutRequest, withoutUnknown, type Ages, type KnownAddress } from "../../../lib/lookalike";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -930,17 +930,17 @@ export default function SendPage() {
   }
 
   /**
-   * The way forward from a refused account: the same request, paid with a money link instead of to
-   * an account. A link needs no account address, so the copy in the request has nothing to take; the
-   * person shares the link with whoever they meant to pay. The account leaves the address bar too,
-   * or a reload would bring the refusal back.
+   * The way forward from a refused account: the amount, paid with a money link instead of to an
+   * account. A link needs no account address, so the copy in the request has nothing to take. It
+   * answers no request (lib/lookalike.ts withoutRequest): a refused request is most often a forged
+   * one, so the link's card must not say "send this link back to" its name, and the refusal said to
+   * send the link in a chat the person already has. The address bar loses the request too, or a
+   * reload would bring the refusal back.
    */
-  function payByLinkInstead(r: RequestCtx) {
-    const q = new URLSearchParams(window.location.search);
-    q.delete("to");
-    const rest = q.toString();
+  function payByLinkInstead() {
+    const rest = withoutRequest(window.location.search);
     window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
-    setRequest({ ...r, to: undefined });
+    setRequest(null);
   }
 
   /** The person's explicit choice to start a new send while the open one is undecided; lifted for this visit only. */
@@ -1102,7 +1102,7 @@ export default function SendPage() {
       <LookalikeStop
         standing={gate.standing}
         firstName={shortName}
-        pay={{ name: shortName(request.name), onClick: () => payByLinkInstead(request) }}
+        pay={{ name: shortName(request.name), onClick: payByLinkInstead }}
         onRetry={() => {
           setAges((had) => withoutUnknown(had));
           setAgesAsked((n) => n + 1);

@@ -22,7 +22,7 @@ import { sendEvent } from "../../../../lib/events";
 import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
 import { knownAddresses } from "../../../../lib/contacts";
-import { agesNeeded, mergeAges, NO_AGES, payGate, readAges, withoutUnknown, type Ages } from "../../../../lib/lookalike";
+import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, readAges, withoutUnknown, type Ages } from "../../../../lib/lookalike";
 import { loadAccountOpening } from "../../../../lib/on-demand";
 import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
 import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
@@ -86,12 +86,13 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   }
 
   const ownRequest = !!account && !!ask.to && ask.to === account.address;
-  /* A copy of an account this phone knows, or one that resembles it when the ledger could not be
-     asked which was opened first, is refused here, before the pay button, and again on /send
-     (lib/lookalike.ts payGate). The way forward is the same request paid with a money link, which
-     needs no account address: /send without `to`. */
+  /* A copy of an account this phone knows, or one that resembles it when the ledger cannot say
+     which was opened first, is refused here, before the pay button, and again on /send
+     (lib/lookalike.ts payGate). The way forward is the amount paid with a money link, which needs no
+     account address, and which answers no request: the refused request is most often a forged one,
+     and its writer must not be the one the link goes "back" to (lib/lookalike.ts payByLinkHref). */
   const gate = ask.to && !ownRequest ? payGate(ask.to, known, ages) : null;
-  const byLink = `/send?${new URLSearchParams({ a: ask.amount, req: ask.nonce, reqName: ask.name }).toString()}`;
+  const byLink = payByLinkHref(ask.amount);
   if (account && gate?.kind === "stop") {
     return (
       <LookalikeStop

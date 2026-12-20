@@ -1,9 +1,11 @@
 /**
  * LookalikeStop: what /send and /r show instead of a pay button when the account they were asked to
- * pay is a copy of one this phone knows (opened after it), or resembles one and the ledger could not
- * be asked which was opened first (lib/lookalike.ts). A refusal with its reason and a way forward,
- * never a warning to tap through, and never a "pay anyway": the words come from refusalWords, and
- * the way forward is a money link, which needs no account address and so cannot be pointed at a copy.
+ * pay is a copy of one this phone knows (newer than it), or resembles one and the ledger cannot say
+ * which was opened first (lib/lookalike.ts). A refusal with its reason and a way forward, never a
+ * warning to tap through, and never a "pay anyway": the words come from refusalWords, and the way
+ * forward is a money link, which needs no account address and so cannot be pointed at a copy. The
+ * link answers no request (payByLinkHref, withoutRequest), and the words say to send it in a chat the
+ * person already uses with that name: a refused request is most often a forged one.
  * Rendered by client screens only (it takes a click handler).
  */
 import Link from "next/link";
