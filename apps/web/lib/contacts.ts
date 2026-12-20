@@ -1,4 +1,5 @@
 import { netKey } from "./scoped-store";
+import type { KnownAddress } from "./lookalike";
 /**
  * Contacts — derived entirely from YOUR OWN local history, never a server address book. When you
  * pay someone's request straight to their account (/send with a `to` address), we keep their name +
@@ -14,6 +15,8 @@ export interface Contact {
   address: string;
   lastAmount: string;
   lastAt: string; // ISO
+  /** The first time this device paid the account (ISO): what tells an account from its imitation. */
+  firstAt: string;
   count: number;
 }
 
@@ -44,10 +47,12 @@ export function loadContacts(): Contact[] {
         address: rec.toAddress,
         lastAmount: rec.amount,
         lastAt: rec.at,
+        firstAt: rec.at,
         count: 1,
       });
     } else {
       existing.count += 1;
+      if (rec.at < existing.firstAt) existing.firstAt = rec.at;
       if (rec.at > existing.lastAt) {
         existing.lastAt = rec.at;
         existing.lastAmount = rec.amount;
@@ -56,4 +61,16 @@ export function loadContacts(): Contact[] {
     }
   }
   return Array.from(byAddress.values()).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+}
+
+/**
+ * Every account this device has a reason to trust, for lib/lookalike.ts: its own accounts and the
+ * ones it paid before. Read at the moment of asking, never kept, so a payment made a second ago is
+ * in it.
+ */
+export function knownAddresses(own: readonly string[]): KnownAddress[] {
+  return [
+    ...own.map((address): KnownAddress => ({ address, kind: "own" })),
+    ...loadContacts().map((c): KnownAddress => ({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
+  ];
 }
