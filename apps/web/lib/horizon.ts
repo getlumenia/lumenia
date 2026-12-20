@@ -9,6 +9,7 @@ import { failoverFetch } from "./failover";
 import { failoverHorizon, primaryHorizon } from "./failover-clients";
 import { activeNetwork, LEGACY_TESTNET_USDC_ISSUER, mainnetConfig, testnetConfig, USDC_ISSUER, type NetworkConfig } from "./network";
 import { pinnedUsdcIssuer } from "./tx-guard";
+import { isAccountAddress } from "./strkey";
 
 export interface Balance {
   /** USDC balance the recipient holds, as a decimal string. Only the pinned issuer's dollars count. */
@@ -399,6 +400,59 @@ export async function loadBalanceClaimer(
     return records.some((r) => (r as { type?: unknown })?.type === "create_claimable_balance") ? { state: "waiting" } : { state: "unknown" };
   } catch {
     return { state: "unknown" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * When an account was opened, in ms since 1970: the time of the first operation the ledger's history
+ * holds for it, which is the operation that created it. Null when that cannot be read, and when the
+ * account does not exist (Horizon answers 404, or an empty list).
+ *
+ * What lib/lookalike.ts asks, and only when an account resembles one this device knows: a copy is
+ * made after its maker saw the real account move, so it is always opened later (measured on mainnet,
+ * 2026-12-20: 5 seconds to 3 hours later). A list of history is the PRIMARY's alone to answer
+ * (lib/failover.ts rule 8, which failoverFetch knows by the path): a provider that keeps less
+ * history would put the first operation later than it was. A primary that keeps less than an
+ * account's whole life (SDF's public Horizon keeps about a year) shows the oldest move it still
+ * keeps instead of the opening; that move is still earlier than any copy made in answer to a recent
+ * one, and an account with no move in that window answers null.
+ *
+ * Kept for the session once read: an account is opened once. A null is never kept, so the next ask
+ * tries again. `fetchImpl` and `cache` exist for the self-test; the screens reach this through
+ * lib/on-demand.ts and pass neither.
+ */
+const OPENED_AT = new Map<string, number>();
+
+export async function loadAccountOpenedAt(
+  address: string,
+  net: Pick<NetworkConfig, "horizonUrl"> = activeNetwork(),
+  opts: { timeoutMs?: number; fetchImpl?: typeof fetch; cache?: Map<string, number> } = {},
+): Promise<number | null> {
+  const { timeoutMs = 10_000, fetchImpl = failoverFetch, cache = OPENED_AT } = opts;
+  if (!isAccountAddress(address)) return null;
+  const base = net.horizonUrl.replace(/\/$/, "");
+  const key = `${base} ${address}`;
+  const kept = cache.get(key);
+  if (kept !== undefined) return kept;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(`${base}/accounts/${encodeURIComponent(address)}/operations?order=asc&limit=1`, {
+      signal: abort.signal,
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { _embedded?: { records?: unknown } };
+    const records = body?._embedded?.records;
+    const first = Array.isArray(records) ? (records[0] as { created_at?: unknown } | undefined) : undefined;
+    const at = typeof first?.created_at === "string" ? Date.parse(first.created_at) : Number.NaN;
+    if (!Number.isFinite(at)) return null;
+    cache.set(key, at);
+    return at;
+  } catch {
+    return null; // offline, aborted, refused, or a body that is not JSON
   } finally {
     clearTimeout(timer);
   }
