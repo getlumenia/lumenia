@@ -46,6 +46,8 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
+import { knownAddresses } from "../../../lib/contacts";
+import { standingOf, type KnownAddress } from "../../../lib/lookalike";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
@@ -135,7 +137,7 @@ function letGo(hash: string | undefined): void {
 }
 
 export default function SendOutPage() {
-  const { status, account, getSigner, unlocked } = useWallet();
+  const { status, account, accounts, getSigner, unlocked } = useWallet();
   const router = useRouter();
 
   const [balance, setBalance] = useState<string | null>(null);
@@ -209,6 +211,35 @@ export default function SendOutPage() {
       /* storage blocked — the form just starts empty */
     }
   }, []);
+
+  /**
+   * THE PASTED ADDRESS AGAINST WHAT THIS PHONE KNOWS (lib/lookalike.ts): its own accounts, the people
+   * it paid, and the address it sent out to before. One of its own accounts is a mistake. An address
+   * that is none of them but starts and ends like one was built to be mistaken for it, and it is
+   * refused. Read from storage when asked, so it holds at the review and again at the send.
+   */
+  function refusedDestination(address: string): string | null {
+    const known: KnownAddress[] = knownAddresses(accounts.map((a) => a.address));
+    try {
+      const last = localStorage.getItem(SAVED_KEY());
+      if (last) {
+        const kept = JSON.parse(last) as SavedDestination;
+        if (kept.address) known.push({ address: kept.address, kind: "saved", since: kept.at });
+      }
+    } catch {
+      /* storage blocked: the accounts and the people are still checked */
+    }
+    const standing = standingOf(address, known);
+    if (standing.kind === "own") return copy.lookalike.ownAccount;
+    if (standing.kind !== "lookalike") return null;
+    const of =
+      standing.known.kind === "own"
+        ? copy.lookalike.ofOwn
+        : standing.known.kind === "saved"
+          ? copy.lookalike.ofSaved
+          : copy.lookalike.ofPaid(standing.known.name ?? "");
+    return `${copy.lookalike.body(of)} ${copy.lookalike.copyAgain}`;
+  }
 
   function useSaved() {
     if (!saved) return;
@@ -339,6 +370,8 @@ export default function SendOutPage() {
     }
     if (memoTooLong) return setError(`That tag is too long. ${MEMO_TEXT_MAX_BYTES} characters at most.`);
     if (memoNotANumber) return setError("A number tag can only contain digits.");
+    const refused = refusedDestination(destination.address);
+    if (refused) return setError(refused);
 
     setChecking(true);
     try {
@@ -420,6 +453,12 @@ export default function SendOutPage() {
     if (held) {
       setPending(held);
       return void settlePending(held);
+    }
+    // Asked again at the send itself: the review may have been drawn before a payment was recorded.
+    const refused = refusedDestination(destination.address);
+    if (refused) {
+      setStep("form");
+      return setError(refused);
     }
     sending.current = true;
     setError("");
