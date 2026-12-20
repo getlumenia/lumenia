@@ -26,7 +26,35 @@ Read on the ledger after the cutover: the sponsor account has two signers, the m
   KMS has signed for long enough. The master key stays a signer of the account, kept offline by the owner.
 - **The 48-hour signing latency table** (`kms-latency.md`, written by `sign-latency --kind kms`) is due from
   2026-12-22 00:50 UTC.
-- **The live outage drill** (the key disabled for a minute: value routes answer 503 and `/health` says the
-  signer is unavailable; then the key enabled again) follows below when it has run.
 - **Mainnet** follows the same steps after the 48 hours. Every `secret put` on mainnet must be followed by a
   deploy from a commit with `--tag`: `ops/mainnet-owner.sh` refuses the 0.4.0 install on an untagged version.
+
+## The live outage drill (2026-12-20)
+
+The KMS key was disabled in CloudShell (`aws kms disable-key`) and enabled again 86 seconds later. Meanwhile
+the operator's laptop asked `/health` and one route that signs every five to eight seconds. The route was
+`POST /create-account` with a fresh key each time: it returns a transaction the sponsor has signed and sends
+nothing. The lines below are what the laptop saw (UTC).
+
+| Time | Event | `/health` signer | `POST /create-account` |
+|---|---|---|---|
+| 02:12:57 | before | available | 200 |
+| 02:13:36 | **key disabled** (`KEY-DISABLED`) | | |
+| 02:13:44 | 8 s later | available (the probe answer is kept 30 s) | **503** `signer-unavailable`: "The sponsor cannot sign right now. Nothing was sent; try again in a few minutes." |
+| 02:14:49 | 73 s later | **unavailable** | 503 |
+| 02:14:57 | | available, from another isolate whose probe answer was older | 503 |
+| 02:15:02 | **key enabled** (`describe-key`: `Enabled ECC_NIST_EDWARDS25519`) | | |
+| 02:15:04 | 2 s later | unavailable, a kept answer | **200** |
+| 02:15:12 | 10 s later | **available** | 200 |
+
+What it shows:
+
+- **A KMS outage fails closed.** Every signing request was refused within seconds, with the 503 and the code the
+  runbook names. Nothing was sent, and no other key was tried. Once the key was back, signing worked again
+  2 seconds later.
+- **`/health` follows within about a minute.** It said "unavailable" 73 s into the outage and "available" 10 s
+  after it ended. The probe answer is kept 30 s in each Worker isolate, so for about that long two isolates
+  can answer differently (seen at 02:14:57 and 02:15:04). The value routes never did.
+- **Nothing else was disturbed.** The watchdog's next full run (02:15:21) and the return sweep's (02:18:29)
+  came after the key was back. Neither halted nor paged: the last mail to the owner is still the one of
+  00:45, the cutover's expected halt.
