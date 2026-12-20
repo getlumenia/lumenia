@@ -28,9 +28,10 @@
 - Kill-switch: `apps/sponsor/src/lib/kill-switch.ts` - see section 4. The watchdog
   (`lib/watchdog.ts`) halts the sponsor on its own on exactly two tripwires - see section 4.
 - Halt drill: `apps/sponsor/src/lib/halt-drill.ts` + `pnpm -C apps/sponsor halt-drill` time the
-  kill-switch end to end on a live Worker (section 4, step 1). Last measured on the testnet Worker
+  kill-switch end to end on a live Worker (section 4, step 1). Measured on the testnet Worker
   2026-12-11: every value and grant route answered the halt **3.61 s** after the decision, and the
-  Worker was back **4.94 s** after the resume (`evidence/sow3/halt-drill.md`).
+  Worker was back **4.94 s** after the resume; and on the mainnet Worker on 2026-12-20 18:08 UTC:
+  **3.77 s**, back **4.92 s** (`evidence/sow3/halt-drill.md`).
 
 ## 2. KMS cutover: add the KMS key as a signer of the EXISTING sponsor account (HUMAN step)
 
@@ -304,7 +305,8 @@ each rotation's `SetOptions`, and the drain in step 3.
   a Worker is halted, cannot sign, or says the mail provider refused the last mail to the owner: the
   watchdog's liveness, its coverage and its delivery are monitored from a schedule that can run late.
   A second watcher on a separate host reads the same of both Workers every 15 minutes since 2026-12-15
-  (`ops/monitor/second-watcher/`). It has no pager token yet, so it logs what it finds and cannot page.
+  (`ops/monitor/second-watcher/`). Since 2026-12-20 02:41 UTC it pages by opening an issue in this
+  repository (`evidence/sow3/second-watcher.md`, section 8); until then it could only log what it found.
 - **Going back to an earlier version of a Worker:** `npx wrangler rollback <version id>` for testnet,
   with `--env mainnet` for mainnet, and always with the id. Without one the command takes the version
   before the latest, which may not be the one that is meant: every `wrangler secret put` makes a version

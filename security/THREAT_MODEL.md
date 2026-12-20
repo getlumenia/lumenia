@@ -26,7 +26,8 @@ This model covers two things:
   was proposed there; on 2026-12-20 the testnet sponsor began to sign with AWS KMS, the second
   watcher could page and the mainnet halt drill was run. The entries that named mainnet's 0.2.0, an
   environment key on testnet, a watcher that cannot page or a mainnet halt drill not yet run were
-  brought up to date on 2026-12-20.
+  brought up to date on 2026-12-20. Those that named the mainnet Worker of 2026-12-19, or said that
+  its route to Base is off, were brought up to date after its deploy of 2026-12-20 19:18:27 UTC.
 
 It is our own work, written with AI assistance. It is not a third-party audit, and no
 third-party audit has been done yet.
@@ -37,14 +38,17 @@ Each mitigation carries one of these status words:
   2026-12-19) differs, the text says so.
 - **both Workers**: live on the testnet and the mainnet sponsor. "Mainnet since" with a date says when
   the mainnet sponsor got it.
-- **testnet Worker**: live on the testnet sponsor only: switched off on mainnet (transfers to Base),
-  needed on one network alone (the protocol tripwire), or, since 2026-12-20, the KMS signer, which the
+- **testnet Worker**: live on the testnet sponsor only: switched off on mainnet (the Worker's own mint on
+  Base: the mainnet Worker has no minter key; its burn route is open there since 2026-12-20 19:18:27 UTC
+  for the project's payer account alone, at most 1 USDC a transfer), needed on one network alone (the
+  protocol tripwire), or, since 2026-12-20, the KMS signer, which the
   mainnet sponsor gets with its own cutover (Elevation.2.R.3). Until 2026-12-15, 19:42:07 UTC the word also
   stood for what the mainnet sponsor did not have yet, because it ran the 2026-10-10 build (version
   `dd9408b4`, commit `c961c69`). The mainnet sponsor ran `46afaf4` from then (version `550fe84f`) and
-  runs `329e6cb` since 2026-12-19 (version `6d486ae6`), pinned to 0.3.0 with 0.4.0 announced; the
-  testnet sponsor runs `bad969d` since 2026-12-20 (version `a1cc253a`), `main`'s code with its own
-  0.4.0 pin.
+  `329e6cb` from 2026-12-19 (version `6d486ae6`), pinned to 0.3.0 with 0.4.0 announced, and runs
+  `e38d22c` since 2026-12-20 19:18:27 UTC (version `b3972e2c`): the same Worker code and pins, with
+  that route to Base; the testnet sponsor runs `bad969d` since 2026-12-20 (version `a1cc253a`), `main`'s
+  code with its own 0.4.0 pin.
 - **web**: in the web app on `main`, which the web host deploys.
 - **code only**: on `main`, and not deployed or installed anywhere yet.
 - **pull request #72**: in the web app since that request was merged; getlumenia.com runs it since
@@ -95,7 +99,9 @@ and a mainnet one, which runs a capped, hand-approved pilot.
 - A send to a known address uses a protocol-native claimable balance (v1). It has the recipient
   as one claimant and a sender reclaim after at most 7 days as the other.
 - A recipient may land the money on Base through Circle CCTP. The recipient signs the burn and the
-  sponsor fee-bumps it. This is off for real money.
+  sponsor fee-bumps it. For real money it is off in the web app, and the mainnet Worker relays it
+  since 2026-12-20 19:18:27 UTC for one account alone, the project's payer, at most 1 USDC a
+  transfer (the owner's $1.00 proof).
 
 ### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19 and 2026-12-20 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md` and `kms-cutover-testnet.md`)
 
@@ -113,7 +119,7 @@ changes, taken from the records named above:
 | Pending upgrade | none (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18) | 0.4.0, the release pin `f09e9f14...5dcc`, proposed 2026-12-19 23:52:30 UTC (`c7640ff6...`), installable from 2026-12-26 23:52:30 UTC |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker (2026-12-20) | version `a1cc253a` (tag `bad969d`), deployed 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `6d486ae6` (tag `329e6cb`), deployed 2026-12-19 23:55:15 UTC; before it `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
+| Sponsor Worker (2026-12-20) | version `a1cc253a` (tag `bad969d`), deployed 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each), deployed 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | AWS KMS key `GB5I7PPV...JVOXI` since 2026-12-20 00:49:22 UTC, a signer of the sponsor account `GDQFGINJ...XDLL`; the account's environment key stays among the Worker's secrets until the cutover's finish step, and a signer of the account after it, offline, as the rollback | environment hot key `GBLBAKFV...YZZ2` |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
@@ -486,7 +492,8 @@ remains.
     `claim_share`; `deposit` / `create_drop`), a contract allowlist (the current escrow plus listed
     legacy ones), a simulation before payment, and a fee ceiling taken from the simulation
     (`apps/sponsor/src/lib/soroban-relay.ts`).
-  - **CCTP burns** (testnet Worker; off on mainnet). Every check runs before any fee
+  - **CCTP burns** (testnet Worker; on mainnet since 2026-12-20 19:18:27 UTC for the project's payer
+    account alone, at most 1 USDC a transfer). Every check runs before any fee
     (`apps/sponsor/src/lib/cctp-outbound.ts`):
     - one operation;
     - the pinned USDC token contract and TokenMessengerMinter;
@@ -1207,7 +1214,9 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - It refuses Circle's own Base contracts as recipients (`apps/web/lib/base-landing.ts`,
     `apps/web/components/claim/BaseLanding.tsx`).
 - **Elevation.5.R.2**: off for real money unless switched on, in the Worker (`CCTP_BURN_ENABLED`)
-  and in the web (`NEXT_PUBLIC_BASE_LANDING`).
+  and in the web (`NEXT_PUBLIC_BASE_LANDING`). The mainnet Worker has it on since 2026-12-20
+  19:18:27 UTC for one account alone, the project's payer, at most 1 USDC a transfer
+  (`CCTP_BURN_ONLY_FOR`, `CCTP_BURN_MAX_USDC`); the web has it off for real money.
 - **Elevation.5.R.3** (on testnet since 2026-12-14, with a key made for it; no mainnet Worker has
   one): the Worker's own mint of a plain burn (`apps/sponsor/src/lib/cctp-base-mint.ts`), reviewed on
   2026-12-11 (REMEDIATION_LOG.md, section 7).
@@ -1240,7 +1249,9 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - Base's public endpoints are rate limited per address and promise nothing. For real money the owner
     sets an endpoint of their own (BM-22).
   - The browser's half is on the website since 2026-12-14, for practice money only. The mainnet Worker
-    has the code since 2026-12-15, switched off.
+    has the code since 2026-12-15. The Worker's own mint on Base is off on mainnet (no minter key);
+    its burn route is open there since 2026-12-20 19:18:27 UTC for the project's payer account alone,
+    at most 1 USDC a transfer.
 
 ## 4. Did we do a good job?
 

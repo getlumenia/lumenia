@@ -75,7 +75,7 @@ these levels describe **real dollars**, bounded by the caps above.
 
 - **No professional audit has been performed yet.** What we run ourselves, and what that is
   worth, stated exactly: strict clippy, `cargo-audit`, `cargo-deny`, an OpenZeppelin
-  soroban-scanner pass, 62 unit and property tests over 23 written invariants including fund
+  soroban-scanner pass, 65 unit and property tests over 23 written invariants including fund
   conservation, mutation testing and a weekly fuzz run. All of it is self-assessment, not an audit.
   Our own review package, with a threat model, the raw output of every tool and a log of every
   finding including the open ones, is in [`security/`](security/README.md).
@@ -189,10 +189,11 @@ to both Workers that day; each one, with the test that holds it, is in
   directly because an `upgrade` under LumenDrop 0.2.0 emits no event. A check that fails to run pages
   rather than passing quietly.
 - **Automatic halt on the watchdog's two tripwires** (since 2026-10-08). A sponsor-sourced
-  forbidden operation (the signature of a stolen key) or a changed escrow wasm halts the sponsor by
-  itself, for that network, with no person in the loop; everything else (a low float, a capacity
-  floor, a state-expiry warning, a governance event, a failed check) pages a person instead,
-  because a halt also stops the exit routes.
+  forbidden operation (the signature of a stolen key), or a change of the escrow's wasm to any hash
+  but the one announced in `LUMENDROP_WASM_NEXT`, halts the sponsor by itself, for that network, with
+  no person in the loop; the announced install pages once for a re-pin and does not halt. Everything
+  else (a low float, a capacity floor, a state-expiry warning, a governance event, a failed check)
+  pages a person instead, because a halt also stops the exit routes.
 - **Heartbeat stamp and a dead-man workflow** (since 2026-10-08). Every watchdog run writes a stamp,
   and a second one only when every check completed; `/health` reports both. A GitHub workflow
   (`.github/workflows/watchdog-heartbeat.yml`) is scheduled to read both Workers' `/health` every 30

@@ -349,7 +349,9 @@ from the test ledger, so a passing "late upgrade" test means the host really swa
 The fast checks run in CI on every push; Scout, the OpenZeppelin `soroban-scanner` and mutation
 testing run on a weekly workflow. Free tooling is **not** an audit and we do not describe it as
 one. Ignored advisories are listed with a dated reason in `.cargo/audit.toml` and `deny.toml`;
-today that is RUSTSEC-2026-0387 (crypto-bigint, reachable on the host side only, not in the wasm).
+today those are RUSTSEC-2026-0387 (crypto-bigint) and RUSTSEC-2026-0620 (curve25519-dalek, AVX-512
+backend), both reachable on the host side only, not in the wasm, and RUSTSEC-2024-0436 (`paste`
+unmaintained, a warning).
 
 ## Build
 

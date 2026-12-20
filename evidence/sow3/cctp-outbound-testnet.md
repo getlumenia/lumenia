@@ -318,9 +318,10 @@ relayer 6 s later in `0xb0e6b6b20a0e6e4620c57f2c9ed6875f89b9ebe2b0212502eac29e1d
 ### Run 7: a burn relayed under the KMS signer
 
 Recorded 2026-12-20 at 11:08 UTC, the morning after the testnet Worker began to sign with AWS KMS
-(`kms-cutover-testnet.md`). Two rows of the Base mint review waited for this: BM-17 and BM-20
-(`security/REMEDIATION_LOG.md`, section 7) concern how the Worker names its own signer when that
-signer is a KMS key, and could only be shown live once one signed.
+(`kms-cutover-testnet.md`). Rows of the Base mint review concern how the Worker names its own signer
+when that signer is a KMS key (`security/REMEDIATION_LOG.md`, section 7). The checks of BM-12 (the
+status route) and BM-20 (the 15-minute run) could only be shown live once a KMS key signed; BM-17 is
+about a KMS signer that cannot be built, which no live run here reaches.
 
 `pnpm -C apps/sponsor cctp-proof --network testnet --amount 0.5`, from a practice account
 (`GBKHBB22LFYL4ZICZB6WN6AYTKBLT3SKX6UYQVPTOPUME244QGE7HBMB`, 146.1193380 USDC before) to a Base
@@ -354,7 +355,7 @@ account at weight 1, offline, kept as the way back for one week (`ops/RUNBOOK_SP
 section 2, steps 7 and 8).
 
 **What it shows.** The outbound relay signs its fee bumps with the KMS key, and the status route
-reports a burn relayed that way through to Circle's mint. It does not test BM-17 or BM-20: the
+reports a burn relayed that way through to Circle's mint. It does not test BM-12 or BM-20: the
 Worker's own mint, where those two rows check whose signature a burn's fee bump carries, returns at
 once for a burn that Circle forwards (`withWorkerMint` in `apps/sponsor/src/lib/cctp-base-mint.ts`,
 `status.forwarded !== false`). Run 8 tests them with plain burns.
@@ -367,7 +368,7 @@ against the deployed testnet Worker (`a1cc253a`, tag `bad969d`, KMS signer; its 
 (`GACX7AUNCEUQXEMOF6SAUTAO6O4CU3JVEM5D7ZGIRX6NPQTBCCDDMATB`) as a plain burn, so Circle does not forward
 it and the Worker has to mint it on Base itself, with the key it was given for that
 (`0x1657551Ec68c7F30636b01e257C698133e314389`). Before it mints, the Worker checks that the burn's fee bump
-carries the signature of the key the Worker signs with: from the status route (BM-17) and from its
+carries the signature of the key the Worker signs with: from the status route (BM-12) and from its
 15-minute run (BM-20).
 
 | | mid: the screen closes 905 ms into its poll | before: nobody asks the Worker |
@@ -388,10 +389,10 @@ fee source is the sponsor account `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74
 **What it shows.** Under a live KMS signer the Worker still recognises the burns it relayed and mints
 them, from the status route and from its own 15-minute run. A mint is the Worker's only after the
 signature check passes (`a87fd15`; a burn relayed by anyone else is declined, offline in
-`test:cctp-base-mint`), so a mint sent by the Worker's key means the check passed. Before BM-17's fix the
-status route would have named an empty signer and declined these burns; before BM-20's, the sweep
-checked only that some signature was there, not whose. Mainnet has no minter key, so both rows stay
-testnet only.
+`test:cctp-base-mint`), so a mint sent by the Worker's key means the check passed. Before BM-20's fix the
+sweep checked only that some signature was there, not whose. BM-17's case, a status read while the KMS
+signer cannot be built, did not arise here (the signer was available); it is held offline
+(`test:cctp-base-mint`, section 13). Mainnet has no minter key, so these rows stay testnet only.
 
 ## What this shows
 
@@ -404,8 +405,8 @@ testnet only.
 
 ## Not proven here
 
-- **Mainnet.** The SOW's $1.00 transfer of the builder's own money, with its burn-to-mint time, is still to be done. On mainnet the route stays off (`CCTP_BURN_ENABLED` unset), and it can be opened to one account with `CCTP_BURN_ONLY_FOR`. Stellar-to-Base forwarding on mainnet is **UNVERIFIED**.
-- **The Worker's own mint for real money.** On testnet the deployed Worker mints by itself (run 6). On mainnet it is **UNVERIFIED** and off, as the outbound route itself is: it needs the owner's own minter key (`CCTP_BASE_MINTER_KEY`) with a little ETH on Base, and an endpoint of the owner's own in `CCTP_BASE_RPC_URL`. Base calls its public endpoints rate limited and "not suitable for production apps", and from Cloudflare's network `mainnet.base.org` refused 28 of 30 batches; the two public endpoints behind it served every one, but nobody owes us that tomorrow.
+- **Mainnet.** The SOW's $1.00 transfer of the builder's own money, with its burn-to-mint time, is still to be done. On mainnet the route is open since 2026-12-20 19:18:27 UTC for one account, the project's payer, at most 1 USDC a transfer (`CCTP_BURN_ENABLED`, `CCTP_BURN_ONLY_FOR` and `CCTP_BURN_MAX_USDC` in `apps/sponsor/wrangler.toml` at `e38d22c`; the Worker version `b3972e2c` in `deploy-check.md`). Stellar-to-Base forwarding on mainnet is **UNVERIFIED**.
+- **The Worker's own mint for real money.** On testnet the deployed Worker mints by itself (run 6). On mainnet it is **UNVERIFIED** and off: it needs the owner's own minter key (`CCTP_BASE_MINTER_KEY`) with a little ETH on Base, and an endpoint of the owner's own in `CCTP_BASE_RPC_URL`. Base calls its public endpoints rate limited and "not suitable for production apps", and from Cloudflare's network `mainnet.base.org` refused 28 of 30 batches; the two public endpoints behind it served every one, but nobody owes us that tomorrow.
 - **Known limits of that mint**, in `security/REMEDIATION_LOG.md`: a final record is never re-opened (BM-11), and a transaction stuck under a risen base fee is not replaced (BM-18, where the row says why that is left). In the Worker of these runs two nodes that disagree can also leave a mined mint out of the day's count; that is closed on the branch that follows pull request #72 and not deployed yet (BM-19).
 - **The claim screen on the deployed site.** Run 4 used a local production build and a local Worker; run 5 the same local build against the deployed Worker. getlumenia.com itself does not carry the screen until the web is pushed. After the push the same spec runs with no overrides: `pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts`.
 - **A real phone.** The recordings are headless Chrome at a phone's size. No handset and no in-app webview was used.
