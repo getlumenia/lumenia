@@ -501,10 +501,19 @@ export function directPayLines(
         : { id: "direct-note", tone: "danger", text: copy.pay.directKnownAs(firstName(was), name) },
     );
   }
-  // Another account paid under this name, unless it is the copy named below: that line says more.
+  // Another account paid under this name, unless it is the copy named below: that line says more. For
+  // the very account this phone paid under the request's own name, two people of one first name are
+  // the usual reason: the line tells the two accounts apart instead of raising an alarm on every
+  // repeat payment. A new account, or a known one asked for under another name, gets the red line.
   const copiedHere = new Set(standing.copies.map((c) => baseOf(c.address)));
-  if (namesakes(request.name, request.to, known).some((k) => !copiedHere.has(baseOf(k.address)))) {
-    lines.push({ id: "direct-namesake", tone: "danger", text: copy.pay.directNamesake(name) });
+  const namesake = namesakes(request.name, request.to, known).find((k) => !copiedHere.has(baseOf(k.address)));
+  if (namesake) {
+    const paidAsThis = standing.kind === "known" && standing.known.kind === "paid" && nameKey(standing.known.name ?? "") === nameKey(request.name);
+    lines.push(
+      paidAsThis
+        ? { id: "direct-namesake", tone: "soft", text: copy.pay.directNamesakeKnown(name, short(namesake.address), short(request.to)) }
+        : { id: "direct-namesake", tone: "danger", text: copy.pay.directNamesake(name) },
+    );
   }
   const copied = standing.copies[0];
   if (copied) lines.push({ id: "direct-copy", tone: "danger", text: copy.lookalike.copyOnRecord(ofKnown(copied, firstName), short(copied.address)) });

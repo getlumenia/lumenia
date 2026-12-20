@@ -580,6 +580,20 @@ async function main() {
       "  ...and the same-name check runs for a known account too",
       asOther[1]?.id === "direct-namesake" && asOther[1]?.text === "This phone paid someone called Alice before, at a different account. Check with Alice before you pay this one.",
     );
+    const yilmaz = paid(TEST_A, "Ayse Yilmaz");
+    const demir = paid(TEST_B, "Ayse Demir");
+    const twoAyse = lines(standingOf(TEST_A, [yilmaz, demir]), "Ayse Yilmaz", TEST_A, [yilmaz, demir]);
+    ok(
+      "/send, the account paid as Ayse when this phone paid another Ayse too: the two told apart in grey, no alarm on a repeat payment",
+      twoAyse.length === 2 &&
+        twoAyse[0]!.tone === "soft" &&
+        twoAyse[1]!.id === "direct-namesake" &&
+        twoAyse[1]!.tone === "soft" &&
+        twoAyse[1]!.text === `This phone also paid another account as Ayse (${shortAddress(TEST_B)}). This one is ${shortAddress(TEST_A)}.`,
+      JSON.stringify(twoAyse),
+    );
+    const otherName = lines(standingOf(TEST_A, [yilmaz, demir, paid(PAYER, "Mehmet")]), "Mehmet", TEST_A, [yilmaz, demir, paid(PAYER, "Mehmet")]);
+    ok("  ...but the same account asked for under another person's name keeps both red lines", otherName.every((x) => x.tone === "danger") && otherName.length === 2, JSON.stringify(otherName));
     const fresh = lines(standingOf(SPONSOR, [real]), "Mehmet Kaya", SPONSOR, [real]);
     ok(
       "/send, an account this phone never paid: the account in the request, by its 6 and 6 characters",

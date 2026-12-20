@@ -167,6 +167,11 @@ export const copy = {
       `Goes straight to the account in this request (${short}). This phone has not paid it before. If you were not expecting this, check with ${name} first.`,
     directNamesake: (name: string) =>
       `This phone paid someone called ${name} before, at a different account. Check with ${name} before you pay this one.`,
+    // The same account this phone paid under this name, when it also paid another account under it (two
+    // people of one first name): which is which, in grey. A red line on every repeat payment would teach
+    // people to skip the red line where it matters.
+    directNamesakeKnown: (name: string, other: string, here: string) =>
+      `This phone also paid another account as ${name} (${other}). This one is ${here}.`,
     paidDirectTitle: "Paid, and on its way",
     // A direct pay is found again from the account itself (the ledger lists it), so unlike a link
     // it can be taken back from any device that holds the account.
