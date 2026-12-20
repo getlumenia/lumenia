@@ -6,19 +6,22 @@
 > never blocks a claim or a return. Every owner call needs two of the owner account's three keys.
 > Written for both networks; the mainnet steps are run by the owner, never by an automated job.
 
-## 1. Where it stands (read from the ledger 2026-12-18)
+## 1. Where it stands (read from the ledger 2026-12-18; mainnet after the owner's steps of 2026-12-19)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Running code | 0.4.0 `29828751...`, a macOS build (since 2026-12-18 22:42:45 UTC; 0.3.0 `eaa7113b...` from 2026-12-11) | 0.2.0 `38941538...` (one-step upgrades, no notice) |
-| Pending | nothing (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18: tx `e1de6ba5...`, ledger 6,322,022) | nothing (0.2.0 has no proposals) |
+| Running code | 0.4.0 `29828751...`, a macOS build (since 2026-12-18 22:42:45 UTC; 0.3.0 `eaa7113b...` from 2026-12-11) | 0.3.0 `a51afdd3...`, the released file, since 2026-12-19 23:49:15 UTC (0.2.0 `38941538...` until then: one-step upgrades, no notice) |
+| Pending | nothing (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18: tx `e1de6ba5...`, ledger 6,322,022) | 0.4.0 `f09e9f14...`, the release pin, proposed 2026-12-19 23:52:30 UTC (`c7640ff6...`), installable from 2026-12-26 23:52:30 UTC |
 | Owner | `GDASCEED...`, 2-of-3, thresholds 2/2/2 | `GBHB3NAY...BUK2`, 2-of-3, thresholds 2/2/2 (since 2026-09-18) |
 
-The mainnet column still held on 2026-12-18: 0.2.0, and nothing proposed. The mainnet Worker has been
-told which code may come next (`LUMENDROP_WASM_NEXT`, section 3, step 7): the released 0.3.0
-(`a51afdd3...`), since its deploy at 19:42:07 UTC on 2026-12-15. The testnet Worker pins 0.4.0 since
-2026-12-18 22:44:29 UTC (version `b48e3ee9`) and announces no next code.
+The mainnet column is the owner's record of 2026-12-19 (`evidence/sow3/mainnet-owner.md`, with the
+ledgers' close times in `evidence/sow3/watchdog-pages.md`). The mainnet Worker pins the released 0.3.0
+since its deploy at 23:55:15 UTC that night (version `6d486ae6`; the same pins in version `b3972e2c`
+since 2026-12-20 19:18:27 UTC, `evidence/sow3/deploy-check.md`) and has been told which code may come
+next (`LUMENDROP_WASM_NEXT`, section 3, step 7): the released 0.4.0 (`f09e9f14...`). Before that deploy it
+announced 0.3.0 (`a51afdd3...`), from its deploy at 19:42:07 UTC on 2026-12-15. The testnet Worker pins
+0.4.0 since 2026-12-18 22:44:29 UTC (version `b48e3ee9`) and announces no next code.
 
 The hashes every release must reproduce are in `contracts/lumen-drop/release-pins.txt`. A version
 is built only by `.github/workflows/contract-release.yml` on a `lumen-drop-v<version>` tag: the

@@ -29,7 +29,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 const ALL = [...HALT_VALUE_ROUTES, ...HALT_GRANT_ROUTES] as string[];
 
 /** A fake Worker: each route notices a halt `lag(route)` ms after it is written, and a resume likewise. */
-function fakeWorker(opts: { lag?: (route: string) => number; preHalted?: HealthHalt; failClearOnce?: boolean; failSet?: boolean; neverHalts?: string } = {}) {
+function fakeWorker(opts: { lag?: (route: string) => number; healthLag?: number; healthNeverHalts?: boolean; healthNeverClears?: boolean; preHalted?: HealthHalt; failClearOnce?: boolean; failSet?: boolean; neverHalts?: string } = {}) {
   let clock = 1_000_000;
   let haltAt: number | null = opts.preHalted?.halted ? 0 : null;
   let clearAt: number | null = null;
@@ -55,8 +55,12 @@ function fakeWorker(opts: { lag?: (route: string) => number; preHalted?: HealthH
       }
       return (HALT_GRANT_ROUTES as readonly string[]).includes(route) ? { status: 400, body: "<h2>Invalid wallet address</h2>" } : { status: 404, body: JSON.stringify({ error: "not found" }) };
     },
+    // /health keeps the store's verdict for `healthLag` ms, the way an isolate's cache does.
     health: async () => {
-      const halted = haltAt !== null && (clearAt === null || clock < clearAt);
+      const lagH = opts.healthLag ?? 0;
+      const seenHalt = haltAt !== null && clock >= haltAt + (haltAt === 0 ? 0 : lagH) && !opts.healthNeverHalts;
+      const seenClear = clearAt !== null && clock >= clearAt + lagH && !opts.healthNeverClears;
+      const halted = seenHalt && !seenClear;
       return { halted, source: halted ? "store" : null, reason: halted ? reason : null };
     },
     setHalt: async (why) => {
@@ -139,6 +143,37 @@ async function main(): Promise<void> {
     }
     check("the drill throws the store's refusal", threw);
     check("a resume is still written (the key may have been taken before the answer was lost)", w.counts().clears === 1 && !w.isHalted());
+  }
+
+  console.log("[6b] /health catches up after the routes, as its 5 s cache makes it (mainnet, 2026-12-20)");
+  {
+    const w = fakeWorker({ lag: () => 1_000, healthLag: 4_500 });
+    const r = await runHaltDrill(w.deps, { reason: "halt drill test", pollMs: 250, timeoutMs: 30_000 });
+    check("the drill waits for /health and passes", r.ok, r.notes.join("; "));
+    check("  ...the routes halted first", r.allHaltedAfterMs !== null && r.allHaltedAfterMs < 2_000, `${r.allHaltedAfterMs} ms`);
+    check("  ...and /health reported it later, within its cache time and a poll", r.healthHaltedAfterMs !== null && r.healthHaltedAfterMs >= 4_500 && r.healthHaltedAfterMs < 6_000, `${r.healthHaltedAfterMs} ms`);
+    check("  ...with the drill's reason", (r.healthDuringHalt?.reason ?? "").includes("halt drill test"));
+    check("after the resume /health catches up the same way", r.healthAfterResume?.halted === false && r.healthResumedAfterMs !== null && r.healthResumedAfterMs >= 4_500, `${r.healthResumedAfterMs} ms`);
+    const md = formatDrill("mainnet", "https://example.test", "v1", r);
+    check("the evidence gives both /health times", md.includes("decision to /health reporting the halt: 4.") && md.includes("resume to /health reporting no halt: "));
+  }
+
+  console.log("[6c] a /health that never reports the halt fails the drill, and the sponsor is still resumed");
+  {
+    const w = fakeWorker({ healthNeverHalts: true });
+    const r = await runHaltDrill(w.deps, { reason: "halt drill test", healthWaitMs: 15_000 });
+    check("the drill fails", !r.ok);
+    check("  ...naming how long it waited", r.notes.some((n) => n.includes("did not report the halt within 15 s")), r.notes.join("; "));
+    check("  ...after waiting that long, not after one read", r.healthHaltedAfterMs === null);
+    check("the resume still ran", w.counts().clears === 1 && !w.isHalted());
+  }
+
+  console.log("[6d] a /health that keeps reporting the halt after the resume fails the drill");
+  {
+    const w = fakeWorker({ healthNeverClears: true });
+    const r = await runHaltDrill(w.deps, { reason: "halt drill test", healthWaitMs: 15_000 });
+    check("the drill fails, naming it", !r.ok && r.notes.some((n) => n.includes("still reported a halt 15 s after the routes resumed")), r.notes.join("; "));
+    check("  ...though every route answers normally again", r.routes.every((t) => t.resumedAfterMs !== null));
   }
 
   console.log("[6] the route list is worker.ts's");

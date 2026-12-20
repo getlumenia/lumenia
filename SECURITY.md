@@ -14,7 +14,7 @@ finding.
 |---|---|---|
 | **Testnet**: `lumenia-sponsor.avakit.workers.dev` + the escrow at `CAMCI5VP...3HP3` (repointed to Circle testnet USDC on 2026-09-06; `CDVZN53V...ST6S` is exit-only) | Free-minted test USDC, no value | Anyone. This is where you should reproduce things. |
 | **Mainnet pilot**: `lumenia-sponsor-mainnet.avakit.workers.dev` + the escrow at `CAC5JYQ2...WGR4` | **Real Circle USDC** | An **owner-approved allowlist only**. Every wallet is admitted by hand; $5 per transfer, up to $25 a day from one sender and $50 a day across the whole pilot, a per-wallet budget of 5 value operations, escrow caps that fail **closed**. As of 2026-08-28: 74 approved wallets, 69 accounts opened, 53 of them funded, 109 real-money transfers. Re-counted from Horizon on 2026-09-06: 76 accounts opened by the sponsor (72 still open, 51 holding real USDC today), 92 USDC-moving operations attributable to the sponsor between 2026-08-24 and 2026-08-30, about **$4.4 moved in total**, of which $2.76 was 69 person-to-person payments with a **median of $0.002** and a maximum of $1.00; 65 of those 69 landed on 2026-08-24 in a scripted coverage run. The counts are real and small: this is a mechanism proven with real money, not volume. |
-| **Open public mainnet** | - | **Not open.** Dropping the allowlist waits only for a written legal opinion; since 2026-10-08 it is one configuration change (`PILOT_MODE`), rehearsed on the deployed testnet Worker on 2026-10-09. Raising the caps materially, and renouncing the escrow's upgrade key, wait for a professional security review and a timelock (see *Current security posture*). |
+| **Open public mainnet** | - | **Not open.** Dropping the allowlist waits only for a written legal opinion; since 2026-10-08 it is one configuration change (`PILOT_MODE`), rehearsed on the deployed testnet Worker on 2026-10-09. Raising the caps materially, and renouncing the escrow's upgrade key, wait for a professional security review; the timelock they also waited for runs on the mainnet escrow since 2026-12-19 ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md); see *Current security posture*). |
 
 ## Reporting a vulnerability
 
@@ -75,7 +75,7 @@ these levels describe **real dollars**, bounded by the caps above.
 
 - **No professional audit has been performed yet.** What we run ourselves, and what that is
   worth, stated exactly: strict clippy, `cargo-audit`, `cargo-deny`, an OpenZeppelin
-  soroban-scanner pass, 62 unit and property tests over 23 written invariants including fund
+  soroban-scanner pass, 65 unit and property tests over 23 written invariants including fund
   conservation, mutation testing and a weekly fuzz run. All of it is self-assessment, not an audit.
   Our own review package, with a threat model, the raw output of every tool and a log of every
   finding including the open ones, is in [`security/`](security/README.md).
@@ -91,15 +91,22 @@ these levels describe **real dollars**, bounded by the caps above.
   audit** by shipping a final wasm with the upgrade entrypoint removed. The honest residual: an
   owner who shipped a malicious wasm would be the one way around that, so the mainnet owner has
   been a **2-of-3 multisig** since 2026-09-18, separate from the always-online sponsor key since
-  2026-08-08. What that does not mean, stated plainly: one person holds all three keys today, and
-  there is **no timelock**, so an owner upgrade is instant. A timelock in front of the multisig is
-  the next governance step.
-- The sponsor key is still an **environment hot key**. An AWS-KMS Ed25519 signer is code-complete
+  2026-08-08. What that does not mean, stated plainly: one person holds all three keys today. An owner
+  upgrade on mainnet is no longer instant: since 2026-12-19 the mainnet escrow runs LumenDrop 0.3.0, so
+  new code has to be proposed on the ledger and wait seven days in public, and the proposal can be
+  withdrawn ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md)).
+- The mainnet sponsor key is still an **environment hot key**. An AWS-KMS Ed25519 signer is code-complete
   behind the same interface (153/153 offline tests on the merged tree of 2026-10-09), and since
   2026-10-08 the sponsor account is configured apart from its signer, so the cutover adds the KMS key
   to the existing account with one SetOptions. The cutover is scripted (`ops/kms/cloudshell-setup.sh`,
-  `ops/kms/cutover.sh`) and is the owner's step. The live AWS key is **not provisioned** yet; until `/health` on the
-  mainnet Worker reports `"kind": "kms"`, we do not call the sponsor KMS-backed.
+  `ops/kms/cutover.sh`) and is the owner's step. On testnet it ran on 2026-12-20: that sponsor signs with
+  an AWS KMS key since 00:49:22 UTC, and with the key disabled for 86 seconds every signing request was
+  refused with a 503 and nothing was sent. Its old key is still among that Worker's secrets until the
+  cutover's finish step, and stays a signer of the account after it, offline, kept as the way back for a
+  week ([`evidence/sow3/kms-cutover-testnet.md`](evidence/sow3/kms-cutover-testnet.md),
+  `ops/RUNBOOK_SPONSOR_KEY.md` section 2). Mainnet follows from 2026-12-22, after 48 hours of KMS signatures
+  on testnet; until `/health` on the mainnet Worker reports `"kind": "kms"`, we do not call the mainnet
+  sponsor KMS-backed.
 - Pausing can only stop NEW escrow. Claims and reclaims are never pausable, so escrowed funds
   can always exit.
 - The link secret that authorizes a claim lives only in the URL fragment and is never sent to
@@ -110,12 +117,17 @@ these levels describe **real dollars**, bounded by the caps above.
 Row by row, with the evidence, in [`evidence/sow3/README.md`](evidence/sow3/README.md). Which version
 runs where right now is read live on the risk page, <https://getlumenia.com/safety>. The website and both
 sponsor Workers run their part of it since 2026-12-15. The first two points live in the contract itself. The
-notice is on testnet since 2026-12-11. Returns and limits run on testnet since 2026-12-18 (LumenDrop
-0.4.0). Mainnet's escrow has neither until it gets its next versions.
+notice is on testnet since 2026-12-11 and on mainnet since 2026-12-19. Returns and limits run on testnet
+since 2026-12-18 (LumenDrop 0.4.0). Mainnet's escrow has neither until 0.4.0 is installed there: it was
+proposed on 2026-12-19 and can be installed from 2026-12-26 23:52:30 UTC
+([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md),
+[`evidence/sow3/watchdog-pages.md`](evidence/sow3/watchdog-pages.md)).
 
 - **A seven-day notice in front of every change of the escrow's code** (LumenDrop 0.3.0). An upgrade is
   proposed on the ledger with the hash of the new code, waits seven days and can be withdrawn. Mainnet
-  gets this with its first install of 0.3.0; until then the "no timelock" above is the truth there.
+  has this since its first install of 0.3.0, on 2026-12-19 at 23:49:15 UTC, the last instant upgrade that
+  0.2.0 allowed; the first proposal under it, of 0.4.0, was mailed to the owner as a critical page with
+  its install date ([`evidence/sow3/watchdog-pages.md`](evidence/sow3/watchdog-pages.md)).
 - **An expired link goes home with nobody signing, and limits are kept in the contract** (0.4.0,
   on testnet since 2026-12-18). Raising a limit needs the same seven days; lowering one is instant.
 - **More that the watchdog reads:** the escrow's owner account and its signers against a pinned line,
@@ -126,8 +138,9 @@ notice is on testnet since 2026-12-11. Returns and limits run on testnet since 2
 - **A second source for every read** of Horizon and of the Soroban RPC, in the Worker and the browser.
   A second source may say what is there, never what is not.
 - **A second watcher on a separate host** reads both Workers' health every 15 minutes and runs the
-  OpenZeppelin Monitor rules on the ledgers they can match. Until its pager has a token it logs what it
-  finds and tells nobody.
+  OpenZeppelin Monitor rules on the ledgers they can match. Since 2026-12-20 its pager has a token and
+  opens an issue in this repository for what it finds; until then it could only log it
+  ([`evidence/sow3/second-watcher.md`](evidence/sow3/second-watcher.md), section 8).
 - **A replaced version of a Worker is off the network.** It used to keep an address of its own.
 
 ### Operational controls that are live today
@@ -172,13 +185,15 @@ to both Workers that day; each one, with the test that holds it, is in
 - **Watchdog.** A cron job runs every 15 minutes on both sponsor Workers and alerts on: spendable
   sponsor capacity below a floor, any operation *sourced by* the sponsor that it should never
   source (it should only ever create accounts and pay fees), and escrow governance activity:
-  pause/unpause/ownership events plus the deployed wasm hash, checked directly because an
-  `upgrade` emits no event. A check that fails to run pages rather than passing quietly.
+  pause/unpause/ownership events, the timelock's upgrade events, plus the deployed wasm hash, checked
+  directly because an `upgrade` under LumenDrop 0.2.0 emits no event. A check that fails to run pages
+  rather than passing quietly.
 - **Automatic halt on the watchdog's two tripwires** (since 2026-10-08). A sponsor-sourced
-  forbidden operation (the signature of a stolen key) or a changed escrow wasm halts the sponsor by
-  itself, for that network, with no person in the loop; everything else (a low float, a capacity
-  floor, a state-expiry warning, a governance event, a failed check) pages a person instead,
-  because a halt also stops the exit routes.
+  forbidden operation (the signature of a stolen key), or a change of the escrow's wasm to any hash
+  but the one announced in `LUMENDROP_WASM_NEXT`, halts the sponsor by itself, for that network, with
+  no person in the loop; the announced install pages once for a re-pin and does not halt. Everything
+  else (a low float, a capacity floor, a state-expiry warning, a governance event, a failed check)
+  pages a person instead, because a halt also stops the exit routes.
 - **Heartbeat stamp and a dead-man workflow** (since 2026-10-08). Every watchdog run writes a stamp,
   and a second one only when every check completed; `/health` reports both. A GitHub workflow
   (`.github/workflows/watchdog-heartbeat.yml`) is scheduled to read both Workers' `/health` every 30

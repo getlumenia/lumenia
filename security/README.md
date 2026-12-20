@@ -18,7 +18,7 @@ yet.** Nothing here is an audit, and no tool output replaces one.
 | MONITORING_PLAN.md (not in the repository) | On-chain monitoring plan, in the Stellar docs' builder template. Separates what runs from what is prepared. The template advises keeping a filled-in plan out of public view, so it goes to the chapter lead and to reviewers on request, and the other files name it without a link. |
 | [INVARIANTS.md](INVARIANTS.md) | Invariant specification of LumenDrop 0.4.0: each invariant, and the code and tests that hold it. |
 | [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) and [tool-outputs/](tool-outputs/) | Every tool run on the 0.4.0 source on 2026-12-11, with the raw outputs (one check, row 16, added on 2026-12-12). The tests, the coverage, the mutation run and the clean build were repeated on 2026-12-13, after one test was added (rows 17 to 21), and the fuzzer and the scanner ran on 0.4.0 that night (rows 14, 15 and 22) and again on 2026-12-14 (row 23). |
-| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-15), with its fix and status. Open findings are stated as open. |
+| [REMEDIATION_LOG.md](REMEDIATION_LOG.md) | Every finding of our own reviews (2026-10-11 to 2026-12-20), with its fix and status. Open findings are stated as open. |
 
 ## Scope
 
@@ -34,8 +34,8 @@ In scope:
     (`src/lib/soroban-relay.ts`, `src/lib/cctp-outbound.ts`);
   - caps and budgets;
   - the kill switch;
-  - the signer: an environment hot key today; the AWS KMS signer is code-complete and not
-    provisioned;
+  - the signer: an AWS KMS key on the testnet Worker since 2026-12-20, an environment hot key on
+    the mainnet Worker;
   - the watchdog and the state-expiry keeper.
 - **The web client and the extension,** where they hold keys and sign. The threat model's
   data-flow diagram draws these boundaries.
@@ -109,9 +109,9 @@ What was tested and rehearsed on testnet is what mainnet will get, its functions
 | `contracts/lumen-drop/src/lib.rs`, sha256 | `3ac0fea7514d7fa14d420d817b8564658e31bfd1e58221b7255842dc2852f2c6` |
 | `contracts/lumen-drop/src/test.rs`, sha256 | `692b5a1f2f5b799558f86e52246b9ffc2fa4ab112b18fc4c923f6f576bcfb538` (two earlier values, see below) |
 | `contracts/lumen-drop/Cargo.lock`, sha256 | `07977371af6bd3e1f9ad286ef00e6a737db4bfd62c1654f5d86912f71274f291` |
-| LumenDrop 0.3.0 wasm, the public build (release pin; the mainnet install is next), sha256 | `a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366` (23,108 bytes) |
+| LumenDrop 0.3.0 wasm, the public build (release pin; mainnet since 2026-12-19), sha256 | `a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366` (23,108 bytes) |
 | LumenDrop 0.3.0 wasm, the macOS arm64 build (testnet from 2026-12-11 to 2026-12-18), sha256 | `eaa7113b4ee75b8228caf161b8b5b29a99322d4ab4e29b513b191c7dbd1289e1` (23,108 bytes) |
-| LumenDrop 0.2.0 wasm (mainnet today), sha256 | `38941538...ec6a`, the full value in `apps/sponsor/wrangler.toml` (`LUMENDROP_WASM_HASH`, mainnet block) |
+| LumenDrop 0.2.0 wasm (mainnet until 2026-12-19), sha256 | `38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a`, the mainnet pin in `apps/sponsor/wrangler.toml` until the re-pin in `329e6cb` (deployed 2026-12-19 23:55:15 UTC; on `main` with the merge `bad969d`, 2026-12-20 00:09:52 UTC) |
 
 `src/lib.rs` and `Cargo.lock` have not changed since the first tool run on 2026-12-11. `src/test.rs`
 has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20):
@@ -125,26 +125,33 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
 which file.
 
-### What runs where (2026-12-18)
+### What runs where (2026-12-20)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Code running | 0.4.0, installed 2026-12-18 22:42:45 UTC by two of three keys after its seven-day notice. Nothing proposed. | **0.2.0**: a one-step instant upgrade with no event, 30-day links, no limits, no self-returns |
+| Code running | 0.4.0, installed 2026-12-18 22:42:45 UTC by two of three keys after its seven-day notice. Nothing proposed. | **0.3.0**, the released file, installed 2026-12-19 23:49:15 UTC by two of three keys in one step over 0.2.0: a seven-day notice on every change of code, 7-day links, no limits, no self-returns. 0.4.0 (`f09e9f14...`) proposed 23:52:30 UTC, installable from 2026-12-26 23:52:30 UTC |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `b48e3ee9` (tag `0ea5978`, pinned to 0.4.0), deployed 2026-12-18 22:44:29 UTC; before it `6b82a096` (tag `8036bba`), from 2026-12-15 22:29:14 UTC | version `550fe84f` (tag `46afaf4`), deployed 2026-12-15 19:42:07 UTC; before it `dd9408b4` (tag `c961c69`), from 2026-10-10 |
-| Sponsor signer | environment hot key | environment hot key |
+| Sponsor Worker | version `a1cc253a` (tag `bad969d`, pinned to 0.4.0), deployed 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), and `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC | version `b3972e2c` (tag `e38d22c`, pinned to 0.3.0, 0.4.0 announced; transfers to Base open for the project's payer account alone, at most 1 USDC each), deployed 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`, the same pins, no route to Base) from 2026-12-19 23:55:15 UTC, and `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC |
+| Sponsor signer | AWS KMS key since 2026-12-20 00:49:22 UTC; the environment key stays among the Worker's secrets until the cutover's finish step, and a signer of the account after it, offline, as the rollback | environment hot key |
 
-**The mainnet escrow lags this package.** It runs 0.2.0: the code can be changed with no notice, the
-contract holds no limits, and a link nobody claims waits until its sender takes it back. The released
-0.3.0 comes first there, then 0.4.0 after a notice of seven days; on 2026-12-15 nothing was proposed.
+**The mainnet escrow lags this package.** It runs the released 0.3.0 since 2026-12-19: a change of its code
+waits seven days in public, but the contract holds no limits, and a link nobody claims waits until its
+sender takes it back. 0.4.0 was proposed there on 2026-12-19 at 23:52:30 UTC and can be installed from
+2026-12-26 23:52:30 UTC (`evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`).
 THREAT_MODEL.md and MONITORING_PLAN.md say, row by row, where mainnet differs.
 
-**The mainnet Worker does not lag any more.** It runs `46afaf4` since 2026-12-15,
-19:42:07 UTC, and the testnet Worker runs `0ea5978` since 2026-12-18 (`main`'s code with its own 0.4.0
-pin). Until then mainnet's ran the 2026-10-10 build, without the 2026-11-10 fixes or any later
-one (REMEDIATION_LOG.md, PK-10). Until that evening older versions also went on answering, each at an
-address of its own; that is switched off on both networks (PK-79).
+**The mainnet Worker does not lag any more.** It ran `46afaf4` from 2026-12-15, 19:42:07 UTC, and
+`329e6cb` from 2026-12-19, 23:55:15 UTC (`main`'s code pinned to the 0.3.0 installed minutes before, with
+0.4.0 announced). It runs `e38d22c` since 2026-12-20, 19:18:27 UTC (version `b3972e2c`): the same Worker
+code and pins, with transfers to Base opened for the project's payer account alone, at most 1 USDC each,
+for the owner's $1.00 proof (`evidence/sow3/deploy-check.md`; `apps/sponsor/wrangler.toml` at `e38d22c`).
+The Worker's own mint on Base stays off there: it has no minter key. The testnet Worker runs `bad969d`
+since 2026-12-20 and signs with AWS KMS; the mainnet Worker still signs with an environment key, and its
+cutover is planned from 2026-12-22 (`evidence/sow3/kms-cutover-testnet.md`). Until 2026-12-15 mainnet's ran
+the 2026-10-10 build, without
+the 2026-11-10 fixes or any later one (REMEDIATION_LOG.md, PK-10). Until that evening older versions also
+went on answering, each at an address of its own; that is switched off on both networks (PK-79).
 
 ## How to reproduce
 
@@ -180,16 +187,17 @@ stellar contract fetch --id CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN
   --network testnet --out-file testnet.wasm
 shasum -a 256 testnet.wasm
 
-# mainnet: 38941538...ec6a (0.2.0)
+# mainnet: a51afdd3...1366 (0.3.0, the released file) since 2026-12-19; 38941538...ec6a (0.2.0) before
 stellar contract fetch --id CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4 \
   --rpc-url https://mainnet.sorobanrpc.com \
   --network-passphrase "Public Global Stellar Network ; September 2015" --out-file mainnet.wasm
 shasum -a 256 mainnet.wasm
 ```
 
-Mainnet's 0.2.0 was built with stellar-cli 25.2.0, which stamped no commit in `cliver`.
-`ops/wasm-normalize-cliver.py` removes the commit stamp, so that the mainnet pin can be reproduced
-from source with that CLI.
+Mainnet's 0.2.0, its code until 2026-12-19, was built with stellar-cli 25.2.0, which stamped no commit in
+`cliver`. `ops/wasm-normalize-cliver.py` removes the commit stamp, so that its pin can be reproduced
+from source with that CLI. The 0.3.0 that runs there since is the release's own file, so its hash is the
+release pin.
 
 ### Every tool output
 
@@ -233,8 +241,8 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
   goes to the chapter lead and to reviewers on request.
-- **Open findings are open.** REMEDIATION_LOG.md has 222 rows: 3 are open, 15 partly fixed, and 12 wait
-  for a step of the owner's. Each of those rows says what is left and why. 28 more are closed on testnet
+- **Open findings are open.** REMEDIATION_LOG.md has 223 rows: 4 are open, 13 partly fixed, and 11 wait
+  for a step of the owner's. Each of those rows says what is left and why. 27 more are closed on testnet
   only.
 
 ## Reporting a vulnerability

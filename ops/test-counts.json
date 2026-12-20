@@ -16,7 +16,7 @@
   "apps/sponsor test:return-proof": 56,
   "apps/sponsor test:build-attestation": 44,
   "apps/sponsor test:expiry-keeper": 75,
-  "apps/sponsor test:halt-drill": 26,
+  "apps/sponsor test:halt-drill": 38,
   "apps/sponsor test:protocol-tripwire": 17,
   "apps/sponsor test:sign-latency": 56,
   "apps/sponsor test:signer-health": 19,
