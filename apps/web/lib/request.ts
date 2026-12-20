@@ -89,16 +89,25 @@ export function parseAsk(nonce: string, params: { a?: string; n?: string; to?: s
   return { nonce, amount: amount.toFixed(2), name, to };
 }
 
+/** Characters that break a line or draw as a blank: a space in a name, like the ordinary ones. */
+const BLANKS = /[\t\n\v\f\r\u0085\u2028\u2029\u2800]/g;
 /**
- * A name as a screen may show it. Composed (NFC), so one letter is one letter; without invisible
- * format characters (Unicode category Cf: zero-width spaces and joiners, the soft hyphen, and the
- * controls that turn the text after them right to left), which a link's writer could otherwise use
- * to make two names look the same, or to turn a warning around on screen; trimmed and capped. Every
- * name that reaches a screen from a link or a record goes through here (lib/lookalike.ts nameKey is
- * the fold that compares two of them).
+ * Characters nobody sees: format characters (Unicode category Cf: zero-width spaces and joiners, the
+ * soft hyphen, the controls that turn the text after them right to left), control characters (Cc),
+ * and everything Unicode asks a screen to leave undrawn (Default_Ignorable_Code_Point: the Hangul
+ * fillers, which draw as a blank, unassigned code points kept for the same, the tag characters).
+ */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+/**
+ * A name as a screen may show it. Composed (NFC), so one letter is one letter; line breaks and blank
+ * characters made spaces; without the characters nobody sees (INVISIBLE), which a link's writer could
+ * otherwise use to make two names look the same, or to turn a warning around on screen; trimmed and
+ * capped. Every name that reaches a screen from a link or a record goes through here (lib/lookalike.ts
+ * nameKey is the fold that compares two of them, and drops the same characters).
  */
 export function clampAskName(name: string): string {
-  return name.normalize("NFC").replace(/\p{Cf}/gu, "").trim().slice(0, NAME_MAX);
+  return name.normalize("NFC").replace(BLANKS, " ").replace(INVISIBLE, "").trim().slice(0, NAME_MAX);
 }
 
 export function isValidAddress(addr: string): boolean {

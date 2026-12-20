@@ -364,8 +364,38 @@ async function main() {
   const AYSE = "Ay\u015fe"; // s with a cedilla
   ok("a name is compared by its first word, whatever the case", nameKey("  Ayse Yilmaz ") === "ayse" && nameKey("AYSE") === "ayse");
   ok("accents fold away, composed or not", nameKey(AYSE) === "ayse" && nameKey(AYSE.normalize("NFD")) === "ayse");
-  const invisible = { "zero-width space": "\u200b", "zero-width joiner": "\u200d", "word joiner": "\u2060", "left-to-right mark": "\u200e", "soft hyphen": "\u00ad" };
-  for (const [what, ch] of Object.entries(invisible)) ok(`a ${what} inside the name changes nothing`, nameKey(`Ay${ch}${AYSE.slice(2)}`) === "ayse" && nameKey(`${ch}${AYSE}${ch}`) === "ayse");
+  const invisible = {
+    "zero-width space": "\u200b",
+    "zero-width joiner": "\u200d",
+    "word joiner": "\u2060",
+    "left-to-right mark": "\u200e",
+    "soft hyphen": "\u00ad",
+    // Not format characters, and as invisible: control characters, and what Unicode asks a screen to leave undrawn.
+    "delete control (U+007F)": "\u007f",
+    "bell control (U+0007)": "\u0007",
+    "unassigned invisible code point (U+2065)": "\u2065",
+    "Hangul filler (U+3164), drawn as a blank": "\u3164",
+    "halfwidth Hangul filler (U+FFA0)": "\uffa0",
+    "Hangul choseong filler (U+115F)": "\u115f",
+    "Hangul jungseong filler (U+1160)": "\u1160",
+    "tag character (U+E0041)": "\u{E0041}",
+    "combining grapheme joiner (U+034F)": "\u034f",
+    "variation selector (U+FE0F)": "\ufe0f",
+  };
+  for (const [what, ch] of Object.entries(invisible)) {
+    ok(
+      `a ${what} inside the name changes nothing, and it never reaches a screen`,
+      nameKey(`Ay${ch}${AYSE.slice(2)}`) === "ayse" &&
+        nameKey(`${ch}${AYSE}${ch}`) === "ayse" &&
+        clampAskName(`Ay${ch}se`) === "Ayse" &&
+        namesakes(`Ayse${ch}`, SPONSOR, [paid(PAYER, "Ayse")]).length === 1,
+    );
+  }
+  ok(
+    "a line break or a blank character is a space, on screen and when compared, so the two agree",
+    clampAskName("Ayse\u0085") === "Ayse" && clampAskName("Ayse\u2800Kaya") === "Ayse Kaya" && nameKey("Ayse\u2800") === "ayse" && nameKey("Ayse\u0085Kaya") === "ayse",
+  );
+  ok("a request's name is cleaned of all of them on the way in", parseAsk("abcd", { a: "5", n: "Ayse\u3164" })?.name === "Ayse" && parseAsk("abcd", { a: "5", n: "Ay\u1160se\u007f" })?.name === "Ayse");
   ok("a Cyrillic A, a Greek capital O, fullwidth letters: read as the Latin ones", nameKey("\u0410yse") === "ayse" && nameKey("B\u039fb") === "bob" && nameKey("\uff21yse") === "ayse");
   ok("the dotless i and the dotted capital I: two spellings of one Turkish name are one", nameKey("I\u015eIK") === nameKey("I\u015f\u0131k") && nameKey("\u0130pek") === "ipek");
   ok(
@@ -377,7 +407,7 @@ async function main() {
   ok("no name, no namesake", namesakes("  \u200b ", SPONSOR, [paid(PAYER, "")]).length === 0);
   ok("a request's name is composed and loses its invisible characters on the way in", parseAsk("abcd", { a: "5", n: "Ay\u200bs\u0327e" })?.name === AYSE);
   ok("a right-to-left override is taken out, so 'ecilA' reads as written and not as 'Alice'", clampAskName("\u202eecilA\u202c") === "ecilA");
-  ok("a name of nothing but invisible characters is no name: the link is refused", parseAsk("abcd", { a: "5", n: "\u200b\u200e\u2066" }) === null);
+  ok("a name of nothing but invisible characters is no name: the link is refused", parseAsk("abcd", { a: "5", n: "\u200b\u200e\u2066" }) === null && parseAsk("abcd", { a: "5", n: "\u3164\u115f\u0007" }) === null);
 
   console.log("\n== what is known comes from this device's own records ==");
   const sent = (toAddress: string, toName: string, at: string, more: Record<string, string> = {}) => ({ amount: "5.00", at, toName, toAddress, ...more });

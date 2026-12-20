@@ -335,16 +335,22 @@ const LATIN_LOOKALIKES: Readonly<Record<string, string>> = {
 /**
  * One fold for every comparison of two names (who else was paid under this name, is this the name
  * an account was paid under): compatibility forms split (NFKD), accents and other combining marks
- * dropped, invisible format characters dropped (zero-width ones, and the controls that turn text
- * right to left), the dotless i and the dotted capital I read as i, letters that only look Latin
- * read as the Latin ones, lower case, the first word. So "Ayse" with an s-cedilla, "AYSE", and
- * "Ayse" with a Cyrillic A and a zero-width space inside are one name. A request link's name is
- * written by whoever wrote the link, so this is what keeps an invisible or borrowed letter from
- * switching the same-name warning off.
+ * dropped, every character nobody sees dropped (format characters such as zero-width ones and the
+ * controls that turn text right to left, control characters, and what Unicode asks a screen to leave
+ * undrawn, such as the Hangul fillers; the same set lib/request.ts clampAskName drops), line breaks
+ * and blank characters read as spaces, the dotless i and the dotted capital I read as i, letters that
+ * only look Latin read as the Latin ones, lower case, the first word. So "Ayse" with an s-cedilla,
+ * "AYSE", and "Ayse" with a Cyrillic A and a zero-width space inside are one name. A request link's
+ * name is written by whoever wrote the link, so this is what keeps an invisible or borrowed letter
+ * from switching the same-name warning off.
  */
 export function nameKey(name: string): string {
+  const visible = name
+    .normalize("NFKD")
+    .replace(/[\t\n\v\f\r\u0085\u2028\u2029\u2800]/g, " ")
+    .replace(/[\p{M}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
   let folded = "";
-  for (const ch of name.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\p{Cf}/gu, "")) folded += LATIN_LOOKALIKES[ch] ?? ch;
+  for (const ch of visible) folded += LATIN_LOOKALIKES[ch] ?? ch;
   return folded.replace(/[\u0130\u0131]/g, "i").toLowerCase().trim().split(/\s+/)[0] ?? "";
 }
 
