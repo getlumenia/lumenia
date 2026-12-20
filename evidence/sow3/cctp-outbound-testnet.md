@@ -315,6 +315,47 @@ forwarding, which costs the recipient about $0.05 and the sponsor nothing. $0.30
 relayer 6 s later in `0xb0e6b6b20a0e6e4620c57f2c9ed6875f89b9ebe2b0212502eac29e1de51abe7e`: fee
 0.052298, received 0.247702 USDC.
 
+### Run 7: a burn relayed under the KMS signer
+
+Recorded 2026-12-20 at 11:08 UTC, the morning after the testnet Worker began to sign with AWS KMS
+(`kms-cutover-testnet.md`). Two rows of the Base mint review waited for this: BM-17 and BM-20
+(`security/REMEDIATION_LOG.md`, section 7) concern how the Worker names its own signer when that
+signer is a KMS key, and could only be shown live once one signed.
+
+`pnpm -C apps/sponsor cctp-proof --network testnet --amount 0.5`, from a practice account
+(`GBKHBB22LFYL4ZICZB6WN6AYTKBLT3SKX6UYQVPTOPUME244QGE7HBMB`, 146.1193380 USDC before) to a Base
+Sepolia address made for this run and used for nothing else
+(`0x8b407037B89B9109dE8856B2c451B73202D97899`), through the deployed testnet Worker (`a1cc253a`,
+tag `bad969d`, `/health` signer `kind: kms`). The tool chose Circle's forwarding, with a max fee of
+0.052439 USDC. Its own polling then stopped on a dropped connection ("fetch failed") after the burn
+was on the ledger, so it wrote nothing; the record below is read afterwards from the same sources the
+tool reads.
+
+| Step | Where | Result |
+|---|---|---|
+| approve | Stellar testnet `48ff1468f79678c6bcb3cbdc92dca43632f1a716acba78a9c60acc232cc18b3a`, ledger 6,348,253, 11:08:41 | success; a fee bump paid by the sponsor account |
+| burn | Stellar testnet `9c7fdd619ef74030f355ef7c7e0c84c660c247b08aec0044ccb9baed0e7ffa18`, ledger 6,348,254, 11:08:46 | success; 0.5000000 USDC transferred and burned; fee 14,721 stroops paid by the sponsor account |
+| Circle's record | Iris sandbox, [iris-testnet-9c7fdd61.json](iris-testnet-9c7fdd61.json) | `status: complete`, domain 27 to 6, amount 500000, `maxFee` 52439, `feeExecuted` 52439, `forwardState: COMPLETE` |
+| mint | Base Sepolia `0x1772a2d77ccc02349e13f853de9239ab93d1b60efaa6c380ca4092620710d693`, block 74,215,311, 11:08:51 | status 1; 0.447561 USDC to the recipient, 0.052439 to Circle's fee recipient; submitted by Circle's relayer |
+| the Worker's status route | `GET /cctp-burn/status?hash=9c7fdd61...` on the deployed testnet Worker | `state: minted`, steps burned, attested and minted all true, `forwarded: true`, `received: 0.447561` |
+
+Burn to mint: 5 s (ledger close 11:08:46, Base block 11:08:51). Balances: the practice account
+146.1193380 USDC before, 145.6193380 after; the Base Sepolia address 0 before (made for this run),
+0.447561 after.
+
+**Who signed.** Both fee bumps were checked against the ledger's envelopes with the SDK: the fee
+source is the testnet sponsor account `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL`, and
+the one outer signature of each verifies with the KMS key
+`GB5I7PPVKV5AXFNPJCOH4P2WWG3UGJJBEEHMLCCH2KOPTQX7NXDJVOXI` (hint `ff6dc69a`). The inner burn is
+signed by the practice account alone. The sponsor account still lists its old key beside the KMS key
+(weight 1 each, thresholds 1/1/1) until the cutover's finish step.
+
+**What it shows.** The outbound relay signs its fee bumps with the KMS key, and the status route
+reports a burn relayed that way through to Circle's mint. It does not test BM-17 or BM-20: the
+Worker's own mint, where those two rows check whose signature a burn's fee bump carries, returns at
+once for a burn that Circle forwards (`withWorkerMint` in `apps/sponsor/src/lib/cctp-base-mint.ts`,
+`status.forwarded !== false`). They need a plain burn that the Worker mints itself.
+
 ## What this shows
 
 - **The Forwarding Service accepts a Stellar-source burn to Base on testnet.** The docs list Base as a forwarding destination but say nothing about Stellar as a forwarding source. In both runs Circle's own relayer submitted the mint, from an address that is not ours. Iris named that transaction both as `forwardTxHash` and as `destinationMintTxHash`.
@@ -331,4 +372,4 @@ relayer 6 s later in `0xb0e6b6b20a0e6e4620c57f2c9ed6875f89b9ebe2b0212502eac29e1d
 - **Known limits of that mint**, in `security/REMEDIATION_LOG.md`: a final record is never re-opened (BM-11), and a transaction stuck under a risen base fee is not replaced (BM-18, where the row says why that is left). In the Worker of these runs two nodes that disagree can also leave a mined mint out of the day's count; that is closed on the branch that follows pull request #72 and not deployed yet (BM-19).
 - **The claim screen on the deployed site.** Run 4 used a local production build and a local Worker; run 5 the same local build against the deployed Worker. getlumenia.com itself does not carry the screen until the web is pushed. After the push the same spec runs with no overrides: `pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts`.
 - **A real phone.** The recordings are headless Chrome at a phone's size. No handset and no in-app webview was used.
-- **Timing is nineteen samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, and 9 and 6 s through the deployed Worker. Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser, and 6, 7 and 7 s after a closed tab; left to the 15-minute run, 5 minutes and 26 minutes. It is not a distribution.
+- **Timing is twenty samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, 9 and 6 s through the deployed Worker, and 5 s under the KMS signer (run 7). Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser, and 6, 7 and 7 s after a closed tab; left to the 15-minute run, 5 minutes and 26 minutes. It is not a distribution.
