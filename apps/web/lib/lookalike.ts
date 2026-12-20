@@ -27,6 +27,7 @@
  * Pure: no window, no storage, no network. The callers bring what the device knows
  * (lib/contacts.ts `knownAddresses`).
  */
+import { copy } from "./copy";
 import { baseAccountOf } from "./strkey";
 
 /** An account this device has a reason to trust. */
@@ -51,7 +52,11 @@ export type Standing =
   /** Nothing on this device says anything about it. */
   | { kind: "new" };
 
-/** One in a million for two unrelated accounts. The imitations measured on mainnet score 27 to 32. */
+/**
+ * The line, in bits. Two unrelated accounts cross it about once in 500,000 pairs (2^-19: the last
+ * four characters alone are 2^-20, and the other shapes over the line add as much again; the
+ * selftest sums them). The imitations measured on mainnet score 27 to 32.
+ */
 export const LOOKALIKE_BITS = 20;
 
 /** How many characters two addresses share at the start and at the end. */
@@ -167,4 +172,34 @@ export function namesakes(name: string, address: string, known: readonly KnownAd
   return known.filter(
     (k) => k.kind === "paid" && baseOf(k.address) !== base && k.name !== undefined && nameKey(k.name) === key,
   );
+}
+
+/* ------------------------------------ what the screens say ------------------------------------ */
+
+/** Of which account on record a standing speaks, in the words of lib/copy.ts. */
+export function ofKnown(known: KnownAddress, firstName: (name: string) => string): string {
+  if (known.kind === "own") return copy.lookalike.ofOwn;
+  if (known.kind === "saved") return copy.lookalike.ofSaved;
+  return copy.lookalike.ofPaid(firstName(known.name ?? ""));
+}
+
+/**
+ * What /send and /r draw instead of a pay button: a title, then its lines. `payName`: the person a
+ * money link can still pay, which needs no account address and so cannot be pointed at a copy.
+ */
+export function refusalWords(
+  standing: Extract<Standing, { kind: "lookalike" }>,
+  firstName: (name: string) => string,
+  payName?: string,
+): { title: string; lines: string[] } {
+  const lines = [copy.lookalike.body(ofKnown(standing.known, firstName))];
+  if (payName) lines.push(copy.lookalike.payByLink(payName));
+  return { title: copy.lookalike.title, lines };
+}
+
+/** What /send-out says instead of opening its review, or null when the address may go on to the ledger's checks. */
+export function destinationRefusal(standing: Standing): string | null {
+  if (standing.kind === "own") return copy.lookalike.ownAccount;
+  if (standing.kind === "lookalike") return `${copy.lookalike.body(ofKnown(standing.known, (name) => name))} ${copy.lookalike.copyAgain}`;
+  return null;
 }

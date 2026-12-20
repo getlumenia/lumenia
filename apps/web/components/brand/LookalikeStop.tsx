@@ -1,37 +1,46 @@
 /**
- * LookalikeStop: what a screen shows instead of a pay button when the account it was asked to pay
- * is not one this phone knows but was built to pass for one (lib/lookalike.ts). A refusal with its
- * reason, not a warning to tap through. Server-safe (no client JS).
+ * LookalikeStop: what /send and /r show instead of a pay button when the account they were asked to
+ * pay is not one this phone knows but was built to pass for one (lib/lookalike.ts). A refusal with
+ * its reason and a way forward, never a warning to tap through, and never a "pay anyway": the words
+ * come from refusalWords, and the way forward is a money link, which needs no account address and
+ * so cannot be pointed at a copy. Rendered by client screens only (it takes a click handler).
  */
 import Link from "next/link";
 import { copy } from "@/lib/copy";
-import type { Standing } from "@/lib/lookalike";
-
-/** Of which known account it is a copy, in the words of lib/copy.ts. */
-export function lookalikeOf(standing: Extract<Standing, { kind: "lookalike" }>, firstName: (name: string) => string): string {
-  const known = standing.known;
-  if (known.kind === "own") return copy.lookalike.ofOwn;
-  if (known.kind === "saved") return copy.lookalike.ofSaved;
-  return copy.lookalike.ofPaid(firstName(known.name ?? ""));
-}
+import { refusalWords, type Standing } from "@/lib/lookalike";
 
 export function LookalikeStop({
   standing,
   firstName,
+  pay,
 }: {
   standing: Extract<Standing, { kind: "lookalike" }>;
   /** How the calling screen shortens a name, so the same person reads the same on it. */
   firstName: (name: string) => string;
+  /** The person a money link can still pay, and how the screen starts one: a place to go, or a step on the same screen. */
+  pay?: { name: string; href: string } | { name: string; onClick: () => void };
 }) {
-  const known = standing.known;
+  const words = refusalWords(standing, firstName, pay?.name);
+  const quiet = "text-sm font-semibold text-money underline-offset-2 hover:underline";
   return (
     <div className="flex flex-col gap-3 py-8 text-center" data-testid="lookalike-stop">
-      <h1 className="text-xl font-bold text-ink">{copy.lookalike.title}</h1>
-      <p className="text-ink-soft">{copy.lookalike.body(lookalikeOf(standing, firstName))}</p>
-      {known.kind === "paid" && known.name && (
-        <p className="text-ink-soft">{copy.lookalike.askAgain(firstName(known.name))}</p>
-      )}
-      <Link href="/home" className="text-sm font-semibold text-money underline-offset-2 hover:underline">
+      <h1 className="text-xl font-bold text-ink">{words.title}</h1>
+      {words.lines.map((line) => (
+        <p key={line} className="text-ink-soft">
+          {line}
+        </p>
+      ))}
+      {pay &&
+        ("href" in pay ? (
+          <Link href={pay.href} className={quiet}>
+            {copy.lookalike.payByLinkCta}
+          </Link>
+        ) : (
+          <button type="button" onClick={pay.onClick} className={quiet}>
+            {copy.lookalike.payByLinkCta}
+          </button>
+        ))}
+      <Link href="/home" className="text-sm text-ink-soft underline-offset-2 hover:underline">
         Back to my money
       </Link>
     </div>

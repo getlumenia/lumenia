@@ -150,20 +150,23 @@ export const copy = {
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
-    /* WHERE A DIRECT PAY GOES, said from this phone's own records (lib/lookalike.ts). The line used
-       to name the account by its last four characters, and four characters at each end of an
-       account are free to imitate (measured on mainnet, 2026-12-20). What cannot be imitated is the
-       account itself, so the line now says whether this phone has paid that very account before. */
-    directKnown: (name: string) => `Goes straight to ${name}'s account, the same one you paid before.`,
+    /* WHERE A DIRECT PAY GOES, said from this phone's own records (lib/lookalike.ts).
+       The line used to name the account by its last four characters, and four characters at each
+       end of an account are free to imitate (measured on mainnet, 2026-12-20). What cannot be
+       imitated is the account itself, so the line says whether this phone has paid that very
+       account before. "This phone", because nothing else stands behind it: another browser, or the
+       same account restored, has no record to read. And a new account is "the account in this
+       request", never "{name}'s": the name is whatever the link's writer typed. */
+    directKnown: (name: string) => `Goes straight to the same account this phone paid before as ${name}.`,
     // Red, not grey: the account is known, the name is not the one it was paid under (a request can borrow any name).
     directKnownAs: (was: string, name: string) =>
       `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
     directOwn: "Goes straight to another account of yours on this phone.",
     directSaved: "Goes straight to the address this phone sent money out to before.",
     directNew: (name: string, short: string) =>
-      `Goes straight to ${name}'s account (${short}). You have not paid this account before. If you were not expecting this, check with ${name} first.`,
+      `Goes straight to the account in this request (${short}). This phone has not paid it before. If you were not expecting this, check with ${name} first.`,
     directNamesake: (name: string) =>
-      `You paid someone called ${name} before, at a different account. Check with ${name} before you pay this one.`,
+      `This phone paid someone called ${name} before, at a different account. Check with ${name} before you pay this one.`,
     paidDirectTitle: "Paid, and on its way",
     // A direct pay is found again from the account itself (the ledger lists it), so unlike a link
     // it can be taken back from any device that holds the account.
@@ -236,20 +239,24 @@ export const copy = {
   /**
    * AN ACCOUNT BUILT TO PASS FOR ONE THIS PHONE KNOWS (lib/lookalike.ts). Said the same way wherever
    * money is about to leave: paying a request, paying a person again, sending out to an exchange.
-   * It is a refusal, not a warning to tap through: by accident two accounts share their ends once in
-   * a million, and on purpose it costs nothing.
+   * It is a refusal, not a warning to tap through: by accident two accounts share their ends about
+   * once in 500,000 pairs, and on purpose it costs nothing. Every refusal says what is wrong, why,
+   * and a way forward a copy cannot use: a money link needs no account address, and an exchange's
+   * own deposit page is where its address comes from.
    */
   lookalike: {
     title: "This account only looks like one you know",
-    ofPaid: (was: string) => `the account you paid before as ${was}`,
+    ofPaid: (was: string) => `the account this phone paid before as ${was}`,
     ofOwn: "your own account",
-    ofSaved: "the address you sent money out to before",
+    ofSaved: "the address this phone sent money out to before",
     body: (of: string) =>
-      `It starts and ends like ${of}, but it is a different account. Copying the first and last characters of a real account is a known way to steal money, so Lumenia will not send to this one.`,
-    askAgain: (name: string) => `If ${name} really has a new account, ask them to send you a new request.`,
+      `It starts and ends like ${of}, but it is a different account. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
+    payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
+    payByLinkCta: "Pay with a money link",
     copyAgain: "Copy the address again from the exchange's own deposit page.",
     ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
-    listed: "This account starts and ends like an older one in this list, but it is a different account. It may be a copy made to take your money.",
+    // /contacts, on a row that lost its "Pay again".
+    listed: (of: string) => `This account starts and ends like ${of}, but it is a different account. It may be a copy made to take your money.`,
     sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
   },
   cashOut: {

@@ -910,6 +910,20 @@ export default function SendPage() {
     }
   }
 
+  /**
+   * The way forward from a refused account: the same request, paid with a money link instead of to
+   * an account. A link needs no account address, so the copy in the request has nothing to take; the
+   * person shares the link with whoever they meant to pay. The account leaves the address bar too,
+   * or a reload would bring the refusal back.
+   */
+  function payByLinkInstead(r: RequestCtx) {
+    const q = new URLSearchParams(window.location.search);
+    q.delete("to");
+    const rest = q.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+    setRequest({ ...r, to: undefined });
+  }
+
   /** The person's explicit choice to start a new send while the open one is undecided; lifted for this visit only. */
   function startAnyway() {
     anyway.current = true;
@@ -1062,7 +1076,9 @@ export default function SendPage() {
 
   // Where a direct pay goes, by what this phone knows of that account and not by what the link says.
   const standing = request?.to && known ? standingOf(request.to, known) : null;
-  if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} />;
+  if (request && standing?.kind === "lookalike") {
+    return <LookalikeStop standing={standing} firstName={shortName} pay={{ name: shortName(request.name), onClick: () => payByLinkInstead(request) }} />;
+  }
   /* Said in red: an account this phone paid under another name (a request can borrow any name), and
      another account this phone paid under the request's name, whether this account is new or known. */
   const otherName = standing?.kind === "known" && standing.known.kind === "paid" && nameKey(standing.known.name ?? "") !== nameKey(request?.name ?? "");

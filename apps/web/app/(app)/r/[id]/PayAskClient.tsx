@@ -68,7 +68,9 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   /* An account built to pass for one this phone knows is refused here, before the pay button, and
      again on /send (lib/lookalike.ts). Read from this phone's storage, never from the link. */
   const standing = account && ask.to ? standingOf(ask.to, knownAddresses(accounts)) : null;
-  if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} />;
+  // The way forward is the same request paid with a money link, which needs no account address: /send without `to`.
+  const byLink = `/send?${new URLSearchParams({ a: ask.amount, req: ask.nonce, reqName: ask.name }).toString()}`;
+  if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} pay={{ name: shortName(ask.name), href: byLink }} />;
 
   function pay() {
     const q = new URLSearchParams({ a: ask!.amount, req: ask!.nonce, reqName: ask!.name });

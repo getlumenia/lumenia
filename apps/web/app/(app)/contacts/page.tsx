@@ -9,12 +9,17 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
-import { nameKey, standingOf } from "../../../lib/lookalike";
+import { nameKey, ofKnown, standingOf } from "../../../lib/lookalike";
 import { shortAddress } from "../../../lib/account-label";
 import { copy } from "../../../lib/copy";
 import { formatUsd } from "../../../lib/money";
 import { PersonChip } from "../../../components/brand/PersonChip";
 import { MoneyCard } from "../../../components/brand/MoneyCard";
+
+/** A name as PersonChip shows it: its first word. */
+function firstWord(name: string): string {
+  return name.trim().split(/\s+/)[0] ?? name;
+}
 
 export default function ContactsPage() {
   const { status, account, accounts } = useWallet();
@@ -57,7 +62,8 @@ export default function ContactsPage() {
 
       <div className="flex flex-col gap-3">
         {contacts.map((c) => {
-          const copied = standingOf(c.address, known).kind === "lookalike";
+          const standing = standingOf(c.address, known);
+          const copied = standing.kind === "lookalike";
           const shared = (timesShown.get(nameKey(c.name)) ?? 0) > 1;
           return (
             <MoneyCard key={c.address} className="flex flex-col gap-3 p-4">
@@ -68,9 +74,11 @@ export default function ContactsPage() {
                   {c.count > 1 ? ` · ${c.count}×` : ""}
                 </p>
               </div>
-              {copied && (
+              {/* Which account it copies, said from the standing: one of this phone's own accounts is
+                  never a row in this list, so "an older one in this list" could be false. */}
+              {standing.kind === "lookalike" && (
                 <p className="text-sm text-danger" data-testid="contact-lookalike">
-                  {copy.lookalike.listed}
+                  {copy.lookalike.listed(ofKnown(standing.known, firstWord))}
                 </p>
               )}
               {!copied && shared && (

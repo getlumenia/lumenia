@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import { Account, MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 import { firstUseOf, knownAddresses, loadContacts, SAVED_DESTINATION_KEY } from "./contacts";
 import { copy } from "./copy";
-import { coincidenceBits, LOOKALIKE_BITS, nameKey, namesakes, resembles, sharedEnds, standingOf, type KnownAddress } from "./lookalike";
+import { coincidenceBits, destinationRefusal, LOOKALIKE_BITS, nameKey, namesakes, refusalWords, resembles, sharedEnds, standingOf, type KnownAddress } from "./lookalike";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
 import { baseAccountOf } from "./strkey";
@@ -95,7 +95,18 @@ function main() {
   ok("3 and 4, and 3 and 5, also seen that night: 27 and 32", coincidenceBits(3, 4) === 27 && coincidenceBits(3, 5) === 32);
   ok("2 and 3 is under the line", coincidenceBits(2, 3) === 17 && 17 < LOOKALIKE_BITS);
   ok("six leading characters alone are over it", coincidenceBits(6, 0) === 22);
-  ok("the line is one in a million", LOOKALIKE_BITS === 20);
+  {
+    // Two random G addresses: the first character always matches, the second 1 time in 4, every later
+    // one 1 in 32, from either end. Summed over every shape the scoring puts over the line.
+    const leadAtLeast = (k: number) => (k <= 1 ? 1 : 0.25 * 32 ** -(k - 2));
+    const tailAtLeast = (k: number) => 32 ** -k;
+    let chance = 0;
+    for (let lead = 1; lead <= 30; lead++)
+      for (let tail = 0; tail <= 30; tail++)
+        if (coincidenceBits(lead, tail) >= LOOKALIKE_BITS)
+          chance += (leadAtLeast(lead) - leadAtLeast(lead + 1)) * (tailAtLeast(tail) - tailAtLeast(tail + 1));
+    ok(`two unrelated accounts cross the line about once in 500,000 pairs (1 in ${Math.round(1 / chance)})`, 1 / chance > 450_000 && 1 / chance < 600_000, 1 / chance);
+  }
 
   console.log("\n== is one a lookalike of the other ==");
   ok("the payer's copy is, both ways round", resembles(PAYER, PAYER_COPY) && resembles(PAYER_COPY, PAYER));
@@ -248,6 +259,32 @@ function main() {
   ok("  ...a record from before first use was kept keeps the date it has", firstUseOf({ address: E1, at: "2026-12-10T10:00:00.000Z" }, E1, now) === "2026-12-10T10:00:00.000Z");
   ok("  ...another account starts again, and so does a first save", firstUseOf(kept, PAYER, now) === now && firstUseOf(null, PAYER, now) === now);
 
+  console.log("\n== what the screens say ==");
+  const first = (name: string) => (name.trim().split(/\s+/)[0] ?? name).slice(0, 12);
+  const refusal = standingOf(PAYER_COPY, [paid(PAYER, "Ayse Yilmaz")]);
+  const refused = refusal.kind === "lookalike" ? refusalWords(refusal, first, "Ayse") : null;
+  ok(
+    "the refusal says what is wrong and why, from this phone's records",
+    refused?.title === "This account only looks like one you know" &&
+      refused.lines[0] === "It starts and ends like the account this phone paid before as Ayse, but it is a different account. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.",
+    JSON.stringify(refused),
+  );
+  ok("  ...and a way forward a copy cannot use: a money link", refused?.lines.at(-1) === "You can still pay Ayse with a money link: a link needs no account address.");
+  ok("  ...never 'ask them for a new request', which names the same account again", !JSON.stringify(refused).includes("new request"));
+  ok("/send-out, one of its own accounts: paste the exchange's address", destinationRefusal(standingOf(TEST_A, [own(TEST_A)])) === copy.lookalike.ownAccount);
+  ok(
+    "/send-out, a copy of the saved address: refused, and told where the real one comes from",
+    destinationRefusal(standingOf(PAYER_COPY, [own(TEST_A), saved(PAYER)])) === `${copy.lookalike.body(copy.lookalike.ofSaved)} ${copy.lookalike.copyAgain}`,
+  );
+  ok(
+    "/send, an account this phone never paid: the account in the request, never the person's",
+    copy.pay.directNew("Mehmet", "GBLBAK...PDYZZ2") ===
+      "Goes straight to the account in this request (GBLBAK...PDYZZ2). This phone has not paid it before. If you were not expecting this, check with Mehmet first.",
+  );
+  ok("/send, the same account paid before: said from this phone's records", copy.pay.directKnown("Ayse") === "Goes straight to the same account this phone paid before as Ayse.");
+  ok("/send, another account under this name: this phone paid it", copy.pay.directNamesake("Ayse").startsWith("This phone paid someone called Ayse before, at a different account."));
+  ok("/contacts, a row that copies this phone's own account says so, not 'an older one in this list'", copy.lookalike.listed(copy.lookalike.ofOwn).startsWith("This account starts and ends like your own account,"));
+
   console.log("\n== the screens ask ==");
   const app = join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(app)");
   const send = readFileSync(join(app, "send", "page.tsx"), "utf8");
@@ -267,6 +304,9 @@ function main() {
   ok("/send-out asks at the review and again at the send", (out.match(/refusedDestination\(destination\.address\)/g) ?? []).length === 2 && before(out, "refusedDestination(destination.address)", "await checkDestination("));
   ok("  ...and the second ask comes before the send is signed", out.lastIndexOf("refusedDestination(destination.address)") < out.indexOf("await sendOut("));
   ok("/contacts gives a copied row no pay button", before(list, "{!copied && (", "Pay again"));
+  ok("  ...and says which account it copies", list.includes("copy.lookalike.listed(ofKnown(standing.known, firstWord))"));
+  ok("/send and /r offer the money link as the way forward", send.includes("pay={{ name: shortName(request.name), onClick: () => payByLinkInstead(request) }}") && ask.includes("pay={{ name: shortName(ask.name), href: byLink }}"));
+  ok("/send-out says it through destinationRefusal", out.includes("return destinationRefusal(standingOf(address, knownAddresses(accounts)));"));
   ok(
     "/send: a known account asked for under another name gets the red line, saying both names",
     copy.pay.directKnownAs("Bob", "Alice") === "This phone paid this account before as Bob, not as Alice. Check with Alice first." &&

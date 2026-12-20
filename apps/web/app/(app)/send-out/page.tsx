@@ -47,7 +47,7 @@ import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
 import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY } from "../../../lib/contacts";
-import { standingOf } from "../../../lib/lookalike";
+import { destinationRefusal, standingOf } from "../../../lib/lookalike";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
@@ -228,16 +228,7 @@ export default function SendOutPage() {
    * review and again at the send.
    */
   function refusedDestination(address: string): string | null {
-    const standing = standingOf(address, knownAddresses(accounts));
-    if (standing.kind === "own") return copy.lookalike.ownAccount;
-    if (standing.kind !== "lookalike") return null;
-    const of =
-      standing.known.kind === "own"
-        ? copy.lookalike.ofOwn
-        : standing.known.kind === "saved"
-          ? copy.lookalike.ofSaved
-          : copy.lookalike.ofPaid(standing.known.name ?? "");
-    return `${copy.lookalike.body(of)} ${copy.lookalike.copyAgain}`;
+    return destinationRefusal(standingOf(address, knownAddresses(accounts)));
   }
 
   function useSaved() {
