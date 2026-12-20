@@ -29,15 +29,16 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
   what they found is closed in it too ([REMEDIATION_LOG.md](../../security/REMEDIATION_LOG.md), PK-38 to
   PK-78). It ran against testnet from the author's machine first, and on the deployed Worker since
   ([follow-up-rehearsal.md](follow-up-rehearsal.md)).
-- **The mainnet Worker runs the hardened build** since 2026-12-15, 19:42:07 UTC (`46afaf4`; since 2026-12-19, 23:55:15
-  UTC, `329e6cb`, `main` with the mainnet re-pin, [deploy-check.md](deploy-check.md)), and with it every fix
-  made in the Worker between 2026-10-10 and that deploy. Among them are the repairs of the two faults that were still open
+- **The mainnet Worker runs the hardened build** since 2026-12-15, 19:42:07 UTC (`46afaf4` until 2026-12-19), and with
+  it every fix made in the Worker between 2026-10-10 and that deploy. Among them are the repairs of the two faults that were still open
   there ([incident-2026-12-14-cancelled-request.md](incident-2026-12-14-cancelled-request.md)). Right before
   the deploy, at 19:41:49, the new watchdog was run once more against mainnet, read-only: nothing to page,
   no halt ([mainnet-worker-preflight.md](mainnet-worker-preflight.md)). Its first full run on the deployed
   Worker, at 19:45:17, paged nothing and halted nothing ([deploy-check.md](deploy-check.md)). No claim is
-  shown there yet: the ten-cent link is a row of D1. The testnet Worker had newer code from that evening (`main`
-  of 2026-12-15 22:29 UTC, and its own 0.4.0 pin from 2026-12-18), and runs `bad969d` since 2026-12-20.
+  shown there yet: the ten-cent link is a row of D1. Since 2026-12-19, 23:55:15 UTC the mainnet Worker runs
+  `329e6cb`, `main` with the mainnet re-pin ([deploy-check.md](deploy-check.md)). The testnet Worker had newer
+  code from the evening of 2026-12-15 (`main` of 22:29 UTC, and its own 0.4.0 pin from 2026-12-18), and runs
+  `bad969d` since 2026-12-20.
 - **What mainnet still lacks.** Its escrow runs LumenDrop 0.3.0 since 2026-12-19, so every change now waits
   seven days in public there too; 0.4.0 is proposed and can be installed from 2026-12-26 23:52:30 UTC. Until
   then mainnet has no limits in the contract and no return: a link nobody opens does not go home by itself
