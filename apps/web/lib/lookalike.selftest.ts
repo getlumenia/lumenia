@@ -1,0 +1,182 @@
+/**
+ * Lookalike self-test: the check between a request link and a payment to an account built to pass
+ * for one the person knows (lib/lookalike.ts), and its use on /send, /r, /contacts and /send-out.
+ *
+ * THE PAIRS BELOW ARE REAL. On 2026-12-20 this project paid for two test accounts on mainnet, and
+ * ten seconds after each transfer a stranger sent 0.0001 XLM from an address with the same first
+ * four and last four characters as the real counterparty:
+ *
+ *   02:41:47 UTC  the payer opens test account A        (tx 36ca62cd)
+ *   02:41:57 UTC  A receives dust from the payer's copy (tx ef8aae5d)
+ *   02:41:57 UTC  the payer receives dust from A's copy (tx afffaaf8)
+ *   02:42:07 UTC  the payer receives dust from B's copy (tx d2f02160)
+ *
+ * Invariants covered:
+ *   - the measured pairs, and the shapes also seen that night (3+4, 3+5), are lookalikes
+ *   - the last four characters alone, which the direct pay used to show, are one too
+ *   - no two of the project's own public addresses are mistaken for each other
+ *   - the SAME account is never a lookalike of itself: paid before means known
+ *   - an imitation that was paid once is still an imitation, and the older account stays known
+ *   - what is known comes from this device's storage (confirmed payments only), never from a link
+ *   - every screen that pays an address asks, and asks again at the moment of paying
+ *
+ * RUN: pnpm --filter @lumenia/web exec tsx lib/lookalike.selftest.ts   (offline, no keys, no network)
+ */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { knownAddresses, loadContacts } from "./contacts";
+import { coincidenceBits, LOOKALIKE_BITS, namesakes, resembles, sharedEnds, shownName, standingOf, type KnownAddress } from "./lookalike";
+import { netKey } from "./scoped-store";
+
+let passed = 0;
+let failed = 0;
+function ok(label: string, cond: boolean, detail: unknown = "") {
+  if (cond) passed++;
+  else failed++;
+  console.log(`  ${cond ? "✔" : "✗"} ${label}${cond ? "" : `  (${String(detail)})`}`);
+}
+
+const store = new Map<string, string>();
+const localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, String(v)),
+  removeItem: (k: string) => void store.delete(k),
+};
+Object.assign(globalThis, { window: Object.assign(new EventTarget(), { localStorage }), localStorage });
+
+// Measured on mainnet, 2026-12-20: the real account, then the one made to pass for it.
+const PAYER = "GD6OJOFSUTMLMUK6VUHWETXIPGDMB2H7V6T5GKU34UZTZ3TDWU7JJ2VH";
+const PAYER_COPY = "GD6OS6WMBPPR3QOHZWKCRXC6RQEMUKLNRWG7T5HPCFRM3SQQ7K3WJ2VH";
+const TEST_A = "GBIGJN27HJ5XMEV7LHJNP7STCFTD7MGDY7W5HUYGKHZAKLQMIQ2XGKWD";
+const TEST_A_COPY = "GBIGATDERQNYCCGL3EK5E3HQ5HLZMORJVU3KZXAORJIZFLA6LN5MGKWD";
+const TEST_B = "GCRTRFYNOOXTME474YE62ICJMWKP3KR6EPXGTL5ITBTMMVDH735UGTGP";
+const TEST_B_COPY = "GCRT7TWOT4K42V32BRPNWBXN4AY4KPDJLJTCIWIXGBYUZNX2LVKYGTGP";
+// The project's other public mainnet addresses (apps/sponsor/wrangler.toml): unrelated to each other.
+const SPONSOR = "GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2";
+const ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+const OWNER = "GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2";
+const SIGNER_B = "GCHWNXKQN5OH4WOOCO6POKKNC4YCHPDFZIKBBO3GL3V457ITWMHSFFUE";
+const SIGNER_C = "GDIZE6XJ36EDO4G2G674DCHMNRQLHOQN3JH7EZDBIQENOJABPSYL44EQ";
+const REAL = [PAYER, TEST_A, TEST_B, SPONSOR, ISSUER, OWNER, SIGNER_B, SIGNER_C];
+
+/** `like` with the first `lead` and the last `tail` characters of `of`. The module reads characters, not checksums. */
+const made = (of: string, like: string, lead: number, tail: number) => of.slice(0, lead) + like.slice(lead, 56 - tail) + of.slice(56 - tail);
+
+const own = (address: string): KnownAddress => ({ address, kind: "own" });
+const paid = (address: string, name: string, since?: string): KnownAddress => ({ address, kind: "paid", name, ...(since ? { since } : {}) });
+
+function main() {
+  console.log("\n== how much two addresses share ==");
+  const p = sharedEnds(PAYER, PAYER_COPY);
+  ok("the payer and its copy share 4 characters at each end", p.lead === 4 && p.tail === 4, JSON.stringify(p));
+  const a = sharedEnds(TEST_A, TEST_A_COPY);
+  ok("test account A and its copy share 4 and 4", a.lead === 4 && a.tail === 4, JSON.stringify(a));
+  const b = sharedEnds(TEST_B, TEST_B_COPY);
+  ok("test account B and its copy share 4 and 4", b.lead === 4 && b.tail === 4, JSON.stringify(b));
+  const u = sharedEnds(SPONSOR, ISSUER);
+  ok("two unrelated accounts share the G and nothing else", u.lead === 1 && u.tail === 0, JSON.stringify(u));
+  const same = sharedEnds(PAYER, PAYER);
+  ok("an address against itself is counted once, from the start", same.lead === 56 && same.tail === 0, JSON.stringify(same));
+  ok("addresses of two lengths are measured without a throw", sharedEnds(PAYER, `M${"A".repeat(68)}`).lead === 0);
+
+  console.log("\n== how unlikely that is by accident ==");
+  ok("the G alone is worth nothing", coincidenceBits(1, 0) === 0);
+  ok("the second character has four values: 2 bits", coincidenceBits(2, 0) === 2);
+  ok("four leading characters: 12 bits", coincidenceBits(4, 0) === 12);
+  ok("the last four alone, the old 'ending XXXX' line: 20 bits", coincidenceBits(1, 4) === 20);
+  ok("4 and 4, as measured: 32 bits", coincidenceBits(4, 4) === 32);
+  ok("3 and 4, and 3 and 5, also seen that night: 27 and 32", coincidenceBits(3, 4) === 27 && coincidenceBits(3, 5) === 32);
+  ok("2 and 3 is under the line", coincidenceBits(2, 3) === 17 && 17 < LOOKALIKE_BITS);
+  ok("six leading characters alone are over it", coincidenceBits(6, 0) === 22);
+  ok("the line is one in a million", LOOKALIKE_BITS === 20);
+
+  console.log("\n== is one a lookalike of the other ==");
+  ok("the payer's copy is, both ways round", resembles(PAYER, PAYER_COPY) && resembles(PAYER_COPY, PAYER));
+  ok("test account A's copy is", resembles(TEST_A, TEST_A_COPY));
+  ok("test account B's copy is", resembles(TEST_B, TEST_B_COPY));
+  ok("an account is not a lookalike of itself", !resembles(PAYER, PAYER));
+  let clash = "";
+  for (const x of REAL) for (const y of REAL) if (x !== y && resembles(x, y)) clash = `${x} ${y}`;
+  ok("no two of the project's own addresses are taken for each other", clash === "", clash);
+  ok("the last four characters alone are enough", resembles(PAYER, made(PAYER, SPONSOR, 1, 4)));
+  ok("so are three at each end", resembles(PAYER, made(PAYER, OWNER, 3, 3)));
+  ok("two and three are not", !resembles(TEST_B, made(TEST_B, SIGNER_B, 2, 3)));
+  ok("a plain address and a longer one are never compared", !resembles(PAYER, `${PAYER}${"A".repeat(13)}`));
+  ok("something shorter than an address is not an address", !resembles("GABC", "GABD"));
+
+  console.log("\n== what the device knows about an account it is asked to pay ==");
+  ok("nothing known: new", standingOf(TEST_A, []).kind === "new");
+  ok("its own account: own", standingOf(TEST_A, [own(TEST_A)]).kind === "own");
+  const k = standingOf(PAYER, [own(TEST_A), paid(PAYER, "Ayse", "2026-12-01T10:00:00.000Z")]);
+  ok("an account it paid: known, with the name it was paid under", k.kind === "known" && k.known.name === "Ayse");
+  const l = standingOf(PAYER_COPY, [own(TEST_A), paid(PAYER, "Ayse", "2026-12-01T10:00:00.000Z")]);
+  ok("the copy of an account it paid: a lookalike of that account", l.kind === "lookalike" && l.known.address === PAYER && l.lead === 4 && l.tail === 4);
+  const o = standingOf(TEST_A_COPY, [own(TEST_A)]);
+  ok("the copy of its own account: a lookalike of its own", o.kind === "lookalike" && o.known.kind === "own");
+  const s = standingOf(TEST_B_COPY, [{ address: TEST_B, kind: "saved", since: "2026-12-01T10:00:00.000Z" }]);
+  ok("the copy of the address it sent out to: a lookalike of that", s.kind === "lookalike" && s.known.kind === "saved");
+  ok("an unrelated account: new", standingOf(SPONSOR, [own(TEST_A), paid(PAYER, "Ayse")]).kind === "new");
+  const two = standingOf(PAYER_COPY, [paid(made(PAYER_COPY, OWNER, 1, 4), "Tail only"), paid(PAYER, "Ayse")]);
+  ok("of two it could pass for, the closer one is named", two.kind === "lookalike" && two.known.address === PAYER);
+  const record = [paid(PAYER, "Ayse", "2026-12-01T10:00:00.000Z"), paid(PAYER_COPY, "Ayse", "2026-12-10T10:00:00.000Z")];
+  const again = standingOf(PAYER_COPY, record);
+  ok("a copy that was paid once is still a copy", again.kind === "lookalike" && again.known.address === PAYER);
+  ok("  ...and the older account stays known", standingOf(PAYER, record).kind === "known");
+  const undated = [paid(PAYER, "Ayse"), paid(PAYER_COPY, "Ayse")];
+  ok("with no dates nobody is called the copy", standingOf(PAYER, undated).kind === "known" && standingOf(PAYER_COPY, undated).kind === "known");
+  ok("an own account is always the older one", standingOf(TEST_A_COPY, [own(TEST_A), paid(TEST_A_COPY, "Me", "2026-01-01T00:00:00.000Z")]).kind === "lookalike");
+  ok("two of its own accounts are never set against each other", standingOf(PAYER_COPY, [own(PAYER), own(PAYER_COPY)]).kind === "own");
+
+  console.log("\n== one name, two accounts ==");
+  ok("a name is compared as the screens show it: the first word, any case", shownName("  Ayse Yilmaz ") === "ayse" && shownName("AYSE") === "ayse");
+  ok("the same first name at another account is found", namesakes("Ayse K.", SPONSOR, [paid(PAYER, "ayse yilmaz")]).length === 1);
+  ok("the same account is not its own namesake", namesakes("Ayse", PAYER, [paid(PAYER, "Ayse")]).length === 0);
+  ok("own accounts and another name never count", namesakes("Ayse", SPONSOR, [own(TEST_A), paid(PAYER, "Mehmet")]).length === 0);
+  ok("no name, no namesake", namesakes("   ", SPONSOR, [paid(PAYER, "")]).length === 0);
+
+  console.log("\n== what is known comes from this device's own payments ==");
+  const sent = (toAddress: string, toName: string, at: string, phase?: string) => ({ amount: "5.00", at, toName, toAddress, ...(phase ? { phase } : {}) });
+  store.set(
+    netKey("lumenia.sent"),
+    JSON.stringify({
+      one: sent(PAYER, "Ayse", "2026-12-05T10:00:00.000Z"),
+      two: sent(PAYER, "Ayse Y", "2026-12-01T10:00:00.000Z"),
+      three: sent(PAYER, "Ayse", "2026-12-09T10:00:00.000Z"),
+      undecided: sent(SPONSOR, "Mehmet", "2026-12-10T10:00:00.000Z", "submitted"),
+      link: { amount: "5.00", at: "2026-12-11T10:00:00.000Z" },
+    }),
+  );
+  const people = loadContacts();
+  ok("one row for an account paid three times", people.length === 1 && people[0]!.count === 3);
+  ok("  ...first paid on the earliest day, last on the latest", people[0]!.firstAt === "2026-12-01T10:00:00.000Z" && people[0]!.lastAt === "2026-12-09T10:00:00.000Z");
+  const known = knownAddresses([TEST_A]);
+  ok("its own accounts, then the people it paid, each with the first day", known.length === 2 && known[0]!.kind === "own" && known[1]!.kind === "paid" && known[1]!.since === "2026-12-01T10:00:00.000Z");
+  ok("a payment that was never confirmed makes nobody known", !known.some((x) => x.address === SPONSOR));
+  ok("a request that names Ayse's account: known", standingOf(PAYER, known).kind === "known");
+  ok("a request that names the copy of it: refused", standingOf(PAYER_COPY, known).kind === "lookalike");
+  ok("a request that names the copy of this device's own account: refused", standingOf(TEST_A_COPY, known).kind === "lookalike");
+  store.clear();
+  ok("with nothing stored the own accounts are still known", knownAddresses([TEST_A]).length === 1 && standingOf(TEST_A_COPY, knownAddresses([TEST_A])).kind === "lookalike");
+
+  console.log("\n== the screens ask ==");
+  const app = join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(app)");
+  const send = readFileSync(join(app, "send", "page.tsx"), "utf8");
+  const ask = readFileSync(join(app, "r", "[id]", "PayAskClient.tsx"), "utf8");
+  const out = readFileSync(join(app, "send-out", "page.tsx"), "utf8");
+  const list = readFileSync(join(app, "contacts", "page.tsx"), "utf8");
+  const before = (text: string, first: string, then: string) => text.indexOf(first) !== -1 && text.indexOf(first) < text.indexOf(then);
+  ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
+  ok("/send refuses a lookalike before it draws the form", before(send, "<LookalikeStop standing={standing}", '{paying ? `Pay ${request.name}` : "Send money"}'));
+  ok("/send asks again at the moment of paying, before anything is signed", before(send, "standingOf(directTo, knownAddresses(", "payToAddress("));
+  ok("/send holds its button until it knows", send.includes("known === null"));
+  ok("/r refuses before the pay button", before(ask, "<LookalikeStop standing={standing}", "copy.pay.payCta("));
+  ok("/send-out asks at the review and again at the send", (out.match(/refusedDestination\(destination\.address\)/g) ?? []).length === 2 && before(out, "refusedDestination(destination.address)", "await checkDestination("));
+  ok("  ...and the second ask comes before the send is signed", out.lastIndexOf("refusedDestination(destination.address)") < out.indexOf("await sendOut("));
+  ok("/contacts gives a copied row no pay button", before(list, "{!copied && (", "Pay again"));
+
+  console.log(`\n${failed === 0 ? "✅" : "❌"} LOOKALIKE SELF-TEST ${passed}/${passed + failed}`);
+  if (failed > 0) process.exit(1);
+}
+
+main();
