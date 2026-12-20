@@ -32,7 +32,7 @@ const MODIFIED: Record<string, string> = {
   "/tools/link-check": "2026-12-14", // reads every kind of money link, not only the first practice ones
   "/tools/usd-try": "2026-07-18", // live ECB reference rate replaced the stale constant
   "/tools/cost": "2026-07-18", // World Bank citation + copy soften
-  "/cash-out": "2026-07-16",
+  "/cash-out": "2026-12-20", // a third mistake: an address copied from a list of past transfers
   "/waitlist": "2026-07-16",
   "/brand": "2026-12-15", // the brand and every file to use, on one page
   "/privacy": "2026-12-15", // the ids of signed transactions, the return list and the daily counts
