@@ -17,7 +17,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getlumenia.com";
  * timestamp (that claims every page changed on every deploy).
  */
 const MODIFIED: Record<string, string> = {
-  "/": "2026-10-09", // FAQ: an unclaimed link is taken back, it does not come back by itself
+  "/": "2026-12-21", // FAQ: a request to pay opens on our address too; a backup does not bring back who you paid
   "/how-it-works": "2026-07-15",
   "/try": "2026-11-12", // the practice-money send section
   "/extension": "2026-10-09", // both store listings live, no "coming soon"
@@ -32,12 +32,12 @@ const MODIFIED: Record<string, string> = {
   "/tools/link-check": "2026-12-14", // reads every kind of money link, not only the first practice ones
   "/tools/usd-try": "2026-07-18", // live ECB reference rate replaced the stale constant
   "/tools/cost": "2026-07-18", // World Bank citation + copy soften
-  "/cash-out": "2026-12-20", // a third mistake: an address copied from a list of past transfers
+  "/cash-out": "2026-12-21", // a third mistake: an address copied from a list of past transfers; what the screen refuses
   "/waitlist": "2026-07-16",
   "/brand": "2026-12-15", // the brand and every file to use, on one page
   "/privacy": "2026-12-15", // the ids of signed transactions, the return list and the daily counts
   "/terms": "2026-10-04", // privacy cross-link
-  "/safety": "2026-12-20", // known limits: a request link names the account to pay, and what the copy check cannot see
+  "/safety": "2026-12-21", // known limits: a request link names the account to pay, and what the copy check cannot see
 };
 
 export default function sitemap(): MetadataRoute.Sitemap {

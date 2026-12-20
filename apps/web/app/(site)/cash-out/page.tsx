@@ -133,7 +133,8 @@ export default function CashOut() {
                 as the network. It gives you a deposit address and a reference tag. Copy both, then
                 open <strong>Send to an exchange</strong>{" "}in Lumenia and paste them there. That screen
                 makes you confirm the tag before anything moves, and it refuses an address that only
-                looks like one you used before on this phone.
+                looks like the last one you sent money out to from this phone, or like an account this
+                phone paid.
               </li>
               <li>
                 Once the dollars land, use <strong>Binance TRansfer</strong>{" "}to move them from the

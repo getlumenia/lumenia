@@ -33,15 +33,27 @@ request link can name one.
 - **A pay screen no longer names an account by its last four characters,** which a copy shares. It
   says whether this browser has paid that very account before.
 - **Paying a request, paying someone again and sending out to an exchange refuse an account that only
-  looks like one this browser knows:** one of its own accounts, an account it paid, or the address it
-  last sent money out to. The check runs before the pay button and again before anything is signed
-  (`apps/web/lib/lookalike.ts`, `test:lookalike`). Left: a copy of an account this browser does not
-  know is not caught, and a restored account or another browser has no record of who it paid.
+  looks like one this browser knows:** one of its own accounts (made on this phone, not a claim link's),
+  an account it paid (and did not take back), or the address it last sent money out to, compared by the
+  account inside a muxed address. The check runs before the pay button and again before anything is
+  signed (`apps/web/lib/lookalike.ts`, `test:lookalike`).
+- **Which of two such accounts is the copy, the ledger says:** the one opened later, read from each
+  account's sequence number. Not from the order this phone paid them, which a forged request can set,
+  and not from the oldest record that names an account, which anyone can place before the account
+  exists. When the ledger cannot order them (the account on record was paid before it was opened, or
+  never opened), both are refused, and the words do not promise that trying again will help.
+- **The way forward from a refusal is a money link that answers no request,** with a line to send it
+  in a chat the person already uses: a refused request is most often a forged one.
+- Left: a copy of an account this browser does not know is not caught, an account shown in a link
+  before it was opened can be copied before it opens, and a restored account or another browser has
+  no record of who it paid.
 
 #### Changed
 
-- The README's honest limits, the risk page's known limits and the cash-out guide say that a request
-  link names the account to pay, that anyone can write one, and what the check cannot see.
+- The README's honest limits and the risk page's known limits say that a request link names the
+  account to pay, that anyone can write one, and what the check cannot see. The cash-out guide names a
+  third mistake (an address copied from a list of past transfers), and the FAQ says that a request
+  opens on our real address too and that a backup does not bring back the list of people paid.
 
 ### SOW 3: where it runs (2026-12-18)
 

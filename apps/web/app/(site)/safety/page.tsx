@@ -1359,9 +1359,12 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             <strong>A request link names the account to pay, and anyone can write one.</strong> The app refuses an account that
             only starts and ends like one this browser knows: one of its own accounts, an account it paid, or the address it
             last sent money out to. It also says when this browser has not paid an account before. Such copies are real: on the
-            public network, tiny payments from them arrived ten seconds after each of our own transfers on 20 Dec 2026. The app
-            cannot tell a stranger&apos;s honest new account from a scammer&apos;s, and another browser or a restored account has
-            no record of who it paid, so check a new account with the person first.
+            public network, tiny payments from them arrived ten seconds after each of our own transfers on 20 Dec 2026. Of two
+            such accounts, the app treats the one opened later as the copy. That cannot protect an account whose address was
+            shared before it was opened: a copy can then be opened first. The app refuses both when the ledger shows the
+            account was paid before it opened, but not when it was only shown in a link. It also cannot tell a stranger&apos;s
+            honest new account from a scammer&apos;s, and another browser or a restored account has no record of who it paid,
+            so check a new account with the person first.
           </li>
           <li>
             <strong>The owner can install new code.</strong> Whether that needs notice depends on the version running; the
