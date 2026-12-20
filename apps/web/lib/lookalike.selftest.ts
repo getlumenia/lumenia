@@ -257,7 +257,11 @@ function main() {
   const before = (text: string, first: string, then: string) => text.indexOf(first) !== -1 && text.indexOf(first) < text.indexOf(then);
   ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
   ok("/send refuses a lookalike before it draws the form", before(send, "<LookalikeStop standing={standing}", '{paying ? <NameIn words={copy.pay.payCta} name={request.name} /> : "Send money"}'));
-  ok("/send asks again at the moment of paying, before anything is signed", before(send, "standingOf(directTo, knownAddresses(", "payToAddress("));
+  ok(
+    "/send asks again at the moment of paying, before anything is signed, and a refusal becomes the screen's state",
+    /if \(standingOf\(directTo, fresh\)\.kind === "lookalike"\) \{\s*setKnown\(fresh\);\s*return;\s*\}/.test(send) && before(send, "if (standingOf(directTo, fresh)", "payToAddress("),
+  );
+  ok("  ...never a one-line error under a live button", !send.includes("setError(copy.lookalike"));
   ok("/send holds its button until it knows", send.includes("known === null"));
   ok("/r refuses before the pay button", before(ask, "<LookalikeStop standing={standing}", "words={copy.pay.payCta}"));
   ok("/send-out asks at the review and again at the send", (out.match(/refusedDestination\(destination\.address\)/g) ?? []).length === 2 && before(out, "refusedDestination(destination.address)", "await checkDestination("));

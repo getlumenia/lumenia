@@ -573,10 +573,16 @@ export default function SendPage() {
       return setError(`During the pilot you can send up to $${PILOT_TX_CAP_USD} at a time.`);
     }
     const directTo = request?.to; // paying a returning asker straight to her account
-    /* Asked again at the moment of paying, from storage and not from what the screen drew: an
-       account built to pass for one this phone knows is never paid (lib/lookalike.ts). */
-    if (directTo && standingOf(directTo, knownAddresses(accounts)).kind === "lookalike") {
-      return setError(copy.lookalike.title);
+    /* ASKED AGAIN AT THE MOMENT OF PAYING, from storage and not from what the screen drew: a payment
+       another tab recorded since then counts (lib/lookalike.ts). A refusal goes into the screen's own
+       state, so the refusal is drawn in place of the form, with its reason; a line under the old
+       note and a live button would contradict itself. */
+    if (directTo) {
+      const fresh = knownAddresses(accounts);
+      if (standingOf(directTo, fresh).kind === "lookalike") {
+        setKnown(fresh);
+        return;
+      }
     }
     /* No name, no problem. This used to refuse the send — which was fine while the form ASKED for
        a name, and became a dead end the moment it stopped: the field is collapsed now, so the
