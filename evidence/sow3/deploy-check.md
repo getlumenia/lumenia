@@ -240,3 +240,21 @@ Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and 
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-18T22:45:21.506Z, deploy 2026-12-18T22:44:29Z |
 | one return run after the deploy | pass | last return run 2026-12-18T22:48:29.198Z |
+
+## mainnet, version 6d486ae6-2e3e-4d78-b2ec-4d3b87cfe17f, checked 2026-12-20 00:03 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | pass | version=6d486ae6-2e3e-4d78-b2ec-4d3b87cfe17f |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=env available=true |
+| the signer is env | pass | kind=env |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-20T00:00:21.683Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-20T00:00:17.090Z, deploy 2026-12-19T23:55:15Z |
+| one return run after the deploy | pass | last return run 2026-12-20T00:03:16.134Z |
