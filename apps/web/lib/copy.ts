@@ -155,8 +155,11 @@ export const copy = {
        account are free to imitate (measured on mainnet, 2026-12-20). What cannot be imitated is the
        account itself, so the line now says whether this phone has paid that very account before. */
     directKnown: (name: string) => `Goes straight to ${name}'s account, the same one you paid before.`,
-    directKnownAs: (was: string) => `Goes straight to the account you paid before as ${was}.`,
+    // Red, not grey: the account is known, the name is not the one it was paid under (a request can borrow any name).
+    directKnownAs: (was: string, name: string) =>
+      `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
     directOwn: "Goes straight to another account of yours on this phone.",
+    directSaved: "Goes straight to the address this phone sent money out to before.",
     directNew: (name: string, short: string) =>
       `Goes straight to ${name}'s account (${short}). You have not paid this account before. If you were not expecting this, check with ${name} first.`,
     directNamesake: (name: string) =>

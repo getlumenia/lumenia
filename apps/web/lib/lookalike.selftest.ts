@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Account, MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 import { firstUseOf, knownAddresses, loadContacts, SAVED_DESTINATION_KEY } from "./contacts";
+import { copy } from "./copy";
 import { coincidenceBits, LOOKALIKE_BITS, nameKey, namesakes, resembles, sharedEnds, standingOf, type KnownAddress } from "./lookalike";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
@@ -262,6 +263,12 @@ function main() {
   ok("/send-out asks at the review and again at the send", (out.match(/refusedDestination\(destination\.address\)/g) ?? []).length === 2 && before(out, "refusedDestination(destination.address)", "await checkDestination("));
   ok("  ...and the second ask comes before the send is signed", out.lastIndexOf("refusedDestination(destination.address)") < out.indexOf("await sendOut("));
   ok("/contacts gives a copied row no pay button", before(list, "{!copied && (", "Pay again"));
+  ok(
+    "/send: a known account asked for under another name gets the red line, saying both names",
+    copy.pay.directKnownAs("Bob", "Alice") === "This phone paid this account before as Bob, not as Alice. Check with Alice first." &&
+      send.includes('<p className={`mt-1 text-sm ${otherName ? "text-danger" : "text-ink-soft"}`} data-testid="direct-note">'),
+  );
+  ok("  ...and the same-name check runs for a known account too", send.includes('(standing?.kind === "new" || standing?.kind === "known") ? namesakes(request.name, request.to, known)'));
   ok("/send-out keeps the first use of the address when it saves it again", out.includes("firstAt: firstUseOf(readSavedDestination(), destination.address, now),"));
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} LOOKALIKE SELF-TEST ${passed}/${passed + failed}`);

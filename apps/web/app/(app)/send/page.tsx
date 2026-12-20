@@ -1057,7 +1057,11 @@ export default function SendPage() {
   // Where a direct pay goes, by what this phone knows of that account and not by what the link says.
   const standing = request?.to && known ? standingOf(request.to, known) : null;
   if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} />;
-  const sameName = request?.to && known && standing?.kind === "new" ? namesakes(request.name, request.to, known) : [];
+  /* Said in red: an account this phone paid under another name (a request can borrow any name), and
+     another account this phone paid under the request's name, whether this account is new or known. */
+  const otherName = standing?.kind === "known" && standing.known.kind === "paid" && nameKey(standing.known.name ?? "") !== nameKey(request?.name ?? "");
+  const sameName =
+    request?.to && known && (standing?.kind === "new" || standing?.kind === "known") ? namesakes(request.name, request.to, known) : [];
 
   return (
     <div className="flex flex-col gap-5 py-4">
@@ -1074,13 +1078,15 @@ export default function SendPage() {
             very account before. Its last four characters, which this line used to show, are free
             to imitate. */}
         {request?.to && standing && (
-          <p className="mt-1 text-sm text-ink-soft" data-testid="direct-note">
+          <p className={`mt-1 text-sm ${otherName ? "text-danger" : "text-ink-soft"}`} data-testid="direct-note">
             {standing.kind === "own"
               ? copy.pay.directOwn
               : standing.kind === "known"
-                ? nameKey(standing.known.name ?? "") === nameKey(request.name)
-                  ? copy.pay.directKnown(shortName(request.name))
-                  : copy.pay.directKnownAs(shortName(standing.known.name ?? ""))
+                ? standing.known.kind === "saved"
+                  ? copy.pay.directSaved
+                  : otherName
+                    ? copy.pay.directKnownAs(shortName(standing.known.name ?? ""), shortName(request.name))
+                    : copy.pay.directKnown(shortName(request.name))
                 : copy.pay.directNew(shortName(request.name), shortAddress(request.to))}
           </p>
         )}
