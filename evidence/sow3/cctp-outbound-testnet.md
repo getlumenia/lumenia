@@ -348,7 +348,10 @@ source is the testnet sponsor account `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTN
 the one outer signature of each verifies with the KMS key
 `GB5I7PPVKV5AXFNPJCOH4P2WWG3UGJJBEEHMLCCH2KOPTQX7NXDJVOXI` (hint `ff6dc69a`). The inner burn is
 signed by the practice account alone. The sponsor account still lists its old key beside the KMS key
-(weight 1 each, thresholds 1/1/1) until the cutover's finish step.
+(weight 1 each, thresholds 1/1/1). The cutover's finish step (`ops/kms/cutover.sh testnet --finish`)
+takes only that key's secret, `SPONSOR_SECRET`, out of the Worker; the key itself stays a signer of the
+account at weight 1, offline, kept as the way back for one week (`ops/RUNBOOK_SPONSOR_KEY.md`,
+section 2, steps 7 and 8).
 
 **What it shows.** The outbound relay signs its fee bumps with the KMS key, and the status route
 reports a burn relayed that way through to Circle's mint. It does not test BM-17 or BM-20: the
