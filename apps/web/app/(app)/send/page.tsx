@@ -356,7 +356,7 @@ export default function SendPage() {
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
   useEffect(() => {
     if (status !== "ready") return;
-    setKnown(knownAddresses(accounts.map((a) => a.address)));
+    setKnown(knownAddresses(accounts));
   }, [status, accounts]);
 
   /* REAL MONEY STARTS LOCKED. A bearer link is cash: anyone who reads it in the chat, a forward or
@@ -575,7 +575,7 @@ export default function SendPage() {
     const directTo = request?.to; // paying a returning asker straight to her account
     /* Asked again at the moment of paying, from storage and not from what the screen drew: an
        account built to pass for one this phone knows is never paid (lib/lookalike.ts). */
-    if (directTo && standingOf(directTo, knownAddresses(accounts.map((a) => a.address))).kind === "lookalike") {
+    if (directTo && standingOf(directTo, knownAddresses(accounts)).kind === "lookalike") {
       return setError(copy.lookalike.title);
     }
     /* No name, no problem. This used to refuse the send — which was fine while the form ASKED for

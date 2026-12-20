@@ -67,7 +67,7 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   const ownRequest = !!account && !!ask.to && ask.to === account.address;
   /* An account built to pass for one this phone knows is refused here, before the pay button, and
      again on /send (lib/lookalike.ts). Read from this phone's storage, never from the link. */
-  const standing = account && ask.to ? standingOf(ask.to, knownAddresses(accounts.map((a) => a.address))) : null;
+  const standing = account && ask.to ? standingOf(ask.to, knownAddresses(accounts)) : null;
   if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} />;
 
   function pay() {

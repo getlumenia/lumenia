@@ -1,6 +1,7 @@
 import { netKey } from "./scoped-store";
 import { clampAskName } from "./request";
 import type { KnownAddress } from "./lookalike";
+import type { AccountKind } from "./keystore";
 /**
  * Contacts — derived entirely from YOUR OWN local history, never a server address book. When you
  * pay someone's request straight to their account (/send with a `to` address), we keep their name +
@@ -71,10 +72,15 @@ export function loadContacts(): Contact[] {
  * Every account this device has a reason to trust, for lib/lookalike.ts: its own accounts and the
  * ones it paid before. Read at the moment of asking, never kept, so a payment made a second ago is
  * in it.
+ *
+ * OWN MEANS KIND "user" (lib/keystore.ts): an account somebody created or restored here on purpose.
+ * A "throwaway" is the per-link account a claim produced, and whoever made the link holds its key
+ * too, so it is neither own nor known: one practice link would otherwise make any account "yours",
+ * and every real account that resembles it a copy.
  */
-export function knownAddresses(own: readonly string[]): KnownAddress[] {
+export function knownAddresses(accounts: readonly { address: string; kind: AccountKind }[]): KnownAddress[] {
   return [
-    ...own.map((address): KnownAddress => ({ address, kind: "own" })),
+    ...accounts.filter((a) => a.kind === "user").map((a): KnownAddress => ({ address: a.address, kind: "own" })),
     ...loadContacts().map((c): KnownAddress => ({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
   ];
 }

@@ -160,14 +160,23 @@ function main() {
   ok("one row for an account paid three times", people.length === 2 && ayse?.count === 3);
   ok("  ...first paid on the earliest day, last on the latest", ayse?.firstAt === "2026-12-01T10:00:00.000Z" && ayse.lastAt === "2026-12-09T10:00:00.000Z");
   ok("a name kept before names were cleaned comes back cleaned", people.find((c) => c.address === SIGNER_B)?.name === "naJ");
-  const known = knownAddresses([TEST_A]);
+  const known = knownAddresses([{ address: TEST_A, kind: "user" }]);
   ok("its own accounts, then the people it paid, each with the first day", known.length === 3 && known[0]!.kind === "own" && known[1]!.kind === "paid" && known[1]!.since === "2026-12-01T10:00:00.000Z");
   ok("a payment that was never confirmed makes nobody known", !known.some((x) => x.address === SPONSOR));
+  // The device also holds two accounts claim links produced, whose keys their makers hold too.
+  const withLinks = knownAddresses([
+    { address: TEST_A, kind: "user" },
+    { address: SIGNER_C, kind: "throwaway" },
+    { address: PAYER_COPY, kind: "throwaway" },
+  ]);
+  ok("own means made here on purpose: an account a claim link produced is neither own nor known", !withLinks.some((x) => x.address === SIGNER_C || x.address === PAYER_COPY));
+  ok("  ...so a request naming a link's account is new, never 'another account of yours'", standingOf(SIGNER_C, withLinks).kind === "new");
+  ok("  ...and a real account that resembles a link's account is not refused as a copy of 'your own'", standingOf(PAYER, withLinks).kind === "known");
   ok("a request that names Ayse's account: known", standingOf(PAYER, known).kind === "known");
   ok("a request that names the copy of it: refused", standingOf(PAYER_COPY, known).kind === "lookalike");
   ok("a request that names the copy of this device's own account: refused", standingOf(TEST_A_COPY, known).kind === "lookalike");
   store.clear();
-  ok("with nothing stored the own accounts are still known", knownAddresses([TEST_A]).length === 1 && standingOf(TEST_A_COPY, knownAddresses([TEST_A])).kind === "lookalike");
+  ok("with nothing stored the own accounts are still known", knownAddresses([{ address: TEST_A, kind: "user" }]).length === 1 && standingOf(TEST_A_COPY, knownAddresses([{ address: TEST_A, kind: "user" }])).kind === "lookalike");
 
   console.log("\n== the screens ask ==");
   const app = join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(app)");

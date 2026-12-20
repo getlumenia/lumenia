@@ -44,7 +44,7 @@ export default function ContactsPage() {
   /* Two things a row of first names hides (lib/lookalike.ts): an account built to pass for an older
      one in this list, which loses its pay button, and two different accounts under one name, which
      are told apart by their short address. */
-  const known = knownAddresses(accounts.map((a) => a.address));
+  const known = knownAddresses(accounts);
   const timesShown = new Map<string, number>();
   for (const c of contacts) timesShown.set(shownName(c.name), (timesShown.get(shownName(c.name)) ?? 0) + 1);
 

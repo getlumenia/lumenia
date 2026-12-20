@@ -219,7 +219,7 @@ export default function SendOutPage() {
    * refused. Read from storage when asked, so it holds at the review and again at the send.
    */
   function refusedDestination(address: string): string | null {
-    const known: KnownAddress[] = knownAddresses(accounts.map((a) => a.address));
+    const known: KnownAddress[] = knownAddresses(accounts);
     try {
       const last = localStorage.getItem(SAVED_KEY());
       if (last) {
