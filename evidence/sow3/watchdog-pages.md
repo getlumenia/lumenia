@@ -41,3 +41,24 @@ The 0.4.0 proposal was on chain and readable by anyone until its install on 2026
 UTC (since then `pending_upgrade` returns nothing). Until the install it returned
 `{wasm_hash: 29828751..., proposed_at: 1797012551 (18:09:11), not_before: 1797617351 (2026-12-18 18:09:11)}`.
 The mainnet proposal will be the first one paged by the fixed code.
+
+## Mainnet, 2026-12-19 and 20
+
+The owner's `ops/mainnet-owner.sh next` installed LumenDrop 0.3.0 in one step over 0.2.0 and then proposed 0.4.0
+(`mainnet-owner.md`). Times are UTC; ledger close times are read from Horizon.
+
+| Event | Ledger (closed) | Seen by | Page |
+|---|---|---|---|
+| `upgrade()` to `a51afdd3...` (0.3.0), in one step over 0.2.0, which emits no event | 66,086,557 (23:49:15) | the second watcher's OpenZeppelin rules, run of 23:52:32 | matched; the page waits for the pager token |
+| `upgrade_proposed` for `f09e9f14...` (0.4.0) | 66,086,596 (23:52:30) | the mainnet Worker's watchdog, run of 00:00:17, mailed 00:00:21 (7 min 51 s after the ledger); the second watcher, run of 23:57:33 | **CRITICAL**, with the install date (2026-12-26T23:52:30Z) and the cancel instruction; the second watcher's page waits for the token |
+
+The Worker's watchdog did not page the 0.3.0 install. Its last run before it was at 23:45:16, and at 23:55:15 the Worker
+was deployed again, pinned to 0.3.0 (`6d486ae6`). Its first run after that, at 00:00:17, found the code it expects.
+Until that deploy, the Worker announced 0.3.0 in `LUMENDROP_WASM_NEXT`, so an earlier run would have paged the
+install and would not have halted. The one watcher that saw the install itself is the second one: its rule for
+`upgrade(Bytes32,Address)` exists for exactly this call.
+
+![The 00:00 UTC mail of 2026-12-20 as it arrived: the CRITICAL page for the 0.4.0 proposal on mainnet](mainnet-critical-page.png)
+
+The mail as it arrived (`mainnet-critical-page.png`, the message only, from the operator's inbox, captured
+2026-12-20 00:02 UTC; the inbox shows local time, 03:00 in UTC+3).
