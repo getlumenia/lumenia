@@ -354,7 +354,41 @@ signed by the practice account alone. The sponsor account still lists its old ke
 reports a burn relayed that way through to Circle's mint. It does not test BM-17 or BM-20: the
 Worker's own mint, where those two rows check whose signature a burn's fee bump carries, returns at
 once for a burn that Circle forwards (`withWorkerMint` in `apps/sponsor/src/lib/cctp-base-mint.ts`,
-`status.forwarded !== false`). They need a plain burn that the Worker mints itself.
+`status.forwarded !== false`). Run 8 tests them with plain burns.
+
+### Run 8: plain burns that the Worker minted under the KMS signer
+
+Recorded 2026-12-20 between 17:48 and 18:04 UTC with `spike14` (`apps/sponsor/src/spike14-closed-tab-mint.ts`)
+against the deployed testnet Worker (`a1cc253a`, tag `bad969d`, KMS signer; its quote said
+`workerMints: true`). Each run burns 0.1 practice USDC from spike 8's account
+(`GACX7AUNCEUQXEMOF6SAUTAO6O4CU3JVEM5D7ZGIRX6NPQTBCCDDMATB`) as a plain burn, so Circle does not forward
+it and the Worker has to mint it on Base itself, with the key it was given for that
+(`0x1657551Ec68c7F30636b01e257C698133e314389`). Before it mints, the Worker checks that the burn's fee bump
+carries the signature of the key the Worker signs with: from the status route (BM-17) and from its
+15-minute run (BM-20).
+
+| | mid: the screen closes 905 ms into its poll | before: nobody asks the Worker |
+|---|---|---|
+| approve | `446bc6536282b310c90b7c3edf2e6ea364b4cc40155e6edaa94d52e7d166130f` (ledger 6,353,052, 17:48:36) | `ffd174bff5d47d8241e08a6cd66831895aae7b49fc3b4ff57535dcbb4d942bfb` (ledger 6,353,056, 17:48:56) |
+| burn | `09ac4d505e1b8c262f32cbb34e7b90f8535ed39e87436336eb53433e84aec820` (ledger 6,353,053, 17:48:41) | `72e111b64bef2c1846052d0ad908bbd85342623613a05f00ff722719efde2f03` (ledger 6,353,057, 17:49:01) |
+| attested | 17:48:45.971 | 17:49:06.852 |
+| what minted it | the request the closed screen had started (the status route) | the Worker's 15-minute run (the sweep) |
+| mint on Base Sepolia | `0x8740ae5a36bc163395ec70b899188bd2ddfb4a1cdb6a15b335ef4997c81d9950` (block 74,335,294, 17:48:47) | `0x242ca78c1706f78eb46d61b2f9908c7d8f0e110371190a491281140bba1552b8` (block 74,339,713, 18:03:31) |
+| sent by | the Worker's minter key | the Worker's minter key |
+| recipient | `0xa4FBA9791ace240C49367f913A98169BF826C40c`, new: 0.1 USDC after, no ETH | `0x2a817B1CB0865c3186B4D6aF0FB25EAc9C50FD5b`, new: 0.1 USDC after, no ETH |
+| burn to mint | 6 s | 870 s |
+
+All four fee bumps were checked against the ledger's envelopes with the SDK: each carries one outer
+signature, it verifies with the KMS key `GB5I7PPVKV5AXFNPJCOH4P2WWG3UGJJBEEHMLCCH2KOPTQX7NXDJVOXI`, and the
+fee source is the sponsor account `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL`.
+
+**What it shows.** Under a live KMS signer the Worker still recognises the burns it relayed and mints
+them, from the status route and from its own 15-minute run. A mint is the Worker's only after the
+signature check passes (`a87fd15`; a burn relayed by anyone else is declined, offline in
+`test:cctp-base-mint`), so a mint sent by the Worker's key means the check passed. Before BM-17's fix the
+status route would have named an empty signer and declined these burns; before BM-20's, the sweep
+checked only that some signature was there, not whose. Mainnet has no minter key, so both rows stay
+testnet only.
 
 ## What this shows
 
@@ -372,4 +406,4 @@ once for a burn that Circle forwards (`withWorkerMint` in `apps/sponsor/src/lib/
 - **Known limits of that mint**, in `security/REMEDIATION_LOG.md`: a final record is never re-opened (BM-11), and a transaction stuck under a risen base fee is not replaced (BM-18, where the row says why that is left). In the Worker of these runs two nodes that disagree can also leave a mined mint out of the day's count; that is closed on the branch that follows pull request #72 and not deployed yet (BM-19).
 - **The claim screen on the deployed site.** Run 4 used a local production build and a local Worker; run 5 the same local build against the deployed Worker. getlumenia.com itself does not carry the screen until the web is pushed. After the push the same spec runs with no overrides: `pnpm --filter @lumenia/web exec playwright test e2e/base-landing.spec.ts`.
 - **A real phone.** The recordings are headless Chrome at a phone's size. No handset and no in-app webview was used.
-- **Timing is twenty samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, 9 and 6 s through the deployed Worker, and 5 s under the KMS signer (run 7). Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser, and 6, 7 and 7 s after a closed tab; left to the 15-minute run, 5 minutes and 26 minutes. It is not a distribution.
+- **Timing is twenty-two samples** on testnet. Forwarded by Circle: 7 and 8 s from the scripts, then 6, 8, 5 and 7 s through the browser, 9 and 6 s through the deployed Worker, and 5 s under the KMS signer (run 7). Minted by the spike key: 10 and 10 s. Minted by the Worker: 7 s from the script, then 13, 14 and 13 s through the browser, and 6, 7 and 7 s after a closed tab, and 6 s under the KMS signer; left to the 15-minute run, 5 minutes, 26 minutes and, under the KMS signer, 14.5 minutes (run 8). It is not a distribution.
