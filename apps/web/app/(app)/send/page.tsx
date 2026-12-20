@@ -40,7 +40,7 @@ import { depositRefusalWords } from "../../../lib/deposit-refusal";
 import { pilotRefusal, practiceMoneyWords, sendRefusalWords } from "../../../lib/send-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
 import { getTestMoney } from "../../../lib/receive";
-import { isValidAddress } from "../../../lib/request";
+import { clampAskName, isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
@@ -71,6 +71,7 @@ import { AmountDisplay } from "../../../components/brand/AmountDisplay";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
 import { LookalikeStop } from "../../../components/brand/LookalikeStop";
+import { NameIn } from "../../../components/brand/PersonChip";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
 import { clearToPost, confirmSend, isEarlierSend, setAside } from "../../../lib/refused-sends";
 import { askAboutLink, askAboutPayment, ruledBy } from "../../../lib/open-send";
@@ -334,7 +335,8 @@ export default function SendPage() {
     if (askedAmount) setAmount(askedAmount);
     setSeeded(q.get("seeded") === "1");
     const nonce = q.get("req");
-    const name = q.get("reqName")?.trim().slice(0, 40);
+    // Cleaned as /r cleans a request's name (lib/request.ts): nothing invisible, nothing that turns the text around.
+    const name = clampAskName(q.get("reqName") ?? "");
     const rawTo = q.get("to");
     const to = rawTo && isValidAddress(rawTo) ? rawTo : undefined;
     if (nonce && name) {
@@ -1061,11 +1063,11 @@ export default function SendPage() {
     <div className="flex flex-col gap-5 py-4">
       <header>
         <h1 className="text-xl font-bold text-ink">
-          {paying ? `Pay ${request.name}` : "Send money"}
+          {paying ? <NameIn words={copy.pay.payCta} name={request.name} /> : "Send money"}
         </h1>
         {paying && request.amount && (
           <p className="mt-1 text-sm text-ink-soft">
-            {request.name} asked for {formatUsd(request.amount)}.
+            <bdi>{request.name}</bdi> asked for {formatUsd(request.amount)}.
           </p>
         )}
         {/* The one attacker-independent signal on a direct pay: whether this phone has paid that
@@ -1367,9 +1369,14 @@ export default function SendPage() {
             loadingLabel={paying ? (busy ? "Paying…" : "One moment…") : "Making your link…"}
             onClick={send}
           >
-            {paying
-              ? `${copy.pay.payCta(shortName(request.name))}${amount ? ` ${formatUsd(amount)}` : ""}`
-              : "Create a money link"}
+            {paying ? (
+              <>
+                <NameIn words={copy.pay.payCta} name={shortName(request.name)} />
+                {amount ? ` ${formatUsd(amount)}` : ""}
+              </>
+            ) : (
+              "Create a money link"
+            )}
           </PrimaryButton>
         </>
       )}

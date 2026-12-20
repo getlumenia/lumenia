@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { knownAddresses, loadContacts } from "./contacts";
 import { coincidenceBits, LOOKALIKE_BITS, namesakes, resembles, sharedEnds, shownName, standingOf, type KnownAddress } from "./lookalike";
+import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
 
 let passed = 0;
@@ -135,6 +136,12 @@ function main() {
   ok("own accounts and another name never count", namesakes("Ayse", SPONSOR, [own(TEST_A), paid(PAYER, "Mehmet")]).length === 0);
   ok("no name, no namesake", namesakes("   ", SPONSOR, [paid(PAYER, "")]).length === 0);
 
+  console.log("\n== a name from a link reads as written ==");
+  ok("a request's name is composed and loses its invisible characters on the way in", parseAsk("abcd", { a: "5", n: "Ay\u200bs\u0327e" })?.name === "Ay\u015fe");
+  ok("a right-to-left override is taken out, so 'ecilA' reads as written and not as 'Alice'", clampAskName("\u202eecilA\u202c") === "ecilA");
+  ok("a name of nothing but invisible characters is no name: the link is refused", parseAsk("abcd", { a: "5", n: "\u200b\u200e\u2066" }) === null);
+  ok("/send cleans the name it is handed the same way", readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(app)", "send", "page.tsx"), "utf8").includes('const name = clampAskName(q.get("reqName") ?? "");'));
+
   console.log("\n== what is known comes from this device's own payments ==");
   const sent = (toAddress: string, toName: string, at: string, phase?: string) => ({ amount: "5.00", at, toName, toAddress, ...(phase ? { phase } : {}) });
   store.set(
@@ -144,14 +151,17 @@ function main() {
       two: sent(PAYER, "Ayse Y", "2026-12-01T10:00:00.000Z"),
       three: sent(PAYER, "Ayse", "2026-12-09T10:00:00.000Z"),
       undecided: sent(SPONSOR, "Mehmet", "2026-12-10T10:00:00.000Z", "submitted"),
+      old: sent(SIGNER_B, "\u202enaJ\u202c", "2026-12-07T10:00:00.000Z"),
       link: { amount: "5.00", at: "2026-12-11T10:00:00.000Z" },
     }),
   );
   const people = loadContacts();
-  ok("one row for an account paid three times", people.length === 1 && people[0]!.count === 3);
-  ok("  ...first paid on the earliest day, last on the latest", people[0]!.firstAt === "2026-12-01T10:00:00.000Z" && people[0]!.lastAt === "2026-12-09T10:00:00.000Z");
+  const ayse = people.find((c) => c.address === PAYER);
+  ok("one row for an account paid three times", people.length === 2 && ayse?.count === 3);
+  ok("  ...first paid on the earliest day, last on the latest", ayse?.firstAt === "2026-12-01T10:00:00.000Z" && ayse.lastAt === "2026-12-09T10:00:00.000Z");
+  ok("a name kept before names were cleaned comes back cleaned", people.find((c) => c.address === SIGNER_B)?.name === "naJ");
   const known = knownAddresses([TEST_A]);
-  ok("its own accounts, then the people it paid, each with the first day", known.length === 2 && known[0]!.kind === "own" && known[1]!.kind === "paid" && known[1]!.since === "2026-12-01T10:00:00.000Z");
+  ok("its own accounts, then the people it paid, each with the first day", known.length === 3 && known[0]!.kind === "own" && known[1]!.kind === "paid" && known[1]!.since === "2026-12-01T10:00:00.000Z");
   ok("a payment that was never confirmed makes nobody known", !known.some((x) => x.address === SPONSOR));
   ok("a request that names Ayse's account: known", standingOf(PAYER, known).kind === "known");
   ok("a request that names the copy of it: refused", standingOf(PAYER_COPY, known).kind === "lookalike");
@@ -167,10 +177,10 @@ function main() {
   const list = readFileSync(join(app, "contacts", "page.tsx"), "utf8");
   const before = (text: string, first: string, then: string) => text.indexOf(first) !== -1 && text.indexOf(first) < text.indexOf(then);
   ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
-  ok("/send refuses a lookalike before it draws the form", before(send, "<LookalikeStop standing={standing}", '{paying ? `Pay ${request.name}` : "Send money"}'));
+  ok("/send refuses a lookalike before it draws the form", before(send, "<LookalikeStop standing={standing}", '{paying ? <NameIn words={copy.pay.payCta} name={request.name} /> : "Send money"}'));
   ok("/send asks again at the moment of paying, before anything is signed", before(send, "standingOf(directTo, knownAddresses(", "payToAddress("));
   ok("/send holds its button until it knows", send.includes("known === null"));
-  ok("/r refuses before the pay button", before(ask, "<LookalikeStop standing={standing}", "copy.pay.payCta("));
+  ok("/r refuses before the pay button", before(ask, "<LookalikeStop standing={standing}", "words={copy.pay.payCta}"));
   ok("/send-out asks at the review and again at the send", (out.match(/refusedDestination\(destination\.address\)/g) ?? []).length === 2 && before(out, "refusedDestination(destination.address)", "await checkDestination("));
   ok("  ...and the second ask comes before the send is signed", out.lastIndexOf("refusedDestination(destination.address)") < out.indexOf("await sendOut("));
   ok("/contacts gives a copied row no pay button", before(list, "{!copied && (", "Pay again"));

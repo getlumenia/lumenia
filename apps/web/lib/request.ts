@@ -82,15 +82,23 @@ export function parseAsk(nonce: string, params: { a?: string; n?: string; to?: s
   if (!/^[a-z2-7]{4,32}$/.test(nonce)) return null;
   const amount = Number.parseFloat(params.a ?? "");
   if (!Number.isFinite(amount) || amount <= 0 || amount >= 1_000_000_000) return null;
-  const name = (params.n ?? "").trim().slice(0, NAME_MAX);
+  const name = clampAskName(params.n ?? "");
   if (!name) return null;
   const to = params.to;
   if (to !== undefined && !isAccountAddress(to)) return null;
   return { nonce, amount: amount.toFixed(2), name, to };
 }
 
+/**
+ * A name as a screen may show it. Composed (NFC), so one letter is one letter; without invisible
+ * format characters (Unicode category Cf: zero-width spaces and joiners, the soft hyphen, and the
+ * controls that turn the text after them right to left), which a link's writer could otherwise use
+ * to make two names look the same, or to turn a warning around on screen; trimmed and capped. Every
+ * name that reaches a screen from a link or a record goes through here (lib/lookalike.ts nameKey is
+ * the fold that compares two of them).
+ */
 export function clampAskName(name: string): string {
-  return name.trim().slice(0, NAME_MAX);
+  return name.normalize("NFC").replace(/\p{Cf}/gu, "").trim().slice(0, NAME_MAX);
 }
 
 export function isValidAddress(addr: string): boolean {

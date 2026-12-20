@@ -23,7 +23,7 @@ import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
 import { knownAddresses } from "../../../../lib/contacts";
 import { standingOf } from "../../../../lib/lookalike";
-import { PersonChip } from "../../../../components/brand/PersonChip";
+import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
 import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
 import type { Ask } from "../../../../lib/request";
@@ -90,7 +90,9 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
     <div className="flex flex-col items-center gap-4 py-8 text-center">
       <PersonChip name={ask.name} />
       <div>
-        <p className="text-sm text-ink-soft">{copy.pay.asksFor(ask.name)}</p>
+        <p className="text-sm text-ink-soft">
+          <NameIn words={copy.pay.asksFor} name={ask.name} />
+        </p>
         <p className="mt-1 text-5xl font-bold tabular-nums text-ink">{formatUsd(ask.amount)}</p>
       </div>
 
@@ -111,7 +113,7 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
               loadingLabel="One moment…"
               onClick={() => account && pay()}
             >
-              {copy.pay.payCta(shortName(ask.name))} {formatUsd(ask.amount)}
+              <NameIn words={copy.pay.payCta} name={shortName(ask.name)} /> {formatUsd(ask.amount)}
             </PrimaryButton>
           </div>
           <p className="max-w-xs text-xs text-ink-soft">{copy.pay.checkFirstNote(shortName(ask.name))}</p>

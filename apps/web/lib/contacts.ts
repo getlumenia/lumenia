@@ -1,4 +1,5 @@
 import { netKey } from "./scoped-store";
+import { clampAskName } from "./request";
 import type { KnownAddress } from "./lookalike";
 /**
  * Contacts — derived entirely from YOUR OWN local history, never a server address book. When you
@@ -40,10 +41,13 @@ export function loadContacts(): Contact[] {
   for (const rec of Object.values(all)) {
     if (!rec.toAddress || !rec.toName) continue; // only direct pays carry a person + address
     if (rec.phase === "submitted") continue; // not known to have gone through: nobody was paid yet
+    // A record keeps the name as its link wrote it, from before names were cleaned on the way in.
+    const name = clampAskName(rec.toName);
+    if (!name) continue;
     const existing = byAddress.get(rec.toAddress);
     if (!existing) {
       byAddress.set(rec.toAddress, {
-        name: rec.toName,
+        name,
         address: rec.toAddress,
         lastAmount: rec.amount,
         lastAt: rec.at,
@@ -56,7 +60,7 @@ export function loadContacts(): Contact[] {
       if (rec.at > existing.lastAt) {
         existing.lastAt = rec.at;
         existing.lastAmount = rec.amount;
-        existing.name = rec.toName; // freshest name wins
+        existing.name = name; // freshest name wins
       }
     }
   }
