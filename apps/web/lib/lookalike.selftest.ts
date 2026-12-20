@@ -27,7 +27,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Account, MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 import { firstUseOf, knownAddresses, loadContacts, SAVED_DESTINATION_KEY } from "./contacts";
-import { coincidenceBits, LOOKALIKE_BITS, namesakes, resembles, sharedEnds, shownName, standingOf, type KnownAddress } from "./lookalike";
+import { coincidenceBits, LOOKALIKE_BITS, nameKey, namesakes, resembles, sharedEnds, standingOf, type KnownAddress } from "./lookalike";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
 import { baseAccountOf } from "./strkey";
@@ -170,7 +170,17 @@ function main() {
   ok("two of its own accounts are never set against each other", standingOf(PAYER_COPY, [own(PAYER), own(PAYER_COPY)]).kind === "own");
 
   console.log("\n== one name, two accounts ==");
-  ok("a name is compared as the screens show it: the first word, any case", shownName("  Ayse Yilmaz ") === "ayse" && shownName("AYSE") === "ayse");
+  ok("a name is compared by its first word, whatever the case", nameKey("  Ayse Yilmaz ") === "ayse" && nameKey("AYSE") === "ayse");
+  const AYSE = "Ay\u015fe"; // s with a cedilla
+  ok("accents fold away, composed or not", nameKey(AYSE) === "ayse" && nameKey(AYSE.normalize("NFD")) === "ayse");
+  const invisible = { "zero-width space": "\u200b", "zero-width joiner": "\u200d", "word joiner": "\u2060", "left-to-right mark": "\u200e", "soft hyphen": "\u00ad" };
+  for (const [what, ch] of Object.entries(invisible)) ok(`a ${what} inside the name changes nothing`, nameKey(`Ay${ch}${AYSE.slice(2)}`) === "ayse" && nameKey(`${ch}${AYSE}${ch}`) === "ayse");
+  ok("a Cyrillic A, a Greek capital O, fullwidth letters: read as the Latin ones", nameKey("\u0410yse") === "ayse" && nameKey("B\u039fb") === "bob" && nameKey("\uff21yse") === "ayse");
+  ok("the dotless i and the dotted capital I: two spellings of one Turkish name are one", nameKey("I\u015eIK") === nameKey("I\u015f\u0131k") && nameKey("\u0130pek") === "ipek");
+  ok(
+    "the same name at another account is found behind each of them",
+    [`Ay\u200b${AYSE.slice(2)}`, `\u0410y\u015fe`, AYSE.normalize("NFD"), "AYSE K."].every((n) => namesakes(n, SPONSOR, [paid(PAYER, "ayse yilmaz")]).length === 1),
+  );
   ok("the same first name at another account is found", namesakes("Ayse K.", SPONSOR, [paid(PAYER, "ayse yilmaz")]).length === 1);
   ok("the same account is not its own namesake", namesakes("Ayse", PAYER, [paid(PAYER, "Ayse")]).length === 0);
   ok("own accounts and another name never count", namesakes("Ayse", SPONSOR, [own(TEST_A), paid(PAYER, "Mehmet")]).length === 0);

@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
-import { shownName, standingOf } from "../../../lib/lookalike";
+import { nameKey, standingOf } from "../../../lib/lookalike";
 import { shortAddress } from "../../../lib/account-label";
 import { copy } from "../../../lib/copy";
 import { formatUsd } from "../../../lib/money";
@@ -46,7 +46,7 @@ export default function ContactsPage() {
      are told apart by their short address. */
   const known = knownAddresses(accounts);
   const timesShown = new Map<string, number>();
-  for (const c of contacts) timesShown.set(shownName(c.name), (timesShown.get(shownName(c.name)) ?? 0) + 1);
+  for (const c of contacts) timesShown.set(nameKey(c.name), (timesShown.get(nameKey(c.name)) ?? 0) + 1);
 
   return (
     <div className="flex flex-col gap-4 py-4">
@@ -58,7 +58,7 @@ export default function ContactsPage() {
       <div className="flex flex-col gap-3">
         {contacts.map((c) => {
           const copied = standingOf(c.address, known).kind === "lookalike";
-          const shared = (timesShown.get(shownName(c.name)) ?? 0) > 1;
+          const shared = (timesShown.get(nameKey(c.name)) ?? 0) > 1;
           return (
             <MoneyCard key={c.address} className="flex flex-col gap-3 p-4">
               <div className="flex items-center justify-between gap-3">

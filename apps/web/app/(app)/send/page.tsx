@@ -47,7 +47,7 @@ import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
-import { namesakes, shownName, standingOf, type KnownAddress } from "../../../lib/lookalike";
+import { nameKey, namesakes, standingOf, type KnownAddress } from "../../../lib/lookalike";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -1078,7 +1078,7 @@ export default function SendPage() {
             {standing.kind === "own"
               ? copy.pay.directOwn
               : standing.kind === "known"
-                ? shownName(standing.known.name ?? "") === shownName(request.name)
+                ? nameKey(standing.known.name ?? "") === nameKey(request.name)
                   ? copy.pay.directKnown(shortName(request.name))
                   : copy.pay.directKnownAs(shortName(standing.known.name ?? ""))
                 : copy.pay.directNew(shortName(request.name), shortAddress(request.to))}

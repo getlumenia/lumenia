@@ -121,17 +121,50 @@ export function standingOf(address: string, known: readonly KnownAddress[]): Sta
   return { kind: "new" };
 }
 
-/** A name as the screens show it: its first word, whatever the case. */
-export function shownName(name: string): string {
-  return (name.trim().split(/\s+/)[0] ?? "").toLowerCase();
+/**
+ * Letters from other alphabets that are drawn like Latin ones, mapped to those. Applied before
+ * lowercasing, so a capital that only looks Latin (Cyrillic EN, U+041D, looks like H) maps to the
+ * letter it looks like. Written as escapes on purpose: as letters this table would itself be a row
+ * of lookalikes nobody could check. A small table, not a full confusables list: what it misses only
+ * misses a warning.
+ */
+const LATIN_LOOKALIKES: Readonly<Record<string, string>> = {
+  // Cyrillic
+  "\u0410": "A", "\u0430": "a", "\u0412": "B", "\u0415": "E", "\u0435": "e", "\u041a": "K", "\u043a": "k",
+  "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u043e": "o", "\u0420": "P", "\u0440": "p", "\u0421": "C",
+  "\u0441": "c", "\u0422": "T", "\u0423": "Y", "\u0443": "y", "\u0425": "X", "\u0445": "x", "\u0406": "I",
+  "\u0456": "i", "\u0408": "J", "\u0458": "j", "\u0405": "S", "\u0455": "s", "\u04ba": "H", "\u04bb": "h",
+  "\u0500": "D", "\u0501": "d", "\u04c0": "I", "\u04cf": "l", "\u051a": "Q", "\u051b": "q", "\u051c": "W",
+  "\u051d": "w", "\u04ae": "Y", "\u04af": "y",
+  // Greek
+  "\u0391": "A", "\u03b1": "a", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I",
+  "\u03b9": "i", "\u039a": "K", "\u03ba": "k", "\u039c": "M", "\u039d": "N", "\u03bd": "v", "\u039f": "O",
+  "\u03bf": "o", "\u03a1": "P", "\u03c1": "p", "\u03a4": "T", "\u03a5": "Y", "\u03c5": "u", "\u03a7": "X",
+  "\u03c7": "x",
+};
+
+/**
+ * One fold for every comparison of two names (who else was paid under this name, is this the name
+ * an account was paid under): compatibility forms split (NFKD), accents and other combining marks
+ * dropped, invisible format characters dropped (zero-width ones, and the controls that turn text
+ * right to left), the dotless i and the dotted capital I read as i, letters that only look Latin
+ * read as the Latin ones, lower case, the first word. So "Ayse" with an s-cedilla, "AYSE", and
+ * "Ayse" with a Cyrillic A and a zero-width space inside are one name. A request link's name is
+ * written by whoever wrote the link, so this is what keeps an invisible or borrowed letter from
+ * switching the same-name warning off.
+ */
+export function nameKey(name: string): string {
+  let folded = "";
+  for (const ch of name.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\p{Cf}/gu, "")) folded += LATIN_LOOKALIKES[ch] ?? ch;
+  return folded.replace(/[\u0130\u0131]/g, "i").toLowerCase().trim().split(/\s+/)[0] ?? "";
 }
 
-/** Accounts paid before under the same shown name that are not this account. */
+/** Accounts paid before under the same name (nameKey) that are not this account. */
 export function namesakes(name: string, address: string, known: readonly KnownAddress[]): KnownAddress[] {
-  const shown = shownName(name);
-  if (shown === "") return [];
+  const key = nameKey(name);
+  if (key === "") return [];
   const base = baseOf(address);
   return known.filter(
-    (k) => k.kind === "paid" && baseOf(k.address) !== base && k.name !== undefined && shownName(k.name) === shown,
+    (k) => k.kind === "paid" && baseOf(k.address) !== base && k.name !== undefined && nameKey(k.name) === key,
   );
 }
