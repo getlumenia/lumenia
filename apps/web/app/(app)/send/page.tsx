@@ -46,6 +46,8 @@ import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
+import { knownAddresses } from "../../../lib/contacts";
+import { namesakes, shownName, standingOf, type KnownAddress } from "../../../lib/lookalike";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -68,6 +70,7 @@ import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { AmountDisplay } from "../../../components/brand/AmountDisplay";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
+import { LookalikeStop } from "../../../components/brand/LookalikeStop";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
 import { clearToPost, confirmSend, isEarlierSend, setAside } from "../../../lib/refused-sends";
 import { askAboutLink, askAboutPayment, ruledBy } from "../../../lib/open-send";
@@ -345,6 +348,15 @@ export default function SendPage() {
     }
   }, []);
 
+  /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts
+     and the ones it paid before, read from its own storage and never from the link. Null until the
+     accounts are read, and the pay button waits for it. */
+  const [known, setKnown] = useState<KnownAddress[] | null>(null);
+  useEffect(() => {
+    if (status !== "ready") return;
+    setKnown(knownAddresses(accounts.map((a) => a.address)));
+  }, [status, accounts]);
+
   /* REAL MONEY STARTS LOCKED. A bearer link is cash: anyone who reads it in the chat, a forward or
      a shoulder can take the money, and on mainnet that money is not coming back from a faucet. So
      the password is nudged on there, one tap to turn off. Practice money keeps the fast default.
@@ -559,6 +571,11 @@ export default function SendPage() {
       return setError(`During the pilot you can send up to $${PILOT_TX_CAP_USD} at a time.`);
     }
     const directTo = request?.to; // paying a returning asker straight to her account
+    /* Asked again at the moment of paying, from storage and not from what the screen drew: an
+       account built to pass for one this phone knows is never paid (lib/lookalike.ts). */
+    if (directTo && standingOf(directTo, knownAddresses(accounts.map((a) => a.address))).kind === "lookalike") {
+      return setError(copy.lookalike.title);
+    }
     /* No name, no problem. This used to refuse the send — which was fine while the form ASKED for
        a name, and became a dead end the moment it stopped: the field is collapsed now, so the
        person would have been blocked by something they could not see. An unnamed sender is a
@@ -1035,6 +1052,11 @@ export default function SendPage() {
     );
   }
 
+  // Where a direct pay goes, by what this phone knows of that account and not by what the link says.
+  const standing = request?.to && known ? standingOf(request.to, known) : null;
+  if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} />;
+  const sameName = request?.to && known && standing?.kind === "new" ? namesakes(request.name, request.to, known) : [];
+
   return (
     <div className="flex flex-col gap-5 py-4">
       <header>
@@ -1046,10 +1068,23 @@ export default function SendPage() {
             {request.name} asked for {formatUsd(request.amount)}.
           </p>
         )}
-        {/* The one attacker-independent signal on a direct pay: where it goes. */}
-        {request?.to && (
-          <p className="mt-1 text-sm text-ink-soft">
-            {copy.pay.directNote(shortName(request.name), request.to.slice(-4))}
+        {/* The one attacker-independent signal on a direct pay: whether this phone has paid that
+            very account before. Its last four characters, which this line used to show, are free
+            to imitate. */}
+        {request?.to && standing && (
+          <p className="mt-1 text-sm text-ink-soft" data-testid="direct-note">
+            {standing.kind === "own"
+              ? copy.pay.directOwn
+              : standing.kind === "known"
+                ? shownName(standing.known.name ?? "") === shownName(request.name)
+                  ? copy.pay.directKnown(shortName(request.name))
+                  : copy.pay.directKnownAs(shortName(standing.known.name ?? ""))
+                : copy.pay.directNew(shortName(request.name), shortAddress(request.to))}
+          </p>
+        )}
+        {sameName.length > 0 && request && (
+          <p className="mt-1 text-sm text-danger" data-testid="direct-namesake">
+            {copy.pay.directNamesake(shortName(request.name))}
           </p>
         )}
         {balance !== null && (
@@ -1328,7 +1363,7 @@ export default function SendPage() {
               guaranteed-underfunded pay before the "more than you have" guard
               has anything to compare against. */}
           <PrimaryButton
-            loading={busy || (paying && balance === null)}
+            loading={busy || (paying && (balance === null || (Boolean(request?.to) && known === null)))}
             loadingLabel={paying ? (busy ? "Paying…" : "One moment…") : "Making your link…"}
             onClick={send}
           >

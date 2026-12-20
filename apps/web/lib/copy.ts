@@ -150,7 +150,17 @@ export const copy = {
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
-    directNote: (name: string, tail: string) => `Goes straight to ${name}'s account (ending ${tail}).`,
+    /* WHERE A DIRECT PAY GOES, said from this phone's own records (lib/lookalike.ts). The line used
+       to name the account by its last four characters, and four characters at each end of an
+       account are free to imitate (measured on mainnet, 2026-12-20). What cannot be imitated is the
+       account itself, so the line now says whether this phone has paid that very account before. */
+    directKnown: (name: string) => `Goes straight to ${name}'s account, the same one you paid before.`,
+    directKnownAs: (was: string) => `Goes straight to the account you paid before as ${was}.`,
+    directOwn: "Goes straight to another account of yours on this phone.",
+    directNew: (name: string, short: string) =>
+      `Goes straight to ${name}'s account (${short}). You have not paid this account before. If you were not expecting this, check with ${name} first.`,
+    directNamesake: (name: string) =>
+      `You paid someone called ${name} before, at a different account. Check with ${name} before you pay this one.`,
     paidDirectTitle: "Paid, and on its way",
     // A direct pay is found again from the account itself (the ledger lists it), so unlike a link
     // it can be taken back from any device that holds the account.
@@ -220,6 +230,25 @@ export const copy = {
    * currency is handled by a licensed provider, never by Lumenia. UI placeholder
    * only. Lives on /home + /cash-out now — NOT on the claim success screen.
    */
+  /**
+   * AN ACCOUNT BUILT TO PASS FOR ONE THIS PHONE KNOWS (lib/lookalike.ts). Said the same way wherever
+   * money is about to leave: paying a request, paying a person again, sending out to an exchange.
+   * It is a refusal, not a warning to tap through: by accident two accounts share their ends once in
+   * a million, and on purpose it costs nothing.
+   */
+  lookalike: {
+    title: "This account only looks like one you know",
+    ofPaid: (was: string) => `the account you paid before as ${was}`,
+    ofOwn: "your own account",
+    ofSaved: "the address you sent money out to before",
+    body: (of: string) =>
+      `It starts and ends like ${of}, but it is a different account. Copying the first and last characters of a real account is a known way to steal money, so Lumenia will not send to this one.`,
+    askAgain: (name: string) => `If ${name} really has a new account, ask them to send you a new request.`,
+    copyAgain: "Copy the address again from the exchange's own deposit page.",
+    ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
+    listed: "This account starts and ends like an older one in this list, but it is a different account. It may be a copy made to take your money.",
+    sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
+  },
   cashOut: {
     title: "Use your money",
     spendCard: "Spend with a card",

@@ -21,7 +21,10 @@ import { useWallet } from "../../../../lib/wallet";
 import { sendEvent } from "../../../../lib/events";
 import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
+import { knownAddresses } from "../../../../lib/contacts";
+import { standingOf } from "../../../../lib/lookalike";
 import { PersonChip } from "../../../../components/brand/PersonChip";
+import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
 import type { Ask } from "../../../../lib/request";
 
@@ -31,7 +34,7 @@ function shortName(name: string): string {
 }
 
 export function PayAskClient({ ask }: { ask: Ask | null }) {
-  const { status, account } = useWallet();
+  const { status, account, accounts } = useWallet();
   const router = useRouter();
   const opened = useRef(false);
   const [copied, setCopied] = useState(false);
@@ -62,6 +65,10 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   }
 
   const ownRequest = !!account && !!ask.to && ask.to === account.address;
+  /* An account built to pass for one this phone knows is refused here, before the pay button, and
+     again on /send (lib/lookalike.ts). Read from this phone's storage, never from the link. */
+  const standing = account && ask.to ? standingOf(ask.to, knownAddresses(accounts.map((a) => a.address))) : null;
+  if (standing?.kind === "lookalike") return <LookalikeStop standing={standing} firstName={shortName} />;
 
   function pay() {
     const q = new URLSearchParams({ a: ask!.amount, req: ask!.nonce, reqName: ask!.name });
