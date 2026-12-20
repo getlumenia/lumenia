@@ -7,8 +7,12 @@
  *      global key, so a testnet drill can never stop mainnet);
  *   3. probe every value route and grant route until each answers the halt's own 503, recording
  *      how long after the decision each one did;
- *   4. read /health: it must report the halt, from the store, with the drill's reason;
- *   5. resume (clearHalt) and probe again until no route answers the halt, timing that too.
+ *   4. read /health until it reports the halt, from the store, with the drill's reason. /health keeps
+ *      the store's answer for up to 5 s per isolate (lib/kill-switch.ts), so it may report the halt
+ *      a few seconds after the routes do: a single read right after them failed the mainnet drill of
+ *      2026-12-20 while every route had halted in 3.1 s;
+ *   5. resume (clearHalt) and probe again until no route answers the halt, timing that too, then
+ *      read /health until it reports no halt.
  *
  * The probes are GETs. The Worker checks the halt before it looks at the method or the body
  * (worker.ts: "Method-agnostic on purpose"), so a GET proves the halt exactly as a POST would, and
@@ -69,7 +73,12 @@ export interface DrillOptions {
   /** How long each phase may take before the drill calls it failed. */
   timeoutMs?: number;
   pollMs?: number;
+  /** How long /health may take to report the halt, and its end, after the routes did. */
+  healthWaitMs?: number;
 }
+
+/** /health keeps the store's halt verdict for up to 5 s per isolate (lib/kill-switch.ts): three times that. */
+export const HEALTH_WAIT_MS = 15_000;
 
 export interface RouteTiming {
   route: string;
@@ -89,9 +98,13 @@ export interface DrillResult {
   /** Decision to EVERY route answering the halt: the number the SOW asks for. */
   allHaltedAfterMs: number | null;
   healthDuringHalt: HealthHalt | null;
+  /** Decision to /health reporting the halt; null if it never did within the wait. */
+  healthHaltedAfterMs: number | null;
   /** Resume decision to every route answering normally again. */
   allResumedAfterMs: number | null;
   healthAfterResume: HealthHalt | null;
+  /** Resume decision to /health reporting no halt; null if it never did within the wait. */
+  healthResumedAfterMs: number | null;
   routes: RouteTiming[];
   notes: string[];
 }
@@ -142,10 +155,30 @@ async function until(
   return true;
 }
 
+/** Read /health until it says what `wanted` asks, or the deadline passes. The last answer is kept either way. */
+async function healthUntil(
+  deps: DrillDeps,
+  since: number,
+  deadline: number,
+  pollMs: number,
+  wanted: (h: HealthHalt) => boolean,
+): Promise<{ health: HealthHalt | null; afterMs: number | null }> {
+  let last: HealthHalt | null = null;
+  for (;;) {
+    const h = await deps.health().catch(() => null);
+    if (h) last = h;
+    if (h && wanted(h)) return { health: h, afterMs: deps.now() - since };
+    if (deps.now() >= deadline) return { health: last, afterMs: null };
+    await deps.sleep(pollMs);
+  }
+}
+
 export async function runHaltDrill(deps: DrillDeps, options: DrillOptions): Promise<DrillResult> {
   const routes = options.routes ?? ALL_ROUTES;
   const timeoutMs = options.timeoutMs ?? 60_000;
   const pollMs = options.pollMs ?? 250;
+  const healthWaitMs = options.healthWaitMs ?? HEALTH_WAIT_MS;
+  const healthPollMs = Math.max(pollMs, 500);
   const timings = new Map<string, RouteTiming>(routes.map((r) => [r, { route: r, haltedAfterMs: null, resumedAfterMs: null, resumedStatus: null }]));
   const result: DrillResult = {
     ok: false,
@@ -153,8 +186,10 @@ export async function runHaltDrill(deps: DrillDeps, options: DrillOptions): Prom
     writeMs: null,
     allHaltedAfterMs: null,
     healthDuringHalt: null,
+    healthHaltedAfterMs: null,
     allResumedAfterMs: null,
     healthAfterResume: null,
+    healthResumedAfterMs: null,
     routes: [...timings.values()],
     notes: [],
   };
@@ -194,9 +229,11 @@ export async function runHaltDrill(deps: DrillDeps, options: DrillOptions): Prom
     if (halted) result.allHaltedAfterMs = Math.max(...routes.map((r) => timings.get(r)!.haltedAfterMs ?? 0));
     else result.notes.push(`not every route answered the halt within ${timeoutMs / 1000} s`);
 
-    // 4. /health says so, with the drill's reason.
-    result.healthDuringHalt = await deps.health();
-    if (!result.healthDuringHalt?.halted) result.notes.push("/health did not report the halt");
+    // 4. /health says so, with the drill's reason, once its own cache has caught up.
+    const seen = await healthUntil(deps, decision, deps.now() + healthWaitMs, healthPollMs, (h) => h.halted);
+    result.healthDuringHalt = seen.health;
+    result.healthHaltedAfterMs = seen.afterMs;
+    if (!result.healthDuringHalt?.halted) result.notes.push(`/health did not report the halt within ${healthWaitMs / 1000} s of the routes`);
     else if (!(result.healthDuringHalt.reason ?? "").includes(options.reason)) result.notes.push("/health reported a halt without the drill's reason");
   } finally {
     // 5. Resume, whatever happened above.
@@ -218,8 +255,10 @@ export async function runHaltDrill(deps: DrillDeps, options: DrillOptions): Prom
       );
       if (resumed) result.allResumedAfterMs = Math.max(...routes.map((r) => timings.get(r)!.resumedAfterMs ?? 0));
       else result.notes.push(`not every route stopped answering the halt within ${timeoutMs / 1000} s of the resume`);
-      result.healthAfterResume = await deps.health();
-      if (result.healthAfterResume?.halted) result.notes.push("/health still reports a halt after the resume");
+      const back = await healthUntil(deps, resume, deps.now() + healthWaitMs, healthPollMs, (h) => !h.halted);
+      result.healthAfterResume = back.health;
+      result.healthResumedAfterMs = back.afterMs;
+      if (result.healthAfterResume?.halted) result.notes.push(`/health still reported a halt ${healthWaitMs / 1000} s after the routes resumed`);
     }
   }
 
@@ -244,8 +283,10 @@ export function formatDrill(network: string, sponsorUrl: string, version: string
     "",
     `- decision to the halt key written: ${sec(r.writeMs)}`,
     `- decision to a halt answer on every value and grant route: **${sec(r.allHaltedAfterMs)}**`,
+    `- decision to /health reporting the halt: ${sec(r.healthHaltedAfterMs)} (/health keeps the store's answer for up to 5 s per isolate)`,
     `- /health during the halt: ${r.healthDuringHalt ? `halted=${r.healthDuringHalt.halted}, source=${r.healthDuringHalt.source}, reason="${r.healthDuringHalt.reason ?? ""}"` : "no answer"}`,
     `- resume to every route answering normally again: **${sec(r.allResumedAfterMs)}**`,
+    `- resume to /health reporting no halt: ${sec(r.healthResumedAfterMs)}`,
     `- /health after the resume: ${r.healthAfterResume ? `halted=${r.healthAfterResume.halted}` : "no answer"}`,
     "",
     "| Route | Halt answer after | Normal answer after resume | Status after resume |",
