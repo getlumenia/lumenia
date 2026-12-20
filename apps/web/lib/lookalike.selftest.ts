@@ -752,50 +752,103 @@ async function main() {
     }
     return true;
   };
+  /**
+   * The statement as written, whatever its line breaks and indentation. These checks hold the GUARD
+   * itself (the condition, what it is given, and what it does), so a gate switched off, fed an empty
+   * list or turned into a no-op fails here, and not only in the local browser test. What each gate
+   * decides is tested above, on the functions themselves.
+   */
+  const has = (text: string, snippet: string) =>
+    new RegExp(
+      snippet
+        .trim()
+        .split(/\s+/)
+        .map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("\\s*"),
+    ).test(text);
+
   ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
-  ok("/send draws the refusal in place of the form when the gate stops", order(send, "const gate = request?.to ? payGate(request.to, known, ages) : null;", 'if (request && gate?.kind === "stop") {', "<LookalikeStop", "data-testid={line.id}"));
-  ok("/send holds its pay button while the gate waits", send.includes('loading={busy || (paying && (balance === null || gate?.kind === "wait"))}'));
-  ok("/send's notes are directPayLines', for a gate that lets the payment go", send.includes('const lines = request?.to && gate?.kind === "go" ? directPayLines(gate.standing,'));
+  ok(
+    "/send reads what this phone knows from its own records once the wallet answers, and asks the ledger about the account in the request",
+    has(send, `useEffect(() => { if (status !== "ready") return; setKnown(knownAddresses(accounts)); }, [status, accounts]);`) &&
+      has(send, `const to = request?.to; if (!to || !known) return; const needed = agesNeeded(to, known);`) &&
+      has(send, `void readAges(needed, loadAccountOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
+  );
+  ok(
+    "/send draws the refusal in place of the form when the gate stops, and its notes only for a gate that lets the payment go",
+    has(send, `const gate = request?.to ? payGate(request.to, known, ages) : null; if (request && gate?.kind === "stop") { return ( <LookalikeStop standing={gate.standing}`) &&
+      has(send, `const lines = request?.to && gate?.kind === "go" ? directPayLines(gate.standing, { name: request.name, to: request.to }, known ?? [], shortName, shortAddress) : [];`) &&
+      order(send, 'if (request && gate?.kind === "stop") {', "<LookalikeStop", "data-testid={line.id}"),
+  );
+  ok("/send holds its pay button while the gate waits", has(send, `loading={busy || (paying && (balance === null || gate?.kind === "wait"))}`));
   ok(
     "/send asks again at the moment of paying, and a refusal becomes the screen's state, before anything is signed",
-    /if \(payGate\(directTo, fresh, freshAges\)\.kind !== "go"\) \{\s*setKnown\(fresh\);\s*setAges\(freshAges\);\s*return;\s*\}/.test(send) &&
-      order(send, "async function sendOnce() {", "const fresh = knownAddresses(accounts);", "if (payGate(directTo, fresh, freshAges)", "signer = await getSigner();", "await payToAddress("),
+    has(send, `const directTo = request?.to;`) &&
+      has(
+        send,
+        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), loadAccountOpening)); if (payGate(directTo, fresh, freshAges).kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
+      ) &&
+      order(send, "async function sendOnce() {", "const directTo = request?.to;", "if (directTo) {", "signer = await getSigner();", "await payToAddress(", "to: directTo,"),
   );
   ok("  ...never as a one-line error under a live button", !send.includes("setError(copy.lookalike"));
-  ok("/r refuses before its pay button, and holds the button while the gate waits", order(ask, 'if (account && gate?.kind === "stop") {', "<LookalikeStop", "<PrimaryButton") && ask.includes('loading={status === "loading" || gate?.kind === "wait"}'));
+  ok(
+    "/r reads what this phone knows once the wallet answers, and asks the ledger about the account in the link",
+    has(ask, `const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);`) &&
+      has(ask, `const to = ask?.to; useEffect(() => { if (!to || !known) return; const needed = agesNeeded(to, known);`) &&
+      has(ask, `void readAges(needed, loadAccountOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [to, known, agesAsked]);`),
+  );
+  ok(
+    "/r refuses before its pay button, and holds the button while the gate waits",
+    has(ask, `const ownRequest = !!account && !!ask.to && ask.to === account.address;`) &&
+      has(ask, `const gate = ask.to && !ownRequest ? payGate(ask.to, known, ages) : null;`) &&
+      has(ask, `if (account && gate?.kind === "stop") { return ( <LookalikeStop standing={gate.standing}`) &&
+      has(ask, `loading={status === "loading" || gate?.kind === "wait"}`) &&
+      order(ask, 'if (account && gate?.kind === "stop") {', "<LookalikeStop", "<PrimaryButton"),
+  );
+  ok("  ...and hands the account in the link to /send, which asks again", has(ask, `if (ask!.to) q.set("to", ask!.to);`));
   ok(
     "the way forward from a refusal makes a link that answers no request, on /r and on /send",
-    ask.includes("const byLink = payByLinkHref(ask.amount);") &&
+    has(ask, `const byLink = payByLinkHref(ask.amount);`) &&
       !ask.includes("req: ask.nonce, reqName: ask.name") &&
-      /function payByLinkInstead\(\) \{\s*const rest = withoutRequest\(window\.location\.search\);\s*window\.history\.replaceState\(\{\}, "", `\$\{window\.location\.pathname\}\$\{rest \? `\?\$\{rest\}` : ""\}`\);\s*setRequest\(null\);\s*\}/.test(send) &&
-      send.includes("pay={{ name: shortName(request.name), onClick: payByLinkInstead }}"),
+      has(send, 'function payByLinkInstead() { const rest = withoutRequest(window.location.search); window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`); setRequest(null); }') &&
+      has(send, `pay={{ name: shortName(request.name), onClick: payByLinkInstead }}`),
   );
   ok(
     "a refusal that asking again can answer stays on screen while it asks, busy; one that it cannot answer offers no 'Check again'",
-    /\{standing\.kind === "unsure" && !standing\.lasting && onRetry && \(/.test(panel) &&
-      panel.includes("{retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}") &&
-      [send, ask].every((s) => /retrying=\{retrying\}\s*onRetry=\{\(\) => \{\s*setRetrying\(true\);\s*setAgesAsked\(\(n\) => n \+ 1\);\s*\}\}/.test(s) && !s.includes("withoutUnknown")),
+    has(panel, `{standing.kind === "unsure" && !standing.lasting && onRetry && (`) &&
+      has(panel, `{retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}`) &&
+      [send, ask].every((s) => has(s, `retrying={retrying} onRetry={() => { setRetrying(true); setAgesAsked((n) => n + 1); }}`) && !s.includes("withoutUnknown")),
   );
   ok(
-    "/send says it is checking the account while the gate waits, and /contacts can ask again for a row whose check could not be made",
-    /\{request\?\.to && gate\?\.kind === "wait" && \(\s*<p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking">\s*\{copy\.lookalike\.checkingAccount\}/.test(send) &&
-      /\{row\.retry && \(\s*<button\s+type="button"\s+onClick=\{\(\) => \{\s*setRetrying\(true\);\s*setAgesAsked\(\(n\) => n \+ 1\);/.test(list) &&
-      list.includes("}, [contacts, known, agesAsked]);"),
+    "/send says it is checking the account while the gate waits",
+    has(send, `{request?.to && gate?.kind === "wait" && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking"> {copy.lookalike.checkingAccount}`),
   );
-  ok("/contacts offers Pay again only on a row peopleRows lets go", list.includes("const rows = peopleRows(contacts, known ?? [], ages,") && order(list, "{row.payAgain && (", "Pay again"));
+  ok(
+    "/contacts reads what this phone knows and asks the ledger about every row that resembles another",
+    has(list, `const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);`) &&
+      has(list, `if (!known) return; const needed = peopleAgesNeeded(contacts, known);`) &&
+      has(list, `void readAges(needed, loadAccountOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
+  );
+  ok(
+    "/contacts offers Pay again only on a row peopleRows lets go, each row by its own decision, and Check again where asking can help",
+    has(list, `const rows = peopleRows(contacts, known ?? [], ages, firstWord, shortAddress);`) &&
+      has(list, `{contacts.map((c, i) => { const row = rows[i]!;`) &&
+      has(list, '{row.payAgain && ( <Link href={`/send?to=${encodeURIComponent(c.address)}&reqName=${encodeURIComponent(c.name)}`}') &&
+      has(list, `{row.retry && ( <button type="button" onClick={() => { setRetrying(true); setAgesAsked((n) => n + 1); }}`),
+  );
   ok(
     "/send-out asks at the review and again at the send, through destinationCheck, and a refusal stops each",
-    /const known = knownAddresses\(accounts\);\s*const ages = await readAges\(agesNeeded\(address, known\), loadAccountOpening\);\s*return destinationCheck\(standingOf\(address, known, ages\), shortAddress\);/.test(out) &&
-      /const checked = await againstKnown\(destination\.address\);\s*if \(checked\.refusal\) return setError\(checked\.refusal\);\s*setCopyWarning\(checked\.warning\);\s*if \(checked\.savedIsCopy\) markSavedAsCopy\(\);/.test(out) &&
-      /const checked = await againstKnown\(destination\.address\);\s*if \(checked\.refusal\) \{\s*sending\.current = false;\s*setBusy\(false\);\s*setStep\("form"\);\s*return setError\(checked\.refusal\);\s*\}/.test(out) &&
+    has(out, `const known = knownAddresses(accounts); const ages = await readAges(agesNeeded(address, known), loadAccountOpening); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
+      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning); if (checked.savedIsCopy) markSavedAsCopy();`) &&
+      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { sending.current = false; setBusy(false); setStep("form"); return setError(checked.refusal); }`) &&
       order(out, "async function review() {", "await againstKnown(destination.address)", "await checkDestination(") &&
       order(out, "async function confirm() {", "const held = heldPayment();", "sending.current = true;", "await againstKnown(destination.address)", "signer = await getSigner();", "await sendOut("),
   );
   ok(
     "/send-out names a copy on record on its review, and never offers a saved address found to be a copy",
-    /\{copyWarning && \(\s*<p className="text-sm text-danger" data-testid="sendout-copy">\s*\{copyWarning\}/.test(out) &&
-      /\{!saved\.copy && \(\s*<button\s+onClick=\{useSaved\}/.test(out) &&
-      out.includes("if (!saved || saved.copy) return;"),
+    has(out, `{copyWarning && ( <p className="text-sm text-danger" data-testid="sendout-copy"> {copyWarning}`) &&
+      has(out, `{!saved.copy && ( <button onClick={useSaved}`) &&
+      has(out, `if (!saved || saved.copy) return;`),
   );
   ok(
     "every screen hands knownAddresses the accounts with their kind, so only the ones made here count as own",
