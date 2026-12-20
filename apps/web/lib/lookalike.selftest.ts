@@ -25,7 +25,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { knownAddresses, loadContacts } from "./contacts";
+import { Account, MuxedAccount } from "@stellar/stellar-sdk";
+import { firstUseOf, knownAddresses, loadContacts, SAVED_DESTINATION_KEY } from "./contacts";
 import { coincidenceBits, LOOKALIKE_BITS, namesakes, resembles, sharedEnds, shownName, standingOf, type KnownAddress } from "./lookalike";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
@@ -64,6 +65,8 @@ const REAL = [PAYER, TEST_A, TEST_B, SPONSOR, ISSUER, OWNER, SIGNER_B, SIGNER_C]
 /** `like` with the first `lead` and the last `tail` characters of `of`. The module reads characters, not checksums. */
 const made = (of: string, like: string, lead: number, tail: number) => of.slice(0, lead) + like.slice(lead, 56 - tail) + of.slice(56 - tail);
 
+/** The muxed address of account `g` with reference tag `id`, as the library writes it. */
+const mux = (g: string, id: string) => new MuxedAccount(new Account(g, "0"), id).accountId();
 const own = (address: string): KnownAddress => ({ address, kind: "own" });
 const paid = (address: string, name: string, since?: string): KnownAddress => ({ address, kind: "paid", name, ...(since ? { since } : {}) });
 
@@ -180,6 +183,23 @@ function main() {
   store.clear();
   ok("with nothing stored the own accounts are still known", knownAddresses([{ address: TEST_A, kind: "user" }]).length === 1 && standingOf(TEST_A_COPY, knownAddresses([{ address: TEST_A, kind: "user" }])).kind === "lookalike");
 
+  console.log("\n== the address this phone sent money out to ==");
+  const E1 = mux(SPONSOR, "104882913");
+  const E2 = mux(SPONSOR, "104882914");
+  const here = [{ address: TEST_A, kind: "user" as const }];
+  store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: E1, memo: "", memoKind: "none", at: "2026-12-10T10:00:00.000Z", firstAt: "2026-12-02T10:00:00.000Z" }));
+  ok("the saved cash-out address is known, dated by its first use", knownAddresses(here).some((x) => x.kind === "saved" && x.address === E1 && x.since === "2026-12-02T10:00:00.000Z"));
+  store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: PAYER, memo: "1", memoKind: "text", at: "2026-12-10T10:00:00.000Z" }));
+  ok("  ...a record from before first use was kept is dated by the use it has", knownAddresses(here).some((x) => x.kind === "saved" && x.since === "2026-12-10T10:00:00.000Z"));
+  ok("  ...and /send and /r, which read the same list, refuse a copy of it as well as /send-out", standingOf(PAYER_COPY, knownAddresses(here)).kind === "lookalike");
+  store.clear();
+  const now = "2026-12-20T10:00:00.000Z";
+  const kept = { address: E1, at: "2026-12-10T10:00:00.000Z", firstAt: "2026-12-02T10:00:00.000Z" };
+  ok("the same account saved again keeps its first use", firstUseOf(kept, E1, now) === "2026-12-02T10:00:00.000Z");
+  ok("  ...under another tag too, and as the plain account", firstUseOf(kept, E2, now) === kept.firstAt && firstUseOf(kept, SPONSOR, now) === kept.firstAt);
+  ok("  ...a record from before first use was kept keeps the date it has", firstUseOf({ address: E1, at: "2026-12-10T10:00:00.000Z" }, E1, now) === "2026-12-10T10:00:00.000Z");
+  ok("  ...another account starts again, and so does a first save", firstUseOf(kept, PAYER, now) === now && firstUseOf(null, PAYER, now) === now);
+
   console.log("\n== the screens ask ==");
   const app = join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(app)");
   const send = readFileSync(join(app, "send", "page.tsx"), "utf8");
@@ -195,6 +215,7 @@ function main() {
   ok("/send-out asks at the review and again at the send", (out.match(/refusedDestination\(destination\.address\)/g) ?? []).length === 2 && before(out, "refusedDestination(destination.address)", "await checkDestination("));
   ok("  ...and the second ask comes before the send is signed", out.lastIndexOf("refusedDestination(destination.address)") < out.indexOf("await sendOut("));
   ok("/contacts gives a copied row no pay button", before(list, "{!copied && (", "Pay again"));
+  ok("/send-out keeps the first use of the address when it saves it again", out.includes("firstAt: firstUseOf(readSavedDestination(), destination.address, now),"));
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} LOOKALIKE SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);

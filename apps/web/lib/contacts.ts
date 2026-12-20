@@ -1,5 +1,6 @@
 import { netKey } from "./scoped-store";
 import { clampAskName } from "./request";
+import { baseAccountOf } from "./strkey";
 import type { KnownAddress } from "./lookalike";
 import type { AccountKind } from "./keystore";
 /**
@@ -72,9 +73,46 @@ export function loadContacts(): Contact[] {
 }
 
 /**
- * Every account this device has a reason to trust, for lib/lookalike.ts: its own accounts and the
- * ones it paid before. Read at the moment of asking, never kept, so a payment made a second ago is
- * in it.
+ * Where /send-out keeps the last address a cash-out went to that the ledger accepted
+ * (app/(app)/send-out/page.tsx writes it). Local only; never sent anywhere.
+ */
+export const SAVED_DESTINATION_KEY = () => netKey("lumenia.sendout.destination");
+
+/** The part of that record this file reads. */
+export interface SavedSlice {
+  address?: string;
+  /** The last cash-out that went there (ISO). */
+  at?: string;
+  /** The first one (ISO). Absent on a record written before 2026-12-20. */
+  firstAt?: string;
+}
+
+/** The saved cash-out address, or null when there is none or storage is blocked. */
+export function readSavedDestination(): SavedSlice | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED_DESTINATION_KEY()) ?? "null") as SavedSlice | null;
+    return saved && typeof saved.address === "string" && saved.address ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When this phone first sent money out to `address`, for the record about to be written at `now`:
+ * kept while the account stays the same (another reference tag on it included), `now` when it
+ * changes. A record from before `firstAt` has only its last use, the earliest date this phone still
+ * knows for it.
+ */
+export function firstUseOf(previous: SavedSlice | null, address: string, now: string): string {
+  const account = (a: string) => baseAccountOf(a) ?? a; // an M... address pays the account inside it
+  if (previous?.address && account(previous.address) === account(address)) return previous.firstAt ?? previous.at ?? now;
+  return now;
+}
+
+/**
+ * Every account this device has a reason to trust, for lib/lookalike.ts: its own accounts, the ones
+ * it paid before, and the address it last sent money out to. Read at the moment of asking, never
+ * kept, so a payment made a second ago is in it.
  *
  * OWN MEANS KIND "user" (lib/keystore.ts): an account somebody created or restored here on purpose.
  * A "throwaway" is the per-link account a claim produced, and whoever made the link holds its key
@@ -82,8 +120,10 @@ export function loadContacts(): Contact[] {
  * and every real account that resembles it a copy.
  */
 export function knownAddresses(accounts: readonly { address: string; kind: AccountKind }[]): KnownAddress[] {
+  const saved = readSavedDestination();
   return [
     ...accounts.filter((a) => a.kind === "user").map((a): KnownAddress => ({ address: a.address, kind: "own" })),
     ...loadContacts().map((c): KnownAddress => ({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
+    ...(saved?.address ? [{ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at } satisfies KnownAddress] : []),
   ];
 }

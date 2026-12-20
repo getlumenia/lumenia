@@ -46,8 +46,8 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
-import { knownAddresses } from "../../../lib/contacts";
-import { standingOf, type KnownAddress } from "../../../lib/lookalike";
+import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY } from "../../../lib/contacts";
+import { standingOf } from "../../../lib/lookalike";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
@@ -63,9 +63,10 @@ const DRAFT_KEY = () => netKey("lumenia.sendout.draft");
  * The last destination that actually WORKED, kept on this device. Reusing it is both
  * the fastest path and the safest one: the second cash-out repeats an address the
  * ledger already accepted, instead of another paste that could carry a typo or a
- * hijacked clipboard. Local only; never sent anywhere.
+ * hijacked clipboard. Local only; never sent anywhere. lib/contacts.ts reads it too:
+ * it is one of the accounts this phone knows (lib/lookalike.ts).
  */
-const SAVED_KEY = () => netKey("lumenia.sendout.destination");
+const SAVED_KEY = SAVED_DESTINATION_KEY;
 /**
  * A payment that was handed over and never ruled on. Kept on the device because the screen that
  * says "don't send it again yet" is worthless if the back button, a tab reopened later or a plain
@@ -77,7 +78,14 @@ interface SavedDestination {
   address: string;
   memo: string;
   memoKind: MemoKind;
+  /** The last cash-out that went there. */
   at: string;
+  /**
+   * The first one to the same account (lib/contacts.ts firstUseOf): kept when the same account is
+   * saved again, another reference tag on it included, and started again only when the account
+   * changes. Absent on a record written before 2026-12-20.
+   */
+  firstAt?: string;
 }
 
 interface PendingPayout {
@@ -214,22 +222,13 @@ export default function SendOutPage() {
 
   /**
    * THE PASTED ADDRESS AGAINST WHAT THIS PHONE KNOWS (lib/lookalike.ts): its own accounts, the people
-   * it paid, and the address it sent out to before. One of its own accounts is a mistake. An address
-   * that is none of them but starts and ends like one was built to be mistaken for it, and it is
-   * refused. Read from storage when asked, so it holds at the review and again at the send.
+   * it paid, and the address it sent out to before (lib/contacts.ts knownAddresses). One of its own
+   * accounts is a mistake. An address that is none of them but starts and ends like one was built
+   * to be mistaken for it, and it is refused. Read from storage when asked, so it holds at the
+   * review and again at the send.
    */
   function refusedDestination(address: string): string | null {
-    const known: KnownAddress[] = knownAddresses(accounts);
-    try {
-      const last = localStorage.getItem(SAVED_KEY());
-      if (last) {
-        const kept = JSON.parse(last) as SavedDestination;
-        if (kept.address) known.push({ address: kept.address, kind: "saved", since: kept.at });
-      }
-    } catch {
-      /* storage blocked: the accounts and the people are still checked */
-    }
-    const standing = standingOf(address, known);
+    const standing = standingOf(address, knownAddresses(accounts));
     if (standing.kind === "own") return copy.lookalike.ownAccount;
     if (standing.kind !== "lookalike") return null;
     const of =
@@ -532,14 +531,16 @@ export default function SendOutPage() {
       letGo(paid?.hash); // the ledger answered: the latch has done its job
       try {
         sessionStorage.removeItem(DRAFT_KEY());
-        // Only ever save a destination the ledger just accepted.
+        // Only ever save a destination the ledger just accepted, and keep when it was first used.
+        const now = new Date().toISOString();
         localStorage.setItem(
           SAVED_KEY(),
           JSON.stringify({
             address: destination.address,
             memo: destination.muxed ? "" : effectiveMemo,
             memoKind: destination.muxed ? "none" : effectiveMemoKind,
-            at: new Date().toISOString(),
+            at: now,
+            firstAt: firstUseOf(readSavedDestination(), destination.address, now),
           } satisfies SavedDestination),
         );
       } catch {
