@@ -258,3 +258,20 @@ Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and 
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-20T00:00:17.090Z, deploy 2026-12-19T23:55:15Z |
 | one return run after the deploy | pass | last return run 2026-12-20T00:03:16.134Z |
+
+## testnet, version a1cc253a-8a10-4ed1-b328-4350b3ae3422, checked 2026-12-20 01:03 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=a1cc253a-8a10-4ed1-b328-4350b3ae3422 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-20T00:45:25.257Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-20T01:00:21.343Z, deploy 2026-12-20T00:52:16Z |
+| one return run after the deploy | pass | last return run 2026-12-20T01:03:30.016Z |
