@@ -22,12 +22,16 @@ execute seven days later, with the same hash** (the timelock, since 0.3.0). Paus
   testnet and, as a hand-approved capped pilot, on mainnet; the hashes those deployments actually
   run are pinned in `apps/sponsor/wrangler.toml`; the hashes the public release workflow builds
   for 0.3.0 and 0.4.0 are pinned in [`release-pins.txt`](release-pins.txt) (testnet runs macOS
-  builds of the same source, named there as comments) and the mainnet 0.2.0 hash is recorded in
-  `EVIDENCE.md`.
-  Read from the ledger on 2026-12-18: **testnet runs 0.4.0 (this source: self-returning links and
-  the limits, wasm `29828751...`), installed 2026-12-18 22:42:45 UTC after its seven-day notice,
-  with nothing proposed; mainnet still runs 0.2.0 (wasm `38941538...`), whose `upgrade` is one-step,
-  with nothing proposed. 0.4.0 runs on testnet only.** Check the pins
+  builds of the same source, named there as comments; mainnet runs the released 0.3.0 file itself)
+  and the hash of 0.2.0, mainnet's code until 2026-12-19, is recorded in `EVIDENCE.md`.
+  Read from the ledger on 2026-12-18 (testnet) and 2026-12-20 (mainnet): **testnet runs 0.4.0 (this
+  source: self-returning links and the limits, wasm `29828751...`), installed 2026-12-18 22:42:45 UTC
+  after its seven-day notice, with nothing proposed; mainnet runs 0.3.0 (the released wasm
+  `a51afdd3...`: the seven-day notice, no returns, no limits), installed 2026-12-19 23:49:15 UTC in one
+  step over 0.2.0 (wasm `38941538...`), with 0.4.0 (the released wasm `f09e9f14...`) proposed at
+  23:52:30 UTC and installable from 2026-12-26 23:52:30 UTC. 0.4.0 runs on testnet only.** (Mainnet:
+  `evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`,
+  `evidence/sow3/attestation-mainnet.md`.) Check the pins
   and the escrow's own `pending_upgrade` before trusting any sentence here about what is live.
 
 ## Interface
@@ -156,7 +160,13 @@ Run on testnet on 2026-12-11 with two of three owner keys: steps 1 and 2, the re
 (`evidence/sow3/testnet-owner-rehearsal.md`, `evidence/sow3/governance-proof.md`). Step 4 ran on
 testnet on 2026-12-18: 0.4.0 was installed with two of three keys at 22:42:45 UTC, seven days after
 its proposal (`evidence/sow3/governance-proof.md`).
-Nothing below has been run on mainnet yet.
+On mainnet, on 2026-12-19, `ops/mainnet-owner.sh next` ran step 1 with the released files of 0.3.0
+and 0.4.0 instead of a local build (the uploads paid by a payer account), installed 0.3.0 in one step
+with two of three owner keys (see *First install of the timelock itself* below), then ran step 2 for
+0.4.0 the same way, at 23:52:30 UTC; the refusals of step 3 (an early install, a different hash, a
+second proposal) were simulated right after, and each was refused (#15, #16, #13)
+(`evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`). Step 4 can run there from
+2026-12-26 23:52:30 UTC.
 
 1. **Build and upload the new wasm.** `stellar contract build --locked`, then
    `stellar contract upload --wasm target/wasm32v1-none/release/lumen_drop.wasm --network <net>
@@ -178,11 +188,12 @@ Nothing below has been run on mainnet yet.
 5. **To abort at any point:** `cancel_upgrade --operator <owner>`. A later proposal starts a fresh
    seven days from its own time.
 
-**First install of the timelock itself.** The live 0.2.0 bytecode has only the one-step
+**First install of the timelock itself.** The 0.2.0 bytecode has only the one-step
 `upgrade`, so installing 0.3.0 is one last instant `upgrade(new_hash, operator)` under the old
 code: no proposal is possible there and no event is emitted beyond the hash change the watchdog
 polls. Nothing migrates (the slot is simply absent until the first proposal). Testnet first
-(done 2026-12-11; mainnet is next); the
+(done 2026-12-11), then mainnet (done 2026-12-19 at 23:49:15 UTC with the released file,
+`evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`); the
 first timelocked upgrade on any network necessarily takes a real seven-day wait to prove its
 positive path, while the refusals and the cancel path are provable the same day.
 
@@ -360,11 +371,13 @@ give a different sha256 under a different CLI: on 2026-11-10 one checkout of 0.2
 `4b5780eb...cb68b` with 27.1.0 (the testnet pin in `apps/sponsor/wrangler.toml` until 2026-12-11) and
 `956cb6ee...a72a` with 30.0.1, the two files differing in nothing but that string. To
 source-verify a deployed hash, build with the CLI and rustc that deployment recorded
-(`EVIDENCE.md`). The mainnet bytecode was reproduced this way on 2026-11-10: the on-chain meta
-reads `cliver: 25.2.0#` (a 25.2.0 build that stamped no commit), and the 0.2.0 escrow built from
-that source with stellar-cli 25.2.0 and rustc 1.96.0, with that stamp normalized by
-`ops/wasm-normalize-cliver.py`, is byte-identical to the mainnet pin `38941538...ec6a`
-(21,323 bytes).
+(`EVIDENCE.md`). Mainnet's 0.2.0 bytecode, its code until 2026-12-19, was reproduced this way on
+2026-11-10: its on-chain meta read `cliver: 25.2.0#` (a 25.2.0 build that stamped no commit), and the
+0.2.0 escrow built from that source with stellar-cli 25.2.0 and rustc 1.96.0, with that stamp
+normalized by `ops/wasm-normalize-cliver.py`, is byte-identical to the mainnet pin of that time,
+`38941538...ec6a` (21,323 bytes). The 0.3.0 that mainnet runs since is the release's own file: the
+code read from the ledger hashes to the release pin `a51afdd3...`, and GitHub's attestation for that
+digest verifies (`evidence/sow3/attestation-mainnet.md`).
 
 The platform the build runs on is part of it as well. On 2026-12-13 CI's `contract-pin` job
 built 0.3.0 to `a51afdd3...` and 0.4.0 to `f09e9f14...` on the Linux runner (ubuntu-24.04,
