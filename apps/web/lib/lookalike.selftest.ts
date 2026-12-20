@@ -59,6 +59,7 @@ import { loadAccountOpening } from "./horizon";
 import {
   agesNeeded,
   coincidenceBits,
+  destinationCheck,
   destinationRefusal,
   directPayLines,
   isOpening,
@@ -634,6 +635,21 @@ async function main() {
     );
     ok("/send-out, another tag on the saved exchange account: not refused", destinationRefusal(standingOf(E2, [home, saved(E1)])) === null);
     ok("/send-out, the real exchange address when the saved one is its copy: not refused", destinationRefusal(standingOf(PAYER, [home, saved(PAYER_COPY)], OPENED)) === null);
+    const realAfterCopy = destinationCheck(standingOf(PAYER, [home, saved(PAYER_COPY)], OPENED), shortAddress);
+    ok(
+      "  ...but its review says the saved address may be a copy, and the saved address is not offered again",
+      realAfterCopy.refusal === null &&
+        realAfterCopy.warning ===
+          `Careful: the address this phone sent money out to before (${shortAddress(PAYER_COPY)}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.` &&
+        realAfterCopy.savedIsCopy,
+      JSON.stringify(realAfterCopy),
+    );
+    const paidCopy = destinationCheck(standingOf(PAYER, [home, paid(PAYER_COPY, "Ayse")], OPENED), shortAddress);
+    ok("  ...a copy this phone paid is named by the name it was paid under, and the saved address stays offered", paidCopy.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofPaid("Ayse"), shortAddress(PAYER_COPY)) && !paidCopy.savedIsCopy);
+    const refusedHere = destinationCheck(standingOf(PAYER_COPY, [home, saved(PAYER)], OPENED), shortAddress);
+    ok("  ...a refused address carries no warning, and makes nothing a copy", refusedHere.refusal !== null && refusedHere.warning === null && !refusedHere.savedIsCopy);
+    const plainCheck = destinationCheck(standingOf(SPONSOR, [home, saved(PAYER)]), shortAddress);
+    ok("  ...and an address that resembles nothing goes on, with nothing to say", plainCheck.refusal === null && plainCheck.warning === null && !plainCheck.savedIsCopy);
 
     const pair = [
       { address: PAYER_COPY, name: "Ayse" },
@@ -724,11 +740,18 @@ async function main() {
   );
   ok("/contacts offers Pay again only on a row peopleRows lets go", list.includes("const rows = peopleRows(contacts, known ?? [], ages,") && order(list, "{row.payAgain && (", "Pay again"));
   ok(
-    "/send-out asks at the review and again at the send, through destinationRefusal",
-    (out.match(/await refusedDestination\(destination\.address\)/g) ?? []).length === 2 &&
-      order(out, "await refusedDestination(destination.address)", "await checkDestination(") &&
-      order(out, "async function confirm() {", "const held = heldPayment();", "sending.current = true;", "await refusedDestination(destination.address)", "signer = await getSigner();", "await sendOut(") &&
-      out.includes("return destinationRefusal(standingOf(address, known, ages));"),
+    "/send-out asks at the review and again at the send, through destinationCheck, and a refusal stops each",
+    /const known = knownAddresses\(accounts\);\s*const ages = await readAges\(agesNeeded\(address, known\), loadAccountOpening\);\s*return destinationCheck\(standingOf\(address, known, ages\), shortAddress\);/.test(out) &&
+      /const checked = await againstKnown\(destination\.address\);\s*if \(checked\.refusal\) return setError\(checked\.refusal\);\s*setCopyWarning\(checked\.warning\);\s*if \(checked\.savedIsCopy\) markSavedAsCopy\(\);/.test(out) &&
+      /const checked = await againstKnown\(destination\.address\);\s*if \(checked\.refusal\) \{\s*sending\.current = false;\s*setBusy\(false\);\s*setStep\("form"\);\s*return setError\(checked\.refusal\);\s*\}/.test(out) &&
+      order(out, "async function review() {", "await againstKnown(destination.address)", "await checkDestination(") &&
+      order(out, "async function confirm() {", "const held = heldPayment();", "sending.current = true;", "await againstKnown(destination.address)", "signer = await getSigner();", "await sendOut("),
+  );
+  ok(
+    "/send-out names a copy on record on its review, and never offers a saved address found to be a copy",
+    /\{copyWarning && \(\s*<p className="text-sm text-danger" data-testid="sendout-copy">\s*\{copyWarning\}/.test(out) &&
+      /\{!saved\.copy && \(\s*<button\s+onClick=\{useSaved\}/.test(out) &&
+      out.includes("if (!saved || saved.copy) return;"),
   );
   ok(
     "every screen hands knownAddresses the accounts with their kind, so only the ones made here count as own",

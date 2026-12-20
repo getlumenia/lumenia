@@ -57,8 +57,8 @@
  * to pay is whatever its writer typed, and the paste field of /send-out.
  *
  * Pure: no window, no storage, no network. The callers bring what the device knows and a reader of
- * the ledger's opening times. The screens' decisions are here too (payGate, directPayLines,
- * refusalWords, destinationRefusal, peopleRows), so lib/lookalike.selftest.ts tests what the
+ * the ledger's openings. The screens' decisions are here too (payGate, directPayLines, refusalWords,
+ * destinationRefusal, destinationCheck, peopleRows), so lib/lookalike.selftest.ts tests what the
  * screens do, not what their source text looks like.
  */
 import { copy } from "./copy";
@@ -440,6 +440,25 @@ export function destinationRefusal(standing: Standing): string | null {
   // Asking again is the way forward only while an opening could not be read; otherwise the exchange's own page is.
   if (standing.kind === "lookalike" || standing.lasting) lines.push(copy.lookalike.copyAgain);
   return lines.join(" ");
+}
+
+/**
+ * What /send-out does with the address it is about to pay, from its standing: refuse it
+ * (destinationRefusal), or let it go on to the ledger's checks, with a warning on the review when this
+ * phone has a copy of that account on record (an earlier payment or cash-out went to an account made
+ * to look like it, opened after it). `savedIsCopy`: that copy is the saved cash-out address, which the
+ * screen then stops offering ("Use this again" would otherwise fill it in, and with the real address
+ * not on record nothing would refuse it).
+ */
+export function destinationCheck(standing: Standing, short: (address: string) => string): { refusal: string | null; warning: string | null; savedIsCopy: boolean } {
+  const refusal = destinationRefusal(standing);
+  if (refusal !== null || (standing.kind !== "new" && standing.kind !== "known")) return { refusal, warning: null, savedIsCopy: false };
+  const copied = standing.copies[0];
+  return {
+    refusal: null,
+    warning: copied ? copy.lookalike.copyOnRecord(ofKnown(copied, (name) => name), short(copied.address)) : null,
+    savedIsCopy: standing.copies.some((c) => c.kind === "saved"),
+  };
 }
 
 /** A line /send shows above a direct pay's button: its words, its tone, and the test id it carries. */

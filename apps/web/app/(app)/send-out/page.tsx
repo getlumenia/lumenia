@@ -47,7 +47,8 @@ import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
 import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY } from "../../../lib/contacts";
-import { agesNeeded, destinationRefusal, readAges, standingOf } from "../../../lib/lookalike";
+import { agesNeeded, destinationCheck, readAges, standingOf } from "../../../lib/lookalike";
+import { shortAddress } from "../../../lib/account-label";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
@@ -86,6 +87,12 @@ interface SavedDestination {
    * changes. Absent on a record written before 2026-12-20.
    */
   firstAt?: string;
+  /**
+   * A check found this address to be the newer of two that look alike: a copy of the address the
+   * person pasted after it (lib/lookalike.ts destinationCheck). It is not offered again. A cash-out
+   * that the ledger accepts writes a new record without it.
+   */
+  copy?: boolean;
 }
 
 interface PendingPayout {
@@ -176,6 +183,8 @@ export default function SendOutPage() {
   const [hash, setHash] = useState("");
   const [copiedProof, setCopiedProof] = useState(false);
   const [saved, setSaved] = useState<SavedDestination | null>(null);
+  /** What the review says about a copy of the address this phone has on record (lib/lookalike.ts destinationCheck). */
+  const [copyWarning, setCopyWarning] = useState<string | null>(null);
   const [landedLate, setLandedLate] = useState(0);
   // A payment this screen called refused is on the ledger after all: its words go, and the balance is old.
   useLandedAfterAll(() => {
@@ -224,19 +233,31 @@ export default function SendOutPage() {
    * THE PASTED ADDRESS AGAINST WHAT THIS PHONE KNOWS (lib/lookalike.ts): its own accounts, the people
    * it paid, and the address it sent out to before (lib/contacts.ts knownAddresses). One of its own
    * accounts is a mistake. An address that is none of them but starts and ends like one is asked
-   * about on the ledger: opened after it, it was built to be mistaken for it, and it is refused;
-   * when the ledger cannot say, nothing is sent yet. Compared by account, so another reference tag
-   * on the same exchange account (a muxed M... address) is the same account. Read when asked, so it
-   * holds at the review and again at the send. Never throws: a read that fails is an unknown age.
+   * about on the ledger: newer than it, it was built to be mistaken for it, and it is refused; when
+   * the ledger cannot say, nothing is sent. Older than it, the one on record is the copy, and the
+   * review says so. Compared by account, so another reference tag on the same exchange account (a
+   * muxed M... address) is the same account. Read when asked, so it holds at the review and again at
+   * the send. Never throws: a read that fails is an unknown opening.
    */
-  async function refusedDestination(address: string): Promise<string | null> {
+  async function againstKnown(address: string): Promise<ReturnType<typeof destinationCheck>> {
     const known = knownAddresses(accounts);
     const ages = await readAges(agesNeeded(address, known), loadAccountOpening);
-    return destinationRefusal(standingOf(address, known, ages));
+    return destinationCheck(standingOf(address, known, ages), shortAddress);
+  }
+
+  /** The saved address turned out to be a copy: it is not offered again, on this visit or the next. */
+  function markSavedAsCopy() {
+    setSaved((s) => (s ? { ...s, copy: true } : s));
+    try {
+      const kept = localStorage.getItem(SAVED_KEY());
+      if (kept) localStorage.setItem(SAVED_KEY(), JSON.stringify({ ...(JSON.parse(kept) as SavedDestination), copy: true }));
+    } catch {
+      /* storage blocked: it is still not offered on this visit */
+    }
   }
 
   function useSaved() {
-    if (!saved) return;
+    if (!saved || saved.copy) return;
     setRaw(saved.address);
     setMemo(saved.memo);
     // A saved muxed address carries kind "none" and no tag; the picker starts on its default.
@@ -355,6 +376,7 @@ export default function SendOutPage() {
 
   async function review() {
     setError("");
+    setCopyWarning(null);
     if (!destination) return setError("That doesn't look like a deposit address. Copy it again from the exchange.");
     const amt = Math.round(Number.parseFloat(amount) * 100) / 100;
     if (!Number.isFinite(amt) || amt < 0.01) return setError("Enter an amount to send.");
@@ -368,8 +390,10 @@ export default function SendOutPage() {
     setChecking(true);
     try {
       // What this phone knows comes first: a copy of a known address is refused before the ledger is asked anything else about it.
-      const refused = await refusedDestination(destination.address);
-      if (refused) return setError(refused);
+      const checked = await againstKnown(destination.address);
+      if (checked.refusal) return setError(checked.refusal);
+      setCopyWarning(checked.warning);
+      if (checked.savedIsCopy) markSavedAsCopy();
       /* The asset comes from this build, not from /health. A check that never RAN is not a check
          that passed: the issuer used to be read off the sponsor at mount, and a single failed read
          walked the user to the confirm screen with no existence check, no trustline check and no
@@ -453,12 +477,12 @@ export default function SendOutPage() {
     sending.current = true;
     setBusy(true);
     // Asked again at the send itself: the review may have been drawn before a payment was recorded.
-    const refused = await refusedDestination(destination.address);
-    if (refused) {
+    const checked = await againstKnown(destination.address);
+    if (checked.refusal) {
       sending.current = false;
       setBusy(false);
       setStep("form");
-      return setError(refused);
+      return setError(checked.refusal);
     }
     setError("");
     setNeedsPassword(false);
@@ -766,6 +790,14 @@ export default function SendOutPage() {
           <p className="mt-1 text-sm text-ink-soft">This one can&apos;t be undone.</p>
         </header>
 
+        {/* This phone sent money before to an account made to look like this one, and newer than it
+            (lib/lookalike.ts destinationCheck): said before anything moves, so the copy is not used again. */}
+        {copyWarning && (
+          <p className="text-sm text-danger" data-testid="sendout-copy">
+            {copyWarning}
+          </p>
+        )}
+
         <MoneyCard className="p-5">
           <dl className="flex flex-col divide-y divide-line">
             <div className="flex items-baseline justify-between gap-3 pb-3">
@@ -891,13 +923,20 @@ export default function SendOutPage() {
             {saved.address.slice(0, 8)}…{saved.address.slice(-6)}
             {saved.memo ? ` · tag ${saved.memo}` : ""}
           </p>
+          {saved.copy && (
+            <p className="mt-2 text-sm text-danger" data-testid="sendout-saved-copy">
+              {copy.lookalike.savedCopy}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              onClick={useSaved}
-              className="flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"
-            >
-              Use this again
-            </button>
+            {!saved.copy && (
+              <button
+                onClick={useSaved}
+                className="flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"
+              >
+                Use this again
+              </button>
+            )}
             <button
               onClick={forgetSaved}
               className="flex h-10 items-center rounded-full border border-line px-4 text-sm font-medium text-ink-soft"

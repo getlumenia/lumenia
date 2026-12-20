@@ -286,6 +286,8 @@ export const copy = {
     listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,
     listedLasting: (like: string) => `This account ${like}, and this phone cannot tell which of the two was opened first.`,
     sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
+    // /send-out's saved card, once a check found the saved address to be the newer of two that look alike.
+    savedCopy: "This phone found that this address may be a copy made to take your money, so it will not offer it again.",
     // /send, paying the older account of two when this phone has the newer one on record.
     copyOnRecord: (of: string, short: string) =>
       `Careful: ${of} (${short}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.`,
