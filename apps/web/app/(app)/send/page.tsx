@@ -26,7 +26,6 @@ import { useWallet } from "../../../lib/wallet";
 import { isNeedsBackup, isNeedsPassword, isWrongWalletAccount } from "../../../lib/signer-error";
 import {
   createV2Link,
-  loadAccountOpening,
   loadBalance,
   loadTotalUsd,
   payToAddress,
@@ -49,6 +48,7 @@ import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
 import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
+import { readOpening } from "../../../lib/lookalike-memory";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -354,7 +354,8 @@ export default function SendPage() {
   /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts,
      the ones it paid before and the address it sent money out to, read from its own storage and
      never from the link. And, only when the account resembles one of those, when each was opened,
-     read from the ledger: the one opened later is the copy. The pay button waits for both (payGate). */
+     read from the ledger through this phone's memory of it (lib/lookalike-memory.ts readOpening): the
+     one opened later is the copy. The pay button waits for both (payGate). */
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
@@ -370,7 +371,7 @@ export default function SendPage() {
     const needed = agesNeeded(to, known);
     if (needed.length === 0) return; // the usual payment: nothing on record looks like it, nothing to ask
     let alive = true;
-    void readAges(needed, loadAccountOpening).then((read) => {
+    void readAges(needed, readOpening).then((read) => {
       if (!alive) return;
       setAges((had) => mergeAges(had, read));
       setRetrying(false);
@@ -600,7 +601,7 @@ export default function SendPage() {
        way forward; a line under the old note and a live button would contradict itself. */
     if (directTo) {
       const fresh = knownAddresses(accounts);
-      const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), loadAccountOpening));
+      const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), readOpening));
       if (payGate(directTo, fresh, freshAges).kind !== "go") {
         setKnown(fresh);
         setAges(freshAges);

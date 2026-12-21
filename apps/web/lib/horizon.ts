@@ -408,14 +408,16 @@ export async function loadBalanceClaimer(
 
 /**
  * When an account was opened, as the ledger shows it, for lib/lookalike.ts (its Opening type says
- * what each half means), asked only when an account resembles one this device knows. Two reads:
+ * what each half means), asked only when an account resembles one this device knows. The screens
+ * reach it through lib/lookalike-memory.ts readOpening, which keeps the earliest opening it reads of
+ * each account on the device: a history that has rolled past an opening then still has it. Two reads:
  *
  *   - THE ACCOUNT ITSELF (/accounts/<G>): an account opened in ledger N starts with sequence number
  *     N << 32, and nothing lowers a sequence number (a bump only raises it; an account closed and
  *     opened again starts from the later ledger). So `sequence >> 32` can make an account look
- *     younger than it is, never older, and it needs no history: it is right for an account opened
- *     years ago. Horizon's 404 is "not an account now" (never opened, or closed since); a second
- *     provider's 404 is not taken for one (lib/failover.ts rule 7).
+ *     younger than it is, never older, and it needs no history. Horizon's 404 is "not an account
+ *     now" (never opened, or closed since); a second provider's 404 is not taken for one
+ *     (lib/failover.ts rule 7).
  *   - THE OLDEST RECORD OF ITS HISTORY (/accounts/<G>/operations?order=asc, the first few records):
  *     NOT its opening in general. Horizon lists every operation that NAMES an address, and a claimable
  *     balance can name any address before anyone opened it: on testnet on 2026-12-20 an address that

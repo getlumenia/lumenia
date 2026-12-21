@@ -2,8 +2,8 @@
  * Lookalike self-test: the check between a request link (or a pasted cash-out address) and a payment
  * to an account built to pass for one the person knows (lib/lookalike.ts), what the device counts as
  * known (lib/contacts.ts), the ledger reader that says which of two accounts was opened first
- * (lib/horizon.ts loadAccountOpening), and the decisions /send, /r, /contacts and /send-out make
- * with them.
+ * (lib/horizon.ts loadAccountOpening), what the device remembers of it (lib/lookalike-memory.ts), and
+ * the decisions /send, /r, /contacts and /send-out make with them.
  *
  * THE PAIRS BELOW ARE REAL. On 2026-12-20 this project paid for two test accounts on mainnet, and
  * ten seconds after each transfer a stranger sent 0.0001 XLM from an address with the same first
@@ -27,13 +27,15 @@
  *   - two unrelated accounts cross the line about once in 500,000 pairs (summed from the scoring)
  *   - muxed addresses are read as the library reads them; another tag on one account is that account;
  *     an M wrapping a copy is a copy, and a G copy of the account inside a saved M is one too
- *   - WHICH IS THE COPY IS THE LEDGER'S: the one opened later, or not open at all, is refused whichever
- *     this phone paid first; the real account is never refused because its copy was paid here first;
- *     an opening is the account's sequence number, so a copy named in a claimable balance before the
- *     real account existed is still the newer one; an account on record that was paid or named before
- *     it was opened is never called a copy, and nothing resembling it is paid; an opening that cannot
- *     be read refuses for now and says so, one that cannot order the two refuses for good and says
- *     so; an own account is never called a copy
+ *   - WHICH IS THE COPY IS THE LEDGER'S: the one opened later, or with no opening anywhere, is refused
+ *     whichever this phone paid first; the real account is never refused because its copy was paid
+ *     here first. Both accounts are dated by one rule (openedAt): the earliest of the ledger their
+ *     sequence number carries, their own opening at the oldest record kept, and what this phone kept
+ *     from an earlier read. So a copy named in a claimable balance before it opened is still the newer
+ *     one, a real account that moved its sequence number or was closed and opened again keeps its
+ *     first opening, and an opening that has left the history still counts once this phone read it;
+ *     an opening that cannot be read refuses for now and says so, one that cannot order the two
+ *     refuses for good and says so; an own account is never called a copy
  *   - names are compared through one fold, so invisible, borrowed and decomposed letters do not
  *     switch the same-name warning off; a link's name is cleaned on the way in
  *   - what is known comes from this device's own storage: own means kind "user" (a claim link's
@@ -42,6 +44,7 @@
  *   - the ledger reader: the opening from the sequence number, the oldest record and whether the
  *     account was opened in its ledger (a sponsored opening included), history from the primary
  *     alone, an open account kept for the session, a closed or unread one never kept
+ *   - the device's memory: the earliest opening per account and network, nothing from a failed read
  *   - the screens' decisions (payGate, directPayLines, refusalWords, destinationRefusal, peopleRows)
  *   - the screens call those decisions before their buttons and again at the moment of paying
  *
@@ -68,6 +71,7 @@ import {
   nameKey,
   namesakes,
   NO_AGES,
+  openedAt,
   payGate,
   peopleAgesNeeded,
   payByLinkHref,
@@ -86,6 +90,7 @@ import {
   type Refusal,
   type Standing,
 } from "./lookalike";
+import { keepingOpenings, keptOpenings, OPENINGS_KEY } from "./lookalike-memory";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
 import { baseAccountOf } from "./strkey";
@@ -269,6 +274,18 @@ async function main() {
   const lasting = (s: Standing) => s.kind === "unsure" && s.lasting;
   const forNow = (s: Standing) => s.kind === "unsure" && !s.lasting;
   {
+    ok(
+      "an account's first opening is the earliest of its sequence number's ledger, its own opening at the oldest record kept, and what this phone kept",
+      openedAt({ now: 70, first: { ledger: 60, opened: true }, kept: 65 }) === 60 &&
+        openedAt({ now: 70, first: { ledger: 60, opened: true }, kept: 50 }) === 50 &&
+        openedAt({ now: 70, first: null }) === 70 &&
+        openedAt({ now: null, first: { ledger: 60, opened: true } }) === 60 &&
+        openedAt({ now: null, first: null, kept: 3 }) === 3,
+    );
+    ok(
+      "  ...a record that only NAMES it is never its opening, and with nothing else it has none",
+      openedAt({ now: 70, first: { ledger: 50, opened: false } }) === 70 && openedAt({ now: null, first: { ledger: 9, opened: false } }) === null && openedAt({ now: null, first: null }) === null,
+    );
     // Anyone can name any address in a claimable balance, before it exists, for a fee: the history then
     // lists that balance first (seen on testnet on 2026-12-20 for an address that was never opened).
     const namedEarly: Opening = { now: 66_100_000, first: { ledger: 60_000_000, opened: false } };
@@ -277,31 +294,56 @@ async function main() {
       "a copy named in a claimable balance long before the real account existed, opened after it: still the newer one, refused",
       standingOf(PAYER_COPY, [real], preDated).kind === "lookalike",
     );
+    const r3 = standingOf(PAYER, [copyPaidFirst], preDated);
     ok(
-      "  ...and with that copy paid first, the real account is not vouched for either: refused for good, and the copy is not called the original",
-      lasting(standingOf(PAYER, [copyPaidFirst], preDated)),
-      JSON.stringify(standingOf(PAYER, [copyPaidFirst], preDated)),
+      "  ...and with that copy paid first, the real account may be paid and the copy is named: what named the copy first does not date it (the last review's first finding)",
+      r3.kind === "new" && r3.copies[0]?.address === PAYER_COPY,
+      JSON.stringify(r3),
     );
-    // A request link can name an account before it is opened, and this phone can pay it then: its
-    // address was out before it existed, so a copy made from the link can be opened before it.
+    // A request link can name an account before it is opened, and an earlier build paid such an account
+    // then (/send no longer does: directGate). Both are dated by the same rule: the earlier opening wins.
     const paidBeforeOpened: Opening = { now: 66_090_000, first: { ledger: 66_089_000, opened: false } };
     const early = mergeAges(OPENED, ages([PAYER, paidBeforeOpened], [PAYER_COPY, openedIn(66_089_500)]));
     const e = standingOf(PAYER_COPY, [real], early);
-    ok("an account this phone paid before it was opened, and a lookalike opened before it: refused for good, and nothing is called a copy", lasting(e), JSON.stringify(e));
-    ok("  ...and a lookalike opened after it is still its copy", standingOf(PAYER_COPY, [real], mergeAges(early, ages([PAYER_COPY, openedIn(66_091_000)]))).kind === "lookalike");
+    ok(
+      "an account on record paid before it was opened, and a lookalike opened before it: the earlier opening is the older account, and the one on record is named as its copy (the limit the README states)",
+      e.kind === "new" && e.copies[0]?.address === PAYER,
+      JSON.stringify(e),
+    );
+    ok("  ...and a lookalike opened after it is its copy", standingOf(PAYER_COPY, [real], mergeAges(early, ages([PAYER_COPY, openedIn(66_091_000)]))).kind === "lookalike");
     const neverOpened: Opening = { now: null, first: { ledger: 66_089_000, opened: false } };
-    ok("an account this phone paid that was never opened: a lookalike of it is refused for good", lasting(standingOf(PAYER_COPY, [real], mergeAges(OPENED, ages([PAYER, neverOpened], [PAYER_COPY, openedIn(66_089_500)])))));
+    ok("an account on record that no opening shows for: a lookalike of it is refused for good", lasting(standingOf(PAYER_COPY, [real], mergeAges(OPENED, ages([PAYER, neverOpened], [PAYER_COPY, openedIn(66_089_500)])))));
     ok("  ...and so is one that is not open either", lasting(standingOf(PAYER_COPY, [real], ages([PAYER, neverOpened], [PAYER_COPY, { now: null, first: null }]))));
     ok("a lookalike that was never opened, of an account that is open: the newer one, refused as a copy", standingOf(PAYER_COPY, [real], ages([PAYER, openedIn(5)], [PAYER_COPY, { now: null, first: null }])).kind === "lookalike");
     ok("opened in the same ledger: nobody can say which, refused for good", lasting(standingOf(PAYER_COPY, [real], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))));
     // SDF's public Horizon keeps about a year of history; a sequence number needs none.
     const beyondHistory: Opening = { now: 1_000, first: null };
     ok("an account older than the history kept is dated by its sequence number: a copy of it is refused", standingOf(PAYER_COPY, [real], ages([PAYER, beyondHistory], [PAYER_COPY, openedIn(66_000_000)])).kind === "lookalike");
-    ok("  ...and nothing older than it is vouched for over it: its history no longer shows its opening", lasting(standingOf(PAYER, [copyPaidFirst], ages([PAYER, openedIn(500)], [PAYER_COPY, beyondHistory]))));
-    ok("  ...nor when the oldest record kept is not its opening", lasting(standingOf(PAYER, [copyPaidFirst], ages([PAYER, openedIn(500)], [PAYER_COPY, { now: 1_000, first: { ledger: 5_000, opened: false } }]))));
+    const r4 = standingOf(PAYER, [copyPaidFirst], ages([PAYER, openedIn(500)], [PAYER_COPY, beyondHistory]));
+    ok(
+      "  ...and the one on record by the same rule: a copy paid first whose opening has left the history is still the newer one (the last review's second finding)",
+      r4.kind === "new" && r4.copies[0]?.address === PAYER_COPY,
+      JSON.stringify(r4),
+    );
+    const r5 = standingOf(PAYER, [copyPaidFirst], ages([PAYER, openedIn(500)], [PAYER_COPY, { now: 1_000, first: { ledger: 5_000, opened: false } }]));
+    ok("  ...also when the oldest record kept is not its opening", r5.kind === "new" && r5.copies[0]?.address === PAYER_COPY, JSON.stringify(r5));
+    ok(
+      "  ...and once this phone kept a copy's opening, its leaving the history changes nothing",
+      standingOf(PAYER, [copyPaidFirst], ages([PAYER, { now: 66_086_502, first: null }], [PAYER_COPY, { now: null, first: null, kept: 66_088_628 }])).kind === "new" &&
+        standingOf(PAYER_COPY, [real], ages([PAYER, { now: 66_086_502, first: null, kept: 66_086_502 }], [PAYER_COPY, { now: null, first: null, kept: 66_088_628 }])).kind === "lookalike",
+    );
+    // An account first opened in 60,000,000, closed, and opened again in 66,200,000; the other opened in 66,086,502.
     const reopened: Opening = { now: 66_200_000, first: { ledger: 60_000_000, opened: true } };
-    ok("an account closed and opened again counts from its LATER opening when asked about: it can only look newer", standingOf(PAYER_COPY, [real], mergeAges(OPENED, ages([PAYER_COPY, reopened]))).kind === "lookalike");
-    ok("  ...and from its FIRST opening when on record: a lookalike opened in between is newer", standingOf(PAYER_COPY, [real], ages([PAYER, reopened], [PAYER_COPY, openedIn(66_100_000)])).kind === "lookalike");
+    const r6 = standingOf(PAYER_COPY, [real], mergeAges(OPENED, ages([PAYER_COPY, reopened])));
+    ok(
+      "an account closed and opened again counts from its FIRST opening when asked about, as on record: opened before the one on record, it is the older one (the last review's fourth finding)",
+      r6.kind === "new" && r6.copies[0]?.address === PAYER,
+      JSON.stringify(r6),
+    );
+    ok("  ...and on record: a lookalike opened in between is newer", standingOf(PAYER_COPY, [real], ages([PAYER, reopened], [PAYER_COPY, openedIn(66_100_000)])).kind === "lookalike");
+    const bumped: Opening = { now: 70_000_000, first: { ledger: 66_086_502, opened: true } };
+    const r7 = standingOf(PAYER, [copyPaidFirst], mergeAges(OPENED, ages([PAYER, bumped])));
+    ok("a real account that moved its sequence number forward keeps its first opening: payable, its copy paid first is named", r7.kind === "new" && r7.copies[0]?.address === PAYER_COPY, JSON.stringify(r7));
     const stillOpen = standingOf(PAYER, [copyPaidFirst], mergeAges(OPENED, ages([PAYER_COPY, openedIn(66_088_628)])));
     ok("a copy paid first and still open, opened after the real account: the real account may be paid, and the copy is named", stillOpen.kind === "new" && stillOpen.copies[0]?.address === PAYER_COPY, JSON.stringify(stillOpen));
   }
@@ -557,6 +599,55 @@ async function main() {
     ok("what the reader gives is what the decision reads", [payer, closed, named, namedThenOpened, sponsored, quiet, bumped].every((x) => isOpening(x)));
   }
 
+  console.log("\n== what this phone remembers (lib/lookalike-memory.ts) ==");
+  {
+    store.clear();
+    ok("each first opening is kept per network", OPENINGS_KEY() === "lumenia.openings.testnet");
+    const ledger = new Map<string, Opening | null>([
+      [PAYER, openedIn(66_086_502)],
+      [PAYER_COPY, closedAfter(66_088_628)],
+    ]);
+    const asked: string[] = [];
+    const reader = keepingOpenings(async (g) => (asked.push(g), ledger.has(g) ? ledger.get(g)! : { now: null, first: null }));
+    const firstRead = await reader(PAYER);
+    ok("the first read is answered as read, and the account's first opening is kept", firstRead?.kept === undefined && firstRead?.now === 66_086_502 && keptOpenings().get(PAYER) === 66_086_502);
+    ok("  ...a closed account's too, from the opening its history still shows", (await reader(PAYER_COPY))?.now === null && keptOpenings().get(PAYER_COPY) === 66_088_628);
+    ledger.set(PAYER, { now: 66_086_502, first: null }); // a year on, the history no longer reaches its opening
+    ledger.set(PAYER_COPY, { now: null, first: null });
+    const later = await reader(PAYER_COPY);
+    ok("a later read carries what was kept, so the opening that left the history still dates it", later?.kept === 66_088_628 && openedAt(later!) === 66_088_628, JSON.stringify(later));
+    ledger.set(PAYER, { now: 70_000_000, first: null }); // its sequence number moved forward
+    const movedOn = await reader(PAYER);
+    ok("  ...a sequence number moved forward since does not move it", openedAt(movedOn!) === 66_086_502 && keptOpenings().get(PAYER) === 66_086_502);
+    ledger.set(PAYER, { now: 70_000_000, first: { ledger: 60_000_000, opened: true } });
+    await reader(PAYER);
+    ok("  ...an earlier opening read later is kept instead: the earliest, which is the first", keptOpenings().get(PAYER) === 60_000_000);
+    ledger.set(SPONSOR, null);
+    ok("a read that fails answers null and keeps nothing", (await reader(SPONSOR)) === null && !keptOpenings().has(SPONSOR));
+    const malformed = keepingOpenings(async () => ({ now: -1, first: null }) as Opening);
+    ok("  ...so does an answer that is not an opening", (await malformed(ISSUER)) === null && !keptOpenings().has(ISSUER));
+    ok("an address with no opening anywhere keeps nothing", (await reader(OWNER))?.now === null && !keptOpenings().has(OWNER));
+    await keepingOpenings(async () => openedIn(7))(mux(SIGNER_B, "1"));
+    ok("an opening is kept by the account inside an M", keptOpenings().get(SIGNER_B) === 7);
+    store.set(OPENINGS_KEY(), JSON.stringify({ [PAYER]: "5", [ISSUER]: -2, [OWNER]: 9, [SPONSOR]: 1.5 }));
+    ok("a kept entry that is not a ledger number is no entry", [...keptOpenings().keys()].join() === OWNER);
+    store.set(OPENINGS_KEY(), "{not json");
+    const emptied = keptOpenings().size === 0;
+    await reader(PAYER);
+    ok("  ...and a store that is not JSON is an empty one, written again by the next read", emptied && keptOpenings().get(PAYER) === 60_000_000);
+    ledger.set(TEST_A, openedIn(3));
+    const before = store.get(OPENINGS_KEY());
+    Object.assign(localStorage, {
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    const refused = await reader(TEST_A);
+    Object.assign(localStorage, { setItem: (k: string, v: string) => void store.set(k, String(v)) });
+    ok("storage that refuses to keep: the read still answers, and nothing is kept", refused?.now === 3 && store.get(OPENINGS_KEY()) === before);
+    store.clear();
+  }
+
   console.log("\n== what the screens say ==");
   {
     const lines = (standing: Standing, name: string, to: string, knownHere: KnownAddress[]) => directPayLines(standing as Cleared, { name, to }, knownHere, first, shortAddress);
@@ -772,10 +863,10 @@ async function main() {
 
   ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
   ok(
-    "/send reads what this phone knows from its own records once the wallet answers, and asks the ledger about the account in the request",
+    "/send reads what this phone knows from its own records once the wallet answers, and asks the ledger, through this phone's memory, about the account in the request",
     has(send, `useEffect(() => { if (status !== "ready") return; setKnown(knownAddresses(accounts)); }, [status, accounts]);`) &&
       has(send, `const to = request?.to; if (!to || !known) return; const needed = agesNeeded(to, known);`) &&
-      has(send, `void readAges(needed, loadAccountOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
+      has(send, `void readAges(needed, readOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
   );
   ok(
     "/send draws the refusal in place of the form when the gate stops, and its notes only for a gate that lets the payment go",
@@ -789,16 +880,16 @@ async function main() {
     has(send, `const directTo = request?.to;`) &&
       has(
         send,
-        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), loadAccountOpening)); if (payGate(directTo, fresh, freshAges).kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
+        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), readOpening)); if (payGate(directTo, fresh, freshAges).kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
       ) &&
       order(send, "async function sendOnce() {", "const directTo = request?.to;", "if (directTo) {", "signer = await getSigner();", "await payToAddress(", "to: directTo,"),
   );
   ok("  ...never as a one-line error under a live button", !send.includes("setError(copy.lookalike"));
   ok(
-    "/r reads what this phone knows once the wallet answers, and asks the ledger about the account in the link",
+    "/r reads what this phone knows once the wallet answers, and asks the ledger, through this phone's memory, about the account in the link",
     has(ask, `const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);`) &&
       has(ask, `const to = ask?.to; useEffect(() => { if (!to || !known) return; const needed = agesNeeded(to, known);`) &&
-      has(ask, `void readAges(needed, loadAccountOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [to, known, agesAsked]);`),
+      has(ask, `void readAges(needed, readOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [to, known, agesAsked]);`),
   );
   ok(
     "/r refuses before its pay button, and holds the button while the gate waits",
@@ -827,10 +918,10 @@ async function main() {
     has(send, `{request?.to && gate?.kind === "wait" && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking"> {copy.lookalike.checkingAccount}`),
   );
   ok(
-    "/contacts reads what this phone knows and asks the ledger about every row that resembles another",
+    "/contacts reads what this phone knows and asks the ledger, through this phone's memory, about every row that resembles another",
     has(list, `const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);`) &&
       has(list, `if (!known) return; const needed = peopleAgesNeeded(contacts, known);`) &&
-      has(list, `void readAges(needed, loadAccountOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
+      has(list, `void readAges(needed, readOpening).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
   );
   ok(
     "/contacts offers Pay again only on a row peopleRows lets go, each row by its own decision, and Check again where asking can help",
@@ -841,7 +932,7 @@ async function main() {
   );
   ok(
     "/send-out asks at the review and again at the send, through destinationCheck, and a refusal stops each",
-    has(out, `const known = knownAddresses(accounts); const ages = await readAges(agesNeeded(address, known), loadAccountOpening); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
+    has(out, `const known = knownAddresses(accounts); const ages = await readAges(agesNeeded(address, known), readOpening); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
       has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning); if (checked.savedIsCopy) markSavedAsCopy();`) &&
       has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { sending.current = false; setBusy(false); setStep("form"); return setError(checked.refusal); }`) &&
       order(out, "async function review() {", "await againstKnown(destination.address)", "await checkDestination(") &&
@@ -857,7 +948,12 @@ async function main() {
     "every screen hands knownAddresses the accounts with their kind, so only the ones made here count as own",
     [send, ask, out, list].every((s) => /knownAddresses\(accounts\)/.test(s) && !/knownAddresses\(accounts\.map/.test(s)),
   );
-  ok("every screen reads the ledger through lib/on-demand.ts, never by importing lib/horizon.ts", [send, ask, out, list].every((s) => s.includes("loadAccountOpening") && !/from "[./]+lib\/horizon"/.test(s)));
+  const memory = readFileSync(join(app, "..", "..", "lib", "lookalike-memory.ts"), "utf8");
+  ok(
+    "the ledger is read through lib/lookalike-memory.ts readOpening, which keeps each first opening and reads through lib/on-demand.ts",
+    memory.includes('import { loadAccountOpening } from "./on-demand";') && has(memory, "export const readOpening: AgeReader = keepingOpenings(loadAccountOpening);"),
+  );
+  ok("every screen reads it that way, never by importing lib/horizon.ts", [send, ask, out, list].every((s) => s.includes('readOpening } from "') && s.includes('lib/lookalike-memory";') && !s.includes("loadAccountOpening") && !/from "[./]+lib\/horizon"/.test(s)));
   ok("/send-out keeps the first use of the address when it saves it again", out.includes("firstAt: firstUseOf(readSavedDestination(), destination.address, now),"));
   ok("names on /send and /r are drawn isolated", send.includes("<NameIn words={copy.pay.payCta}") && send.includes("<bdi>{request.name}</bdi>") && ask.includes("<NameIn words={copy.pay.asksFor}"));
 

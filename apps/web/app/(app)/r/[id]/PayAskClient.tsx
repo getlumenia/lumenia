@@ -23,7 +23,7 @@ import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
 import { knownAddresses } from "../../../../lib/contacts";
 import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, readAges, type Ages } from "../../../../lib/lookalike";
-import { loadAccountOpening } from "../../../../lib/on-demand";
+import { readOpening } from "../../../../lib/lookalike-memory";
 import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
 import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
@@ -48,8 +48,9 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   }, [ask]);
 
   /* WHAT THIS PHONE KNOWS (lib/contacts.ts), read once the wallet has answered, and only when the
-     account in the link resembles one of those, when each was opened, from the ledger. Never from
-     the link itself. Above the early returns, like every hook. */
+     account in the link resembles one of those, when each was opened, from the ledger and this
+     phone's memory of it (lib/lookalike-memory.ts). Never from the link itself. Above the early
+     returns, like every hook. */
   const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
@@ -61,7 +62,7 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
     const needed = agesNeeded(to, known);
     if (needed.length === 0) return;
     let alive = true;
-    void readAges(needed, loadAccountOpening).then((read) => {
+    void readAges(needed, readOpening).then((read) => {
       if (!alive) return;
       setAges((had) => mergeAges(had, read));
       setRetrying(false);

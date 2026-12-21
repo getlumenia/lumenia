@@ -29,7 +29,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { useWallet } from "../../../lib/wallet";
-import { loadAccountOpening, loadBalance } from "../../../lib/on-demand";
+import { loadBalance } from "../../../lib/on-demand";
 import {
   checkDestination,
   guessOtherNetwork,
@@ -48,6 +48,7 @@ import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
 import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY } from "../../../lib/contacts";
 import { agesNeeded, destinationCheck, readAges, standingOf } from "../../../lib/lookalike";
+import { readOpening } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
@@ -241,7 +242,7 @@ export default function SendOutPage() {
    */
   async function againstKnown(address: string): Promise<ReturnType<typeof destinationCheck>> {
     const known = knownAddresses(accounts);
-    const ages = await readAges(agesNeeded(address, known), loadAccountOpening);
+    const ages = await readAges(agesNeeded(address, known), readOpening);
     return destinationCheck(standingOf(address, known, ages), shortAddress);
   }
 

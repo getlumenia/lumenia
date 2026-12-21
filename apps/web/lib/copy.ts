@@ -278,8 +278,8 @@ export const copy = {
     unsureTitle: "This account could not be checked yet",
     unsureWhy: (like: string) => `It ${like}, so this phone checks which of the two was opened first.`,
     unsure: "This phone could not check this account just now, so it will not send to it yet. Try again in a minute.",
-    // The ledger was asked and cannot order the two (one was paid before it was opened, or never was):
-    // asking again gives the same answer, so nothing here says "try again".
+    // The ledger was asked and cannot order the two (both were opened in the same ledger, or the one on
+    // record shows no opening at all): asking again gives the same answer, so nothing here says "try again".
     lastingTitle: "This account looks like another one you know",
     lastingWhy: (like: string) =>
       `It ${like}, and this phone cannot tell which of the two was opened first, so it will not send to it.`,
