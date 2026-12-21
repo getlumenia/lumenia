@@ -266,9 +266,11 @@ CAPS_FAIL_CLOSED = "1"
 # day counter): half the day, so no single wallet or looping client closes the day for everyone.
 # The owner may change the number, never the shape (it is clamped to MAX_DAY_USDC).
 MAX_DAY_USDC_PER_SENDER = "25"
-# Sending to Base is off on real money. It was open from 2026-12-20 for the owner's one $1.00 proof
-# (evidence/sow3/cctp-mainnet-proof.md, 2026-12-21) and is closed again. To open it for one account:
-# CCTP_BURN_ENABLED = "1", CCTP_BURN_ONLY_FOR = "<G...>", CCTP_BURN_MAX_USDC = "<USDC>", then deploy.
+# Sending to Base is off on real money from the first deploy of this file. The deploy before it (tag
+# e38d22c, 2026-12-20 19:18:27 UTC) had it open for the project's payer alone, at most 1 USDC a transfer,
+# for the owner's one $1.00 proof (evidence/sow3/cctp-mainnet-proof.md, 2026-12-21). To open it for one
+# account: CCTP_BURN_ENABLED = "1", CCTP_BURN_ONLY_FOR = "<G...>", CCTP_BURN_MAX_USDC = "<USDC>", then
+# deploy. Without CCTP_BURN_ONLY_FOR it opens for every account.
 # Sponsor fee budget (lib/caps.ts): the XLM the sponsor may spend in fees across every value route in
 # one UTC day. Each request counts its BID from before its signature until the network decides it:
 # a fee-bump bids base x (inner ops + 1) + the Soroban resource fee, so a relayed deposit bids about
