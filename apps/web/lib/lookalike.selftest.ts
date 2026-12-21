@@ -1416,12 +1416,41 @@ async function main() {
     const unchecked = refusalWords({ kind: "unchecked" }, first, "Ayse");
     ok(
       "the refusal when /send could not see whether the account is open: what could not be done, and to try again",
-      unchecked.title === "This account could not be checked yet" && unchecked.lines[0] === copy.lookalike.unsure && unchecked.lines.at(-2) === copy.lookalike.payByLink("Ayse"),
+      unchecked.title === "This account could not be checked yet" && unchecked.lines[0] === copy.lookalike.unsure && unchecked.lines.at(-2) === copy.lookalike.payByLink("Ayse") && unchecked.lines.at(-1) === copy.lookalike.linkYourself("Ayse"),
       JSON.stringify(unchecked),
     );
+    const readFails = directGate(PAYER, [real], ages([PAYER, null]));
+    ok("  ...of an account this phone paid before: the gate says whose it is", readFails.kind === "stop" && readFails.standing.kind === "unchecked" && readFails.standing.known === real, JSON.stringify(readFails));
+    const paidAsThem = refusalWords({ kind: "unchecked", known: real }, first, "Ayse");
     ok(
-      "/send, a request naming an account that is not open: one plain line, why, and where the money link goes",
-      copy.pay.notOpen("Ayse") === "The account in this request is not open, so you pay Ayse with a money link instead. Send the link to Ayse yourself.",
+      "  ...so the words do not doubt that it is theirs when it was paid under that very name (the last review's seventh finding)",
+      paidAsThem.lines.at(-1) === "Send the link to Ayse yourself, in a chat you already use with them.",
+      JSON.stringify(paidAsThem),
+    );
+    ok("  ...but still say so when the request names somebody else", refusalWords({ kind: "unchecked", known: real }, first, "Mehmet").lines.at(-1) === copy.lookalike.linkYourself("Mehmet"));
+    const copiedPaid = refusalWords(stop(standingOf(PAYER_COPY, [{ ...copyPaidFirst, copyOf: PAYER }])), first, "Ayse");
+    ok(
+      "the refusal of an account this phone paid and found to be a copy: what it is, the older account it copies, and the same way forward",
+      copiedPaid.title === "This account may be a copy" &&
+        copiedPaid.lines[0] ===
+          "It is the account this phone paid before as Ayse, but it starts and ends like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it again." &&
+        copiedPaid.lines.at(-1) === copy.lookalike.linkYourself("Ayse"),
+      JSON.stringify(copiedPaid),
+    );
+    const heldCopied = standingOf(made(PAYER, OWNER, 1, 4), [{ address: made(PAYER, OWNER, 1, 4), kind: "held", copyOf: PAYER }]);
+    ok(
+      "  ...one on no record is not called an account this phone paid, nor alike at both ends when it is not",
+      heldCopied.kind === "copied" && refusalWords(heldCopied, first).lines[0] === "This account is made to look like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.",
+      JSON.stringify(heldCopied),
+    );
+    ok(
+      "/send, a request naming an account that is not open: why, and that whoever wrote it may not be them",
+      copy.pay.notOpen("Ayse") ===
+        "The account in this request is not open, so you pay Ayse with a money link instead. Send the link to Ayse yourself, in a chat you already use with them. Whoever chose this account may not be Ayse.",
+    );
+    ok(
+      "  ...and Pay again to an account closed since: no request, and nobody else chose it",
+      copy.pay.notOpenAgain("Ayse") === "That account is not open now, so you pay Ayse with a money link instead. Send the link to Ayse yourself, in a chat you already use with them.",
     );
     const entered = { address: PAYER, kind: "saved" as const, insteadOf: PAYER_COPY };
     ok(
@@ -1571,15 +1600,15 @@ async function main() {
     has(send, `const directTo = request?.to;`) &&
       has(
         send,
-        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAndKeep([directTo], directAgesNeeded(directTo, fresh), fresh)); const now = directGate(directTo, fresh, freshAges); if (now.kind === "link") { dropRequestFromAddress(); setNotOpenName(request!.name); setRequest(null); return; } if (now.kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
+        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAndKeep([directTo], directAgesNeeded(directTo, fresh), fresh)); const now = directGate(directTo, fresh, freshAges); if (now.kind === "link") { dropRequestFromAddress(); setNotOpen({ name: request!.name, asked: request!.nonce !== "" }); setRequest(null); return; } if (now.kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
       ) &&
       order(send, "async function sendOnce() {", "const directTo = request?.to;", "if (directTo) {", "signer = await getSigner();", "await payToAddress(", "to: directTo,"),
   );
   ok(
     "/send turns a request naming an account that is not open into a money link that answers no request, and says why in one line",
-    has(send, `useEffect(() => { if (!request?.to || directGate(request.to, known, ages).kind !== "link") return; dropRequestFromAddress(); setNotOpenName(request.name); setRequest(null); }, [request, known, ages]);`) &&
+    has(send, `useEffect(() => { if (!request?.to || directGate(request.to, known, ages).kind !== "link") return; dropRequestFromAddress(); setNotOpen({ name: request.name, asked: request.nonce !== "" }); setRequest(null); }, [request, known, ages]);`) &&
       has(send, 'function dropRequestFromAddress(): void { const rest = withoutRequest(window.location.search); window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`); }') &&
-      has(send, `{!request && notOpenName && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-not-open"> {copy.pay.notOpen(shortName(notOpenName))}`),
+      has(send, `{!request && notOpen && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-not-open"> {(notOpen.asked ? copy.pay.notOpen : copy.pay.notOpenAgain)(shortName(notOpen.name))}`),
   );
   ok("  ...never as a one-line error under a live button", !send.includes("setError(copy.lookalike"));
   ok(

@@ -374,8 +374,8 @@ export default function SendPage() {
   const [agesAsked, setAgesAsked] = useState(0);
   /** "Check again" was pressed: the refusal stays, busy, until the new answer replaces the old one. */
   const [retrying, setRetrying] = useState(false);
-  /** The request named an account that is not open, so it is paid with a money link: the name the line says why to. */
-  const [notOpenName, setNotOpenName] = useState<string | null>(null);
+  /** The account to pay is not open, so it is paid with a money link: the name the line says why to, and whether a request named it. */
+  const [notOpen, setNotOpen] = useState<{ name: string; asked: boolean } | null>(null);
   useEffect(() => {
     if (status !== "ready") return;
     setKnown(knownAddresses(accounts));
@@ -400,7 +400,7 @@ export default function SendPage() {
   useEffect(() => {
     if (!request?.to || directGate(request.to, known, ages).kind !== "link") return;
     dropRequestFromAddress();
-    setNotOpenName(request.name);
+    setNotOpen({ name: request.name, asked: request.nonce !== "" });
     setRequest(null);
   }, [request, known, ages]);
 
@@ -629,7 +629,7 @@ export default function SendPage() {
       const now = directGate(directTo, fresh, freshAges);
       if (now.kind === "link") {
         dropRequestFromAddress();
-        setNotOpenName(request!.name);
+        setNotOpen({ name: request!.name, asked: request!.nonce !== "" });
         setRequest(null);
         return;
       }
@@ -1175,10 +1175,10 @@ export default function SendPage() {
             {copy.lookalike.checkingAccount}
           </p>
         )}
-        {/* The request named an account that is not open: this is a money link now, and it answers no request. */}
-        {!request && notOpenName && (
+        {/* The account to pay is not open: this is a money link now, and it answers no request. */}
+        {!request && notOpen && (
           <p className="mt-1 text-sm text-ink-soft" data-testid="direct-not-open">
-            {copy.pay.notOpen(shortName(notOpenName))}
+            {(notOpen.asked ? copy.pay.notOpen : copy.pay.notOpenAgain)(shortName(notOpen.name))}
           </p>
         )}
         {balance !== null && (

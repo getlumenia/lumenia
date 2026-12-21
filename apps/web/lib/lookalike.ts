@@ -196,10 +196,12 @@ export type Standing =
 
 /**
  * /send's own account check (directGate): nothing on record resembles the account, and the ledger could
- * not be asked whether it is open. Refused until a read works.
+ * not be asked whether it is open. Refused until a read works. `known`: this phone paid that very account
+ * before, so nobody else chose it.
  */
 export interface Unchecked {
   kind: "unchecked";
+  known?: KnownAddress;
 }
 
 /** A decision nothing may be paid under. */
@@ -549,7 +551,7 @@ export function directGate(to: string, known: readonly KnownAddress[] | null, ag
   const gate = payGate(to, known, ages);
   if (gate.kind !== "go") return gate;
   const itself = ages.get(baseOf(to));
-  if (!itself) return { kind: "stop", standing: { kind: "unchecked" } };
+  if (!itself) return { kind: "stop", standing: gate.standing.kind === "known" ? { kind: "unchecked", known: gate.standing.known } : { kind: "unchecked" } };
   return itself.now === null ? { kind: "link" } : gate;
 }
 
@@ -591,10 +593,15 @@ function refusalReason(standing: Refusal, firstName: (name: string) => string): 
  * money link can still pay, which needs no account address and so cannot be pointed at a copy. The
  * link answers no request (payByLinkHref), and the words say to send it in a chat the person already
  * has: whoever wrote a refused request chose the account in it, and may be the one waiting for a link.
+ * Not said of an account this phone paid under that name and could not read just now: it is theirs.
  */
 export function refusalWords(standing: Refusal, firstName: (name: string) => string, payName?: string): { title: string; lines: string[] } {
   const { title, lines } = refusalReason(standing, firstName);
-  if (payName) lines.push(copy.lookalike.payByLink(payName), copy.lookalike.linkYourself(payName));
+  if (payName) {
+    // The very account paid under that name before, which only could not be read just now: nobody else chose it.
+    const theirs = standing.kind === "unchecked" && standing.known?.kind === "paid" && nameKey(firstName(standing.known.name ?? "")) === nameKey(payName);
+    lines.push(copy.lookalike.payByLink(payName), theirs ? copy.lookalike.linkYourselfKnown(payName) : copy.lookalike.linkYourself(payName));
+  }
   return { title, lines };
 }
 

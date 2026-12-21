@@ -16,6 +16,14 @@
  */
 
 /**
+ * Where a money link that answers no request goes: to the person, never back into the chat a refused
+ * request came from, whose writer chose the account in it (lookalike, pay.notOpen).
+ */
+const sendItYourself = (name: string) => `Send the link to ${name} yourself, in a chat you already use with them.`;
+/** The same, when the account is somebody else's choice: whoever wrote the request may be a forger. */
+const sendItYourselfInstead = (name: string) => `${sendItYourself(name)} Whoever chose this account may not be ${name}.`;
+
+/**
  * What a sender is told about a money link they made. One sentence per fact, used everywhere it is
  * said, so the landing page, the send screens and the status pages can never disagree.
  */
@@ -167,9 +175,12 @@ export const copy = {
     directEntered: "Goes straight to the exchange address you entered before.",
     /* A request names an account the ledger says is not open. A request comes from someone who has an
        account, so this phone does not pay it directly: a money link pays the person instead, and it
-       answers no request, so it goes to them in a chat the payer already has. */
+       answers no request, so it goes to them in a chat the payer already has. Nobody who has an account
+       names one that is not open, so whoever wrote the request may not be that person. */
     notOpen: (name: string) =>
-      `The account in this request is not open, so you pay ${name} with a money link instead. Send the link to ${name} yourself.`,
+      `The account in this request is not open, so you pay ${name} with a money link instead. ${sendItYourselfInstead(name)}`,
+    // The same, when no request was answered: "Pay again" on /contacts, whose account has closed since.
+    notOpenAgain: (name: string) => `That account is not open now, so you pay ${name} with a money link instead. ${sendItYourself(name)}`,
     directNew: (name: string, short: string) =>
       `Goes straight to the account in this request (${short}). This phone has not paid it before. If you were not expecting this, check with ${name} first.`,
     directNamesake: (name: string) =>
@@ -282,8 +293,9 @@ export const copy = {
     /* A refused request is most often a forged one, and a money link pays whoever opens it first. So
        the link answers no request, and this line says where it goes: never back into the chat the
        request came from, whose writer chose the account in it. */
-    linkYourself: (name: string) =>
-      `Send the link to ${name} yourself, in a chat you already use with them. Whoever chose this account may not be ${name}.`,
+    linkYourself: sendItYourselfInstead,
+    // For an account this phone paid under that very name, which only could not be read just now: it is theirs.
+    linkYourselfKnown: sendItYourself,
     payByLinkCta: "Pay with a money link",
     copyAgain: "Copy the address again from the exchange's own deposit page.",
     /* /send-out, when the entered address cannot be told from the saved one, now or ever: which of the
