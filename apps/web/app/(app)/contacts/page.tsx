@@ -3,7 +3,8 @@
 /**
  * /contacts — the people you've paid, built entirely from YOUR OWN local history (lib/contacts),
  * never a server address book. Each row lets you pay them again (straight to their account) or ask
- * them for money. Honest empty state; nothing here leaves the browser.
+ * them for money. Honest empty state. No name leaves the browser; an account is only looked up on the
+ * public ledger, once, to know when it was opened (lib/lookalike-memory.ts).
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";

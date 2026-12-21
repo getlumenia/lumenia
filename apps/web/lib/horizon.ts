@@ -410,7 +410,7 @@ export async function loadBalanceClaimer(
  * When an account was opened, as the ledger shows it, for lib/lookalike.ts (its Opening type says
  * what each half means), asked when an account resembles one this device knows, and by /send and
  * /send-out about the account they are about to pay (is it open?). The screens reach it through
- * lib/lookalike-memory.ts readOpening, which keeps what it reads on the device. One read, and a second
+ * lib/lookalike-memory.ts readAndKeep, which keeps what it reads on the device. One read, and a second
  * one only for an account that is not open now:
  *
  *   - THE ACCOUNT ITSELF (/accounts/<G>): an account opened in ledger N starts with sequence number

@@ -12,7 +12,8 @@ import type { AccountKind } from "./keystore";
  *
  * This is deliberately client-only and thin (it knows only the people YOU have paid this way, on THIS
  * device) — that is the product's whole privacy posture: no server holds a graph of who you know.
- * Nothing here leaves the browser.
+ * No name and no record leaves the browser; the accounts are only looked up on the public ledger, to
+ * know when they were opened (lib/lookalike-memory.ts).
  */
 export interface Contact {
   name: string;

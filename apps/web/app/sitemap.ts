@@ -35,7 +35,7 @@ const MODIFIED: Record<string, string> = {
   "/cash-out": "2026-12-21", // a third mistake: an address copied from a list of past transfers; what the screen refuses
   "/waitlist": "2026-07-16",
   "/brand": "2026-12-15", // the brand and every file to use, on one page
-  "/privacy": "2026-12-15", // the ids of signed transactions, the return list and the daily counts
+  "/privacy": "2026-12-21", // the public ledger is also asked when the accounts you pay were opened
   "/terms": "2026-10-04", // privacy cross-link
   "/safety": "2026-12-21", // known limits: a request link names the account to pay, and what the copy check cannot see
 };

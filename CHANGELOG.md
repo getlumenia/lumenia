@@ -78,7 +78,8 @@ request link can name one.
   third mistake (an address copied from a list of past transfers) and says when the saved address is
   no longer offered and what to do when the app cannot tell a new address from it, and the FAQ says that
   a request opens on our real address too and that a backup does not bring back the list of people paid
-  or what the app learned about their accounts.
+  or what the app learned about their accounts. The privacy page says that the app also asks the public
+  ledger when the accounts you pay, are asked to pay or sent money out to were opened.
 
 ### SOW 3: where it runs (2026-12-18)
 

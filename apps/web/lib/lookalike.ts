@@ -163,7 +163,7 @@ export interface Opening {
 export type Ages = ReadonlyMap<string, Opening | null>;
 export const NO_AGES: Ages = new Map();
 
-/** Reads when an account was opened; null when it cannot say. In the screens, lib/lookalike-memory.ts readOpening. */
+/** Reads when an account was opened; null when it cannot say. In the screens, lib/lookalike-memory.ts keepingOpenings. */
 export type AgeReader = (address: string) => Promise<Opening | null>;
 
 export type Standing =
