@@ -31,20 +31,27 @@
  *   own: a saved cash-out address they forget (/send-out) is held back alone from then on, and the other
  *   of the pair is set free, because nothing this phone vouches for is left to set it against.
  *
- * A read that fails keeps nothing: that is "not yet", and the next look reads again.
+ * A read that fails keeps nothing: that is "not yet", and the next look reads again. So does one the
+ * phone's network was switched under, which another tab can do between the question and the answer
+ * (lib/network.ts followClaim): an opening read on practice money, kept as real money's, would make an
+ * account look years older than it is, for good.
  */
 import { loadAccountOpening } from "./on-demand";
 import { baseOf, foundCopies, isOpening, readAges, undecidedPairs, type AgeReader, type Ages, type FoundCopy, type KnownAddress, type Opening } from "./lookalike";
+import { activeNetwork, type NetworkConfig, type NetworkId } from "./network";
 import { netKey } from "./scoped-store";
 
+/** Reads when an account was opened, on the network it is given (lib/horizon.ts loadAccountOpening); null when it cannot say. */
+export type LedgerReader = (address: string, net: NetworkConfig) => Promise<Opening | null>;
+
 /** Where this phone keeps the earliest opening it saw in each account's sequence number, as a ledger number by G... address. */
-export const OPENINGS_KEY = () => netKey("lumenia.openings");
+export const OPENINGS_KEY = (net?: NetworkId) => netKey("lumenia.openings", net);
 /** Where it keeps the opening the history showed of an account it never saw open, the same way. */
-export const HISTORY_OPENINGS_KEY = () => netKey("lumenia.historyopenings");
+export const HISTORY_OPENINGS_KEY = (net?: NetworkId) => netKey("lumenia.historyopenings", net);
 /** Where it keeps the accounts it found to be copies: [copy, the older account it copies]. */
-export const COPIES_KEY = () => netKey("lumenia.copies");
+export const COPIES_KEY = (net?: NetworkId) => netKey("lumenia.copies", net);
 /** Where it keeps the pairs of lookalike accounts the ledger could not order: [asked, on record]. */
-export const DISPUTES_KEY = () => netKey("lumenia.disputes");
+export const DISPUTES_KEY = (net?: NetworkId) => netKey("lumenia.disputes", net);
 
 const isLedger = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
@@ -94,18 +101,20 @@ export const keptHistoryOpenings = (): Map<string, number> => ledgersAt(HISTORY_
  * `read`, with this phone's memory (Opening.kept, Opening.keptFirst): what the answer carries is what
  * was kept before this read, and what this read shows is kept for the next, by the account's key. The
  * sequence number of an open account, and for an account that is not open and that this phone never saw
- * open, its own opening as its history shows it. A read that fails, or answers what is not an opening,
- * keeps nothing and answers null.
+ * open, its own opening as its history shows it. The network is taken once, for the question, the kept
+ * values and what is kept: a read that fails, answers what is not an opening, or ends on another network
+ * than it was asked on, keeps nothing and answers null.
  */
-export function keepingOpenings(read: AgeReader): AgeReader {
+export function keepingOpenings(read: LedgerReader): AgeReader {
   return async (address) => {
-    const opening = await read(address);
-    if (!isOpening(opening)) return null;
+    const net = activeNetwork();
+    const opening = await read(address, net);
+    if (!isOpening(opening) || activeNetwork().id !== net.id) return null;
     const { now, first } = opening;
     const account = baseOf(address);
-    const kept = keepEarliest(OPENINGS_KEY(), account, now);
+    const kept = keepEarliest(OPENINGS_KEY(net.id), account, now);
     const shown = now === null && kept === undefined && first?.opened ? first.ledger : null;
-    const keptFirst = kept === undefined ? keepEarliest(HISTORY_OPENINGS_KEY(), account, shown) : undefined;
+    const keptFirst = kept === undefined ? keepEarliest(HISTORY_OPENINGS_KEY(net.id), account, shown) : undefined;
     const answer: Opening = { now };
     if (first !== undefined) answer.first = first;
     if (kept !== undefined) answer.kept = kept;
@@ -183,10 +192,14 @@ export function keepCopies(addresses: readonly string[], known: readonly KnownAd
 /**
  * What every screen does before it decides about `asked`: reads the openings `needed` through this
  * phone's memory (keepingOpenings), and keeps what the decision leaves for good, the pairs the ledger
- * cannot order and the copies it names. Answers the readings, for the decision itself.
+ * cannot order and the copies it names. Answers the readings, for the decision itself. When the network
+ * was switched meanwhile nothing is kept, and what was read after the switch answers null, so the decision
+ * refuses until it is asked again.
  */
-export async function readAndKeep(asked: readonly string[], needed: readonly string[], known: readonly KnownAddress[], read: AgeReader = loadAccountOpening): Promise<Map<string, Opening | null>> {
+export async function readAndKeep(asked: readonly string[], needed: readonly string[], known: readonly KnownAddress[], read: LedgerReader = loadAccountOpening): Promise<Map<string, Opening | null>> {
+  const net = activeNetwork().id;
   const ages = await readAges(needed, keepingOpenings(read));
+  if (activeNetwork().id !== net) return ages;
   keepUndecided(asked, known, ages);
   keepCopies(asked, known, ages);
   return ages;
@@ -228,7 +241,7 @@ export function neverRead(addresses: readonly string[]): string[] {
  * existed was never read, and a copy closes its account after use: read while its sequence number or its
  * history still shows when it was opened, it is dated before a lookalike of it is ever asked for.
  */
-export async function keepOpeningsOf(addresses: readonly string[], read: AgeReader = loadAccountOpening): Promise<void> {
+export async function keepOpeningsOf(addresses: readonly string[], read: LedgerReader = loadAccountOpening): Promise<void> {
   const unread = neverRead(addresses);
   if (unread.length > 0) await readAges(unread, keepingOpenings(read));
 }

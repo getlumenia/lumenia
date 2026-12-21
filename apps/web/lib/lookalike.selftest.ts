@@ -64,6 +64,7 @@
  *
  * RUN: pnpm --filter @lumenia/web test:lookalike   (offline, no keys, no network)
  */
+import "./lookalike.selftest.env";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -133,6 +134,7 @@ import {
   readAndKeep,
 } from "./lookalike-memory";
 import { clampAskName, parseAsk } from "./request";
+import { activeNetwork } from "./network";
 import { netKey } from "./scoped-store";
 import { baseAccountOf } from "./strkey";
 
@@ -859,6 +861,31 @@ async function main() {
     const refused = await reader(TEST_A);
     Object.assign(localStorage, { setItem: (k: string, v: string) => void store.set(k, String(v)) });
     ok("storage that refuses to keep: the read still answers, and nothing is kept", refused?.now === 3 && store.get(OPENINGS_KEY()) === before);
+
+    // Another tab can switch the phone's network while the ledger answers (lib/network.ts followClaim). What was read on
+    // practice money must never be kept as real money's: it would make the account look years older than it is, for good.
+    store.clear();
+    ok("the network of a deployment that serves both is the practice one until the phone is switched", activeNetwork().id === "testnet");
+    const switched = await keepingOpenings(async (_, net) => {
+      ok("  ...the reader is asked on the network active when the question was put", net.id === "testnet");
+      store.set("lumenia.network", "public");
+      return openedIn(6_198_000);
+    })(PAYER_COPY);
+    ok(
+      "a read the phone's network was switched under: answered as unread, and kept on neither network (the last review's fifth finding)",
+      activeNetwork().id === "public" && switched === null && !keptOpenings().has(PAYER_COPY) && store.get(OPENINGS_KEY("testnet")) === undefined && store.get(OPENINGS_KEY("public")) === undefined,
+      JSON.stringify([switched, [...store]]),
+    );
+    store.delete("lumenia.network");
+    const knownPayer = [paid(PAYER, "Ayse")];
+    const sameLedger = ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]);
+    await readAndKeep([PAYER_COPY], [PAYER, PAYER_COPY], knownPayer, async (g) => {
+      if (g === PAYER) store.set("lumenia.network", "public"); // the first answer comes after the switch
+      return sameLedger.get(g)!;
+    });
+    ok("  ...and no pair and no copy is kept from it, on either network", keptDisputes().length === 0 && store.get(DISPUTES_KEY("testnet")) === undefined && keptCopies().length === 0);
+    store.delete("lumenia.network");
+    ok("each key names its network", OPENINGS_KEY("public") === "lumenia.openings.public" && DISPUTES_KEY() === "lumenia.disputes.testnet" && COPIES_KEY() === "lumenia.copies.testnet");
 
     store.clear();
     const tie = ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]);
@@ -1636,7 +1663,7 @@ async function main() {
   ok(
     "the ledger is read through lib/lookalike-memory.ts readAndKeep, which keeps each opening, each copy and each pair, and reads through lib/on-demand.ts",
     memory.includes('import { loadAccountOpening } from "./on-demand";') &&
-      has(memory, `export async function readAndKeep(asked: readonly string[], needed: readonly string[], known: readonly KnownAddress[], read: AgeReader = loadAccountOpening): Promise<Map<string, Opening | null>> { const ages = await readAges(needed, keepingOpenings(read)); keepUndecided(asked, known, ages); keepCopies(asked, known, ages); return ages; }`),
+      has(memory, `export async function readAndKeep(asked: readonly string[], needed: readonly string[], known: readonly KnownAddress[], read: LedgerReader = loadAccountOpening): Promise<Map<string, Opening | null>> { const net = activeNetwork().id; const ages = await readAges(needed, keepingOpenings(read)); if (activeNetwork().id !== net) return ages; keepUndecided(asked, known, ages); keepCopies(asked, known, ages); return ages; }`),
   );
   ok(
     "every screen reads it that way, never by importing lib/horizon.ts or by reading an opening of its own",
