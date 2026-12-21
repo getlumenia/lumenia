@@ -114,6 +114,9 @@ const SAID = {
     `It is ${of}, but another account looks like it, and this phone cannot tell which of the two was opened first. So it will not send to either of them.`,
   listedDisputed: "Another account looks like this one, and this phone cannot tell which of the two was opened first.",
   listedCopied: "This account starts and ends like another account, which was opened before it. It may be a copy made to take your money.",
+  copiedTitle: "This account may be a copy",
+  copied: (name: string) =>
+    `It is the account this phone paid before as ${name}, but it starts and ends like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it again.`,
   copiedHeld: "This account starts and ends like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.",
   disputedHeld: "Another account looks like this one, and this phone cannot tell which of the two was opened first, so it will not send to it.",
   forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address: this phone will refuse that one from then on, and check this one again.",
@@ -935,6 +938,52 @@ test("an account built to look like a known one is refused before any pay button
     } finally {
       opened.delete(undated);
       await seedSaved(page, null);
+      await forgetFindings(page);
+    }
+  });
+
+  /* ----- 14. a copy paid first, found by the real account's request, and a known account that could not be read ----- */
+  await check("14", "/send: a copy on record that the real account's request names is refused from then on, on record or not; a known account that could not be read is not doubted", async (notes) => {
+    await forgetFindings(page);
+    await seedSaved(page, null);
+    const send = (to: string) => page.goto(`${WEB}/send?${new URLSearchParams({ to, reqName: "Ayse", a: ASK })}`, { waitUntil: "domcontentloaded" });
+    const stop = page.getByTestId("lookalike-stop");
+    opened.set(PAYER_COPY, openedIn(66_088_628)); // open, as when a forged request had it paid
+    try {
+      await seedPaid(page, own, [{ toAddress: PAYER_COPY, toName: "Ayse", at: PAID_AT, amount: ASK }]);
+      await send(PAYER);
+      await expect(page.getByTestId("direct-note")).toHaveText(SAID.fresh("Ayse", PAYER), { timeout: 30_000 });
+      await expect.soft(page.getByTestId("direct-copy")).toContainText(`Careful: the account this phone paid before as Ayse (${short(PAYER_COPY)})`);
+      expect.soft(await keptList(page, COPIES_KEY), "the copy is kept with the account it copies, though that one is not paid").toEqual([[PAYER_COPY, PAYER]]);
+      await shot(page, "p14a-send-real-account-names-the-copy");
+      // The person leaves without paying the real account. The copy asked for again is refused all the same.
+      await send(PAYER_COPY);
+      await expect(stop).toContainText(SAID.copiedTitle, { timeout: 30_000 });
+      await expect.soft(stop).toContainText(SAID.copied("Ayse"));
+      await expect.soft(stop.getByRole("button", { name: SAID.payByLinkCta })).toBeVisible();
+      await expect.soft(page.getByTestId("direct-note")).toHaveCount(0);
+      await shot(page, "p14b-send-found-copy-refused");
+      // The payment to it taken back leaves it on no record, and it stays refused.
+      await seedPaid(page, own, []);
+      await send(PAYER_COPY);
+      await expect(stop).toContainText(SAID.copiedHeld, { timeout: 30_000 });
+      await shot(page, "p14c-send-found-copy-off-record");
+      // An account this phone paid that the ledger could not be asked about: refused for now, and nobody is said to
+      // have chosen it for them.
+      await forgetFindings(page);
+      await seedPaid(page, own, [{ toAddress: PAYER, toName: "Ayse", at: PAID_AT, amount: ASK }]);
+      opened.set(PAYER, UNREAD);
+      await send(PAYER);
+      await expect(stop).toContainText(SAID.unsureTitle, { timeout: 30_000 });
+      await expect.soft(stop).toContainText("Send the link to Ayse yourself, in a chat you already use with them.");
+      await expect.soft(stop).not.toContainText("may not be");
+      await expect.soft(stop.getByRole("button", { name: SAID.checkAgain })).toBeVisible();
+      await shot(page, "p14d-send-known-account-unread");
+      notes.push(`kept then: ${JSON.stringify(await keptList(page, COPIES_KEY))}`);
+    } finally {
+      opened.set(PAYER, OPENED.get(PAYER)!);
+      opened.set(PAYER_COPY, OPENED.get(PAYER_COPY)!);
+      await seedPaid(page, own, []);
       await forgetFindings(page);
     }
   });
