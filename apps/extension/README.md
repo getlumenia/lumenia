@@ -26,7 +26,7 @@ builds" below says what each published version does differently from this source
 
 | Version | Where | Public since | Built from | Package sha256 | The links it makes |
 |---|---|---|---|---|---|
-| 0.1.6 | addons.mozilla.org (listed) | submitted 2026-12-21, in review | this folder | in the repository once it is accepted | Private, as 0.1.3 |
+| 0.1.6 | addons.mozilla.org (listed) | submitted 2026-12-21, 17:57 UTC, in review (AMO version 6901118) | commit `42f32a5` | `lumenia-firefox-0.1.6.zip` as built: `1fe6fe352f3b3b7d11a501f9febec5895affec4ed4217002c234c694d1bb56ab` | Private, as 0.1.3 |
 | 0.1.5 | addons.mozilla.org (listed) | 2026-11-18 (AMO version 6729614) | commit `281d58f` | `lumenia-firefox-0.1.5.zip` as built: `38f9a15c925f3650633806d5f6b64b5723cbc0fc488a2602319f2bd032848bbd` | Private, as 0.1.3 |
 | 0.1.5 | Chrome Web Store | 2026-11-20 | commit `281d58f` | `lumenia-chrome-0.1.5.zip` as built: `dc7df950d603baf5bd46313c0e533ec5f2f1945a1c4b9d080250d3465c5a10d7` | Private, as 0.1.3 |
 | 0.1.4 | addons.mozilla.org (listed) | 2026-10-10, 13:26 UTC (AMO version 6561729) | commit `c961c69` (this folder) | `lumenia-firefox-0.1.4.zip` as built: `dea18be9442c016b8a1ed5aea1bab15153b7312eed25845f6269a5a123d49d8f`; the signed file AMO serves: `3f5c82be654ab9c73794d5629373008c1b7b9faad779708a16dc0bbedc11a39b` | Private, as 0.1.3 |
