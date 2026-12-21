@@ -1242,7 +1242,8 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
 - **Residual:**
   - Trust in Circle's contracts, attestation and Forwarding Service, which takes about 0.05 USDC
     per forwarded burn (quoted 2026-12-11).
-  - Forwarding from Stellar mainnet is unverified until a $1.00 proof.
+  - Forwarding from Stellar mainnet has been seen once, in the owner's $1.00 proof of 2026-12-21
+    (`evidence/sow3/cctp-mainnet-proof.md`).
   - A mistyped Base address cannot be recovered.
   - The Worker's mint: a final record is never re-opened (BM-11), and a stuck transaction is not
     replaced (BM-18). When it does not mint, the watchdog says so after an hour, and anyone can submit
