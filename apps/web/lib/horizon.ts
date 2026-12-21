@@ -408,27 +408,31 @@ export async function loadBalanceClaimer(
 
 /**
  * When an account was opened, as the ledger shows it, for lib/lookalike.ts (its Opening type says
- * what each half means), asked when an account resembles one this device knows, and by /send before
- * any direct pay (is it open?). The screens reach it through lib/lookalike-memory.ts readOpening,
- * which keeps the earliest opening it reads of each account on the device: a history that has rolled
- * past an opening then still has it. Two reads:
+ * what each half means), asked when an account resembles one this device knows, and by /send and
+ * /send-out about the account they are about to pay (is it open?). The screens reach it through
+ * lib/lookalike-memory.ts readOpening, which keeps what it reads on the device. One read, and a second
+ * one only for an account that is not open now:
  *
  *   - THE ACCOUNT ITSELF (/accounts/<G>): an account opened in ledger N starts with sequence number
  *     N << 32, and nothing lowers a sequence number (a bump only raises it; an account closed and
  *     opened again starts from the later ledger). So `sequence >> 32` can make an account look
- *     younger than it is, never older, and it needs no history. Horizon's 404 is "not an account
- *     now" (never opened, or closed since); a second provider's 404 is not taken for one
- *     (lib/failover.ts rule 7).
- *   - THE OLDEST RECORD OF ITS HISTORY (/accounts/<G>/operations?order=asc, the first few records):
- *     NOT its opening in general. Horizon lists every operation that NAMES an address, and a claimable
- *     balance can name any address before anyone opened it: on testnet on 2026-12-20 an address that
- *     was never opened (/accounts answers 404) listed a create_claimable_balance as its first
- *     operation. So the oldest record counts as the account's first opening only when a create_account
- *     of this very address is in that same ledger (a sponsored opening lists begin_sponsoring first,
- *     in the same transaction). Read from the PRIMARY alone (rule 8): a provider that keeps less
- *     history would show a later record as the oldest. A 404 is a history with nothing in it.
+ *     younger than it is, never older, and it needs no history. This is all an open account needs, on
+ *     either side of a comparison, so whether an account may be paid never rests on a history read.
+ *     Horizon's 404 is "not an account now" (never opened, or closed since); a second provider's 404 is
+ *     not taken for one (lib/failover.ts rule 7).
+ *   - THE OLDEST RECORD OF ITS HISTORY (/accounts/<G>/operations?order=asc, the first few records),
+ *     asked only when the account is not open now, because then nothing else dates it: for an account on
+ *     record this phone never saw open (lib/lookalike.ts recordOpenedAt). NOT its opening in general.
+ *     Horizon lists every operation that NAMES an address, and a claimable balance can name any address
+ *     before anyone opened it: on testnet on 2026-12-20 an address that was never opened (/accounts
+ *     answers 404) listed a create_claimable_balance as its first operation. So the oldest record counts
+ *     as the account's opening only when a create_account of this very address is in that same ledger (a
+ *     sponsored opening lists begin_sponsoring first, in the same transaction). Read from the PRIMARY
+ *     alone (rule 8): a provider that keeps less history would show a later record as the oldest. A 404 is
+ *     a history with nothing in it. When this read fails the answer still says "not open now", without
+ *     `first`: that half is unknown, never "nothing".
  *
- * Null when either read fails (offline, a timeout, a server error, a body that is not what Horizon
+ * Null when the account read fails (offline, a timeout, a server error, a body that is not what Horizon
  * sends): that is "could not check", and the next ask reads again. An answer for an account that is
  * open is kept for the session; one for an account that is not open is not, so a later look sees it
  * opened. `fetchImpl` and `cache` exist for the self-test; the screens reach this through
@@ -461,38 +465,44 @@ export async function loadAccountOpening(
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   const ask = (path: string) => fetchImpl(`${base}${path}`, { signal: abort.signal, headers: { accept: "application/json" } });
+  const at = `/accounts/${encodeURIComponent(address)}`;
   try {
-    const at = `/accounts/${encodeURIComponent(address)}`;
-    const [account, history] = await Promise.all([ask(at), ask(`${at}/operations?order=asc&limit=10`)]);
-    let now: number | null = null;
+    const account = await ask(at);
     if (account.status !== 404) {
       if (!account.ok) return null;
-      now = ledgerOf(((await account.json()) as { sequence?: unknown } | null)?.sequence);
+      const now = ledgerOf(((await account.json()) as { sequence?: unknown } | null)?.sequence);
       if (now === null) return null;
+      const opening: Opening = { now };
+      cache.set(key, opening);
+      return opening;
     }
-    let first: Opening["first"] = null;
-    if (history.status !== 404) {
-      if (!history.ok) return null;
-      const records = ((await history.json()) as { _embedded?: { records?: unknown } } | null)?._embedded?.records;
-      if (!Array.isArray(records)) return null;
-      if (records.length > 0) {
-        const ledgerOfRecord = (r: unknown) => ledgerOf((r as { id?: unknown } | null)?.id);
-        const ledger = ledgerOfRecord(records[0]);
-        if (ledger === null) return null;
-        const opened = records.some((r) => {
-          const op = r as { type?: unknown; account?: unknown } | null;
-          return ledgerOfRecord(r) === ledger && op?.type === "create_account" && op.account === address;
-        });
-        first = { ledger, opened };
-      }
-    }
-    const opening: Opening = { now, first };
-    if (now !== null) cache.set(key, opening);
-    return opening;
+    return { now: null, ...(await oldestRecord(ask(`${at}/operations?order=asc&limit=10`), address)) };
   } catch {
     return null; // offline, aborted, refused, or a body that is not JSON
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** `first` of an account that is not open now, or nothing when its history could not be read. */
+async function oldestRecord(reply: Promise<Response>, address: string): Promise<Pick<Opening, "first">> {
+  try {
+    const history = await reply;
+    if (history.status === 404) return { first: null };
+    if (!history.ok) return {};
+    const records = ((await history.json()) as { _embedded?: { records?: unknown } } | null)?._embedded?.records;
+    if (!Array.isArray(records)) return {};
+    if (records.length === 0) return { first: null };
+    const ledgerOfRecord = (r: unknown) => ledgerOf((r as { id?: unknown } | null)?.id);
+    const ledger = ledgerOfRecord(records[0]);
+    if (ledger === null) return {};
+    const opened = records.some((r) => {
+      const op = r as { type?: unknown; account?: unknown } | null;
+      return ledgerOfRecord(r) === ledger && op?.type === "create_account" && op.account === address;
+    });
+    return { first: { ledger, opened } };
+  } catch {
+    return {}; // the history could not be read: unknown, not empty
   }
 }
 

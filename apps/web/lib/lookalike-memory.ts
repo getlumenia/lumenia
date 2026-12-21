@@ -1,32 +1,39 @@
 /**
  * What this phone remembers for lib/lookalike.ts, so that what the ledger once let it decide stays
- * decided. Two records, local only, per network (lib/scoped-store.ts), by G... address; nothing here
- * leaves the browser.
+ * decided. Local only, per network (lib/scoped-store.ts), by G... address; nothing here leaves the
+ * browser.
  *
- *   EACH ACCOUNT'S FIRST OPENING (lumenia.openings.<network>). A public provider keeps an account's
- *   history for a while (SDF's public Horizon about a year), and the record of its opening goes with
- *   it. The first time this phone reads when an account was opened it keeps that ledger
- *   (lib/lookalike.ts openedAt), and every later read is dated by the earliest it has seen: a first
- *   opening never changes, and nothing shows one earlier than the truth (the sequence number only
- *   moves forward, and a record of an opening is where it is). So two accounts this phone could order
- *   once stay ordered after their openings have left the history, and a real account on record that
- *   was closed and opened again keeps its first opening.
+ *   EACH ACCOUNT'S EARLIEST OPENING THIS PHONE SAW (lumenia.openings.<network>). The ledger an
+ *   account's sequence number carries when this phone reads it, the earliest of every read: it dates an
+ *   account on record (lib/lookalike.ts recordOpenedAt), and an account asked about never counts by it.
+ *   Only what a sequence number said goes in here. An account's history can show an opening earlier than
+ *   the one this phone saw, and a key opened, closed and opened again by whoever holds it shows its
+ *   first one: kept here, it would date a copy by an opening its maker chose.
+ *
+ *   THE OPENING ITS HISTORY SHOWED, OF AN ACCOUNT THIS PHONE NEVER SAW OPEN (lumenia.historyopenings.
+ *   <network>). An account on record that was paid before this check existed, and closed since, has no
+ *   sequence number to read, and a public provider keeps an account's history for a while only (SDF's
+ *   public Horizon about a year). The first read that finds its own opening as its oldest record keeps
+ *   it, so two accounts this phone could order once stay ordered after that record has gone. It counts
+ *   only while no sequence number of the account was ever read here.
  *
  *   THE PAIRS IT COULD NOT ORDER (lumenia.disputes.<network>). When the ledger cannot say which of two
- *   lookalike accounts was opened first (both opened in the same ledger, or no opening of the one on
- *   record shows), the one asked about is refused, and the pair is kept: from then on the one on record
- *   is not vouched for either (lib/contacts.ts knownAddresses marks it), so neither of the two is paid
- *   directly. Kept for good: what left the pair undecided does not later become a reason to trust one.
- *   The way out stays a money link, which needs no account address.
+ *   lookalike accounts was opened first (both opened in the same ledger, or nothing dates the one on
+ *   record), the one asked about is refused, and the pair is kept: from then on the one on record is not
+ *   vouched for either (lib/contacts.ts knownAddresses marks it), so neither of the two is paid directly.
+ *   Kept for good: what left the pair undecided does not later become a reason to trust one. The way out
+ *   stays a money link, which needs no account address.
  *
  * A read that fails keeps nothing: that is "not yet", and the next look reads again.
  */
 import { loadAccountOpening } from "./on-demand";
-import { baseOf, isOpening, openedAt, undecidedPairs, type AgeReader, type Ages, type KnownAddress, type Pair } from "./lookalike";
+import { baseOf, isOpening, undecidedPairs, type AgeReader, type Ages, type KnownAddress, type Opening, type Pair } from "./lookalike";
 import { netKey } from "./scoped-store";
 
-/** Where this phone keeps each account's first opening, as a ledger number by G... address. */
+/** Where this phone keeps the earliest opening it saw in each account's sequence number, as a ledger number by G... address. */
 export const OPENINGS_KEY = () => netKey("lumenia.openings");
+/** Where it keeps the opening the history showed of an account it never saw open, the same way. */
+export const HISTORY_OPENINGS_KEY = () => netKey("lumenia.historyopenings");
 /** Where it keeps the pairs of lookalike accounts the ledger could not order: [asked, on record]. */
 export const DISPUTES_KEY = () => netKey("lumenia.disputes");
 
@@ -48,9 +55,9 @@ function writeStored(key: string, value: unknown): void {
   }
 }
 
-/** The first opening this phone kept for each account, by its G... address. A malformed entry is no entry. */
-export function keptOpenings(): Map<string, number> {
-  const raw = readStored(OPENINGS_KEY());
+/** Ledger numbers kept by G... address. A malformed entry is no entry. */
+function ledgersAt(key: string): Map<string, number> {
+  const raw = readStored(key);
   const kept = new Map<string, number>();
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     for (const [account, ledger] of Object.entries(raw)) if (isLedger(ledger)) kept.set(account, ledger);
@@ -58,26 +65,43 @@ export function keptOpenings(): Map<string, number> {
   return kept;
 }
 
+/** Keeps `ledger` for `account` at `key` when it is earlier than what is kept there, and says what was kept before. */
+function keepEarliest(key: string, account: string, ledger: number | null): number | undefined {
+  const all = ledgersAt(key);
+  const before = all.get(account);
+  if (ledger !== null && (before === undefined || ledger < before)) {
+    all.set(account, ledger);
+    writeStored(key, Object.fromEntries(all));
+  }
+  return before;
+}
+
+/** The earliest opening this phone saw in each account's sequence number, by its G... address. */
+export const keptOpenings = (): Map<string, number> => ledgersAt(OPENINGS_KEY());
+/** The opening the history showed of accounts this phone never saw open, by G... address. */
+export const keptHistoryOpenings = (): Map<string, number> => ledgersAt(HISTORY_OPENINGS_KEY());
+
 /**
- * `read`, dated by this phone's memory. The opening it answers carries the earliest opening this phone
- * kept for that account before (Opening.kept), and the earliest of that and what was just read is kept
- * for the next time, by the account's key. A read that fails, or answers what is not an opening, keeps
- * nothing and answers null.
+ * `read`, with this phone's memory (Opening.kept, Opening.keptFirst): what the answer carries is what
+ * was kept before this read, and what this read shows is kept for the next, by the account's key. The
+ * sequence number of an open account, and for an account that is not open and that this phone never saw
+ * open, its own opening as its history shows it. A read that fails, or answers what is not an opening,
+ * keeps nothing and answers null.
  */
 export function keepingOpenings(read: AgeReader): AgeReader {
   return async (address) => {
     const opening = await read(address);
     if (!isOpening(opening)) return null;
-    const asRead = { now: opening.now, first: opening.first };
+    const { now, first } = opening;
     const account = baseOf(address);
-    const all = keptOpenings();
-    const kept = all.get(account);
-    const seen = openedAt(asRead);
-    if (seen !== null && (kept === undefined || seen < kept)) {
-      all.set(account, seen);
-      writeStored(OPENINGS_KEY(), Object.fromEntries(all));
-    }
-    return kept === undefined ? asRead : { ...asRead, kept };
+    const kept = keepEarliest(OPENINGS_KEY(), account, now);
+    const shown = now === null && kept === undefined && first?.opened ? first.ledger : null;
+    const keptFirst = kept === undefined ? keepEarliest(HISTORY_OPENINGS_KEY(), account, shown) : undefined;
+    const answer: Opening = { now };
+    if (first !== undefined) answer.first = first;
+    if (kept !== undefined) answer.kept = kept;
+    if (keptFirst !== undefined) answer.keptFirst = keptFirst;
+    return answer;
   };
 }
 

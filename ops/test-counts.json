@@ -81,5 +81,5 @@
   "apps/sponsor test:mainnet-owner": 78,
   "apps/sponsor test:oz-follow": 117,
   "apps/sponsor test:canary-report": 17,
-  "apps/web test:lookalike": 316
+  "apps/web test:lookalike": 336
 }

@@ -23,35 +23,46 @@
  * is the order in which somebody asked it to, and a forged request can come first: an imitation paid
  * once from here would then pass for the original, and the real account would be refused for good.
  * So when an account resembles one on record, the ledger is asked when each was opened
- * (lib/horizon.ts loadAccountOpening, through lib/lookalike-memory.ts readOpening):
- *   - the account asked about was opened later, or no opening of it shows anywhere: it is the copy,
- *     and it is refused ("lookalike");
+ * (lib/horizon.ts loadAccountOpening, through lib/lookalike-memory.ts):
+ *   - the account asked about was opened later, or is not open: it is the copy, and it is refused
+ *     ("lookalike");
  *   - it was opened first: the one on record is the copy (an own account never is), the account
  *     asked about is what it would have been without it, and the standing names the copy so the
  *     screens can warn about it;
- *   - the ledger cannot order them (both were opened in the same ledger, or no opening of the one on
- *     record shows anywhere): nothing is paid, now or later. The screens keep the pair on this phone
+ *   - the ledger cannot order them (both were opened in the same ledger, or nothing dates the one on
+ *     record): nothing is paid, now or later. The screens keep the pair on this phone
  *     (undecidedPairs), and from then on neither of the two is paid directly: the one asked about is
  *     refused ("unsure", for good), and so is the one on record ("disputed"), which is no longer "the
  *     same account this phone paid before". An opening that could not be read: nothing is paid yet
  *     ("unsure", until a read works), and nothing is kept. Never trust on an unknown.
- * WHEN AN ACCOUNT WAS FIRST OPENED (openedAt) is the earliest of three ledgers, none of which can be
- * earlier than the truth: the one its sequence number carries (it only moves forward), the one of
- * its own opening when that is the oldest record its history still holds, and the one this phone
- * kept from an earlier read (lib/lookalike-memory.ts: a first opening never changes, so the earliest
- * is kept). Never the first record that NAMES it: anyone can name any address in a claimable balance,
- * before it exists, for a fee. The same rule for both accounts, so a real account that moved its
- * sequence number forward, or was closed and opened again, keeps its first opening, and a history
- * that has rolled past an opening (SDF's public Horizon keeps about a year) does not undo an order
- * this phone once read.
- * What the ledger cannot know is when an address was first SHOWN to someone: a request link can name
- * an account that is not open yet, and a copy made from that link can be opened first. /send never
- * pays an account that is not open (directGate: a request comes from someone who has an account, and
- * one that names an account that is not open is paid with a money link instead), so this phone's own
- * payment never dates an address. A copy opened before the real account, though, is older than it,
- * and is taken for the original: the README's honest limits say so.
- * Only a resemblance costs a read, and on /send the account itself (is it open?). A payment to an
- * account that resembles nothing asks the ledger nothing else.
+ *
+ * HOW EACH IS DATED. The account asked about is whatever its maker made of it, so only what its maker
+ * cannot move counts: the ledger its current sequence number carries, which starts at its opening and
+ * only moves forward. An account that is not open counts as later than any. Its history never counts:
+ * a key opened once and closed a ledger later, long before the real account was opened, shows that first
+ * opening as its oldest record ever after, so once it is opened again to be named in a request its
+ * history would make it the older one, for the price of two payments' fees. Nor does an opening this
+ * phone kept of it from an earlier look.
+ * An account on record counts from the earliest opening this phone itself saw in its sequence number,
+ * on any look (lib/lookalike-memory.ts keeps it). /send looks at every account right before it pays it,
+ * so an account it paid is dated by the opening it had then, and one its maker opened again to be paid
+ * keeps that later date. Only an account on record this phone never saw open (paid or sent to before
+ * this check existed, and closed since) is dated by its history: by its own opening, when that is its
+ * oldest record, and that is kept too, because a history rolls (SDF's public Horizon keeps about a
+ * year). Never by the first record that NAMES it: anyone can name any address in a claimable balance,
+ * before it exists, for a fee.
+ * So a real account that moved its sequence number forward, or was closed and opened again, looks newer
+ * than it is when asked about: against a lookalike this phone dates earlier it is refused, and the money
+ * link is the way out.
+ * What the ledger cannot know is when an address was first SHOWN to someone: a request link can name an
+ * account that is not open yet, and a copy made from that link can be opened first. /send never pays an
+ * account that is not open (directGate: a request comes from someone who has an account, and one that
+ * names an account that is not open is paid with a money link instead), so this phone's own payment
+ * never dates an address. But a copy opened before the real account, because its address was shown
+ * early or because its maker keeps many accounts open in advance, is older than it, and is taken for the
+ * original: the README's honest limits say so.
+ * Only a resemblance costs a read, and on /send and /send-out the account itself (is it open?), whose
+ * opening is kept. A payment to an account that resembles nothing asks the ledger nothing else.
  *
  * WHAT IS KNOWN (lib/contacts.ts knownAddresses): the device's own accounts of kind "user" (an
  * account a claim link produced is held by whoever made the link, so it is never own), the accounts
@@ -107,13 +118,14 @@ export interface KnownAddress {
  * N * 2^32, and nothing lowers a sequence number (a bump only raises it, and an account closed and
  * opened again starts from the later ledger), so nobody can make an account look older than it is.
  *
- * `first` comes from its history, and is NOT its opening in general: the history lists every record
- * that NAMES an address, and a claimable balance can name an address before anyone opened it, for a
- * fee (on testnet on 2026-12-20 an address that was never opened listed one). So the oldest record
- * says when the account was first opened only when the account was opened in that same ledger.
+ * `first` comes from its history, read only when it is not open now, and is NOT its opening in
+ * general: the history lists every record that NAMES an address, and a claimable balance can name an
+ * address before anyone opened it, for a fee (on testnet on 2026-12-20 an address that was never
+ * opened listed one). So the oldest record says when the account was opened only when it was opened
+ * in that same ledger. Absent when the history was not read, or could not be.
  *
- * `kept` comes from this phone (lib/lookalike-memory.ts readOpening): the earliest opening it read of
- * this account before. A history keeps a year or so; what this phone read once stays read.
+ * `kept` and `keptFirst` come from this phone (lib/lookalike-memory.ts): the earliest `now` it read of
+ * this account before, and, for one it never saw open, its opening as an earlier history showed it.
  */
 export interface Opening {
   /** The ledger that opened the account as it is now; null when it is not an account now (never opened, or closed since). */
@@ -122,9 +134,11 @@ export interface Opening {
    * The oldest ledger whose records name it, and whether the account was opened in that ledger.
    * Null when its history holds nothing (never named, or older than the history kept).
    */
-  first: { ledger: number; opened: boolean } | null;
-  /** The opening this phone kept from an earlier read; absent when it kept none. */
+  first?: { ledger: number; opened: boolean } | null;
+  /** The earliest opening its sequence number carried when this phone read it before; absent when it kept none. */
   kept?: number;
+  /** Its own opening, from a history this phone read before while it was not open; absent when it kept none. */
+  keptFirst?: number;
 }
 
 /** What the ledger says of each account's opening, by its G... address; null when it could not be read. */
@@ -142,8 +156,8 @@ export type Standing =
   /** Nothing on this device is this account. `copies`: as above. */
   | { kind: "new"; copies: KnownAddress[] }
   /**
-   * Not that account: one that shares its ends with it and was opened after it, or shows no opening
-   * at all. `plain`: the two addresses as written start and end alike (not only the accounts inside them).
+   * Not that account: one that shares its ends with it and was opened after it, or is not open.
+   * `plain`: the two addresses as written start and end alike (not only the accounts inside them).
    */
   | { kind: "lookalike"; known: KnownAddress; lead: number; tail: number; plain: boolean }
   /**
@@ -256,11 +270,11 @@ const isLedger = (n: unknown): n is number => typeof n === "number" && Number.is
 /** Is this what lib/horizon.ts loadAccountOpening answers (with what this phone kept)? Anything else is an opening that could not be read. */
 export function isOpening(x: unknown): x is Opening {
   if (typeof x !== "object" || x === null) return false;
-  const { now, first, kept } = x as Partial<Opening>;
+  const { now, first, kept, keptFirst } = x as Partial<Opening>;
   if (now !== null && !isLedger(now)) return false;
-  if (kept !== undefined && !isLedger(kept)) return false;
-  if (first === null) return true;
-  return typeof first === "object" && first !== undefined && isLedger(first.ledger) && typeof first.opened === "boolean";
+  if ((kept !== undefined && !isLedger(kept)) || (keptFirst !== undefined && !isLedger(keptFirst))) return false;
+  if (first === undefined || first === null) return true;
+  return typeof first === "object" && isLedger(first.ledger) && typeof first.opened === "boolean";
 }
 
 /** Asks the ledger about each address once. A reader that fails, or answers with something that is not an opening, gives null. */
@@ -285,31 +299,35 @@ export function mergeAges(had: Ages, read: Ages): Ages {
 }
 
 /**
- * The ledger an account was first opened in, as far as this phone can tell: the earliest of the one
- * its sequence number carries, the one of its own opening when that is the oldest record its history
- * keeps, and the one this phone kept from an earlier read. Each of them is the first opening or later,
- * never earlier, so the earliest is the best this phone has. Null when none of them says anything (an
- * address that is not an account now, whose opening no history and no earlier read shows).
+ * When an account ON RECORD was first opened, as far as this phone can tell: the earliest opening it
+ * saw in the account's sequence number, now or before; only for one it never saw open, its own opening
+ * at the oldest record of its history, now or as kept. Null when nothing dates it (nothing will,
+ * either); undefined when its history could not be read (asking again may).
  */
-export function openedAt(opening: Opening): number | null {
-  const seen = [opening.now, opening.first?.opened ? opening.first.ledger : null, opening.kept ?? null].filter(isLedger);
-  return seen.length === 0 ? null : Math.min(...seen);
+export function recordOpenedAt(opening: Opening): number | null | undefined {
+  const seen = [opening.now, opening.kept].filter(isLedger);
+  if (seen.length > 0) return Math.min(...seen);
+  const shown = [opening.first?.opened ? opening.first.ledger : undefined, opening.keptFirst].filter(isLedger);
+  if (shown.length > 0) return Math.min(...shown);
+  return opening.first === undefined ? undefined : null;
 }
 
 /**
- * How the account asked about (`mine`) stands against one on record that it resembles (`theirs`), both
- * dated by openedAt, the same rule on both sides:
- *   "newer"    it was opened after that one, or no opening of it shows at all: it is the copy;
+ * How the account asked about (`mine`) stands against one on record that it resembles (`theirs`). The
+ * account asked about is dated by its sequence number now, and by nothing else (see the header); the one
+ * on record by recordOpenedAt:
+ *   "newer"    it was opened after that one, or is not open: it is the copy;
  *   "older"    it was opened first: that one is the copy (or it is an own account, which never is);
- *   "unclear"  the ledger cannot order them (the same ledger, or no opening of that one shows), and
- *              asking again will not change that;
+ *   "unclear"  the ledger cannot order them (the same ledger, or nothing dates that one), and asking
+ *              again will not change that;
  *   "unread"   an opening could not be read.
  */
 function orderOf(mine: Opening | null | undefined, theirs: Opening | null | undefined): "newer" | "older" | "unclear" | "unread" {
   if (!mine || !theirs) return "unread";
-  const before = openedAt(theirs);
-  if (before === null) return "unclear"; // the one on record shows no opening: there is nothing to compare with
-  const opened = openedAt(mine) ?? Number.POSITIVE_INFINITY; // none shows: if it ever opens, it opens later
+  const before = recordOpenedAt(theirs);
+  if (before === undefined) return "unread";
+  if (before === null) return "unclear"; // nothing dates the one on record: there is nothing to compare with
+  const opened = mine.now ?? Number.POSITIVE_INFINITY; // not open: if it ever opens, it opens later
   if (opened > before) return "newer";
   if (opened === before) return "unclear"; // the same ledger: nobody can say which came first
   return "older";
@@ -336,7 +354,7 @@ export function standingOf(address: string, known: readonly KnownAddress[], ages
   // As written: both are plain account addresses, and they share characters at both ends a person compares.
   const plain = (o: (typeof others)[number]) => address === base && o.k.address === baseOf(o.k.address) && o.lead >= 3 && o.tail >= 2;
 
-  // Opened after an account it resembles (or no opening of it shows): the copy of it. Refused, whatever else is or is not known.
+  // Opened after an account it resembles (or not open): the copy of it. Refused, whatever else is or is not known.
   const newer = others.find((o) => o.order === "newer");
   if (newer) return { kind: "lookalike", known: newer.k, lead: newer.lead, tail: newer.tail, plain: plain(newer) };
   // Nothing on the ledger orders the two, and nothing will, or this phone already kept the two as a pair it could
@@ -365,8 +383,8 @@ export type Pair = readonly [asked: string, onRecord: string];
 
 /**
  * The pairs a decision leaves undecided for good: the account asked about and each account on record
- * it resembles that the ledger cannot order against it (the same ledger, or no opening of the one on
- * record shows), own accounts aside, which are never in doubt. The screens keep them on this phone
+ * it resembles that the ledger cannot order against it (the same ledger, or nothing dates the one on
+ * record), own accounts aside, which are never in doubt. The screens keep them on this phone
  * (lib/lookalike-memory.ts keepUndecided), and from then on neither of the two is paid directly. An
  * opening that could not be read makes no pair: that is "not yet", not "never".
  */
