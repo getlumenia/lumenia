@@ -47,8 +47,8 @@ import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
 import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY, savedHeldBack } from "../../../lib/contacts";
-import { agesNeeded, destinationCheck, standingOf } from "../../../lib/lookalike";
-import { readAndKeep } from "../../../lib/lookalike-memory";
+import { destinationCheck, directAgesNeeded, standingOf } from "../../../lib/lookalike";
+import { forgetInPairs, keepOpeningsOf, readAndKeep } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
@@ -167,6 +167,8 @@ export default function SendOutPage() {
   /** One payment at a time, whatever React has rendered: two taps in one frame both see `busy` false. */
   const sending = useRef(false);
   const [error, setError] = useState("");
+  /** The error is a refusal whose way forward is to forget the saved address (lib/lookalike.ts destinationCheck). */
+  const [forgetOffered, setForgetOffered] = useState(false);
   /** The account has no password yet — a different errand from a locked one, and /unlock can't do it. */
   const [needsPassword, setNeedsPassword] = useState(false);
   /** Real money with the pilot retired and no backup yet: /pilot's secure step (lib/wallet.tsx getSigner). */
@@ -224,22 +226,32 @@ export default function SendOutPage() {
     }
   }, []);
 
+  /* When the saved address was opened, read once and kept (lib/lookalike-memory.ts): an address sent to
+     before this phone read what it sends to was never read, and a copy closes its account after use, so
+     later the ledger could no longer date it against a real address entered after it. */
+  const savedAddress = saved?.address;
+  useEffect(() => {
+    if (savedAddress) void keepOpeningsOf([savedAddress]);
+  }, [savedAddress]);
+
   /**
    * THE PASTED ADDRESS AGAINST WHAT THIS PHONE KNOWS (lib/lookalike.ts): its own accounts, the people
    * it paid, and the address it sent out to before (lib/contacts.ts knownAddresses). One of its own
    * accounts is a mistake. An address that is none of them but starts and ends like one is asked
    * about on the ledger: newer than it, it was built to be mistaken for it, and it is refused; when
    * the ledger cannot say, nothing is sent, and the pair is kept on this phone so that neither is used
-   * again. Older than it, the one on record is the copy, and the review says so; a copy is kept too
-   * (lib/lookalike-memory.ts), so a saved one is not offered again, the address just entered counts in
-   * its place, and the copy is refused here, on /send and on /r. Compared by account, so another
+   * again, until the person forgets the saved one (forgetSaved). Older than it, the one on record is the
+   * copy, and the review says so; a copy is kept too (lib/lookalike-memory.ts), so a saved one is not
+   * offered again, the address just entered counts in its place, and the copy is refused here, on /send
+   * and on /r. The address itself is always read, and its opening kept, as /send does with an account it
+   * pays, so a saved address is dated while its account is open. Compared by account, so another
    * reference tag on the same exchange account (a muxed M... address) is the same account. Read when
    * asked, so it holds at the review and again at the send. Never throws: a read that fails is an
-   * unknown opening.
+   * unknown opening, and an address that resembles nothing goes on without it.
    */
   async function againstKnown(address: string): Promise<ReturnType<typeof destinationCheck>> {
     const known = knownAddresses(accounts);
-    const ages = await readAndKeep([address], agesNeeded(address, known), known);
+    const ages = await readAndKeep([address], directAgesNeeded(address, known), known);
     return destinationCheck(standingOf(address, known, ages), shortAddress);
   }
 
@@ -253,8 +265,16 @@ export default function SendOutPage() {
     setError("");
   }
 
+  /**
+   * The saved address goes, and what this phone found about it stays (lib/lookalike-memory.ts): a copy is
+   * still refused wherever it is asked for, and one of a pair the ledger could not order is held back
+   * alone, so the other, entered from the exchange's own page, may be sent to.
+   */
   function forgetSaved() {
+    if (saved) forgetInPairs(saved.address);
     setSaved(null);
+    setForgetOffered(false);
+    setError("");
     try {
       localStorage.removeItem(SAVED_KEY());
     } catch {
@@ -345,6 +365,16 @@ export default function SendOutPage() {
   const errorBlock = error ? (
     <div className="text-sm text-danger">
       <p>{error}</p>
+      {forgetOffered && (
+        <button
+          type="button"
+          onClick={forgetSaved}
+          className="mt-1 inline-block font-semibold text-money underline-offset-2 hover:underline"
+          data-testid="sendout-forget-saved"
+        >
+          {copy.lookalike.forgetSavedCta}
+        </button>
+      )}
       {needsPassword && (
         <Link
           href="/account"
@@ -363,6 +393,7 @@ export default function SendOutPage() {
 
   async function review() {
     setError("");
+    setForgetOffered(false);
     setCopyWarning(null);
     if (!destination) return setError("That doesn't look like a deposit address. Copy it again from the exchange.");
     const amt = Math.round(Number.parseFloat(amount) * 100) / 100;
@@ -378,7 +409,10 @@ export default function SendOutPage() {
     try {
       // What this phone knows comes first: a copy of a known address is refused before the ledger is asked anything else about it.
       const checked = await againstKnown(destination.address);
-      if (checked.refusal) return setError(checked.refusal);
+      if (checked.refusal) {
+        setForgetOffered(checked.forget);
+        return setError(checked.refusal);
+      }
       setCopyWarning(checked.warning);
       /* The asset comes from this build, not from /health. A check that never RAN is not a check
          that passed: the issuer used to be read off the sponsor at mount, and a single failed read
@@ -468,9 +502,11 @@ export default function SendOutPage() {
       sending.current = false;
       setBusy(false);
       setStep("form");
+      setForgetOffered(checked.forget);
       return setError(checked.refusal);
     }
     setError("");
+    setForgetOffered(false);
     setNeedsPassword(false);
     setNeedsBackup(false);
     /** What was signed and handed over, for a refusal that has to be asked about again. */

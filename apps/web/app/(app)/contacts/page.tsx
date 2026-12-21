@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
 import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, type Ages } from "../../../lib/lookalike";
-import { readAndKeep } from "../../../lib/lookalike-memory";
+import { neverRead, readAndKeep } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { formatUsd } from "../../../lib/money";
 import { copy } from "../../../lib/copy";
@@ -34,8 +34,10 @@ export default function ContactsPage() {
      another one this phone knows: it loses its pay button once the ledger says it was opened later, and
      never gets it back (lib/lookalike-memory.ts keeps it), and while the ledger cannot say, both lose it;
      a pair the ledger cannot order is kept too, and both stay without it. And two different accounts
-     under one name, told apart by their short address. Only rows that resemble another account cost a
-     read; the usual list asks the ledger nothing. Above the early returns, like every hook. */
+     under one name, told apart by their short address. The ledger is asked about rows that resemble
+     another account, and once about every row it was never asked about: a row paid before this check
+     existed was never read, and a copy closes its account after use, so its opening is kept while the
+     ledger still shows it. Above the early returns, like every hook. */
   const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   /* A row whose check could not be made offers "Check again" (lib/lookalike.ts PersonRow.retry), which
@@ -45,10 +47,11 @@ export default function ContactsPage() {
   const [retrying, setRetrying] = useState(false);
   useEffect(() => {
     if (!known) return;
-    const needed = peopleAgesNeeded(contacts, known);
-    if (needed.length === 0) return;
+    const addresses = contacts.map((c) => c.address);
+    const toRead = [...new Set([...peopleAgesNeeded(contacts, known), ...neverRead(addresses)])];
+    if (toRead.length === 0) return;
     let alive = true;
-    void readAndKeep(contacts.map((c) => c.address), needed, known).then((read) => {
+    void readAndKeep(addresses, toRead, known).then((read) => {
       if (!alive) return;
       setAges((had) => mergeAges(had, read));
       setRetrying(false);

@@ -1,7 +1,7 @@
 import { netKey } from "./scoped-store";
 import { clampAskName } from "./request";
 import { baseAccountOf } from "./strkey";
-import { copiedFrom, disputedWith, keptCopies, keptDisputes } from "./lookalike-memory";
+import { copiedFrom, disputedWith, heldIn, keptCopies, keptDisputes } from "./lookalike-memory";
 import { baseOf, type KnownAddress } from "./lookalike";
 import type { AccountKind } from "./keystore";
 /**
@@ -170,6 +170,6 @@ export function knownAddresses(accounts: readonly { address: string; kind: Accou
     all.push(marked(k));
   };
   for (const k of paid) for (const address of copiedFrom(k.address, copies)) add({ address, kind: "paid", insteadOf: k.address });
-  for (const address of [...copies.map(([copy]) => copy), ...pairs.flat()]) add({ address, kind: "held" });
+  for (const address of [...copies.map(([copy]) => copy), ...pairs.flatMap(heldIn)]) add({ address, kind: "held" });
   return all;
 }

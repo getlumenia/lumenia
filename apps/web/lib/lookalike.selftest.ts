@@ -118,14 +118,17 @@ import {
   COPIES_KEY,
   DISPUTES_KEY,
   disputedWith,
+  forgetInPairs,
   HISTORY_OPENINGS_KEY,
   keepCopies,
   keepingOpenings,
+  keepOpeningsOf,
   keepUndecided,
   keptCopies,
   keptDisputes,
   keptHistoryOpenings,
   keptOpenings,
+  neverRead,
   OPENINGS_KEY,
   readAndKeep,
 } from "./lookalike-memory";
@@ -893,14 +896,15 @@ async function main() {
     const peopleScreen = async (ledger: AgeReader) => {
       const known = knownAddresses(DEVICE);
       const people = loadContacts();
-      const read = await readAndKeep(people.map((c) => c.address), peopleAgesNeeded(people, known), known, ledger);
+      const addresses = people.map((c) => c.address);
+      const read = await readAndKeep(addresses, [...peopleAgesNeeded(people, known), ...neverRead(addresses)], known, ledger);
       const rows = peopleRows(people, known, read, first, shortAddress);
       return new Map(people.map((c, i) => [c.address, rows[i]!]));
     };
     /** /send-out, at its review and at its send (againstKnown). */
     const sendOutScreen = async (address: string, ledger: AgeReader) => {
       const known = knownAddresses(DEVICE);
-      return destinationCheck(standingOf(address, known, await readAndKeep([address], agesNeeded(address, known), known, ledger)), shortAddress);
+      return destinationCheck(standingOf(address, known, await readAndKeep([address], directAgesNeeded(address, known), known, ledger)), shortAddress);
     };
     /** A decision in a few words, for a failed check's detail. */
     const said = (g: DirectGate | PayGate) =>
@@ -1129,9 +1133,87 @@ async function main() {
     store.set(SAVED_DESTINATION_KEY(), JSON.stringify(savedRecord));
     const tie6 = ledgerOf(new Map([[PAYER, openedIn(9)], [PAYER_COPY, openedIn(9)]]));
     const t6 = await sendOutScreen(PAYER, tie6);
-    ok("   ...an entered address the ledger cannot order against the saved one: refused, the pair kept, the saved one held back too", t6.refusal !== null && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]) && savedHeldBack(readSavedDestination()) === "disputed");
+    ok(
+      "   ...an entered address the ledger cannot order against the saved one: refused, the pair kept, the saved one held back too",
+      t6.refusal === `${copy.lookalike.lastingWhy(copy.lookalike.like(copy.lookalike.ofSaved, true))} ${copy.lookalike.forgetSaved}` && t6.forget && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]) && savedHeldBack(readSavedDestination()) === "disputed",
+      t6.refusal ?? "",
+    );
     const t6b = await sendOutScreen(PAYER_COPY, tie6);
-    ok("   ...and entering the saved one itself is refused then", t6b.refusal === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.copyAgain}`, t6b.refusal ?? "");
+    ok(
+      "   ...and entering the saved one itself is refused then, for good: another deposit address is the only way on",
+      t6b.refusal === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.otherAddress}` && !t6b.forget,
+      t6b.refusal ?? "",
+    );
+
+    // 10. THE SAVED ADDRESS OF A CASH-OUT MADE BEFORE THIS PHONE READ WHAT IT SENDS TO (the fourth and sixth findings
+    // of the review after). It was a copy: its maker named it in a claimable balance before opening it, and closed it
+    // after, so nothing dates it now, and the real exchange address entered after it cannot be told from it.
+    store.clear();
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify(savedRecord));
+    const dated = new Map<string, Opening | null>([[PAYER, openedIn(66_086_502)], [PAYER_COPY, { now: null, first: { ledger: 60_000_000, opened: false } }]]);
+    const e10 = await sendOutScreen(PAYER, ledgerOf(dated));
+    ok(
+      "10. the saved address nothing dates, and the real one entered: refused for good, and told to forget the saved one if this one came from the exchange's page",
+      e10.refusal !== null && e10.forget && e10.refusal.endsWith(copy.lookalike.forgetSaved),
+      e10.refusal ?? "",
+    );
+    // "Forget the saved address" (forgetSaved): the saved record goes, and what was found stays, on that one alone.
+    ok("   ...forgetting it holds it back alone", forgetInPairs(PAYER_COPY) === 1 && pairs() === JSON.stringify([[PAYER, PAYER_COPY, PAYER_COPY]]));
+    store.delete(SAVED_DESTINATION_KEY());
+    const e10b = await sendOutScreen(PAYER, ledgerOf(dated));
+    ok("   ...the real address goes on to the ledger's checks", e10b.refusal === null && e10b.warning === null, e10b.refusal ?? "");
+    const c10 = await sendOutScreen(PAYER_COPY, ledgerOf(dated));
+    const c10b = await sendScreen(PAYER_COPY, ledgerOf(new Map(dated).set(PAYER_COPY, openedIn(66_200_000))));
+    ok(
+      "   ...the forgotten one stays refused, entered again or named in a request, though it is open again",
+      c10.refusal === `${copy.lookalike.disputedHeldWhy} ${copy.lookalike.otherAddress}` && c10b.kind === "stop" && c10b.standing.kind === "disputed",
+      `${c10.refusal} ${said(c10b)}`,
+    );
+    // The cash-out to the real address lands and is saved: no kept pair holds it back.
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: PAYER, memo: "1", memoKind: "text", at: "2026-12-21T10:00:00.000Z", firstAt: "2026-12-21T10:00:00.000Z" }));
+    const e10c = await sendOutScreen(PAYER, ledgerOf(dated));
+    ok("   ...and once a cash-out to it is saved, it is offered again and never refused", savedHeldBack(readSavedDestination()) === null && e10c.refusal === null, e10c.refusal ?? "");
+
+    // 11. THE SAME CASH-OUT MADE NOW: the address is read before every payment, and its opening kept.
+    store.clear();
+    const openThen = new Map<string, Opening | null>([[PAYER, openedIn(66_086_502)], [PAYER_COPY, openedIn(66_088_628)]]);
+    const o11 = await sendOutScreen(PAYER_COPY, ledgerOf(openThen));
+    ok("11. a cash-out to an address that resembles nothing: nothing is refused, and its opening is kept", o11.refusal === null && keptOpenings().get(PAYER_COPY) === 66_088_628);
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify(savedRecord));
+    const e11 = await sendOutScreen(PAYER, ledgerOf(dated));
+    ok(
+      "   ...closed since, with an earlier record naming it: the real address entered goes on, and the saved one is found to be the copy",
+      e11.refusal === null && e11.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofSaved, shortAddress(PAYER_COPY)) && savedHeldBack(readSavedDestination()) === "copy",
+      JSON.stringify(e11),
+    );
+    // "Forget it" on the saved card: the copy stays a copy, entered again or named in a request.
+    ok("   ...forgetting it on the saved card changes no pair", forgetInPairs(PAYER_COPY) === 0);
+    store.delete(SAVED_DESTINATION_KEY());
+    const c11 = await sendOutScreen(PAYER_COPY, ledgerOf(openThen));
+    const c11b = await askScreen(PAYER_COPY, ledgerOf(openThen));
+    ok(
+      "   ...and the copy entered again, or named in a request, is refused all the same",
+      c11.refusal === `${copy.lookalike.copiedHeldWhy(copy.lookalike.like(copy.lookalike.ofHeld, true))} ${copy.lookalike.copyAgain}` && c11b.kind === "stop" && c11b.standing.kind === "copied",
+      `${c11.refusal} ${said(c11b)}`,
+    );
+    const e11b = await sendOutScreen(PAYER, ledgerOf(openThen));
+    ok("   ...while the real address still goes on, with nothing left to say about it", e11b.refusal === null && e11b.warning === null);
+
+    // 12. EACH RECORD READ ONCE (/contacts, /send-out): records from before this phone read what it pays.
+    store.clear();
+    paidHere([PAYER, "Ayse"], [PAYER_COPY, "Can"], [SPONSOR, "Mehmet"]);
+    const askedOnce: string[] = [];
+    const counting = (openings: ReadonlyMap<string, Opening | null>): AgeReader => async (g) => (askedOnce.push(g), ledgerOf(openings)(g));
+    const today12 = new Map<string, Opening | null>([[PAYER, openedIn(66_086_502)], [PAYER_COPY, closedAfter(66_088_628)], [SPONSOR, openedIn(57_000_000)]]);
+    await peopleScreen(counting(today12));
+    ok("12. /contacts reads every row once, also the ones that resemble nothing", [...new Set(askedOnce)].sort().join() === [PAYER, PAYER_COPY, SPONSOR].sort().join(), askedOnce.join());
+    ok("   ...and keeps an open one's sequence number and a closed one's opening in its history", keptOpenings().get(SPONSOR) === 57_000_000 && keptHistoryOpenings().get(PAYER_COPY) === 66_088_628);
+    askedOnce.length = 0;
+    await peopleScreen(counting(today12));
+    ok("   ...after that, only the rows that resemble another are asked about", askedOnce.sort().join() === [PAYER, PAYER_COPY].sort().join(), askedOnce.join());
+    askedOnce.length = 0;
+    await keepOpeningsOf([PAYER, SIGNER_C], counting(new Map([[SIGNER_C, openedIn(5)]])));
+    ok("   ...and /send-out reads its saved address once, when it was never read", askedOnce.join() === SIGNER_C && keptOpenings().get(SIGNER_C) === 5 && neverRead([SIGNER_C, OWNER]).join() === OWNER);
 
     // 8. A COPY PAID FIRST, FOUND BY THE REAL ACCOUNT'S REQUEST, WHICH IS THEN NEVER PAID (the second finding of the
     // review after). The person leaves, pays with a money link, or takes the payment back: what was found stays found.
@@ -1333,13 +1415,17 @@ async function main() {
       destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], ages([PAYER, null], [PAYER_COPY, openedIn(1)]))) === `${copy.lookalike.unsureWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.unsure}`,
     );
     ok(
-      "/send-out, the ledger cannot order the two: refused for good, and told where the real one comes from",
+      "/send-out, the ledger cannot order it against the saved address: refused for good, and told to forget the saved one if this one came from the exchange",
       destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))) ===
-        `${copy.lookalike.lastingWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.copyAgain}`,
+        `${copy.lookalike.lastingWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.forgetSaved}`,
     );
     ok(
-      "/send-out, the saved address this phone could not order against a lookalike: refused, and told where the real one comes from",
-      destinationRefusal(standingOf(PAYER, [home, { ...saved(PAYER), disputedWith: [PAYER_COPY] }])) === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.copyAgain}`,
+      "/send-out, the saved address this phone could not order against a lookalike: refused, and copying it again would not help, so another address",
+      destinationRefusal(standingOf(PAYER, [home, { ...saved(PAYER), disputedWith: [PAYER_COPY] }])) === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.otherAddress}`,
+    );
+    ok(
+      "/send-out, an address the ledger cannot order against one this phone paid: no saved address to forget, so another address",
+      destinationRefusal(standingOf(PAYER_COPY, [home, paid(PAYER, "Ayse")], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))) === `${copy.lookalike.lastingWhy(like(copy.lookalike.ofPaid("Ayse")))} ${copy.lookalike.otherAddress}`,
     );
     ok("/send-out, another tag on the saved exchange account: not refused", destinationRefusal(standingOf(E2, [home, saved(E1)])) === null);
     ok("/send-out, the real exchange address when the saved one is its copy: not refused", destinationRefusal(standingOf(PAYER, [home, saved(PAYER_COPY)], OPENED)) === null);
@@ -1502,10 +1588,10 @@ async function main() {
     has(send, `{request?.to && gate?.kind === "wait" && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking"> {copy.lookalike.checkingAccount}`),
   );
   ok(
-    "/contacts reads what this phone knows, asks the ledger about every row that resembles another, and keeps what that decides for good",
+    "/contacts reads what this phone knows, asks the ledger about every row that resembles another and once about every row never read, and keeps what that decides for good",
     has(list, `const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);`) &&
-      has(list, `if (!known) return; const needed = peopleAgesNeeded(contacts, known);`) &&
-      has(list, `void readAndKeep(contacts.map((c) => c.address), needed, known).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
+      has(list, `if (!known) return; const addresses = contacts.map((c) => c.address); const toRead = [...new Set([...peopleAgesNeeded(contacts, known), ...neverRead(addresses)])];`) &&
+      has(list, `void readAndKeep(addresses, toRead, known).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
   );
   ok(
     "/contacts offers Pay again only on a row peopleRows lets go, each row by its own decision, and Check again where asking can help",
@@ -1516,11 +1602,23 @@ async function main() {
   );
   ok(
     "/send-out asks at the review and again at the send, through destinationCheck, keeps what that decides for good, and a refusal stops each",
-    has(out, `const known = knownAddresses(accounts); const ages = await readAndKeep([address], agesNeeded(address, known), known); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
-      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning);`) &&
-      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { sending.current = false; setBusy(false); setStep("form"); return setError(checked.refusal); }`) &&
+    has(out, `const known = knownAddresses(accounts); const ages = await readAndKeep([address], directAgesNeeded(address, known), known); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
+      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { setForgetOffered(checked.forget); return setError(checked.refusal); } setCopyWarning(checked.warning);`) &&
+      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { sending.current = false; setBusy(false); setStep("form"); setForgetOffered(checked.forget); return setError(checked.refusal); }`) &&
       order(out, "async function review() {", "await againstKnown(destination.address)", "await checkDestination(") &&
       order(out, "async function confirm() {", "const held = heldPayment();", "sending.current = true;", "await againstKnown(destination.address)", "signer = await getSigner();", "await sendOut("),
+  );
+  ok(
+    "/send-out offers to forget the saved address only where that is the way forward, and forgetting it keeps what this phone found about it",
+    has(out, `{forgetOffered && ( <button type="button" onClick={forgetSaved}`) &&
+      has(out, `data-testid="sendout-forget-saved" > {copy.lookalike.forgetSavedCta} </button>`) &&
+      has(out, `function forgetSaved() { if (saved) forgetInPairs(saved.address); setSaved(null); setForgetOffered(false); setError("");`) &&
+      has(out, `async function review() { setError(""); setForgetOffered(false);`) &&
+      has(out, `} setError(""); setForgetOffered(false); setNeedsPassword(false);`),
+  );
+  ok(
+    "/send-out reads and keeps when the saved address was opened, once, when it was never read",
+    has(out, `const savedAddress = saved?.address; useEffect(() => { if (savedAddress) void keepOpeningsOf([savedAddress]); }, [savedAddress]);`),
   );
   ok(
     "/send-out names a copy on record on its review, and never offers a saved address held back",
@@ -1542,7 +1640,7 @@ async function main() {
   );
   ok(
     "every screen reads it that way, never by importing lib/horizon.ts or by reading an opening of its own",
-    [send, ask, out, list].every((s) => s.includes('import { readAndKeep } from "') && s.includes('lib/lookalike-memory";') && !s.includes("readAges(") && !s.includes("loadAccountOpening") && !/from "[./]+lib\/horizon"/.test(s)),
+    [send, ask, out, list].every((s) => /import \{[^}]*\breadAndKeep\b[^}]*\} from "[./]+lib\/lookalike-memory";/.test(s) && !s.includes("readAges(") && !s.includes("loadAccountOpening") && !/from "[./]+lib\/horizon"/.test(s)),
   );
   ok("/send-out keeps the first use of the address when it saves it again", out.includes("firstAt: firstUseOf(readSavedDestination(), destination.address, now),"));
   ok("names on /send and /r are drawn isolated", send.includes("<NameIn words={copy.pay.payCta}") && send.includes("<bdi>{request.name}</bdi>") && ask.includes("<NameIn words={copy.pay.asksFor}"));

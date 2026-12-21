@@ -27,12 +27,14 @@
  *   record), the one asked about is refused, and the pair is kept: from then on neither of the two is
  *   paid directly, on record or not (lib/contacts.ts knownAddresses). Kept for good: what left the pair
  *   undecided does not later become a reason to trust one. The way out stays a money link, which needs no
- *   account address.
+ *   account address. Sending out to an exchange has no money link, so there the way out is the person's
+ *   own: a saved cash-out address they forget (/send-out) is held back alone from then on, and the other
+ *   of the pair is set free, because nothing this phone vouches for is left to set it against.
  *
  * A read that fails keeps nothing: that is "not yet", and the next look reads again.
  */
 import { loadAccountOpening } from "./on-demand";
-import { baseOf, foundCopies, isOpening, readAges, undecidedPairs, type AgeReader, type Ages, type FoundCopy, type KnownAddress, type Opening, type Pair } from "./lookalike";
+import { baseOf, foundCopies, isOpening, readAges, undecidedPairs, type AgeReader, type Ages, type FoundCopy, type KnownAddress, type Opening } from "./lookalike";
 import { netKey } from "./scoped-store";
 
 /** Where this phone keeps the earliest opening it saw in each account's sequence number, as a ledger number by G... address. */
@@ -113,21 +115,29 @@ export function keepingOpenings(read: AgeReader): AgeReader {
 }
 
 /** Two accounts kept together, by G... address. A malformed entry is no entry. */
-function keptPairs(key: string): [string, string][] {
-  const raw = readStored(key);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (p): p is [string, string] => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string" && p[0] !== p[1],
-  );
-}
+const isTwo = (p: unknown[]): p is [string, string, ...unknown[]] => typeof p[0] === "string" && typeof p[1] === "string" && p[0] !== p[1];
 
 /** The copies this phone found, as kept: [copy, the older account it copies]. */
-export const keptCopies = (): FoundCopy[] => keptPairs(COPIES_KEY());
+export function keptCopies(): FoundCopy[] {
+  const raw = readStored(COPIES_KEY());
+  return Array.isArray(raw) ? raw.filter((p): p is FoundCopy => Array.isArray(p) && p.length === 2 && isTwo(p)) : [];
+}
+
+/** A pair this phone could not order, as kept: the two accounts, and, once a person forgot one of them, that one alone. */
+export type KeptPair = readonly [string, string] | readonly [string, string, heldAlone: string];
+
 /** The pairs of accounts this phone could not order, as kept. */
-export const keptDisputes = (): Pair[] => keptPairs(DISPUTES_KEY());
+export function keptDisputes(): KeptPair[] {
+  const raw = readStored(DISPUTES_KEY());
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((p): p is KeptPair => Array.isArray(p) && isTwo(p) && (p.length === 2 || (p.length === 3 && (p[2] === p[0] || p[2] === p[1]))));
+}
 
 /** The same pair, whichever way round it was kept. */
-const pairKey = ([a, b]: Pair) => (a < b ? `${a} ${b}` : `${b} ${a}`);
+const pairKey = ([a, b]: readonly [string, string, string?]) => (a < b ? `${a} ${b}` : `${b} ${a}`);
+
+/** The accounts a kept pair holds back: both, or the one a person forgot. */
+export const heldIn = (pair: KeptPair): readonly string[] => (pair[2] === undefined ? [pair[0], pair[1]] : [pair[2]]);
 
 /**
  * Keeps every pair the ledger cannot order among these accounts and the ones on record they resemble
@@ -182,10 +192,45 @@ export async function readAndKeep(asked: readonly string[], needed: readonly str
   return ages;
 }
 
-/** The accounts this phone could not order against `address` (by its key), from the pairs it kept. */
-export function disputedWith(address: string, pairs: readonly Pair[] = keptDisputes()): string[] {
+/** The accounts `address` (by its key) is held back against, from the pairs this phone kept and could not order. */
+export function disputedWith(address: string, pairs: readonly KeptPair[] = keptDisputes()): string[] {
   const account = baseOf(address);
-  return [...new Set(pairs.flatMap(([a, b]) => (a === account ? [b] : b === account ? [a] : [])))];
+  return [...new Set(pairs.flatMap((pair) => (heldIn(pair).includes(account) ? [pair[0] === account ? pair[1] : pair[0]] : [])))];
+}
+
+/**
+ * The person forgets the saved cash-out address `address`: every pair it was in holds it back alone from
+ * then on, and the other account of each is set free (see the header). A copy it was found to be stays
+ * one. How many pairs it changed.
+ */
+export function forgetInPairs(address: string): number {
+  const account = baseOf(address);
+  let changed = 0;
+  const pairs = keptDisputes().map((pair): KeptPair => {
+    if (pair[2] !== undefined || (pair[0] !== account && pair[1] !== account)) return pair;
+    changed++;
+    return [pair[0], pair[1], account];
+  });
+  if (changed > 0) writeStored(DISPUTES_KEY(), pairs);
+  return changed;
+}
+
+/** Those of `addresses` whose opening this phone never kept, by their G... address, each once. */
+export function neverRead(addresses: readonly string[]): string[] {
+  const seen = keptOpenings();
+  const shown = keptHistoryOpenings();
+  return [...new Set(addresses.map(baseOf))].filter((account) => !seen.has(account) && !shown.has(account));
+}
+
+/**
+ * Reads the opening of each account on record this phone never read, once, and keeps it (/contacts,
+ * /send-out). What /send pays it reads right before; an account paid or sent to before this check
+ * existed was never read, and a copy closes its account after use: read while its sequence number or its
+ * history still shows when it was opened, it is dated before a lookalike of it is ever asked for.
+ */
+export async function keepOpeningsOf(addresses: readonly string[], read: AgeReader = loadAccountOpening): Promise<void> {
+  const unread = neverRead(addresses);
+  if (unread.length > 0) await readAges(unread, keepingOpenings(read));
 }
 
 /** The older accounts this phone found `address` (by its key) to be a copy of, from the copies it kept. */

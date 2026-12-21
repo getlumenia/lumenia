@@ -36,8 +36,10 @@
  *     refused ("unsure", for good), and so is the one on record ("disputed"), which is no longer "the
  *     same account this phone paid before". An opening that could not be read: nothing is paid yet
  *     ("unsure", until a read works), and nothing is kept. Never trust on an unknown.
- * What is kept holds whether or not either account is on record: a payment to it taken back, or a
- * saved cash-out address forgotten, does not bring it back.
+ * What is kept holds whether or not either account is on record: a payment taken back does not undo it.
+ * One half of a pair the person can undo: a saved cash-out address they forget on /send-out is held back
+ * alone, and the other is set free (lib/lookalike-memory.ts forgetInPairs), because sending out to an
+ * exchange has no money link to fall back on.
  *
  * HOW EACH IS DATED. The account asked about is whatever its maker made of it, so only what its maker
  * cannot move counts: the ledger its current sequence number carries, which starts at its opening and
@@ -279,8 +281,9 @@ export function agesNeeded(address: string, known: readonly KnownAddress[]): str
 }
 
 /**
- * What /send asks the ledger before a direct pay (directGate): the account itself, always, because it
- * pays no account that is not open, and the accounts agesNeeded names. The account comes first.
+ * What /send and /send-out ask the ledger before they pay: the account itself, always, because /send
+ * pays no account that is not open (directGate) and because its opening is kept then
+ * (lib/lookalike-memory.ts), and the accounts agesNeeded names. The account comes first.
  */
 export function directAgesNeeded(to: string, known: readonly KnownAddress[]): string[] {
   return [...new Set([baseOf(to), ...agesNeeded(to, known)])];
@@ -616,29 +619,47 @@ export function withoutRequest(search: string): string {
   return q.toString();
 }
 
-/** What /send-out says instead of opening its review, or null when the address may go on to the ledger's checks. */
+/**
+ * Whether /send-out's way forward from a refusal is to forget the saved address: it is the one this
+ * phone cannot order the entered address against, for good. Forgetting it holds it back alone
+ * (lib/lookalike-memory.ts forgetInPairs) and sets the entered one free. Never for the saved address
+ * itself, nor for a copy: those are held back whatever is forgotten.
+ */
+function byForgetting(standing: Standing): boolean {
+  return standing.kind === "unsure" && standing.lasting && standing.known.kind === "saved" && standing.known.insteadOf === undefined;
+}
+
+/**
+ * What /send-out says instead of opening its review, or null when the address may go on to the ledger's
+ * checks. After the reason, its way forward: ask again, while an opening could not be read; the exchange's
+ * own deposit page, for a copy, because the real address is there; forgetting the saved address, when
+ * that is what the entered one cannot be told from; and another deposit address, for one held back for good.
+ */
 export function destinationRefusal(standing: Standing): string | null {
   const asKept = (name: string) => name;
   if (standing.kind === "own") return copy.lookalike.ownAccount;
   if (!isRefusal(standing)) return null;
   const { lines } = refusalReason(standing, asKept);
-  // Asking again is the way forward only while an opening could not be read; otherwise the exchange's own page is.
-  if (!asksAgain(standing)) lines.push(copy.lookalike.copyAgain);
+  if (!asksAgain(standing)) {
+    if (standing.kind === "lookalike" || standing.kind === "copied") lines.push(copy.lookalike.copyAgain);
+    else lines.push(byForgetting(standing) ? copy.lookalike.forgetSaved : copy.lookalike.otherAddress);
+  }
   return lines.join(" ");
 }
 
 /**
  * What /send-out does with the address it is about to pay, from its standing: refuse it
- * (destinationRefusal), or let it go on to the ledger's checks, with a warning on the review when this
+ * (destinationRefusal), with the button that takes its way forward when that is to forget the saved
+ * address (`forget`), or let it go on to the ledger's checks, with a warning on the review when this
  * phone has a copy of that account on record (an earlier payment or cash-out went to an account made
  * to look like it, opened after it). The copy is kept (foundCopies), so a saved one is not offered again
  * and the address it copies counts in its place (lib/contacts.ts).
  */
-export function destinationCheck(standing: Standing, short: (address: string) => string): { refusal: string | null; warning: string | null } {
+export function destinationCheck(standing: Standing, short: (address: string) => string): { refusal: string | null; warning: string | null; forget: boolean } {
   const refusal = destinationRefusal(standing);
-  if (refusal !== null || (standing.kind !== "new" && standing.kind !== "known")) return { refusal, warning: null };
+  if (refusal !== null || (standing.kind !== "new" && standing.kind !== "known")) return { refusal, warning: null, forget: byForgetting(standing) };
   const copied = standing.copies[0];
-  return { refusal: null, warning: copied ? copy.lookalike.copyOnRecord(ofKnown(copied, (name) => name), short(copied.address)) : null };
+  return { refusal: null, warning: copied ? copy.lookalike.copyOnRecord(ofKnown(copied, (name) => name), short(copied.address)) : null, forget: false };
 }
 
 /** A line /send shows above a direct pay's button: its words, its tone, and the test id it carries. */

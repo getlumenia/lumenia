@@ -286,6 +286,13 @@ export const copy = {
       `Send the link to ${name} yourself, in a chat you already use with them. Whoever chose this account may not be ${name}.`,
     payByLinkCta: "Pay with a money link",
     copyAgain: "Copy the address again from the exchange's own deposit page.",
+    /* /send-out, when the entered address cannot be told from the saved one, now or ever: which of the
+       two came from the exchange is for the person to say, and forgetting the other holds it back for good.
+       Said only for an address just copied from the exchange's page: that is what makes it the real one. */
+    forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address: this phone will refuse that one from then on, and check this one again.",
+    forgetSavedCta: "Forget the saved address",
+    // /send-out, an address held back for good: copying it again gives the same address.
+    otherAddress: "Use another deposit address, if the exchange can give you one.",
     ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
     // The ledger could not be asked which of the two was opened first: nothing is paid until it can.
     unsureTitle: "This account could not be checked yet",
