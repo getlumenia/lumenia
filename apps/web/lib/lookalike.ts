@@ -399,7 +399,7 @@ function likeKnown(standing: Refusal, firstName: (name: string) => string): stri
 /** What a refusal says is wrong and why, without its way forward. */
 function refusalReason(standing: Refusal, firstName: (name: string) => string): { title: string; lines: string[] } {
   const like = likeKnown(standing, firstName);
-  if (standing.kind === "lookalike") return { title: copy.lookalike.title, lines: [copy.lookalike.body(like)] };
+  if (standing.kind === "lookalike") return { title: copy.lookalike.title, lines: [copy.lookalike.body(like, standing.plain)] };
   if (standing.lasting) return { title: copy.lookalike.lastingTitle, lines: [copy.lookalike.lastingWhy(like)] };
   return { title: copy.lookalike.unsureTitle, lines: [copy.lookalike.unsureWhy(like), copy.lookalike.unsure] };
 }

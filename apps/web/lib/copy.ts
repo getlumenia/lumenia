@@ -261,8 +261,10 @@ export const copy = {
        match at one end only does not "start and end" alike. */
     like: (of: string, plain: boolean) => (plain ? `starts and ends like ${of}` : `is made to look like ${of}`),
     // A copy is newer: opened after the one it copies, or not open at all.
-    body: (like: string) =>
-      `It ${like}, but it is a different account, and a newer one. Copying the first and last characters of a real account is a known way to steal money, so this phone will not send to it.`,
+    /* The second sentence names the trick that was used: both ends copied, or (a match at one end, or
+       the account inside a muxed address) an account made to look like another. */
+    body: (like: string, plain: boolean) =>
+      `It ${like}, but it is a different account, and a newer one. ${plain ? "Copying the first and last characters of a real account" : "Making an account look like a real one"} is a known way to steal money, so this phone will not send to it.`,
     payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
     /* A refused request is most often a forged one, and a money link pays whoever opens it first. So
        the link answers no request, and this line says where it goes: never back into the chat the

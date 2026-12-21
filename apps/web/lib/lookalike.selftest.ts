@@ -641,6 +641,9 @@ async function main() {
     ok("a copy alike at one end only is said to be made to look like it, not to start and end like it", tailWords.lines[0]!.startsWith("It is made to look like the account this phone paid before as Ayse, but it is a different account"), JSON.stringify(tailWords));
     const muxWords = destinationRefusal(standingOf(mux(PAYER_COPY, "77"), [saved(PAYER)], OPENED)) ?? "";
     ok("  ...and so is an address that holds a copy inside it", muxWords.startsWith("It is made to look like the address this phone sent money out to before,"), muxWords);
+    ok("  ...and the trick it names is the one used: never 'the first and last characters' for a one-end match",
+      tailWords.lines[0]!.includes("Making an account look like a real one is a known way to steal money") && !tailWords.lines[0]!.includes("first and last characters"), tailWords.lines[0]);
+    ok("  ...nor for an address that holds a copy inside it", muxWords.includes("Making an account look like a real one") && !muxWords.includes("first and last characters"), muxWords);
     const unsure = refusalWords(stop(standingOf(PAYER_COPY, [real], ages([PAYER, null], [PAYER_COPY, null]))), first, "Ayse");
     ok(
       "the refusal while an opening could not be read: what could not be done, and to try again",
@@ -666,7 +669,7 @@ async function main() {
     ok("/send-out, one of its own accounts: paste the exchange's address", destinationRefusal(standingOf(TEST_A, [home])) === copy.lookalike.ownAccount);
     ok(
       "/send-out, a copy of the saved address: refused, and told where the real one comes from",
-      destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], OPENED)) === `${copy.lookalike.body(like(copy.lookalike.ofSaved))} ${copy.lookalike.copyAgain}`,
+      destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], OPENED)) === `${copy.lookalike.body(like(copy.lookalike.ofSaved), true)} ${copy.lookalike.copyAgain}`,
     );
     ok(
       "/send-out, an opening could not be read: nothing is sent yet, and it says to try again",
