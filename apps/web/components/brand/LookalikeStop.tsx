@@ -1,8 +1,8 @@
 /**
  * LookalikeStop: what /send and /r show instead of a pay button when the account they were asked to
  * pay is a copy of one this phone knows (newer than it), resembles one and the ledger cannot say
- * which was opened first, is an account on record this phone once could not order against a
- * lookalike, or could not be checked at all (lib/lookalike.ts). A refusal with its reason and a way
+ * which was opened first, was found before to be a copy or could not be ordered against a lookalike
+ * then, or could not be checked at all (lib/lookalike.ts). A refusal with its reason and a way
  * forward, never a warning to tap through, and never a "pay anyway": the words come from
  * refusalWords, and the way forward is a money link, which needs no account address and so cannot be
  * pointed at a copy. The link answers no request (payByLinkHref, withoutRequest), and the words say to
