@@ -283,6 +283,11 @@ export const copy = {
     lastingTitle: "This account looks like another one you know",
     lastingWhy: (like: string) =>
       `It ${like}, and this phone cannot tell which of the two was opened first, so it will not send to it.`,
+    /* The account on record itself, once this phone could not order it against a lookalike: it keeps the
+       pair, and pays neither of the two directly from then on (lib/lookalike-memory.ts). */
+    disputedTitle: "Another account looks like this one",
+    disputedWhy: (of: string) =>
+      `It is ${of}, but another account looks like it, and this phone cannot tell which of the two was opened first. So it will not send to either of them.`,
     checkAgain: "Check again",
     // While it asks again, the refusal stays on screen: the account has not passed anything yet.
     checking: "Checking...",
@@ -292,9 +297,12 @@ export const copy = {
     listed: (like: string) => `This account ${like}, but it is newer. It may be a copy made to take your money.`,
     listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,
     listedLasting: (like: string) => `This account ${like}, and this phone cannot tell which of the two was opened first.`,
+    listedDisputed: "Another account looks like this one, and this phone cannot tell which of the two was opened first.",
     sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
     // /send-out's saved card, once a check found the saved address to be the newer of two that look alike.
     savedCopy: "This phone found that this address may be a copy made to take your money, so it will not offer it again.",
+    // /send-out's saved card, once a check could not order the saved address against a lookalike.
+    savedDisputed: "Another account looks like this address, and this phone cannot tell which of the two was opened first, so it will not offer it again.",
     // /send, paying the older account of two when this phone has the newer one on record.
     copyOnRecord: (of: string, short: string) =>
       `Careful: ${of} (${short}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.`,

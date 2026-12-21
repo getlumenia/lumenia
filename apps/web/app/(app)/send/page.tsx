@@ -48,7 +48,7 @@ import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
 import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
-import { readOpening } from "../../../lib/lookalike-memory";
+import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -355,7 +355,8 @@ export default function SendPage() {
      the ones it paid before and the address it sent money out to, read from its own storage and
      never from the link. And, only when the account resembles one of those, when each was opened,
      read from the ledger through this phone's memory of it (lib/lookalike-memory.ts readOpening): the
-     one opened later is the copy. The pay button waits for both (payGate). */
+     one opened later is the copy. A pair the ledger cannot order is kept, and neither of the two is
+     paid directly from then on. The pay button waits for both (payGate). */
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
@@ -373,6 +374,7 @@ export default function SendPage() {
     let alive = true;
     void readAges(needed, readOpening).then((read) => {
       if (!alive) return;
+      keepUndecided([to], known, read);
       setAges((had) => mergeAges(had, read));
       setRetrying(false);
     });
@@ -602,6 +604,7 @@ export default function SendPage() {
     if (directTo) {
       const fresh = knownAddresses(accounts);
       const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), readOpening));
+      keepUndecided([directTo], fresh, freshAges);
       if (payGate(directTo, fresh, freshAges).kind !== "go") {
         setKnown(fresh);
         setAges(freshAges);

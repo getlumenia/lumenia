@@ -30,8 +30,11 @@
  *     asked about is what it would have been without it, and the standing names the copy so the
  *     screens can warn about it;
  *   - the ledger cannot order them (both were opened in the same ledger, or no opening of the one on
- *     record shows anywhere): nothing is paid ("unsure", for good), and an opening that could not be
- *     read: nothing is paid yet ("unsure", until a read works). Never trust on an unknown.
+ *     record shows anywhere): nothing is paid, now or later. The screens keep the pair on this phone
+ *     (undecidedPairs), and from then on neither of the two is paid directly: the one asked about is
+ *     refused ("unsure", for good), and so is the one on record ("disputed"), which is no longer "the
+ *     same account this phone paid before". An opening that could not be read: nothing is paid yet
+ *     ("unsure", until a read works), and nothing is kept. Never trust on an unknown.
  * WHEN AN ACCOUNT WAS FIRST OPENED (openedAt) is the earliest of three ledgers, none of which can be
  * earlier than the truth: the one its sequence number carries (it only moves forward), the one of
  * its own opening when that is the oldest record its history still holds, and the one this phone
@@ -61,8 +64,8 @@
  *
  * Pure: no window, no storage, no network. The callers bring what the device knows and a reader of
  * the ledger's openings. The screens' decisions are here too (payGate, directPayLines, refusalWords,
- * destinationRefusal, destinationCheck, peopleRows), so lib/lookalike.selftest.ts tests what the
- * screens do, not what their source text looks like.
+ * destinationRefusal, destinationCheck, peopleRows, undecidedPairs), so lib/lookalike.selftest.ts
+ * tests what the screens do, not what their source text looks like.
  */
 import { copy } from "./copy";
 import { baseAccountOf } from "./strkey";
@@ -80,6 +83,11 @@ export interface KnownAddress {
    * It is NOT what tells an account from its copy: the ledger is (see the header).
    */
   since?: string;
+  /**
+   * The accounts this phone once found to resemble it and could not order against it on the ledger
+   * (lib/lookalike-memory.ts, undecidedPairs). It is no longer vouched for, and neither are they.
+   */
+  disputedWith?: readonly string[];
 }
 
 /**
@@ -133,12 +141,17 @@ export type Standing =
    * It shares its ends with an account on record, and the ledger did not say which was opened first.
    * `lasting`: asking again cannot change that (see standingOf); otherwise an opening could not be read.
    */
-  | { kind: "unsure"; known: KnownAddress; lasting: boolean; plain: boolean };
+  | { kind: "unsure"; known: KnownAddress; lasting: boolean; plain: boolean }
+  /**
+   * The very account on record (`known`), once set against a lookalike the ledger could not order
+   * (KnownAddress.disputedWith). No longer vouched for, and asking again cannot change that.
+   */
+  | { kind: "disputed"; known: KnownAddress };
 
 /** A standing nothing may be paid under. */
-export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" }>;
+export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" | "disputed" }>;
 /** A standing a payment may go ahead under. */
-export type Cleared = Exclude<Standing, Refusal>;
+export type Cleared = Exclude<Standing, { kind: "lookalike" | "unsure" | "disputed" }>;
 
 /**
  * The line, in bits. Two unrelated accounts cross it about once in 500,000 pairs (2^-19: the last
@@ -301,9 +314,12 @@ export function standingOf(address: string, known: readonly KnownAddress[], ages
   // Opened after an account it resembles (or no opening of it shows): the copy of it. Refused, whatever else is or is not known.
   const newer = others.find((o) => o.order === "newer");
   if (newer) return { kind: "lookalike", known: newer.k, lead: newer.lead, tail: newer.tail, plain: plain(newer) };
-  // Nothing on the ledger orders the two, and nothing will: refused, and the words do not promise a later answer.
-  const unclear = others.find((o) => o.order === "unclear");
+  // Nothing on the ledger orders the two, and nothing will, or this phone already kept the two as a pair it could
+  // not order: refused, and the words do not promise a later answer.
+  const unclear = others.find((o) => o.order === "unclear" || (o.k.disputedWith?.includes(base) ?? false));
   if (unclear) return { kind: "unsure", known: unclear.k, lasting: true, plain: plain(unclear) };
+  // The account on record itself, once set against a lookalike the ledger could not order: no longer vouched for.
+  if (record?.disputedWith?.length) return { kind: "disputed", known: record };
   // An opening that could not be read: refused until a read works.
   const unread = others.find((o) => o.order === "unread");
   if (unread) return { kind: "unsure", known: unread.k, lasting: false, plain: plain(unread) };
@@ -317,6 +333,24 @@ export function standingOf(address: string, known: readonly KnownAddress[], ages
     copies.push(k);
   }
   return record ? { kind: "known", known: record, copies } : { kind: "new", copies };
+}
+
+/** Two accounts this phone could not order on the ledger: the one asked about, then the one on record (G... addresses). */
+export type Pair = readonly [asked: string, onRecord: string];
+
+/**
+ * The pairs a decision leaves undecided for good: the account asked about and each account on record
+ * it resembles that the ledger cannot order against it (the same ledger, or no opening of the one on
+ * record shows), own accounts aside, which are never in doubt. The screens keep them on this phone
+ * (lib/lookalike-memory.ts keepUndecided), and from then on neither of the two is paid directly. An
+ * opening that could not be read makes no pair: that is "not yet", not "never".
+ */
+export function undecidedPairs(address: string, known: readonly KnownAddress[], ages: Ages): Pair[] {
+  if (recordOf(address, known)?.kind === "own") return [];
+  const base = baseOf(address);
+  return againstEach(address, known, ages)
+    .filter((o) => o.k.kind !== "own" && o.order === "unclear")
+    .map((o): Pair => [base, baseOf(o.k.address)]);
 }
 
 /* ------------------------------------------- names ------------------------------------------- */
@@ -392,7 +426,12 @@ export function payGate(to: string, known: readonly KnownAddress[] | null, ages:
   if (!known) return { kind: "wait" };
   if (agesNeeded(to, known).some((a) => !ages.has(a))) return { kind: "wait" };
   const standing = standingOf(to, known, ages);
-  return standing.kind === "lookalike" || standing.kind === "unsure" ? { kind: "stop", standing } : { kind: "go", standing };
+  return standing.kind === "lookalike" || standing.kind === "unsure" || standing.kind === "disputed" ? { kind: "stop", standing } : { kind: "go", standing };
+}
+
+/** Whether asking the ledger again can change a refusal: only while a read failed. Only then is "Check again" offered. */
+export function asksAgain(standing: Refusal): boolean {
+  return standing.kind === "unsure" && !standing.lasting;
 }
 
 /** Of which account on record a standing speaks, in the words of lib/copy.ts. */
@@ -403,12 +442,13 @@ export function ofKnown(known: KnownAddress, firstName: (name: string) => string
 }
 
 /** How a refused account resembles the one on record, in words true of what the person sees (lib/copy.ts like). */
-function likeKnown(standing: Refusal, firstName: (name: string) => string): string {
+function likeKnown(standing: Extract<Refusal, { kind: "lookalike" | "unsure" }>, firstName: (name: string) => string): string {
   return copy.lookalike.like(ofKnown(standing.known, firstName), standing.plain);
 }
 
 /** What a refusal says is wrong and why, without its way forward. */
 function refusalReason(standing: Refusal, firstName: (name: string) => string): { title: string; lines: string[] } {
+  if (standing.kind === "disputed") return { title: copy.lookalike.disputedTitle, lines: [copy.lookalike.disputedWhy(ofKnown(standing.known, firstName))] };
   const like = likeKnown(standing, firstName);
   if (standing.kind === "lookalike") return { title: copy.lookalike.title, lines: [copy.lookalike.body(like, standing.plain)] };
   if (standing.lasting) return { title: copy.lookalike.lastingTitle, lines: [copy.lookalike.lastingWhy(like)] };
@@ -452,10 +492,10 @@ export function withoutRequest(search: string): string {
 export function destinationRefusal(standing: Standing): string | null {
   const asKept = (name: string) => name;
   if (standing.kind === "own") return copy.lookalike.ownAccount;
-  if (standing.kind !== "lookalike" && standing.kind !== "unsure") return null;
+  if (standing.kind !== "lookalike" && standing.kind !== "unsure" && standing.kind !== "disputed") return null;
   const { lines } = refusalReason(standing, asKept);
   // Asking again is the way forward only while an opening could not be read; otherwise the exchange's own page is.
-  if (standing.kind === "lookalike" || standing.lasting) lines.push(copy.lookalike.copyAgain);
+  if (!asksAgain(standing)) lines.push(copy.lookalike.copyAgain);
   return lines.join(" ");
 }
 
@@ -547,10 +587,19 @@ export function peopleAgesNeeded(people: readonly { address: string }[], known: 
   return [...new Set(people.flatMap((p) => agesNeeded(p.address, known)))];
 }
 
+/** Why a row of /contacts lost its "Pay again", in a line under its name. */
+function listedFlag(standing: Refusal, firstName: (name: string) => string): string {
+  if (standing.kind === "disputed") return copy.lookalike.listedDisputed;
+  const like = likeKnown(standing, firstName);
+  if (standing.kind === "lookalike") return copy.lookalike.listed(like);
+  return standing.lasting ? copy.lookalike.listedLasting(like) : copy.lookalike.listedUnsure(like);
+}
+
 /**
  * The rows of /contacts. Of two accounts here that resemble each other the one opened later loses
  * "Pay again" and says it may be a copy; while the ledger cannot say, both lose it and say why, and
- * whether asking again can help. A row waiting for that answer has no "Pay again" yet.
+ * whether asking again can help. A row this phone once could not order against a lookalike loses it
+ * for good. A row waiting for the ledger's answer has no "Pay again" yet.
  */
 export function peopleRows(
   people: readonly { address: string; name: string }[],
@@ -564,12 +613,7 @@ export function peopleRows(
   return people.map((p) => {
     const gate = payGate(p.address, known, ages);
     if (gate.kind === "wait") return { payAgain: false, flag: null, retry: false, sameName: null };
-    if (gate.kind === "stop") {
-      const s = gate.standing;
-      const like = likeKnown(s, firstName);
-      const flag = s.kind === "lookalike" ? copy.lookalike.listed(like) : s.lasting ? copy.lookalike.listedLasting(like) : copy.lookalike.listedUnsure(like);
-      return { payAgain: false, flag, retry: s.kind === "unsure" && !s.lasting, sameName: null };
-    }
+    if (gate.kind === "stop") return { payAgain: false, flag: listedFlag(gate.standing, firstName), retry: asksAgain(gate.standing), sameName: null };
     const shared = (names.get(nameKey(p.name)) ?? 0) > 1;
     return { payAgain: true, flag: null, retry: false, sameName: shared ? copy.lookalike.sameName(short(p.address)) : null };
   });

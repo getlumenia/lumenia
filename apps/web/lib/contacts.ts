@@ -1,6 +1,7 @@
 import { netKey } from "./scoped-store";
 import { clampAskName } from "./request";
 import { baseAccountOf } from "./strkey";
+import { disputedWith, keptDisputes } from "./lookalike-memory";
 import type { KnownAddress } from "./lookalike";
 import type { AccountKind } from "./keystore";
 /**
@@ -85,6 +86,8 @@ export interface SavedSlice {
   at?: string;
   /** The first one (ISO). Absent on a record written before 2026-12-20. */
   firstAt?: string;
+  /** A check found this address to be the newer of two that look alike (lib/lookalike.ts destinationCheck): it is not offered again. */
+  copy?: boolean;
 }
 
 /** The saved cash-out address, or null when there is none or storage is blocked. */
@@ -95,6 +98,17 @@ export function readSavedDestination(): SavedSlice | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Why /send-out no longer offers the saved address ("Use this again"), or null when it does: found to
+ * be a copy of another address, or one of a pair of lookalikes this phone could not order
+ * (lib/lookalike-memory.ts). Either way it is not known any more (knownAddresses).
+ */
+export function savedHeldBack(saved: SavedSlice | null): "copy" | "disputed" | null {
+  if (!saved?.address) return null;
+  if (saved.copy === true) return "copy";
+  return disputedWith(saved.address).length > 0 ? "disputed" : null;
 }
 
 /**
@@ -118,12 +132,21 @@ export function firstUseOf(previous: SavedSlice | null, address: string, now: st
  * A "throwaway" is the per-link account a claim produced, and whoever made the link holds its key
  * too, so it is neither own nor known: one practice link would otherwise make any account "yours",
  * and every real account that resembles it a copy.
+ *
+ * AN ACCOUNT ON RECORD THIS PHONE ONCE COULD NOT ORDER against a lookalike carries the pair
+ * (KnownAddress.disputedWith, lib/lookalike-memory.ts): it is no longer vouched for, and neither is
+ * the lookalike. Own accounts are never in doubt.
  */
 export function knownAddresses(accounts: readonly { address: string; kind: AccountKind }[]): KnownAddress[] {
   const saved = readSavedDestination();
+  const pairs = keptDisputes();
+  const marked = (k: KnownAddress): KnownAddress => {
+    const others = disputedWith(k.address, pairs);
+    return others.length > 0 ? { ...k, disputedWith: others } : k;
+  };
   return [
     ...accounts.filter((a) => a.kind === "user").map((a): KnownAddress => ({ address: a.address, kind: "own" })),
-    ...loadContacts().map((c): KnownAddress => ({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
-    ...(saved?.address ? [{ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at } satisfies KnownAddress] : []),
+    ...loadContacts().map((c): KnownAddress => marked({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
+    ...(saved?.address ? [marked({ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at })] : []),
   ];
 }

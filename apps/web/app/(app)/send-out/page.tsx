@@ -46,9 +46,9 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
-import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY } from "../../../lib/contacts";
+import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY, savedHeldBack } from "../../../lib/contacts";
 import { agesNeeded, destinationCheck, readAges, standingOf } from "../../../lib/lookalike";
-import { readOpening } from "../../../lib/lookalike-memory";
+import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
@@ -235,14 +235,16 @@ export default function SendOutPage() {
    * it paid, and the address it sent out to before (lib/contacts.ts knownAddresses). One of its own
    * accounts is a mistake. An address that is none of them but starts and ends like one is asked
    * about on the ledger: newer than it, it was built to be mistaken for it, and it is refused; when
-   * the ledger cannot say, nothing is sent. Older than it, the one on record is the copy, and the
-   * review says so. Compared by account, so another reference tag on the same exchange account (a
-   * muxed M... address) is the same account. Read when asked, so it holds at the review and again at
-   * the send. Never throws: a read that fails is an unknown opening.
+   * the ledger cannot say, nothing is sent, and the pair is kept on this phone so that neither is used
+   * again (lib/lookalike-memory.ts). Older than it, the one on record is the copy, and the review says
+   * so. Compared by account, so another reference tag on the same exchange account (a muxed M...
+   * address) is the same account. Read when asked, so it holds at the review and again at the send.
+   * Never throws: a read that fails is an unknown opening.
    */
   async function againstKnown(address: string): Promise<ReturnType<typeof destinationCheck>> {
     const known = knownAddresses(accounts);
     const ages = await readAges(agesNeeded(address, known), readOpening);
+    keepUndecided([address], known, ages);
     return destinationCheck(standingOf(address, known, ages), shortAddress);
   }
 
@@ -258,7 +260,7 @@ export default function SendOutPage() {
   }
 
   function useSaved() {
-    if (!saved || saved.copy) return;
+    if (!saved || savedHeldBack(saved)) return;
     setRaw(saved.address);
     setMemo(saved.memo);
     // A saved muxed address carries kind "none" and no tag; the picker starts on its default.
@@ -888,6 +890,11 @@ export default function SendOutPage() {
     );
   }
 
+  /* Why the saved address is not offered again, if it is not (lib/contacts.ts savedHeldBack): found to
+     be a copy, or one of a pair of lookalikes this phone could not order. Read on every drawing, so a
+     pair kept by the check a moment ago counts. */
+  const heldBack = savedHeldBack(saved);
+
   return (
     <div className="flex flex-col gap-5 py-4">
       <header>
@@ -916,7 +923,7 @@ export default function SendOutPage() {
       </header>
 
       {/* Been here before? Repeat the address that already worked. Fewer taps, and one
-          fewer chance to paste something wrong. */}
+          fewer chance to paste something wrong. Not one held back (above). */}
       {saved && raw.trim() === "" && (
         <MoneyCard className="p-4">
           <p className="text-sm font-semibold text-ink">Send to the same place again</p>
@@ -924,13 +931,13 @@ export default function SendOutPage() {
             {saved.address.slice(0, 8)}…{saved.address.slice(-6)}
             {saved.memo ? ` · tag ${saved.memo}` : ""}
           </p>
-          {saved.copy && (
+          {heldBack && (
             <p className="mt-2 text-sm text-danger" data-testid="sendout-saved-copy">
-              {copy.lookalike.savedCopy}
+              {heldBack === "copy" ? copy.lookalike.savedCopy : copy.lookalike.savedDisputed}
             </p>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            {!saved.copy && (
+            {!heldBack && (
               <button
                 onClick={useSaved}
                 className="flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"

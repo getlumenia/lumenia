@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
 import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, readAges, type Ages } from "../../../lib/lookalike";
-import { readOpening } from "../../../lib/lookalike-memory";
+import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { formatUsd } from "../../../lib/money";
 import { copy } from "../../../lib/copy";
@@ -32,9 +32,10 @@ export default function ContactsPage() {
 
   /* Two things a row of first names hides (lib/lookalike.ts peopleRows): an account built to pass
      for another one this phone knows, which loses its pay button once the ledger says it was opened
-     later (and both lose it while the ledger cannot say), and two different accounts under one name,
-     which are told apart by their short address. Only rows that resemble another account cost a
-     read; the usual list asks the ledger nothing. Above the early returns, like every hook. */
+     later (and both lose it while the ledger cannot say; a pair it cannot order is kept, and both
+     stay without it, lib/lookalike-memory.ts), and two different accounts under one name, which are
+     told apart by their short address. Only rows that resemble another account cost a read; the
+     usual list asks the ledger nothing. Above the early returns, like every hook. */
   const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   /* A row whose check could not be made offers "Check again" (lib/lookalike.ts PersonRow.retry), which
@@ -49,6 +50,7 @@ export default function ContactsPage() {
     let alive = true;
     void readAges(needed, readOpening).then((read) => {
       if (!alive) return;
+      keepUndecided(contacts.map((c) => c.address), known, read);
       setAges((had) => mergeAges(had, read));
       setRetrying(false);
     });
