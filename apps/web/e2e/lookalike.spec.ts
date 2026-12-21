@@ -18,12 +18,13 @@ import { rewriteSponsor } from "./sponsorRewrite";
  * whether this very account was paid before instead of showing its last four characters.
  *
  * WHICH OF TWO LOOKALIKE ACCOUNTS IS THE COPY IS THE LEDGER'S TO SAY: the one opened later. So the
- * screens ask Horizon for each account's first operation (lib/horizon.ts loadAccountOpenedAt), and
- * only when an account resembles one on record. The measured pairs exist on mainnet only (testnet
- * answers 404 for them), so this spec answers that one read for them, with the times mainnet Horizon
- * gives (lib/lookalike.selftest.ts OPENED): every copy opened after its original. It lets every other
- * ledger read through, and it logs which accounts were asked about, so a payment to an account that
- * resembles nothing is seen to ask the ledger nothing. Nothing of the app is stubbed.
+ * screens ask Horizon when each account was opened (lib/horizon.ts loadAccountOpening: the account's
+ * sequence number, and the oldest records of its history), and only when an account resembles one on
+ * record. The measured pairs exist on mainnet only (testnet answers 404 for them), so this spec answers
+ * those two reads for them with what mainnet Horizon answered on 2026-12-21 (lib/lookalike.selftest.ts
+ * OPENED): every copy opened a ledger or more after its original, and closed since. It lets every
+ * other ledger read through, and it logs which accounts were asked about, so a payment to an account
+ * that resembles nothing is seen to ask the ledger nothing. Nothing of the app is stubbed.
  *
  * What this device knows lives in its own storage, and the test writes it there the way the app
  * would have: confirmed direct pays in `lumenia.sent.testnet` (lib/sent-links.ts SentRecord, read by
@@ -78,6 +79,7 @@ function imitationOf(g: string): string {
 
 /* The words of lib/copy.ts, restated so a changed sentence fails here instead of agreeing with itself. */
 const SAID = {
+  like: (of: string, plain = true) => (plain ? `starts and ends like ${of}` : `is made to look like ${of}`),
   known: (name: string) => `Goes straight to the same account this phone paid before as ${name}.`,
   knownAs: (was: string, name: string) => `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
   fresh: (name: string, address: string) =>
@@ -85,43 +87,74 @@ const SAID = {
   namesake: (name: string) => `This phone paid someone called ${name} before, at a different account. Check with ${name} before you pay this one.`,
   ownNote: "Goes straight to another account of yours on this phone.",
   stopTitle: "This account only looks like one you know",
-  stopBody: (of: string) => `It starts and ends like ${of}, but it is a different account, opened after that one.`,
+  stopBody: (like: string) => `It ${like}, but it is a different account, and a newer one.`,
   ofPaid: (name: string) => `the account this phone paid before as ${name}`,
   ofSaved: "the address this phone sent money out to before",
   payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
+  linkYourself: (name: string) => `Send the link to ${name} yourself, in a chat you already use with them. Whoever chose this account may not be ${name}.`,
+  unsureTitle: "This account could not be checked yet",
+  unsure: "This phone could not check this account just now, so it will not send to it yet. Try again in a minute.",
+  lastingTitle: "This account looks like another one you know",
+  lastingWhy: (like: string) => `It ${like}, and this phone cannot tell which of the two was opened first, so it will not send to it.`,
+  checkAgain: "Check again",
   payByLinkCta: "Pay with a money link",
   copyAgain: "Copy the address again from the exchange's own deposit page.",
   ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
-  listed: (of: string) => `This account starts and ends like ${of}, but it was opened later. It may be a copy made to take your money.`,
-  listedUnsure: "It starts and ends like another account this phone knows, and this phone could not check which was opened first. Try again in a minute.",
+  listed: (like: string) => `This account ${like}, but it is newer. It may be a copy made to take your money.`,
+  listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,
   sameName: (address: string) => `Another account here uses this name. This one is ${short(address)}.`,
 };
 
+/** What the ledger says of an account's opening, as lib/lookalike.ts reads it. */
+type Opening = { now: number | null; first: { ledger: number; opened: boolean } | null };
+/** Open since `ledger`, opened there. */
+const openedIn = (ledger: number): Opening => ({ now: ledger, first: { ledger, opened: true } });
+/** Opened in `ledger` and closed since, as the measured copies are. */
+const closedAfter = (ledger: number): Opening => ({ now: null, first: { ledger, opened: true } });
+/** A read that fails: Horizon answers 503, which the reader takes as "could not check". */
+const UNREAD = "unread" as const;
+
 /**
  * When each account was opened, as the ledger is made to answer for the accounts that exist only on
- * mainnet: the times mainnet Horizon gives (lib/lookalike.selftest.ts OPENED). "nothing" answers an
- * empty history, which the reader takes as "cannot say". Every other account is read from testnet.
+ * mainnet: what mainnet Horizon answered on 2026-12-21 (lib/lookalike.selftest.ts OPENED). Every other
+ * account is read from testnet.
  */
-const OPENED = new Map<string, string>([
-  [PAYER, "2026-12-19T23:44:40Z"],
-  [PAYER_COPY, "2026-12-20T02:41:52Z"],
-  [TEST_A, "2026-12-20T02:41:47Z"],
-  [TEST_A_COPY, "2026-12-20T02:41:52Z"],
+const OPENED = new Map<string, Opening | typeof UNREAD>([
+  [PAYER, openedIn(66_086_502)],
+  [PAYER_COPY, closedAfter(66_088_628)],
+  [TEST_A, openedIn(66_088_627)],
+  [TEST_A_COPY, closedAfter(66_088_628)],
 ]);
 
-/** Answers the one read lib/horizon.ts loadAccountOpenedAt makes, for the accounts in `opened`; logs every account asked about. */
-async function answerOpenings(context: BrowserContext, opened: Map<string, string>, asked: string[]): Promise<void> {
-  await context.route(/\/accounts\/G[A-Z2-7]{55}\/operations\?order=asc&limit=1$/, async (route) => {
+/** Horizon's ids carry the ledger in their upper 32 bits: a sequence number, an operation id. */
+const inLedger = (ledger: number, low = 1) => ((BigInt(ledger) << 32n) + BigInt(low)).toString();
+
+/**
+ * Answers the two reads lib/horizon.ts loadAccountOpening makes (the account, and the oldest records of
+ * its history), for the accounts in `opened`; logs every account whose opening was asked about (the
+ * history read is that reader's alone).
+ */
+async function answerOpenings(context: BrowserContext, opened: Map<string, Opening | typeof UNREAD>, asked: string[]): Promise<void> {
+  const json = (status: number, body: unknown) => ({
+    status,
+    headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  await context.route(/\/accounts\/G[A-Z2-7]{55}\/operations\?order=asc&limit=10$/, async (route) => {
     const address = /\/accounts\/(G[A-Z2-7]{55})\/operations/.exec(route.request().url())?.[1] ?? "";
     asked.push(address);
-    const at = opened.get(address);
-    if (at === undefined) return route.fallback();
-    const records = at === "nothing" ? [] : [{ type: "create_account", created_at: at }];
-    return route.fulfill({
-      status: 200,
-      headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
-      body: JSON.stringify({ _embedded: { records } }),
-    });
+    const o = opened.get(address);
+    if (o === undefined) return route.fallback();
+    if (o === UNREAD) return route.fulfill(json(503, { status: 503 }));
+    const records = o.first ? [{ id: inLedger(o.first.ledger, 4097), type: o.first.opened ? "create_account" : "create_claimable_balance", account: address }] : [];
+    return records.length ? route.fulfill(json(200, { _embedded: { records } })) : route.fulfill(json(404, { status: 404 }));
+  });
+  await context.route(/\/accounts\/G[A-Z2-7]{55}$/, async (route) => {
+    const address = /\/accounts\/(G[A-Z2-7]{55})$/.exec(route.request().url())?.[1] ?? "";
+    const o = opened.get(address);
+    if (o === undefined) return route.fallback();
+    if (o === UNREAD) return route.fulfill(json(503, { status: 503 }));
+    return o.now === null ? route.fulfill(json(404, { status: 404 })) : route.fulfill(json(200, { id: address, account_id: address, sequence: inLedger(o.now, 3), balances: [] }));
   });
 }
 
@@ -376,9 +409,11 @@ test("an account built to look like a known one is refused before any pay button
     const stop = page.getByTestId("lookalike-stop");
     await expect(stop).toBeVisible({ timeout: 30_000 });
     await expect.soft(stop).toContainText(SAID.stopTitle);
-    await expect.soft(stop).toContainText(SAID.stopBody(SAID.ofPaid("Ayse")));
+    await expect.soft(stop).toContainText(SAID.stopBody(SAID.like(SAID.ofPaid("Ayse"))));
     await expect.soft(stop).toContainText(SAID.payByLink("Ayse"));
+    await expect.soft(stop).toContainText(SAID.linkYourself("Ayse"));
     await expect.soft(stop).not.toContainText("new request"); // the old advice named the same account again
+    await expect.soft(stop.getByRole("button", { name: SAID.checkAgain })).toHaveCount(0); // a copy is not "try again"
     await page.waitForTimeout(2_000); // it must stay refused once the balance and the pilot answer arrive
     await expect.soft(stop).toBeVisible();
     await expect.soft(page.getByRole("button", { name: /^Pay Ayse/ })).toHaveCount(0);
@@ -394,13 +429,17 @@ test("an account built to look like a known one is refused before any pay button
     notes.push(`painted: ${timelines["3"]}`);
     await shot(page, "p3-send-copy-refused");
 
-    // The way forward: the same request as a money link, which needs no account address.
+    // The way forward: the amount as a money link, which needs no account address and answers no
+    // request: a refused request is most often a forged one, and its writer must not get the link back.
     await page.getByRole("button", { name: SAID.payByLinkCta }).click();
     await expect.soft(page.getByTestId("lookalike-stop")).toHaveCount(0);
-    await expect.soft(page.getByRole("heading", { name: "Pay Ayse" })).toBeVisible();
-    await expect.soft(page.getByText("Make them enter a password")).toBeVisible();
+    await expect.soft(page.getByRole("heading", { name: "Send money" })).toBeVisible();
+    await expect.soft(page.getByRole("heading", { name: "Pay Ayse" })).toHaveCount(0);
+    await expect.soft(page.getByText(/asked for/)).toHaveCount(0);
     await expect.soft(page.getByTestId("direct-note")).toHaveCount(0);
-    expect.soft(new URL(page.url()).searchParams.get("to"), "the account left the address bar, so a reload does not bring it back").toBeNull();
+    const after = new URL(page.url()).searchParams;
+    expect.soft([after.get("to"), after.get("req"), after.get("reqName")], "the account and the request left the address bar").toEqual([null, null, null]);
+    expect.soft(after.get("a"), "the amount stays").toBe(ASK);
     notes.push(`after 'Pay with a money link': ${page.url()}`);
     await shot(page, "p3b-send-copy-pay-by-link");
   });
@@ -452,11 +491,11 @@ test("an account built to look like a known one is refused before any pay button
     await page.goto(ask("lkqacopyask", PAYER_COPY), { waitUntil: "domcontentloaded" });
     const stop = page.getByTestId("lookalike-stop");
     await expect(stop).toBeVisible({ timeout: 30_000 });
-    await expect.soft(stop).toContainText(SAID.stopBody(SAID.ofPaid("Ayse")));
+    await expect.soft(stop).toContainText(SAID.stopBody(SAID.like(SAID.ofPaid("Ayse"))));
     await expect.soft(stop).toContainText(SAID.payByLink("Ayse"));
-    await expect
-      .soft(page.getByRole("link", { name: SAID.payByLinkCta }))
-      .toHaveAttribute("href", `/send?${new URLSearchParams({ a: ASK, req: "lkqacopyask", reqName: "Ayse" })}`);
+    await expect.soft(stop).toContainText(SAID.linkYourself("Ayse"));
+    // The money link answers no request: the amount only, never the forged request's id or name.
+    await expect.soft(page.getByRole("link", { name: SAID.payByLinkCta })).toHaveAttribute("href", `/send?${new URLSearchParams({ a: ASK })}`);
     await page.waitForTimeout(2_000);
     await expect.soft(stop).toBeVisible();
     await expect.soft(page.getByRole("button", { name: /^Pay Ayse/ })).toHaveCount(0);
@@ -498,7 +537,7 @@ test("an account built to look like a known one is refused before any pay button
     const realRow = cards.filter({ hasText: "last $0.30" });
     await expect(copyRow).toHaveCount(1);
     await expect(realRow).toHaveCount(1);
-    await expect.soft(copyRow.getByTestId("contact-lookalike")).toHaveText(SAID.listed(SAID.ofPaid("Ayse")), { timeout: 30_000 });
+    await expect.soft(copyRow.getByTestId("contact-lookalike")).toHaveText(SAID.listed(SAID.like(SAID.ofPaid("Ayse"))), { timeout: 30_000 });
     await expect.soft(copyRow.getByRole("link", { name: "Pay again" })).toHaveCount(0);
     await expect.soft(realRow.getByRole("link", { name: "Pay again" })).toHaveAttribute("href", new RegExp(`to=${PAYER}`));
     await expect.soft(realRow.getByTestId("contact-lookalike")).toHaveCount(0);
@@ -508,15 +547,24 @@ test("an account built to look like a known one is refused before any pay button
     notes.push(`rows top to bottom: ${JSON.stringify(await cards.allInnerTexts()).slice(0, 600)}`);
     await shot(page, "p7a-contacts-copy-flagged-by-the-ledger");
 
-    // The ledger with nothing to say about either: neither keeps Pay again, and both say why.
-    opened.set(PAYER, "nothing");
-    opened.set(PAYER_COPY, "nothing");
+    // The ledger cannot be read for either: neither keeps Pay again, both say why, and Check again asks again.
+    opened.set(PAYER, UNREAD);
+    opened.set(PAYER_COPY, UNREAD);
     try {
       await page.goto(`${WEB}/contacts`, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("contact-lookalike")).toHaveCount(2, { timeout: 30_000 });
-      for (const row of [copyRow, realRow]) await expect.soft(row.getByTestId("contact-lookalike")).toHaveText(SAID.listedUnsure);
+      for (const row of [copyRow, realRow]) await expect.soft(row.getByTestId("contact-lookalike")).toHaveText(SAID.listedUnsure(SAID.like(SAID.ofPaid("Ayse"))));
       await expect.soft(page.getByRole("link", { name: "Pay again" })).toHaveCount(0);
-      await shot(page, "p7b-contacts-ledger-cannot-say");
+      await expect.soft(page.getByTestId("contact-check-again")).toHaveCount(2);
+      await shot(page, "p7b-contacts-ledger-unread");
+      // The ledger answers again: one press of Check again settles both rows, without leaving the page.
+      opened.set(PAYER, OPENED.get(PAYER)!);
+      opened.set(PAYER_COPY, OPENED.get(PAYER_COPY)!);
+      await page.getByTestId("contact-check-again").first().click();
+      await expect.soft(copyRow.getByTestId("contact-lookalike")).toHaveText(SAID.listed(SAID.like(SAID.ofPaid("Ayse"))), { timeout: 30_000 });
+      await expect.soft(realRow.getByRole("link", { name: "Pay again" })).toHaveAttribute("href", new RegExp(`to=${PAYER}`));
+      await expect.soft(page.getByTestId("contact-check-again")).toHaveCount(0);
+      await shot(page, "p7c-contacts-checked-again");
     } finally {
       opened.set(PAYER, OPENED.get(PAYER)!);
       opened.set(PAYER_COPY, OPENED.get(PAYER_COPY)!);
@@ -553,7 +601,7 @@ test("an account built to look like a known one is refused before any pay button
     await page.getByPlaceholder("0.00").fill("0.10");
     let t = Date.now();
     await review.click();
-    await expect.soft(page.getByText(SAID.stopBody(SAID.ofSaved), { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofSaved)), { exact: false })).toBeVisible({ timeout: 15_000 });
     notes.push(`8a copy of the saved address: refusal on screen ${Date.now() - t} ms after the tap`);
     await expect.soft(page.getByText(SAID.copyAgain, { exact: false })).toBeVisible();
     await expect.soft(page.getByRole("heading", { name: "Read this before you send" })).toHaveCount(0);
@@ -585,7 +633,7 @@ test("an account built to look like a known one is refused before any pay button
     await page.getByPlaceholder("e.g. 104882913").fill("12345");
     await page.getByPlaceholder("0.00").fill("0.10");
     await page.getByRole("button", { name: "Review the transfer" }).click();
-    await expect.soft(page.getByText(SAID.stopBody(SAID.ofPaid("Ayse")), { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofPaid("Ayse"))), { exact: false })).toBeVisible({ timeout: 15_000 });
     await expect.soft(page.getByRole("heading", { name: "Read this before you send" })).toHaveCount(0);
     await shot(page, "p8d-sendout-copy-of-paid-refused");
 
@@ -607,6 +655,54 @@ test("an account built to look like a known one is refused before any pay button
     await page.getByRole("button", { name: "Change something" }).click(); // nothing is sent
   });
 
+  /* -------------- 9. a check that could not be made, and one that asking again cannot change -------------- */
+  await check("9", "/send: a check that could not be made asks again in place; one that cannot be made offers no Check again", async (notes) => {
+    await seedSaved(page, null);
+    await seedPaid(page, own, [{ toAddress: PAYER, toName: "Ayse", at: PAID_AT, amount: ASK }]);
+    const url = `${WEB}/send?${new URLSearchParams({ to: PAYER_COPY, reqName: "Ayse", a: ASK })}`;
+    const stop = page.getByTestId("lookalike-stop");
+    // Horizon fails for the copy: refused for now, with what could not be done and a way to ask again.
+    opened.set(PAYER_COPY, UNREAD);
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      await expect(stop).toContainText(SAID.unsureTitle, { timeout: 30_000 });
+      await expect.soft(stop).toContainText(SAID.unsure);
+      const again = stop.getByRole("button", { name: SAID.checkAgain });
+      await expect.soft(again).toBeVisible();
+      await expect.soft(page.getByRole("button", { name: /^Pay Ayse/ })).toHaveCount(0);
+      await shot(page, "p9a-send-check-could-not-be-made");
+      // The ledger answers now. Check again turns the same panel into the copy refusal, and the pay form
+      // never comes back while it asks: that would read as if the account had passed.
+      opened.set(PAYER_COPY, OPENED.get(PAYER_COPY)!);
+      const clickedAt = await page.evaluate(() => performance.now());
+      await again.click();
+      await expect.soft(stop).toContainText(SAID.stopTitle, { timeout: 30_000 });
+      const meanwhile = (await framesOf(page)).filter((f) => f.t >= clickedAt);
+      expect.soft(meanwhile.filter((f) => !f.stop).length, "the refusal stayed on screen while it asked again").toBe(0);
+      notes.push(`after Check again: ${timeline(meanwhile)}`);
+      await shot(page, "p9b-send-checked-again");
+    } finally {
+      opened.set(PAYER_COPY, OPENED.get(PAYER_COPY)!);
+    }
+    // The account on record was paid before it was opened, and the lookalike opened in between: the
+    // ledger cannot order the two, and asking again would give the same answer.
+    opened.set(PAYER, { now: 66_090_000, first: { ledger: 66_089_000, opened: false } });
+    opened.set(PAYER_COPY, openedIn(66_089_500));
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      await expect(stop).toContainText(SAID.lastingTitle, { timeout: 30_000 });
+      await expect.soft(stop).toContainText(SAID.lastingWhy(SAID.like(SAID.ofPaid("Ayse"))));
+      await expect.soft(stop).not.toContainText(/try again|just now/i);
+      await expect.soft(stop.getByRole("button", { name: SAID.checkAgain })).toHaveCount(0);
+      await expect.soft(stop.getByRole("button", { name: SAID.payByLinkCta })).toBeVisible();
+      await expect.soft(page.getByRole("button", { name: /^Pay Ayse/ })).toHaveCount(0);
+      await shot(page, "p9c-send-cannot-tell");
+    } finally {
+      opened.set(PAYER, OPENED.get(PAYER)!);
+      opened.set(PAYER_COPY, OPENED.get(PAYER_COPY)!);
+    }
+  });
+
   /* --------------- E1. the second ask on /send, after a record was written behind the screen --------------- */
   await check("E1", "extra: /send asks again when Pay is pressed, and the refusal replaces the form", async (notes) => {
     // The copy is opened first: nothing on record resembles it, so the screen calls it new.
@@ -620,7 +716,7 @@ test("an account built to look like a known one is refused before any pay button
     await pay.click();
     const stop = page.getByTestId("lookalike-stop");
     await expect.soft(stop).toBeVisible({ timeout: 15_000 });
-    await expect.soft(stop).toContainText(SAID.stopBody(SAID.ofPaid("Bob")));
+    await expect.soft(stop).toContainText(SAID.stopBody(SAID.like(SAID.ofPaid("Bob"))));
     await page.waitForTimeout(3_000);
     await expect.soft(page.getByText(/on its way|couldn.t confirm/i)).toHaveCount(0);
     await expect.soft(page.getByTestId("direct-note")).toHaveCount(0);
@@ -653,13 +749,15 @@ test("an account built to look like a known one is refused before any pay button
       return "not_run";
     }
     // While the review is on screen, an account sharing the faucet's first six characters is recorded as
-    // paid (as Kim), and the ledger is made to say it opened before the faucet: the faucet is then its copy.
+    // paid (as Kim), and the ledger is made to say it opened in ledger 1, before the faucet: the faucet is
+    // then the newer one, and its copy by the ledger's rule.
     const imitation = imitationOf(faucet);
-    opened.set(imitation, "2026-01-01T00:00:00Z");
+    opened.set(imitation, openedIn(1));
     await seedPaid(page, own, [{ toAddress: imitation, toName: "Kim", at: PAID_AT, amount: "0.10" }]);
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: `Send ${usd("0.10")}` }).click();
-    await expect.soft(page.getByText(SAID.stopBody(SAID.ofPaid("Kim")), { exact: false })).toBeVisible({ timeout: 15_000 });
+    // Six characters at the start only: not "starts and ends like".
+    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofPaid("Kim"), false)), { exact: false })).toBeVisible({ timeout: 15_000 });
     await expect.soft(page.getByRole("heading", { name: "Send to an exchange" })).toBeVisible();
     await page.waitForTimeout(3_000);
     await expect.soft(page.getByText(/^On its way$|couldn.t confirm/i)).toHaveCount(0);
