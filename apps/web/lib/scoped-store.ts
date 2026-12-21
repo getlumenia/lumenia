@@ -21,7 +21,7 @@
  * The keystore is deliberately NOT scoped: a seed is chain-agnostic and the same address exists on
  * both networks, so scoping it would strand people's accounts.
  */
-import { activeNetwork } from "./network";
+import { activeNetwork, type NetworkId } from "./network";
 
 /** Bases that were shared before scoping, and are migrated once to the testnet namespace. */
 const MIGRATED_BASES = [
@@ -65,7 +65,7 @@ function migrateOnce(): void {
 
 migrateOnce();
 
-/** The key for `base` on the network this device is on right now. */
-export function netKey(base: string): string {
-  return `${base}.${activeNetwork().id}`;
+/** The key for `base` on the network this device is on right now, or on `net` when what is written was read there. */
+export function netKey(base: string, net: NetworkId = activeNetwork().id): string {
+  return `${base}.${net}`;
 }

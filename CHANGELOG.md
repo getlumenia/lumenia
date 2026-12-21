@@ -21,6 +21,66 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
+### An account built to look like one you know (2026-12-20)
+
+Pull request #97. Measured on mainnet on 2026-12-20: ten seconds after each of our own transfers, a
+stranger sent 0.0001 XLM from an address with the same first four and last four characters as the
+other side of the transfer. Such a copy waits in an account's history for someone to copy it, and a
+request link can name one.
+
+#### Fixed
+
+- **A pay screen no longer names an account by its last four characters,** which a copy shares. It
+  says whether this browser has paid that very account before.
+- **Paying a request, paying someone again and sending out to an exchange refuse an account that only
+  looks like one this browser knows:** one of its own accounts (made on this phone, not a claim link's),
+  an account it paid (and did not take back), or the address it last sent money out to, compared by the
+  account inside a muxed address. The check runs before the pay button and again before anything is
+  signed (`apps/web/lib/lookalike.ts`, `test:lookalike`).
+- **Which of two such accounts is the copy, the ledger says:** the one opened later. The account asked
+  about is dated by the ledger in its current sequence number alone, which its maker cannot move back:
+  a key opened once long ago, closed, and opened again to be named in a request is still the newer one.
+  The account on record is dated by the earliest opening this browser saw in its sequence number, read
+  right before it is paid or sent to, or, for one it never saw open, by that account's own opening in
+  the history the public provider keeps for about a year (`apps/web/lib/lookalike-memory.ts`). Not by
+  the order this phone paid them, which a forged request can set, and not by the oldest record that
+  names an account, which anyone can place before the account exists.
+- **A copy found this way is refused from then on** in this browser, wherever it is asked for: even when
+  the older account is never paid, when the payment to the copy comes back, or when the saved cash-out
+  address it was is forgotten.
+- **When the ledger cannot order them** (both opened in the same ledger, or nothing dates the one on
+  record), both are refused: the one asked for at once, and the one on record from then on, because the
+  pair is kept on this browser. Neither is "the same account this phone paid before" again, neither keeps
+  "Pay again", and a saved cash-out address in such a pair is not offered again. The words do not promise
+  that trying again will help. On the cash-out screen, which has no money link to fall back on, the
+  refusal says to forget the saved address if the new one was just copied from the exchange's own page;
+  the forgotten one is then refused alone.
+- **A request that names an account that is not open is not paid to it:** the pay screen turns into a
+  money link that answers no request, with one line saying why, so this browser's own payment never
+  dates an address before it exists. A read that fails refuses for now, with "Check again".
+- **A saved cash-out address found to be a copy is known nowhere:** the address it copies counts in its
+  place, so the copy is refused on the cash-out screen, the pay screen and the request page. Each address
+  sent out to is read before every cash-out and its opening kept, so a copy closed since can still be told
+  from the real address entered after it.
+- **The way forward from a refusal is a money link that answers no request,** with a line to send it
+  in a chat the person already uses: a refused request is most often a forged one.
+- Left: a copy of an account this browser does not know is not caught. A lookalike opened before the real
+  account (its address was shown in a link before it was opened, or the lookalike was kept open in
+  advance) is taken for the original, and the real one, once paid here, for its copy. A real account that
+  was closed and opened again, or whose sequence number was moved forward, looks newer than it is and is
+  refused against a lookalike dated earlier; a money link still pays that person. A restored account or
+  another browser has no record of who it paid or of what it found.
+
+#### Changed
+
+- The README's honest limits and the risk page's known limits say that a request link names the
+  account to pay, that anyone can write one, and what the check cannot see. The cash-out guide names a
+  third mistake (an address copied from a list of past transfers) and says when the saved address is
+  no longer offered and what to do when the app cannot tell a new address from it, and the FAQ says that
+  a request opens on our real address too and that a backup does not bring back the list of people paid
+  or what the app learned about their accounts. The privacy page says that the app also asks the public
+  ledger when the accounts you pay, are asked to pay or sent money out to were opened.
+
 ### SOW 3: where it runs (2026-12-18)
 
 The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and

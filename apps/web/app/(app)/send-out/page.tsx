@@ -46,6 +46,10 @@ import { pinnedUsdcIssuer } from "../../../lib/tx-guard";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
+import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY, savedHeldBack } from "../../../lib/contacts";
+import { destinationCheck, directAgesNeeded, standingOf } from "../../../lib/lookalike";
+import { forgetInPairs, keepOpeningsOf, readAndKeep } from "../../../lib/lookalike-memory";
+import { shortAddress } from "../../../lib/account-label";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
 import { GoHome } from "../../../components/brand/GoHome";
@@ -61,9 +65,10 @@ const DRAFT_KEY = () => netKey("lumenia.sendout.draft");
  * The last destination that actually WORKED, kept on this device. Reusing it is both
  * the fastest path and the safest one: the second cash-out repeats an address the
  * ledger already accepted, instead of another paste that could carry a typo or a
- * hijacked clipboard. Local only; never sent anywhere.
+ * hijacked clipboard. Local only; never sent anywhere. lib/contacts.ts reads it too:
+ * it is one of the accounts this phone knows (lib/lookalike.ts).
  */
-const SAVED_KEY = () => netKey("lumenia.sendout.destination");
+const SAVED_KEY = SAVED_DESTINATION_KEY;
 /**
  * A payment that was handed over and never ruled on. Kept on the device because the screen that
  * says "don't send it again yet" is worthless if the back button, a tab reopened later or a plain
@@ -75,7 +80,14 @@ interface SavedDestination {
   address: string;
   memo: string;
   memoKind: MemoKind;
+  /** The last cash-out that went there. */
   at: string;
+  /**
+   * The first one to the same account (lib/contacts.ts firstUseOf): kept when the same account is
+   * saved again, another reference tag on it included, and started again only when the account
+   * changes. Absent on a record written before 2026-12-20.
+   */
+  firstAt?: string;
 }
 
 interface PendingPayout {
@@ -135,7 +147,7 @@ function letGo(hash: string | undefined): void {
 }
 
 export default function SendOutPage() {
-  const { status, account, getSigner, unlocked } = useWallet();
+  const { status, account, accounts, getSigner, unlocked } = useWallet();
   const router = useRouter();
 
   const [balance, setBalance] = useState<string | null>(null);
@@ -155,6 +167,8 @@ export default function SendOutPage() {
   /** One payment at a time, whatever React has rendered: two taps in one frame both see `busy` false. */
   const sending = useRef(false);
   const [error, setError] = useState("");
+  /** The error is a refusal whose way forward is to forget the saved address (lib/lookalike.ts destinationCheck). */
+  const [forgetOffered, setForgetOffered] = useState(false);
   /** The account has no password yet — a different errand from a locked one, and /unlock can't do it. */
   const [needsPassword, setNeedsPassword] = useState(false);
   /** Real money with the pilot retired and no backup yet: /pilot's secure step (lib/wallet.tsx getSigner). */
@@ -166,6 +180,8 @@ export default function SendOutPage() {
   const [hash, setHash] = useState("");
   const [copiedProof, setCopiedProof] = useState(false);
   const [saved, setSaved] = useState<SavedDestination | null>(null);
+  /** What the review says about a copy of the address this phone has on record (lib/lookalike.ts destinationCheck). */
+  const [copyWarning, setCopyWarning] = useState<string | null>(null);
   const [landedLate, setLandedLate] = useState(0);
   // A payment this screen called refused is on the ledger after all: its words go, and the balance is old.
   useLandedAfterAll(() => {
@@ -210,8 +226,37 @@ export default function SendOutPage() {
     }
   }, []);
 
+  /* When the saved address was opened, read once and kept (lib/lookalike-memory.ts): an address sent to
+     before this phone read what it sends to was never read, and a copy closes its account after use, so
+     later the ledger could no longer date it against a real address entered after it. */
+  const savedAddress = saved?.address;
+  useEffect(() => {
+    if (savedAddress) void keepOpeningsOf([savedAddress]);
+  }, [savedAddress]);
+
+  /**
+   * THE PASTED ADDRESS AGAINST WHAT THIS PHONE KNOWS (lib/lookalike.ts): its own accounts, the people
+   * it paid, and the address it sent out to before (lib/contacts.ts knownAddresses). One of its own
+   * accounts is a mistake. An address that is none of them but starts and ends like one is asked
+   * about on the ledger: newer than it, it was built to be mistaken for it, and it is refused; when
+   * the ledger cannot say, nothing is sent, and the pair is kept on this phone so that neither is used
+   * again, until the person forgets the saved one (forgetSaved). Older than it, the one on record is the
+   * copy, and the review says so; a copy is kept too (lib/lookalike-memory.ts), so a saved one is not
+   * offered again, the address just entered counts in its place, and the copy is refused here, on /send
+   * and on /r. The address itself is always read, and its opening kept, as /send does with an account it
+   * pays, so a saved address is dated while its account is open. Compared by account, so another
+   * reference tag on the same exchange account (a muxed M... address) is the same account. Read when
+   * asked, so it holds at the review and again at the send. Never throws: a read that fails is an
+   * unknown opening, and an address that resembles nothing goes on without it.
+   */
+  async function againstKnown(address: string): Promise<ReturnType<typeof destinationCheck>> {
+    const known = knownAddresses(accounts);
+    const ages = await readAndKeep([address], directAgesNeeded(address, known), known);
+    return destinationCheck(standingOf(address, known, ages), shortAddress);
+  }
+
   function useSaved() {
-    if (!saved) return;
+    if (!saved || savedHeldBack(saved)) return;
     setRaw(saved.address);
     setMemo(saved.memo);
     // A saved muxed address carries kind "none" and no tag; the picker starts on its default.
@@ -220,8 +265,16 @@ export default function SendOutPage() {
     setError("");
   }
 
+  /**
+   * The saved address goes, and what this phone found about it stays (lib/lookalike-memory.ts): a copy is
+   * still refused wherever it is asked for, and one of a pair the ledger could not order is held back
+   * alone, so the other, entered from the exchange's own page, may be sent to.
+   */
   function forgetSaved() {
+    if (saved) forgetInPairs(saved.address);
     setSaved(null);
+    setForgetOffered(false);
+    setError("");
     try {
       localStorage.removeItem(SAVED_KEY());
     } catch {
@@ -312,6 +365,16 @@ export default function SendOutPage() {
   const errorBlock = error ? (
     <div className="text-sm text-danger">
       <p>{error}</p>
+      {forgetOffered && (
+        <button
+          type="button"
+          onClick={forgetSaved}
+          className="mt-1 inline-block font-semibold text-money underline-offset-2 hover:underline"
+          data-testid="sendout-forget-saved"
+        >
+          {copy.lookalike.forgetSavedCta}
+        </button>
+      )}
       {needsPassword && (
         <Link
           href="/account"
@@ -330,6 +393,8 @@ export default function SendOutPage() {
 
   async function review() {
     setError("");
+    setForgetOffered(false);
+    setCopyWarning(null);
     if (!destination) return setError("That doesn't look like a deposit address. Copy it again from the exchange.");
     const amt = Math.round(Number.parseFloat(amount) * 100) / 100;
     if (!Number.isFinite(amt) || amt < 0.01) return setError("Enter an amount to send.");
@@ -342,6 +407,13 @@ export default function SendOutPage() {
 
     setChecking(true);
     try {
+      // What this phone knows comes first: a copy of a known address is refused before the ledger is asked anything else about it.
+      const checked = await againstKnown(destination.address);
+      if (checked.refusal) {
+        setForgetOffered(checked.forget);
+        return setError(checked.refusal);
+      }
+      setCopyWarning(checked.warning);
       /* The asset comes from this build, not from /health. A check that never RAN is not a check
          that passed: the issuer used to be read off the sponsor at mount, and a single failed read
          walked the user to the confirm screen with no existence check, no trustline check and no
@@ -421,11 +493,22 @@ export default function SendOutPage() {
       setPending(held);
       return void settlePending(held);
     }
+    // Taken before the ask below waits, so a second tap in the meantime finds this send running.
     sending.current = true;
+    setBusy(true);
+    // Asked again at the send itself: the review may have been drawn before a payment was recorded.
+    const checked = await againstKnown(destination.address);
+    if (checked.refusal) {
+      sending.current = false;
+      setBusy(false);
+      setStep("form");
+      setForgetOffered(checked.forget);
+      return setError(checked.refusal);
+    }
     setError("");
+    setForgetOffered(false);
     setNeedsPassword(false);
     setNeedsBackup(false);
-    setBusy(true);
     /** What was signed and handed over, for a refusal that has to be asked about again. */
     const handed: { payment: PendingPayout | null } = { payment: null };
     try {
@@ -445,7 +528,7 @@ export default function SendOutPage() {
         if (isNeedsPassword(e)) {
           setError(
             (e as Error).message ||
-              "Set a password first — it's what keeps this money yours if this phone is lost.",
+              "Set a password first: it's what keeps this money yours if this phone is lost.",
           );
           setNeedsPassword(true);
           return;
@@ -493,14 +576,16 @@ export default function SendOutPage() {
       letGo(paid?.hash); // the ledger answered: the latch has done its job
       try {
         sessionStorage.removeItem(DRAFT_KEY());
-        // Only ever save a destination the ledger just accepted.
+        // Only ever save a destination the ledger just accepted, and keep when it was first used.
+        const now = new Date().toISOString();
         localStorage.setItem(
           SAVED_KEY(),
           JSON.stringify({
             address: destination.address,
             memo: destination.muxed ? "" : effectiveMemo,
             memoKind: destination.muxed ? "none" : effectiveMemoKind,
-            at: new Date().toISOString(),
+            at: now,
+            firstAt: firstUseOf(readSavedDestination(), destination.address, now),
           } satisfies SavedDestination),
         );
       } catch {
@@ -727,6 +812,14 @@ export default function SendOutPage() {
           <p className="mt-1 text-sm text-ink-soft">This one can&apos;t be undone.</p>
         </header>
 
+        {/* This phone sent money before to an account made to look like this one, and newer than it
+            (lib/lookalike.ts destinationCheck): said before anything moves, so the copy is not used again. */}
+        {copyWarning && (
+          <p className="text-sm text-danger" data-testid="sendout-copy">
+            {copyWarning}
+          </p>
+        )}
+
         <MoneyCard className="p-5">
           <dl className="flex flex-col divide-y divide-line">
             <div className="flex items-baseline justify-between gap-3 pb-3">
@@ -779,7 +872,7 @@ export default function SendOutPage() {
               money is gone". Naming whose clock it runs on costs nothing and prevents the panic. */}
           <p className="mt-2 text-sm text-ink-soft">
             Your money leaves here in seconds. After that it&apos;s on the exchange&apos;s and your
-            bank&apos;s timing — a first withdrawal in particular can take longer than the rest.
+            bank&apos;s timing: a first withdrawal in particular can take longer than the rest.
             That part isn&apos;t ours to speed up, but nothing is stuck: it&apos;s yours the whole
             way, and you can follow it on the public record.
           </p>
@@ -816,6 +909,11 @@ export default function SendOutPage() {
     );
   }
 
+  /* Why the saved address is not offered again, if it is not (lib/contacts.ts savedHeldBack): found to
+     be a copy, or one of a pair of lookalikes this phone could not order. Read on every drawing, so a
+     pair kept by the check a moment ago counts. */
+  const heldBack = savedHeldBack(saved);
+
   return (
     <div className="flex flex-col gap-5 py-4">
       <header>
@@ -844,21 +942,28 @@ export default function SendOutPage() {
       </header>
 
       {/* Been here before? Repeat the address that already worked. Fewer taps, and one
-          fewer chance to paste something wrong. */}
+          fewer chance to paste something wrong. Not one held back (above). */}
       {saved && raw.trim() === "" && (
         <MoneyCard className="p-4">
-          <p className="text-sm font-semibold text-ink">Send to the same place again</p>
+          <p className="text-sm font-semibold text-ink">{heldBack ? "The address you sent out to before" : "Send to the same place again"}</p>
           <p className="mt-1 break-all font-mono text-xs text-ink-soft">
             {saved.address.slice(0, 8)}…{saved.address.slice(-6)}
             {saved.memo ? ` · tag ${saved.memo}` : ""}
           </p>
+          {heldBack && (
+            <p className="mt-2 text-sm text-danger" data-testid="sendout-saved-copy">
+              {heldBack === "copy" ? copy.lookalike.savedCopy : copy.lookalike.savedDisputed}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              onClick={useSaved}
-              className="flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"
-            >
-              Use this again
-            </button>
+            {!heldBack && (
+              <button
+                onClick={useSaved}
+                className="flex h-10 items-center rounded-full border border-money px-4 text-sm font-medium text-money"
+              >
+                Use this again
+              </button>
+            )}
             <button
               onClick={forgetSaved}
               className="flex h-10 items-center rounded-full border border-line px-4 text-sm font-medium text-ink-soft"
@@ -905,6 +1010,11 @@ export default function SendOutPage() {
           onChange={(e) => {
             const next = e.target.value;
             setRaw(next);
+            // Another address: the last refusal, and its "forget" button, were about the one before.
+            if (next !== raw) {
+              setError("");
+              setForgetOffered(false);
+            }
             /* The tag kind that came with a saved destination belongs to that address. Once the
                address is changed it goes back to the default, instead of riding along onto an
                address it was never chosen for. */

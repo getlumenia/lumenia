@@ -47,6 +47,7 @@ export const loadReclaimableSends = later(async () => (await import("./horizon")
 export const loadLinkStatus = later(async () => (await import("./horizon")).loadLinkStatus);
 export const loadSubmitOutcome = later(async () => (await import("./horizon")).loadSubmitOutcome);
 export const loadTransfer = later(async () => (await import("./horizon")).loadTransfer);
+export const loadAccountOpening = later(async () => (await import("./horizon")).loadAccountOpening);
 
 /* ------------------------------------ the escrow's links ------------------------------------ */
 

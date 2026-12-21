@@ -379,8 +379,9 @@ export default function Privacy() {
           </ul>
           <p>
             <strong>Servers we do not run.</strong> Your balance, your activity and the state of a link
-            are read straight from public Stellar servers. Like any server, they see your IP address and
-            the account or link you ask about.
+            are read straight from public Stellar servers. So is when an account was opened: the app looks
+            up the accounts you pay, are asked to pay or sent money out to, to tell a copied account from
+            the real one. Like any server, they see your IP address and the account or link you ask about.
           </p>
 
           <h2 id="fresh-accounts">Fresh accounts</h2>

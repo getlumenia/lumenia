@@ -14,14 +14,18 @@
  * paint) and holds the button in a loading state until the wallet has answered.
  * request_opened fires once per real view — the nonce is the funnel's join key.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useWallet } from "../../../../lib/wallet";
 import { sendEvent } from "../../../../lib/events";
 import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
-import { PersonChip } from "../../../../components/brand/PersonChip";
+import { knownAddresses } from "../../../../lib/contacts";
+import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, type Ages } from "../../../../lib/lookalike";
+import { readAndKeep } from "../../../../lib/lookalike-memory";
+import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
+import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
 import type { Ask } from "../../../../lib/request";
 
@@ -31,7 +35,7 @@ function shortName(name: string): string {
 }
 
 export function PayAskClient({ ask }: { ask: Ask | null }) {
-  const { status, account } = useWallet();
+  const { status, account, accounts } = useWallet();
   const router = useRouter();
   const opened = useRef(false);
   const [copied, setCopied] = useState(false);
@@ -42,6 +46,32 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
       void sendEvent("request_opened", ask.nonce);
     }
   }, [ask]);
+
+  /* WHAT THIS PHONE KNOWS (lib/contacts.ts), read once the wallet has answered, and only when the
+     account in the link resembles one of those, when each was opened, from the ledger and this
+     phone's memory of it (lib/lookalike-memory.ts). Never from the link itself. A pair the ledger
+     cannot order is kept, and neither of the two is paid directly from then on; so is a copy on
+     record. Above the early returns, like every hook. */
+  const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);
+  const [ages, setAges] = useState<Ages>(NO_AGES);
+  const [agesAsked, setAgesAsked] = useState(0);
+  /** "Check again" was pressed: the refusal stays, busy, until the new answer replaces the old one. */
+  const [retrying, setRetrying] = useState(false);
+  const to = ask?.to;
+  useEffect(() => {
+    if (!to || !known) return;
+    const needed = agesNeeded(to, known);
+    if (needed.length === 0) return;
+    let alive = true;
+    void readAndKeep([to], needed, known).then((read) => {
+      if (!alive) return;
+      setAges((had) => mergeAges(had, read));
+      setRetrying(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [to, known, agesAsked]);
 
   if (!ask) {
     return (
@@ -62,6 +92,29 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   }
 
   const ownRequest = !!account && !!ask.to && ask.to === account.address;
+  /* A copy of an account this phone knows, one that resembles it when the ledger cannot say which was
+     opened first, and an account this phone found before to be a copy or could not order against a
+     lookalike, are refused here, before the pay button, and again on /send, which also pays no account
+     that is not open (lib/lookalike.ts payGate, directGate). The way forward is the amount paid with a
+     money link, which needs no account address, and which answers no request: the refused request is
+     most often a forged one, and its writer must not be the one the link goes "back" to
+     (lib/lookalike.ts payByLinkHref). */
+  const gate = ask.to && !ownRequest ? payGate(ask.to, known, ages) : null;
+  const byLink = payByLinkHref(ask.amount);
+  if (account && gate?.kind === "stop") {
+    return (
+      <LookalikeStop
+        standing={gate.standing}
+        firstName={shortName}
+        pay={{ name: shortName(ask.name), href: byLink }}
+        retrying={retrying}
+        onRetry={() => {
+          setRetrying(true);
+          setAgesAsked((n) => n + 1);
+        }}
+      />
+    );
+  }
 
   function pay() {
     const q = new URLSearchParams({ a: ask!.amount, req: ask!.nonce, reqName: ask!.name });
@@ -83,7 +136,9 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
     <div className="flex flex-col items-center gap-4 py-8 text-center">
       <PersonChip name={ask.name} />
       <div>
-        <p className="text-sm text-ink-soft">{copy.pay.asksFor(ask.name)}</p>
+        <p className="text-sm text-ink-soft">
+          <NameIn words={copy.pay.asksFor} name={ask.name} />
+        </p>
         <p className="mt-1 text-5xl font-bold tabular-nums text-ink">{formatUsd(ask.amount)}</p>
       </div>
 
@@ -99,12 +154,17 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
         <>
           <p className="max-w-xs text-sm text-ink-soft">{copy.pay.sub}</p>
           <div className="w-full max-w-xs">
+            {/* Held while the wallet answers, and while what this phone knows of the account in the
+                link is read (gate "wait"): a tap in that window must not reach /send unchecked. */}
             <PrimaryButton
-              loading={status === "loading"}
+              loading={status === "loading" || gate?.kind === "wait"}
               loadingLabel="One moment…"
               onClick={() => account && pay()}
             >
-              {copy.pay.payCta(shortName(ask.name))} {formatUsd(ask.amount)}
+              {/* One span, one item of the button's flex row: the name's <bdi> keeps normal word spacing. */}
+              <span>
+                <NameIn words={copy.pay.payCta} name={shortName(ask.name)} /> {formatUsd(ask.amount)}
+              </span>
             </PrimaryButton>
           </div>
           <p className="max-w-xs text-xs text-ink-soft">{copy.pay.checkFirstNote(shortName(ask.name))}</p>
