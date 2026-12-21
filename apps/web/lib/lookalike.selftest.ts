@@ -1634,6 +1634,16 @@ async function main() {
       has(send, `pay={{ name: shortName(request.name), onClick: payByLinkInstead }}`),
   );
   ok(
+    "a refusal draws the way out its words name: a money link, a place to go on /r and a step on the same screen on /send",
+    has(panel, `const words = refusalWords(standing, firstName, pay?.name);`) &&
+      has(
+        panel,
+        `{pay && ("href" in pay ? ( <Link href={pay.href} className={quiet}> {copy.lookalike.payByLinkCta} </Link> ) : ( <button type="button" onClick={pay.onClick} className={quiet}> {copy.lookalike.payByLinkCta} </button> ))}`,
+      ) &&
+      has(ask, `pay={{ name: shortName(ask.name), href: byLink }}`) &&
+      has(send, `pay={{ name: shortName(request.name), onClick: payByLinkInstead }}`),
+  );
+  ok(
     "a refusal that asking again can answer stays on screen while it asks, busy; one that it cannot answer offers no 'Check again'",
     has(panel, `{asksAgain(standing) && onRetry && (`) &&
       has(panel, `{retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}`) &&
