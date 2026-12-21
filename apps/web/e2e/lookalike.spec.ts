@@ -94,6 +94,9 @@ function freshAccount(): string {
 }
 
 /* The words of lib/copy.ts, restated so a changed sentence fails here instead of agreeing with itself. */
+/** /send-out shows a refusal without the panel's title, so its first line is about "this address". */
+const onSendOut = (text: string) => text.replace(/^It /, "This address ");
+
 const SAID = {
   like: (of: string, plain = true) => (plain ? `starts and ends like ${of}` : `looks like ${of}`),
   known: (name: string) => `Goes straight to the same account this phone paid before as ${name}.`,
@@ -658,7 +661,7 @@ test("an account built to look like a known one is refused before any pay button
     await page.getByPlaceholder("0.00").fill("0.10");
     let t = Date.now();
     await review.click();
-    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofSaved)), { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect.soft(page.getByText(onSendOut(SAID.stopBody(SAID.like(SAID.ofSaved))), { exact: false })).toBeVisible({ timeout: 15_000 });
     notes.push(`8a copy of the saved address: refusal on screen ${Date.now() - t} ms after the tap`);
     await expect.soft(page.getByText(SAID.copyAgain, { exact: false })).toBeVisible();
     await expect.soft(page.getByRole("heading", { name: "Read this before you send" })).toHaveCount(0);
@@ -690,7 +693,7 @@ test("an account built to look like a known one is refused before any pay button
     await page.getByPlaceholder("e.g. 104882913").fill("12345");
     await page.getByPlaceholder("0.00").fill("0.10");
     await page.getByRole("button", { name: "Review the transfer" }).click();
-    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofPaid("Ayse"))), { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect.soft(page.getByText(onSendOut(SAID.stopBody(SAID.like(SAID.ofPaid("Ayse")))), { exact: false })).toBeVisible({ timeout: 15_000 });
     await expect.soft(page.getByRole("heading", { name: "Read this before you send" })).toHaveCount(0);
     await shot(page, "p8d-sendout-copy-of-paid-refused");
 
@@ -835,7 +838,7 @@ test("an account built to look like a known one is refused before any pay button
     await shot(page, "p11a-sendout-saved-copy-held-back");
     await address.fill(PAYER_COPY);
     await review.click();
-    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofEntered)), { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect.soft(page.getByText(onSendOut(SAID.stopBody(SAID.like(SAID.ofEntered))), { exact: false })).toBeVisible({ timeout: 15_000 });
     await expect.soft(page.getByRole("heading", { name: "Read this before you send" })).toHaveCount(0);
     await shot(page, "p11b-sendout-copy-entered-again-refused");
     // Known nowhere: a request naming it is refused on /send as a copy of the address entered.
@@ -1052,7 +1055,7 @@ test("an account built to look like a known one is refused before any pay button
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: `Send ${usd("0.10")}` }).click();
     // Six characters at the start only: not "starts and ends like".
-    await expect.soft(page.getByText(SAID.stopBody(SAID.like(SAID.ofPaid("Kim"), false)), { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect.soft(page.getByText(onSendOut(SAID.stopBody(SAID.like(SAID.ofPaid("Kim"), false))), { exact: false })).toBeVisible({ timeout: 15_000 });
     await expect.soft(page.getByRole("heading", { name: "Send to an exchange" })).toBeVisible();
     await page.waitForTimeout(3_000);
     await expect.soft(page.getByText(/^On its way$|couldn.t confirm/i)).toHaveCount(0);
