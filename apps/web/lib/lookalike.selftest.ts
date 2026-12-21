@@ -41,6 +41,10 @@
  *     a copy and never in doubt
  *   - /send never pays an account that is not open: a request naming one becomes a money link that
  *     answers no request; its own opening that cannot be read refuses for now
+ *   - the last review's scenarios, played on a device: both accounts' standings each time, and what
+ *     the device kept (the copy paid first and not open when paid; the copy's opening gone from the
+ *     history; a real account bumped, or closed and opened again; the same ledger; a failed read; the
+ *     saved cash-out address found to be a copy)
  *   - names are compared through one fold, so invisible, borrowed and decomposed letters do not
  *     switch the same-name warning off; a link's name is cleaned on the way in
  *   - what is known comes from this device's own storage: own means kind "user" (a claim link's
@@ -96,10 +100,13 @@ import {
   standingOf,
   undecidedPairs,
   withoutRequest,
+  type AgeReader,
   type Ages,
   type Cleared,
+  type DirectGate,
   type KnownAddress,
   type Opening,
+  type PayGate,
   type Refusal,
   type Standing,
 } from "./lookalike";
@@ -284,8 +291,8 @@ async function main() {
       standingOf(TEST_B_COPY, [paid(TEST_B, "B")], OPENED).kind === "lookalike" &&
       standingOf(TEST_B, [paid(TEST_B_COPY, "B")], OPENED).kind === "new",
   );
-  const lasting = (s: Standing) => s.kind === "unsure" && s.lasting;
-  const forNow = (s: Standing) => s.kind === "unsure" && !s.lasting;
+  const lasting = (s: Standing | Refusal) => s.kind === "unsure" && s.lasting;
+  const forNow = (s: Standing | Refusal) => s.kind === "unsure" && !s.lasting;
   {
     ok(
       "an account's first opening is the earliest of its sequence number's ledger, its own opening at the oldest record kept, and what this phone kept",
@@ -774,6 +781,230 @@ async function main() {
     ok("a kept pair that is not one is no pair", JSON.stringify(keptDisputes()) === JSON.stringify([[TEST_B, TEST_B_COPY]]));
     store.set(DISPUTES_KEY(), "nope");
     ok("  ...and a store that is not JSON holds none", keptDisputes().length === 0);
+    store.clear();
+  }
+
+  console.log("\n== the last review's scenarios, on a device: both accounts each time, and what the device kept ==");
+  {
+    const DEVICE = [{ address: OWNER, kind: "user" as const }];
+    /** What a confirmed direct pay leaves on this phone (lib/sent-links.ts, read by lib/contacts.ts). */
+    const paidHere = (...rows: [string, string][]) =>
+      store.set(netKey("lumenia.sent"), JSON.stringify(Object.fromEntries(rows.map(([to, name], i) => [`p${i}`, { amount: "5.00", at: `2026-12-0${i + 1}T10:00:00.000Z`, toName: name, toAddress: to }]))));
+    /** A ledger as lib/horizon.ts loadAccountOpening answers: null is a read that fails; an address it never saw is not an account and has no history. */
+    const ledgerOf = (openings: ReadonlyMap<string, Opening | null>): AgeReader => async (g) => (openings.has(g) ? openings.get(g)! : { now: null, first: null });
+    /** /send, before its button and again at the moment of paying (app/(app)/send/page.tsx; the screen checks below hold it to this). */
+    const sendScreen = async (to: string, ledger: AgeReader): Promise<DirectGate> => {
+      const known = knownAddresses(DEVICE);
+      const read = await readAges(directAgesNeeded(to, known), keepingOpenings(ledger));
+      keepUndecided([to], known, read);
+      return directGate(to, known, read);
+    };
+    /** /r, before its button (app/(app)/r/[id]/PayAskClient.tsx). */
+    const askScreen = async (to: string, ledger: AgeReader): Promise<PayGate> => {
+      const known = knownAddresses(DEVICE);
+      const read = await readAges(agesNeeded(to, known), keepingOpenings(ledger));
+      keepUndecided([to], known, read);
+      return payGate(to, known, read);
+    };
+    /** /contacts: every row, by its address. */
+    const peopleScreen = async (ledger: AgeReader) => {
+      const known = knownAddresses(DEVICE);
+      const people = loadContacts();
+      const read = await readAges(peopleAgesNeeded(people, known), keepingOpenings(ledger));
+      keepUndecided(
+        people.map((c) => c.address),
+        known,
+        read,
+      );
+      const rows = peopleRows(people, known, read, first, shortAddress);
+      return new Map(people.map((c, i) => [c.address, rows[i]!]));
+    };
+    /** /send-out, at its review and at its send (againstKnown). */
+    const sendOutScreen = async (address: string, ledger: AgeReader) => {
+      const known = knownAddresses(DEVICE);
+      const read = await readAges(agesNeeded(address, known), keepingOpenings(ledger));
+      keepUndecided([address], known, read);
+      return destinationCheck(standingOf(address, known, read), shortAddress);
+    };
+    /** A decision in a few words, for a failed check's detail. */
+    const said = (g: DirectGate | PayGate) =>
+      g.kind === "stop" ? `stop:${g.standing.kind}${g.standing.kind === "unsure" ? (g.standing.lasting ? ":lasting" : ":for-now") : ""}` : g.kind === "go" ? `go:${g.standing.kind}` : g.kind;
+    const copiesOf = (g: DirectGate | PayGate) => (g.kind === "go" && g.standing.kind !== "own" ? g.standing.copies.map((c) => c.address) : []);
+    const pairs = () => JSON.stringify(keptDisputes());
+
+    // 1. THE COPY PAID FIRST, AND NOT OPEN WHEN IT WAS PAID (the first finding). A forged request named a copy
+    // that was not open yet, this phone paid it, the payment became the copy's oldest record, and the real
+    // account was refused for good while the copy stayed known.
+    store.clear();
+    const notYet = new Map<string, Opening | null>([[PAYER, openedIn(66_086_502)]]); // the copy: never seen by the ledger
+    const s1 = await sendScreen(PAYER_COPY, ledgerOf(notYet));
+    ok("1. a forged request naming a copy that is not open yet: /send makes no payment to it, it becomes a money link", s1.kind === "link", said(s1));
+    ok("   ...nothing is kept of the copy, which has no opening anywhere, and no pair", !keptOpenings().has(PAYER_COPY) && pairs() === "[]");
+    // Its maker names it in a claimable balance of their own, opens it later, and sends the request again.
+    const named = new Map(notYet).set(PAYER_COPY, { now: 66_100_000, first: { ledger: 66_090_000, opened: false } });
+    const s1b = await sendScreen(PAYER_COPY, ledgerOf(named));
+    ok("   ...once open, resembling nothing on record, it is new: a copy of an account this phone does not know is not caught", s1b.kind === "go" && s1b.standing.kind === "new", said(s1b));
+    ok("   ...read when paid, and dated by its sequence number, not by the record that named it first", keptOpenings().get(PAYER_COPY) === 66_100_000);
+    paidHere([PAYER_COPY, "Ayse"]);
+    const r1 = await sendScreen(PAYER, ledgerOf(named));
+    ok("   ...then Ayse's real request: payable, with the copy named", r1.kind === "go" && r1.standing.kind === "new" && copiesOf(r1).join() === PAYER_COPY, said(r1));
+    paidHere([PAYER_COPY, "Ayse"], [PAYER, "Ayse"]);
+    const c1 = await askScreen(PAYER_COPY, ledgerOf(named));
+    const k1 = await sendScreen(PAYER, ledgerOf(named));
+    ok(
+      "   ...once she is paid, the copy asked for again is refused as the newer one, and she is 'the same account this phone paid before'",
+      c1.kind === "stop" && c1.standing.kind === "lookalike" && k1.kind === "go" && k1.standing.kind === "known",
+      `${said(c1)} ${said(k1)}`,
+    );
+    const rows1 = await peopleScreen(ledgerOf(named));
+    ok("   ...on /contacts the copy loses Pay again and the real account keeps it", !rows1.get(PAYER_COPY)!.payAgain && rows1.get(PAYER)!.payAgain, JSON.stringify([...rows1]));
+    ok("   ...both openings kept, no pair", keptOpenings().get(PAYER) === 66_086_502 && keptOpenings().get(PAYER_COPY) === 66_100_000 && pairs() === "[]");
+
+    // 2. THE COPY'S OPENING GONE FROM THE HISTORY (the second finding): SDF's public Horizon keeps about a year.
+    store.clear();
+    paidHere([PAYER_COPY, "Ayse"], [PAYER, "Ayse"]);
+    const rows2 = await peopleScreen(ledgerOf(OPENED));
+    ok("2. today: the copy paid first loses Pay again, the real account keeps it", !rows2.get(PAYER_COPY)!.payAgain && rows2.get(PAYER)!.payAgain, JSON.stringify([...rows2]));
+    ok("   ...and both first openings are kept", keptOpenings().get(PAYER) === 66_086_502 && keptOpenings().get(PAYER_COPY) === 66_088_628);
+    const yearOn = ledgerOf(
+      new Map<string, Opening | null>([
+        [PAYER, { now: 66_086_502, first: null }],
+        [PAYER_COPY, { now: null, first: null }],
+      ]),
+    );
+    const r2 = await sendScreen(PAYER, yearOn);
+    const c2 = await askScreen(PAYER_COPY, yearOn);
+    ok(
+      "   ...a year on, with neither opening in the history: the real account is still 'the same account this phone paid before', the copy still refused",
+      r2.kind === "go" && r2.standing.kind === "known" && c2.kind === "stop" && c2.standing.kind === "lookalike",
+      `${said(r2)} ${said(c2)}`,
+    );
+    const rows2b = await peopleScreen(yearOn);
+    ok("   ...and /contacts still tells them apart", !rows2b.get(PAYER_COPY)!.payAgain && rows2b.get(PAYER)!.payAgain);
+    ok("   ...the kept openings did not move, and no pair", keptOpenings().get(PAYER) === 66_086_502 && keptOpenings().get(PAYER_COPY) === 66_088_628 && pairs() === "[]");
+    // A phone that never read the copy's opening while it was there (records from before this was kept).
+    store.delete(OPENINGS_KEY());
+    const r2c = await sendScreen(PAYER, yearOn);
+    const c2c = await askScreen(PAYER_COPY, yearOn);
+    ok(
+      "   ...a phone that never kept the copy's opening cannot order them: both refused, the real account for good, and the pair kept",
+      r2c.kind === "stop" && lasting(r2c.standing) && c2c.kind === "stop" && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]),
+      `${said(r2c)} ${said(c2c)} ${pairs()}`,
+    );
+    const rows2c = await peopleScreen(yearOn);
+    ok("   ...and neither row keeps Pay again, nor offers a Check again that cannot help", [...rows2c.values()].every((x) => !x.payAgain && !x.retry), JSON.stringify([...rows2c]));
+
+    // 3. A REAL ACCOUNT THAT MOVED ITS SEQUENCE NUMBER, OR WAS CLOSED AND OPENED AGAIN (the fourth finding).
+    for (const [what, reading] of [
+      ["moved its sequence number forward", { now: 70_000_000, first: { ledger: 66_086_502, opened: true } }],
+      ["was closed and opened again", { now: 66_300_000, first: { ledger: 66_086_502, opened: true } }],
+    ] as const) {
+      store.clear();
+      paidHere([PAYER_COPY, "Ayse"]);
+      const ledger = ledgerOf(new Map<string, Opening | null>([[PAYER, reading], [PAYER_COPY, closedAfter(66_088_628)]]));
+      const r = await sendScreen(PAYER, ledger);
+      paidHere([PAYER_COPY, "Ayse"], [PAYER, "Ayse"]);
+      const c = await askScreen(PAYER_COPY, ledger);
+      ok(
+        `3. the real account ${what}, its copy paid first: dated by its first opening, payable with the copy named; once paid, the copy is refused`,
+        r.kind === "go" && copiesOf(r).join() === PAYER_COPY && c.kind === "stop" && c.standing.kind === "lookalike",
+        `${said(r)} ${said(c)}`,
+      );
+      ok("   ...and its first opening is what is kept", keptOpenings().get(PAYER) === 66_086_502 && pairs() === "[]");
+    }
+    // The mirror: the real account on record, first opened in 50,000,000, closed, opened again in 63,000,000.
+    // This phone read it when it paid it; today the history starts near 59,800,000.
+    store.clear();
+    const atPay = await sendScreen(PAYER, ledgerOf(new Map([[PAYER, { now: 63_000_000, first: { ledger: 50_000_000, opened: true } }]])));
+    paidHere([PAYER, "Ayse"]);
+    ok("   ...an account /send pays is read first, and its first opening kept", atPay.kind === "go" && keptOpenings().get(PAYER) === 50_000_000);
+    const today3 = ledgerOf(new Map<string, Opening | null>([[PAYER, openedIn(63_000_000)], [PAYER_COPY, openedIn(56_000_000)]]));
+    const c3 = await sendScreen(PAYER_COPY, today3);
+    const r3 = await sendScreen(PAYER, today3);
+    ok(
+      "3. the real account on record, opened again after its first opening left the history: a copy opened in between is refused, the real one stays known",
+      c3.kind === "stop" && c3.standing.kind === "lookalike" && r3.kind === "go" && r3.standing.kind === "known",
+      `${said(c3)} ${said(r3)}`,
+    );
+
+    // 4. TWO ACCOUNTS OPENED IN THE SAME LEDGER: the ledger cannot order them, and undecided means both.
+    store.clear();
+    paidHere([PAYER, "Ayse"]);
+    const same = new Map<string, Opening | null>([[PAYER, openedIn(66_088_627)], [PAYER_COPY, openedIn(66_088_627)]]);
+    const c4 = await askScreen(PAYER_COPY, ledgerOf(same));
+    ok("4. a lookalike opened in the same ledger as the account on record: refused for good", c4.kind === "stop" && lasting(c4.standing), said(c4));
+    ok("   ...and the pair is kept", pairs() === JSON.stringify([[PAYER_COPY, PAYER]]));
+    const r4 = await sendScreen(PAYER, ledgerOf(same));
+    ok("   ...so the account on record is refused too, never again 'the same account this phone paid before'", r4.kind === "stop" && r4.standing.kind === "disputed", said(r4));
+    const rows4 = await peopleScreen(ledgerOf(same));
+    ok(
+      "   ...it loses Pay again on /contacts, says why, and offers no Check again",
+      !rows4.get(PAYER)!.payAgain && !rows4.get(PAYER)!.retry && rows4.get(PAYER)!.flag === copy.lookalike.listedDisputed,
+      JSON.stringify([...rows4]),
+    );
+    const c4b = await askScreen(PAYER_COPY, ledgerOf(new Map(same).set(PAYER_COPY, openedIn(66_000_000))));
+    ok("   ...kept for good: a later reading that would favour the lookalike does not make it payable", c4b.kind === "stop", said(c4b));
+    ok("   ...both openings kept, the earliest of each", keptOpenings().get(PAYER) === 66_088_627 && keptOpenings().get(PAYER_COPY) === 66_000_000);
+    // The same with the copy paid as well: both rows refused, and the pair is kept from the list.
+    store.clear();
+    paidHere([PAYER_COPY, "Ayse"], [PAYER, "Ayse"]);
+    const rows4b = await peopleScreen(ledgerOf(same));
+    ok("   ...two rows opened in the same ledger: neither keeps Pay again, and the pair is kept", [...rows4b.values()].every((x) => !x.payAgain && !x.retry) && keptDisputes().length === 1, JSON.stringify([...rows4b]));
+
+    // 5. A READ THAT FAILS: refused for now, with Check again, and nothing kept for it.
+    store.clear();
+    paidHere([PAYER, "Ayse"]);
+    const down = new Map<string, Opening | null>([[PAYER, openedIn(66_086_502)], [PAYER_COPY, null]]);
+    const c5 = await askScreen(PAYER_COPY, ledgerOf(down));
+    ok("5. the lookalike's opening could not be read: refused for now, with Check again", c5.kind === "stop" && forNow(c5.standing) && asksAgain(c5.standing), said(c5));
+    ok("   ...nothing kept for it, and no pair; the account on record's opening, read, is kept", !keptOpenings().has(PAYER_COPY) && pairs() === "[]" && keptOpenings().get(PAYER) === 66_086_502);
+    const r5 = await sendScreen(PAYER, ledgerOf(down));
+    ok("   ...the account on record stays 'the same account this phone paid before'", r5.kind === "go" && r5.standing.kind === "known", said(r5));
+    const u5 = await sendScreen(SPONSOR, ledgerOf(new Map([[SPONSOR, null]])));
+    ok(
+      "   ...an account that resembles nothing, whose own read fails: refused for now, never paid unseen, nothing kept",
+      u5.kind === "stop" && u5.standing.kind === "unchecked" && asksAgain(u5.standing) && !keptOpenings().has(SPONSOR),
+      said(u5),
+    );
+    const c5b = await askScreen(PAYER_COPY, ledgerOf(new Map(down).set(PAYER_COPY, closedAfter(66_088_628))));
+    ok("   ...asked again once the ledger answers: the copy is refused as the newer one, and the account on record is untouched", c5b.kind === "stop" && c5b.standing.kind === "lookalike" && (await sendScreen(PAYER, ledgerOf(down))).kind === "go");
+
+    // 6. THE SAVED CASH-OUT ADDRESS FOUND TO BE A COPY (the third finding). The person cashed out once to a copy.
+    store.clear();
+    const savedRecord = { address: PAYER_COPY, memo: "12345", memoKind: "text", at: "2026-12-10T10:00:00.000Z", firstAt: "2026-12-02T10:00:00.000Z" };
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify(savedRecord));
+    const check6 = await sendOutScreen(PAYER, ledgerOf(OPENED));
+    ok(
+      "6. the real exchange address entered after a saved copy of it: its review opens with the warning, and the saved one is found to be the copy",
+      check6.refusal === null && check6.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofSaved, shortAddress(PAYER_COPY)) && check6.savedIsCopy,
+      JSON.stringify(check6),
+    );
+    // What /send-out writes then (markSavedAsCopy): the flag, and the address it copies.
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ ...savedRecord, copy: true, copyOf: PAYER }));
+    ok("   ...the saved card no longer offers it", savedHeldBack(readSavedDestination()) === "copy");
+    const again6 = await sendOutScreen(PAYER_COPY, ledgerOf(OPENED));
+    ok(
+      "   ...entering the copy again: refused, as a copy of the address entered before",
+      again6.refusal === `${copy.lookalike.body(copy.lookalike.like(copy.lookalike.ofEntered, true), true)} ${copy.lookalike.copyAgain}`,
+      again6.refusal ?? "",
+    );
+    const send6 = await sendScreen(PAYER_COPY, ledgerOf(OPENED));
+    const ask6 = await askScreen(PAYER_COPY, ledgerOf(OPENED));
+    ok("   ...and a request naming it is refused on /send and /r", send6.kind === "stop" && ask6.kind === "stop" && ask6.standing.kind === "lookalike", `${said(send6)} ${said(ask6)}`);
+    const real6 = await sendScreen(PAYER, ledgerOf(OPENED));
+    ok(
+      "   ...while a request naming the real one goes, said as the address entered before, never as one sent to",
+      real6.kind === "go" && directPayLines(real6.standing, { name: "Exchange", to: PAYER }, knownAddresses(DEVICE), first, shortAddress)[0]?.text === copy.pay.directEntered,
+      said(real6),
+    );
+    // The same saved address, and an address the ledger cannot order against it.
+    store.clear();
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify(savedRecord));
+    const tie6 = ledgerOf(new Map([[PAYER, openedIn(9)], [PAYER_COPY, openedIn(9)]]));
+    const t6 = await sendOutScreen(PAYER, tie6);
+    ok("   ...an entered address the ledger cannot order against the saved one: refused, the pair kept, the saved one held back too", t6.refusal !== null && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]) && savedHeldBack(readSavedDestination()) === "disputed");
+    const t6b = await sendOutScreen(PAYER_COPY, tie6);
+    ok("   ...and entering the saved one itself is refused then", t6b.refusal === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.copyAgain}`, t6b.refusal ?? "");
     store.clear();
   }
 
