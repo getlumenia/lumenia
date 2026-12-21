@@ -1424,10 +1424,11 @@ export default function SendPage() {
             onClick={send}
           >
             {paying ? (
-              <>
+              // One span, one item of the button's flex row: the name's <bdi> keeps normal word spacing.
+              <span>
                 <NameIn words={copy.pay.payCta} name={shortName(request.name)} />
                 {amount ? ` ${formatUsd(amount)}` : ""}
-              </>
+              </span>
             ) : (
               "Create a money link"
             )}

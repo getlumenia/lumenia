@@ -157,7 +157,10 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
               loadingLabel="One moment…"
               onClick={() => account && pay()}
             >
-              <NameIn words={copy.pay.payCta} name={shortName(ask.name)} /> {formatUsd(ask.amount)}
+              {/* One span, one item of the button's flex row: the name's <bdi> keeps normal word spacing. */}
+              <span>
+                <NameIn words={copy.pay.payCta} name={shortName(ask.name)} /> {formatUsd(ask.amount)}
+              </span>
             </PrimaryButton>
           </div>
           <p className="max-w-xs text-xs text-ink-soft">{copy.pay.checkFirstNote(shortName(ask.name))}</p>
