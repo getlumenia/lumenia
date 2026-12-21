@@ -424,17 +424,20 @@ remains.
   origin (`linkOrigin` in `apps/web/lib/lumendrop.ts`, W6).
 - **Spoof.4.R.3** (web): the app cannot be framed (`frame-ancestors 'none'`,
   `X-Frame-Options: DENY`).
-- **Spoof.4.R.4** (web, since 2026-12-14): a money request says what it is. A request link is a name and
-  an amount in an address, and nobody signs it, so the screen says that anyone can put a name on one
-  and to check with that person first, and the title a chat shows names the request, not a person
-  (P1-37).
+- **Spoof.4.R.4** (web, since 2026-12-14): a money request says what it is. A request link is a name, an
+  amount and, for someone who already has an account, the account to pay. Nobody signs it, so the screen
+  says that anyone can put a name on one and to check with that person first, and the title a chat shows
+  names the request, not a person (P1-37).
+- **Spoof.4.R.5** (web, since 2026-12-21, PK-84): the account in a request link is checked against what the
+  phone knows. An account that only starts and ends like one it knows (its own, one it paid, the address it
+  sent money out to) is refused before and at the moment of paying; the one opened later on the ledger is the
+  copy. An account it has not paid is said to be new, with six characters at each end.
 - **Residual:**
   - A copy of the claim page on another domain needs nothing but the link.
-  - A request link in somebody else's name can still be made, and it looks like any other.
-  - A payment straight to an account from a request link confirms the account by its last four
-    characters only, and on mainnet on 2026-12-20 a stranger sent dust from addresses sharing the first
-    and last four characters with the project's own accounts (PK-84, open; the fix waits in pull
-    request #97).
+  - A request link in somebody else's name can still be made, and it looks like any other. When it names an
+    account the phone has never paid, the check cannot tell an honest new account from a scammer's: the screen
+    only says that it is new. Accounts that paid the phone are not known to it either.
+  - The records live in that browser: a restored account or another browser does not know whom it paid.
   - No lookalike-domain watch is configured in the repository, and no www-to-apex redirect (W6).
 
 **Spoof.5, impersonating a user to the backup, name or pilot routes (Medium)**
