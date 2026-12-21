@@ -9,8 +9,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "../../../lib/wallet";
 import { knownAddresses, loadContacts, type Contact } from "../../../lib/contacts";
-import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, readAges, type Ages } from "../../../lib/lookalike";
-import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
+import { mergeAges, NO_AGES, peopleAgesNeeded, peopleRows, type Ages } from "../../../lib/lookalike";
+import { readAndKeep } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { formatUsd } from "../../../lib/money";
 import { copy } from "../../../lib/copy";
@@ -30,12 +30,12 @@ export default function ContactsPage() {
     setContacts(loadContacts());
   }, []);
 
-  /* Two things a row of first names hides (lib/lookalike.ts peopleRows): an account built to pass
-     for another one this phone knows, which loses its pay button once the ledger says it was opened
-     later (and both lose it while the ledger cannot say; a pair it cannot order is kept, and both
-     stay without it, lib/lookalike-memory.ts), and two different accounts under one name, which are
-     told apart by their short address. Only rows that resemble another account cost a read; the
-     usual list asks the ledger nothing. Above the early returns, like every hook. */
+  /* Two things a row of first names hides (lib/lookalike.ts peopleRows). An account built to pass for
+     another one this phone knows: it loses its pay button once the ledger says it was opened later, and
+     never gets it back (lib/lookalike-memory.ts keeps it), and while the ledger cannot say, both lose it;
+     a pair the ledger cannot order is kept too, and both stay without it. And two different accounts
+     under one name, told apart by their short address. Only rows that resemble another account cost a
+     read; the usual list asks the ledger nothing. Above the early returns, like every hook. */
   const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   /* A row whose check could not be made offers "Check again" (lib/lookalike.ts PersonRow.retry), which
@@ -48,9 +48,8 @@ export default function ContactsPage() {
     const needed = peopleAgesNeeded(contacts, known);
     if (needed.length === 0) return;
     let alive = true;
-    void readAges(needed, readOpening).then((read) => {
+    void readAndKeep(contacts.map((c) => c.address), needed, known).then((read) => {
       if (!alive) return;
-      keepUndecided(contacts.map((c) => c.address), known, read);
       setAges((had) => mergeAges(had, read));
       setRetrying(false);
     });

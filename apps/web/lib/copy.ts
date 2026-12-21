@@ -265,6 +265,10 @@ export const copy = {
     ofSaved: "the address this phone sent money out to before",
     // The address the saved one was found to copy, counted in its place: entered on /send-out, never sent to.
     ofEntered: "the exchange address you entered before",
+    // The older account a paid one was found to copy, counted in its place: asked for, never paid.
+    ofOriginal: "an account this phone saw before",
+    // An account on none of this phone's records that it holds back: said without saying what it is.
+    ofHeld: "another account",
     /* How it resembles {of}, true of what the person can compare: "starts and ends like" only when the
        two addresses as written share both ends. A muxed address holds its account in the middle, and a
        match at one end only does not "start and end" alike. */
@@ -297,6 +301,14 @@ export const copy = {
     disputedTitle: "Another account looks like this one",
     disputedWhy: (of: string) =>
       `It is ${of}, but another account looks like it, and this phone cannot tell which of the two was opened first. So it will not send to either of them.`,
+    // The same, for one that is on none of this phone's records any more.
+    disputedHeldWhy: "Another account looks like this one, and this phone cannot tell which of the two was opened first, so it will not send to it.",
+    /* An account this phone found to be a copy of an older one, on a decision about that one: refused
+       from then on, on record or not (lib/lookalike-memory.ts keepCopies). {like}: how it resembles it. */
+    copiedTitle: "This account may be a copy",
+    copiedWhy: (of: string, like: string) =>
+      `It is ${of}, but it ${like}, which was opened before it. It may be a copy made to take your money, so this phone will not send to it again.`,
+    copiedHeldWhy: (like: string) => `This account ${like}, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.`,
     checkAgain: "Check again",
     // While it asks again, the refusal stays on screen: the account has not passed anything yet.
     checking: "Checking...",
@@ -307,6 +319,7 @@ export const copy = {
     listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,
     listedLasting: (like: string) => `This account ${like}, and this phone cannot tell which of the two was opened first.`,
     listedDisputed: "Another account looks like this one, and this phone cannot tell which of the two was opened first.",
+    listedCopied: (like: string) => `This account ${like}, which was opened before it. It may be a copy made to take your money.`,
     sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
     // /send-out's saved card, once a check found the saved address to be the newer of two that look alike.
     savedCopy: "This phone found that this address may be a copy made to take your money, so it will not offer it again.",

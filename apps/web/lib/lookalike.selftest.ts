@@ -101,6 +101,7 @@ import {
   sharedEnds,
   standingOf,
   undecidedPairs,
+  foundCopies,
   withoutRequest,
   type AgeReader,
   type Ages,
@@ -112,7 +113,22 @@ import {
   type Refusal,
   type Standing,
 } from "./lookalike";
-import { DISPUTES_KEY, disputedWith, HISTORY_OPENINGS_KEY, keepingOpenings, keepUndecided, keptDisputes, keptHistoryOpenings, keptOpenings, OPENINGS_KEY } from "./lookalike-memory";
+import {
+  copiedFrom,
+  COPIES_KEY,
+  DISPUTES_KEY,
+  disputedWith,
+  HISTORY_OPENINGS_KEY,
+  keepCopies,
+  keepingOpenings,
+  keepUndecided,
+  keptCopies,
+  keptDisputes,
+  keptHistoryOpenings,
+  keptOpenings,
+  OPENINGS_KEY,
+  readAndKeep,
+} from "./lookalike-memory";
 import { clampAskName, parseAsk } from "./request";
 import { netKey } from "./scoped-store";
 import { baseAccountOf } from "./strkey";
@@ -408,10 +424,18 @@ async function main() {
       d1.kind === "disputed" && d1.known === disputedReal && agesNeeded(PAYER, [disputedReal]).length === 0 && payGate(PAYER, [disputedReal], NO_AGES).kind === "stop",
       JSON.stringify(d1),
     );
+    const heldCopy: KnownAddress = { address: PAYER_COPY, kind: "held", disputedWith: [PAYER] };
     ok(
-      "  ...and the lookalike of the pair stays refused for good, whatever the ledger says of it later",
-      lasting(standingOf(PAYER_COPY, [disputedReal], ages([PAYER, openedIn(9)], [PAYER_COPY, openedIn(1)]))) && standingOf(PAYER_COPY, [disputedReal], OPENED).kind === "lookalike",
+      "  ...and the lookalike of the pair, held back on no record, stays refused for good, whatever the ledger says of it later",
+      lasting(standingOf(PAYER_COPY, [disputedReal, heldCopy], ages([PAYER, openedIn(9)], [PAYER_COPY, openedIn(1)]))) && standingOf(PAYER_COPY, [disputedReal, heldCopy], OPENED).kind === "lookalike",
     );
+    const alone = standingOf(PAYER_COPY, [heldCopy]);
+    ok(
+      "  ...also when the account it was set against is on no record any more: refused, without calling it one this phone paid",
+      alone.kind === "disputed" && refusalWords(alone, first).lines[0] === "Another account looks like this one, and this phone cannot tell which of the two was opened first, so it will not send to it.",
+      JSON.stringify(alone),
+    );
+    ok("  ...and an account held back makes nothing else a copy of it", resemblingKnown(PAYER, [heldCopy]).length === 0 && standingOf(PAYER, [heldCopy], OPENED).kind === "new");
     const third = made(PAYER, OWNER, 4, 4);
     ok(
       "  ...a third account that resembles it is decided by the ledger: a newer one is a copy",
@@ -605,22 +629,45 @@ async function main() {
   store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: E1, memo: "", memoKind: "none", at: "2026-12-10T10:00:00.000Z" }));
   ok("  ...and a record from before first use was kept is dated by the use it has", knownAddresses(accounts).some((x) => x.kind === "saved" && x.since === "2026-12-10T10:00:00.000Z"));
   {
-    // /send-out found the saved address to be a copy of the address entered after it, and marked it (the last review's third finding).
+    // /send-out found the saved address to be a copy of the address entered after it, and kept that (lib/lookalike-memory.ts keepCopies).
     const copyE = made(SPONSOR, PAYER, 4, 4);
-    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z", copy: true, copyOf: SPONSOR }));
+    store.set(COPIES_KEY(), JSON.stringify([[copyE, SPONSOR]]));
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z" }));
     const withCopy = knownAddresses(accounts);
     ok(
-      "a saved address found to be a copy is known nowhere, and the address it copies counts in its place, as entered (never sent to)",
-      !withCopy.some((x) => baseOf(x.address) === copyE) && withCopy.some((x) => x.kind === "saved" && x.address === SPONSOR && x.insteadOf === copyE && x.since === undefined),
-      JSON.stringify(withCopy.filter((x) => x.kind === "saved")),
+      "a saved address found to be a copy is held back, and the address it copies counts in its place, as entered (never sent to)",
+      withCopy.some((x) => x.kind === "saved" && x.address === SPONSOR && x.insteadOf === copyE && x.since === undefined) && withCopy.some((x) => x.kind === "held" && x.address === copyE && x.copyOf === SPONSOR) && !withCopy.some((x) => x.kind === "saved" && x.address === copyE),
+      JSON.stringify(withCopy.filter((x) => x.address === SPONSOR || x.address === copyE)),
     );
     ok("  ...so the copy is compared with it and refused", standingOf(copyE, withCopy, ages([SPONSOR, openedIn(1)], [copyE, openedIn(2)])).kind === "lookalike");
-    ok("  ...and the saved card holds it back", savedHeldBack(readSavedDestination()) === "copy");
-    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z", copy: true }));
-    ok("  ...a copy whose original was not kept is known nowhere either", !knownAddresses(accounts).some((x) => x.kind === "saved"));
-    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z", copy: "yes", copyOf: 5 }));
-    ok("  ...and a flag that is not one leaves the record as it was", knownAddresses(accounts).some((x) => x.kind === "saved" && x.address === copyE) && savedHeldBack(readSavedDestination()) === null);
+    ok("  ...and refused all the same when the ledger cannot be read", standingOf(copyE, withCopy).kind === "copied");
+    ok("  ...and the saved card holds it back", savedHeldBack(readSavedDestination()) === "copy" && copiedFrom(copyE).join() === SPONSOR);
+    store.set(COPIES_KEY(), JSON.stringify([[copyE, copyE], [copyE], "x", [SPONSOR, 5], [PAYER_COPY, PAYER]]));
+    ok("  ...a kept copy that is not one is none", JSON.stringify(keptCopies()) === JSON.stringify([[PAYER_COPY, PAYER]]) && knownAddresses(accounts).some((x) => x.kind === "saved" && x.address === copyE) && savedHeldBack(readSavedDestination()) === null);
     store.delete(SAVED_DESTINATION_KEY());
+
+    // An account this phone paid, found to be a copy: refused, and the older account it copies counts in its place.
+    store.set(netKey("lumenia.sent"), JSON.stringify({ c: sent(PAYER_COPY, "Ayse", "2026-12-12T10:00:00.000Z"), one: sent(SIGNER_B, "naJ", "2026-12-07T10:00:00.000Z") }));
+    const withPaidCopy = knownAddresses(accounts);
+    ok(
+      "an account this phone paid and found to be a copy keeps its record, marked with the account it copies; that one counts as asked for, never paid",
+      withPaidCopy.some((x) => x.kind === "paid" && x.address === PAYER_COPY && x.copyOf === PAYER) && withPaidCopy.some((x) => x.kind === "paid" && x.address === PAYER && x.insteadOf === PAYER_COPY && x.name === undefined),
+      JSON.stringify(withPaidCopy),
+    );
+    ok("  ...the copy is refused, with nothing to ask the ledger about it alone", standingOf(PAYER_COPY, withPaidCopy.filter((x) => x.address !== PAYER)).kind === "copied");
+    ok("  ...the account it copies is new to a payment, not 'paid before', and is not taken for someone else of its name", standingOf(PAYER, withPaidCopy, OPENED).kind === "new" && namesakes("Ayse", SPONSOR, withPaidCopy).length === 1);
+    const second = made(PAYER, SIGNER_C, 4, 4);
+    const secondSays = standingOf(second, withPaidCopy, mergeAges(OPENED, ages([second, openedIn(66_087_000)])));
+    ok(
+      "  ...so another copy of it, opened between the two, is refused as well, as like an account this phone saw before",
+      secondSays.kind === "lookalike" && secondSays.known.address === PAYER && refusalWords(secondSays, first).lines[0]!.startsWith("It starts and ends like an account this phone saw before, but it is a different account"),
+      JSON.stringify(secondSays),
+    );
+    store.set(netKey("lumenia.sent"), JSON.stringify({ one: sent(SIGNER_B, "naJ", "2026-12-07T10:00:00.000Z") }));
+    const held = knownAddresses(accounts);
+    ok("  ...a copy whose payment came back is on no record, and is held back all the same", held.some((x) => x.kind === "held" && x.address === PAYER_COPY) && standingOf(PAYER_COPY, held).kind === "copied" && !held.some((x) => x.address === PAYER));
+    store.set(netKey("lumenia.sent"), JSON.stringify({ one: sent(PAYER, "Ayse", "2026-12-05T10:00:00.000Z") }));
+    store.delete(COPIES_KEY());
 
     // A pair this phone could not order, kept (lib/lookalike-memory.ts): its accounts on record carry it.
     store.set(DISPUTES_KEY(), JSON.stringify([[PAYER_COPY, PAYER]]));
@@ -835,42 +882,32 @@ async function main() {
     /** /send, before its button and again at the moment of paying (app/(app)/send/page.tsx; the screen checks below hold it to this). */
     const sendScreen = async (to: string, ledger: AgeReader): Promise<DirectGate> => {
       const known = knownAddresses(DEVICE);
-      const read = await readAges(directAgesNeeded(to, known), keepingOpenings(ledger));
-      keepUndecided([to], known, read);
-      return directGate(to, known, read);
+      return directGate(to, known, await readAndKeep([to], directAgesNeeded(to, known), known, ledger));
     };
     /** /r, before its button (app/(app)/r/[id]/PayAskClient.tsx). */
     const askScreen = async (to: string, ledger: AgeReader): Promise<PayGate> => {
       const known = knownAddresses(DEVICE);
-      const read = await readAges(agesNeeded(to, known), keepingOpenings(ledger));
-      keepUndecided([to], known, read);
-      return payGate(to, known, read);
+      return payGate(to, known, await readAndKeep([to], agesNeeded(to, known), known, ledger));
     };
     /** /contacts: every row, by its address. */
     const peopleScreen = async (ledger: AgeReader) => {
       const known = knownAddresses(DEVICE);
       const people = loadContacts();
-      const read = await readAges(peopleAgesNeeded(people, known), keepingOpenings(ledger));
-      keepUndecided(
-        people.map((c) => c.address),
-        known,
-        read,
-      );
+      const read = await readAndKeep(people.map((c) => c.address), peopleAgesNeeded(people, known), known, ledger);
       const rows = peopleRows(people, known, read, first, shortAddress);
       return new Map(people.map((c, i) => [c.address, rows[i]!]));
     };
     /** /send-out, at its review and at its send (againstKnown). */
     const sendOutScreen = async (address: string, ledger: AgeReader) => {
       const known = knownAddresses(DEVICE);
-      const read = await readAges(agesNeeded(address, known), keepingOpenings(ledger));
-      keepUndecided([address], known, read);
-      return destinationCheck(standingOf(address, known, read), shortAddress);
+      return destinationCheck(standingOf(address, known, await readAndKeep([address], agesNeeded(address, known), known, ledger)), shortAddress);
     };
     /** A decision in a few words, for a failed check's detail. */
     const said = (g: DirectGate | PayGate) =>
       g.kind === "stop" ? `stop:${g.standing.kind}${g.standing.kind === "unsure" ? (g.standing.lasting ? ":lasting" : ":for-now") : ""}` : g.kind === "go" ? `go:${g.standing.kind}` : g.kind;
     const copiesOf = (g: DirectGate | PayGate) => (g.kind === "go" && g.standing.kind !== "own" ? g.standing.copies.map((c) => c.address) : []);
     const pairs = () => JSON.stringify(keptDisputes());
+    const kept = () => JSON.stringify(keptCopies());
 
     // 1. THE COPY PAID FIRST, AND NOT OPEN WHEN IT WAS PAID (the first finding). A forged request named a copy
     // that was not open yet, this phone paid it, the payment became the copy's oldest record, and the real
@@ -1067,11 +1104,10 @@ async function main() {
     const check6 = await sendOutScreen(PAYER, ledgerOf(OPENED));
     ok(
       "6. the real exchange address entered after a saved copy of it: its review opens with the warning, and the saved one is found to be the copy",
-      check6.refusal === null && check6.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofSaved, shortAddress(PAYER_COPY)) && check6.savedIsCopy,
+      check6.refusal === null && check6.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofSaved, shortAddress(PAYER_COPY)),
       JSON.stringify(check6),
     );
-    // What /send-out writes then (markSavedAsCopy): the flag, and the address it copies.
-    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ ...savedRecord, copy: true, copyOf: PAYER }));
+    ok("   ...which this phone keeps, with the address it copies", kept() === JSON.stringify([[PAYER_COPY, PAYER]]));
     ok("   ...the saved card no longer offers it", savedHeldBack(readSavedDestination()) === "copy");
     const again6 = await sendOutScreen(PAYER_COPY, ledgerOf(OPENED));
     ok(
@@ -1096,6 +1132,58 @@ async function main() {
     ok("   ...an entered address the ledger cannot order against the saved one: refused, the pair kept, the saved one held back too", t6.refusal !== null && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]) && savedHeldBack(readSavedDestination()) === "disputed");
     const t6b = await sendOutScreen(PAYER_COPY, tie6);
     ok("   ...and entering the saved one itself is refused then", t6b.refusal === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.copyAgain}`, t6b.refusal ?? "");
+
+    // 8. A COPY PAID FIRST, FOUND BY THE REAL ACCOUNT'S REQUEST, WHICH IS THEN NEVER PAID (the second finding of the
+    // review after). The person leaves, pays with a money link, or takes the payment back: what was found stays found.
+    store.clear();
+    const whileOpen = ledgerOf(new Map<string, Opening | null>([[PAYER, openedIn(66_086_502)], [PAYER_COPY, openedIn(66_088_628)]]));
+    ok("8. a forged request naming a copy of an account this phone never paid: paid as new", (await sendScreen(PAYER_COPY, whileOpen)).kind === "go");
+    paidHere([PAYER_COPY, "Ayse"]);
+    const r8 = await sendScreen(PAYER, ledgerOf(OPENED));
+    ok(
+      "   ...then the real account's request: payable, the copy named, and kept as a copy of it",
+      r8.kind === "go" && r8.standing.kind === "new" && copiesOf(r8).join() === PAYER_COPY && kept() === JSON.stringify([[PAYER_COPY, PAYER]]),
+      `${said(r8)} ${kept()}`,
+    );
+    const c8 = await sendScreen(PAYER_COPY, whileOpen);
+    const a8 = await askScreen(PAYER_COPY, whileOpen);
+    ok(
+      "   ...so the copy asked for again is refused on /send and /r, though the real account was never paid, and never 'the same account this phone paid before'",
+      c8.kind === "stop" && c8.standing.kind === "copied" && a8.kind === "stop" && refusalWords(c8.standing, first).lines[0] === copy.lookalike.copiedWhy(copy.lookalike.ofPaid("Ayse"), copy.lookalike.like(copy.lookalike.ofHeld, true)),
+      `${said(c8)} ${said(a8)}`,
+    );
+    const rows8 = await peopleScreen(whileOpen);
+    ok(
+      "   ...its row on /contacts has no Pay again, says it may be a copy, and offers no Check again",
+      !rows8.get(PAYER_COPY)!.payAgain && !rows8.get(PAYER_COPY)!.retry && rows8.get(PAYER_COPY)!.flag === copy.lookalike.listedCopied(copy.lookalike.like(copy.lookalike.ofHeld, true)),
+      JSON.stringify([...rows8]),
+    );
+    const s8 = await sendOutScreen(PAYER_COPY, whileOpen);
+    ok("   ...and /send-out refuses it too, with where the real address comes from", s8.refusal === `${copy.lookalike.copiedWhy(copy.lookalike.ofPaid("Ayse"), copy.lookalike.like(copy.lookalike.ofHeld, true))} ${copy.lookalike.copyAgain}`, s8.refusal ?? "");
+    const again8 = await sendScreen(PAYER, whileOpen);
+    ok("   ...the real account asked for again is still payable as new, with the copy named", again8.kind === "go" && again8.standing.kind === "new" && copiesOf(again8).join() === PAYER_COPY, said(again8));
+    // The payment to the copy came back: it is on no record any more, and is held back all the same.
+    store.set(netKey("lumenia.sent"), JSON.stringify({ p0: { amount: "5.00", at: "2026-12-01T10:00:00.000Z", toName: "Ayse", toAddress: PAYER_COPY, tookBackUsd: "5.00" } }));
+    const back8 = await sendScreen(PAYER_COPY, whileOpen);
+    ok(
+      "   ...a payment to the copy taken back leaves it on no record, and it is refused all the same, without being called an account this phone paid",
+      back8.kind === "stop" && back8.standing.kind === "copied" && refusalWords(back8.standing, first).lines[0] === copy.lookalike.copiedHeldWhy(copy.lookalike.like(copy.lookalike.ofHeld, true)),
+      said(back8),
+    );
+
+    // 9. A PAIR THIS PHONE COULD NOT ORDER, WITH THE PAYMENT TO THE ONE ON RECORD TAKEN BACK (the third finding).
+    store.clear();
+    paidHere([PAYER, "Ayse"]);
+    const tie9 = ledgerOf(new Map([[PAYER, openedIn(9)], [PAYER_COPY, openedIn(9)]]));
+    await askScreen(PAYER_COPY, tie9);
+    store.set(netKey("lumenia.sent"), JSON.stringify({ p0: { amount: "5.00", at: "2026-12-01T10:00:00.000Z", toName: "Ayse", toAddress: PAYER, tookBackUsd: "5.00" } }));
+    const r9 = await sendScreen(PAYER, tie9);
+    const c9 = await sendScreen(PAYER_COPY, tie9);
+    ok(
+      "9. a pair kept while one of the two was on record, then on no record: both are refused all the same, for good",
+      r9.kind === "stop" && r9.standing.kind === "disputed" && c9.kind === "stop" && c9.standing.kind === "disputed" && !asksAgain(c9.standing),
+      `${said(r9)} ${said(c9)}`,
+    );
     store.clear();
   }
 
@@ -1260,16 +1348,15 @@ async function main() {
       "  ...but its review says the saved address may be a copy, and the saved address is not offered again",
       realAfterCopy.refusal === null &&
         realAfterCopy.warning ===
-          `Careful: the address this phone sent money out to before (${shortAddress(PAYER_COPY)}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.` &&
-        realAfterCopy.savedIsCopy,
+          `Careful: the address this phone sent money out to before (${shortAddress(PAYER_COPY)}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.`,
       JSON.stringify(realAfterCopy),
     );
     const paidCopy = destinationCheck(standingOf(PAYER, [home, paid(PAYER_COPY, "Ayse")], OPENED), shortAddress);
-    ok("  ...a copy this phone paid is named by the name it was paid under, and the saved address stays offered", paidCopy.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofPaid("Ayse"), shortAddress(PAYER_COPY)) && !paidCopy.savedIsCopy);
+    ok("  ...a copy this phone paid is named by the name it was paid under", paidCopy.warning === copy.lookalike.copyOnRecord(copy.lookalike.ofPaid("Ayse"), shortAddress(PAYER_COPY)));
     const refusedHere = destinationCheck(standingOf(PAYER_COPY, [home, saved(PAYER)], OPENED), shortAddress);
-    ok("  ...a refused address carries no warning, and makes nothing a copy", refusedHere.refusal !== null && refusedHere.warning === null && !refusedHere.savedIsCopy);
+    ok("  ...a refused address carries no warning, and names no copy", refusedHere.refusal !== null && refusedHere.warning === null && foundCopies(PAYER_COPY, [home, saved(PAYER)], OPENED).length === 0);
     const plainCheck = destinationCheck(standingOf(SPONSOR, [home, saved(PAYER)]), shortAddress);
-    ok("  ...and an address that resembles nothing goes on, with nothing to say", plainCheck.refusal === null && plainCheck.warning === null && !plainCheck.savedIsCopy);
+    ok("  ...and an address that resembles nothing goes on, with nothing to say", plainCheck.refusal === null && plainCheck.warning === null);
 
     const pair = [
       { address: PAYER_COPY, name: "Ayse" },
@@ -1351,10 +1438,10 @@ async function main() {
 
   ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
   ok(
-    "/send reads what this phone knows from its own records once the wallet answers, asks the ledger about the account in the request (always), and keeps a pair it cannot order",
+    "/send reads what this phone knows from its own records once the wallet answers, asks the ledger about the account in the request (always), and keeps what that decides for good",
     has(send, `useEffect(() => { if (status !== "ready") return; setKnown(knownAddresses(accounts)); }, [status, accounts]);`) &&
-      has(send, `const to = request?.to; if (!to || !known) return; const needed = directAgesNeeded(to, known);`) &&
-      has(send, `let alive = true; void readAges(needed, readOpening).then((read) => { if (!alive) return; keepUndecided([to], known, read); setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
+      has(send, `const to = request?.to; if (!to || !known) return; let alive = true;`) &&
+      has(send, `void readAndKeep([to], directAgesNeeded(to, known), known).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
   );
   ok(
     "/send draws the refusal in place of the form when the direct gate stops, and its notes only for a gate that lets the payment go",
@@ -1367,11 +1454,11 @@ async function main() {
     has(send, `loading={busy || (paying && (balance === null || gate?.kind === "wait" || gate?.kind === "link"))}`),
   );
   ok(
-    "/send asks again at the moment of paying, keeps a pair it cannot order, turns an account that is not open into a money link, and a refusal becomes the screen's state, before anything is signed",
+    "/send asks again at the moment of paying, keeps what that decides for good, turns an account that is not open into a money link, and a refusal becomes the screen's state, before anything is signed",
     has(send, `const directTo = request?.to;`) &&
       has(
         send,
-        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAges(directAgesNeeded(directTo, fresh), readOpening)); keepUndecided([directTo], fresh, freshAges); const now = directGate(directTo, fresh, freshAges); if (now.kind === "link") { dropRequestFromAddress(); setNotOpenName(request!.name); setRequest(null); return; } if (now.kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
+        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAndKeep([directTo], directAgesNeeded(directTo, fresh), fresh)); const now = directGate(directTo, fresh, freshAges); if (now.kind === "link") { dropRequestFromAddress(); setNotOpenName(request!.name); setRequest(null); return; } if (now.kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
       ) &&
       order(send, "async function sendOnce() {", "const directTo = request?.to;", "if (directTo) {", "signer = await getSigner();", "await payToAddress(", "to: directTo,"),
   );
@@ -1383,10 +1470,10 @@ async function main() {
   );
   ok("  ...never as a one-line error under a live button", !send.includes("setError(copy.lookalike"));
   ok(
-    "/r reads what this phone knows once the wallet answers, asks the ledger about the account in the link, and keeps a pair it cannot order",
+    "/r reads what this phone knows once the wallet answers, asks the ledger about the account in the link, and keeps what that decides for good",
     has(ask, `const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);`) &&
       has(ask, `const to = ask?.to; useEffect(() => { if (!to || !known) return; const needed = agesNeeded(to, known);`) &&
-      has(ask, `void readAges(needed, readOpening).then((read) => { if (!alive) return; keepUndecided([to], known, read); setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [to, known, agesAsked]);`),
+      has(ask, `void readAndKeep([to], needed, known).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [to, known, agesAsked]);`),
   );
   ok(
     "/r refuses before its pay button, and holds the button while the gate waits",
@@ -1415,10 +1502,10 @@ async function main() {
     has(send, `{request?.to && gate?.kind === "wait" && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking"> {copy.lookalike.checkingAccount}`),
   );
   ok(
-    "/contacts reads what this phone knows, asks the ledger about every row that resembles another, and keeps every pair it cannot order",
+    "/contacts reads what this phone knows, asks the ledger about every row that resembles another, and keeps what that decides for good",
     has(list, `const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);`) &&
       has(list, `if (!known) return; const needed = peopleAgesNeeded(contacts, known);`) &&
-      has(list, `void readAges(needed, readOpening).then((read) => { if (!alive) return; keepUndecided(contacts.map((c) => c.address), known, read); setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
+      has(list, `void readAndKeep(contacts.map((c) => c.address), needed, known).then((read) => { if (!alive) return; setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [contacts, known, agesAsked]);`),
   );
   ok(
     "/contacts offers Pay again only on a row peopleRows lets go, each row by its own decision, and Check again where asking can help",
@@ -1428,18 +1515,16 @@ async function main() {
       has(list, `{row.retry && ( <button type="button" onClick={() => { setRetrying(true); setAgesAsked((n) => n + 1); }}`),
   );
   ok(
-    "/send-out asks at the review and again at the send, through destinationCheck, keeps a pair it cannot order, and a refusal stops each",
-    has(out, `const known = knownAddresses(accounts); const ages = await readAges(agesNeeded(address, known), readOpening); keepUndecided([address], known, ages); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
-      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning); if (checked.savedIsCopy) markSavedAsCopy(destination.address);`) &&
+    "/send-out asks at the review and again at the send, through destinationCheck, keeps what that decides for good, and a refusal stops each",
+    has(out, `const known = knownAddresses(accounts); const ages = await readAndKeep([address], agesNeeded(address, known), known); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
+      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning);`) &&
       has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { sending.current = false; setBusy(false); setStep("form"); return setError(checked.refusal); }`) &&
       order(out, "async function review() {", "await againstKnown(destination.address)", "await checkDestination(") &&
       order(out, "async function confirm() {", "const held = heldPayment();", "sending.current = true;", "await againstKnown(destination.address)", "signer = await getSigner();", "await sendOut("),
   );
   ok(
-    "/send-out names a copy on record on its review, marks a saved copy with the address it copies, and never offers a saved address held back",
+    "/send-out names a copy on record on its review, and never offers a saved address held back",
     has(out, `{copyWarning && ( <p className="text-sm text-danger" data-testid="sendout-copy"> {copyWarning}`) &&
-      has(out, `function markSavedAsCopy(original: string) { setSaved((s) => (s ? { ...s, copy: true, copyOf: original } : s));`) &&
-      has(out, `if (kept) localStorage.setItem(SAVED_KEY(), JSON.stringify({ ...(JSON.parse(kept) as SavedDestination), copy: true, copyOf: original }));`) &&
       has(out, `const heldBack = savedHeldBack(saved);`) &&
       has(out, `{heldBack && ( <p className="mt-2 text-sm text-danger" data-testid="sendout-saved-copy"> {heldBack === "copy" ? copy.lookalike.savedCopy : copy.lookalike.savedDisputed}`) &&
       has(out, `{!heldBack && ( <button onClick={useSaved}`) &&
@@ -1451,10 +1536,14 @@ async function main() {
   );
   const memory = readFileSync(join(app, "..", "..", "lib", "lookalike-memory.ts"), "utf8");
   ok(
-    "the ledger is read through lib/lookalike-memory.ts readOpening, which keeps each first opening and reads through lib/on-demand.ts",
-    memory.includes('import { loadAccountOpening } from "./on-demand";') && has(memory, "export const readOpening: AgeReader = keepingOpenings(loadAccountOpening);"),
+    "the ledger is read through lib/lookalike-memory.ts readAndKeep, which keeps each opening, each copy and each pair, and reads through lib/on-demand.ts",
+    memory.includes('import { loadAccountOpening } from "./on-demand";') &&
+      has(memory, `export async function readAndKeep(asked: readonly string[], needed: readonly string[], known: readonly KnownAddress[], read: AgeReader = loadAccountOpening): Promise<Map<string, Opening | null>> { const ages = await readAges(needed, keepingOpenings(read)); keepUndecided(asked, known, ages); keepCopies(asked, known, ages); return ages; }`),
   );
-  ok("every screen reads it that way, never by importing lib/horizon.ts", [send, ask, out, list].every((s) => s.includes('readOpening } from "') && s.includes('lib/lookalike-memory";') && !s.includes("loadAccountOpening") && !/from "[./]+lib\/horizon"/.test(s)));
+  ok(
+    "every screen reads it that way, never by importing lib/horizon.ts or by reading an opening of its own",
+    [send, ask, out, list].every((s) => s.includes('import { readAndKeep } from "') && s.includes('lib/lookalike-memory";') && !s.includes("readAges(") && !s.includes("loadAccountOpening") && !/from "[./]+lib\/horizon"/.test(s)),
+  );
   ok("/send-out keeps the first use of the address when it saves it again", out.includes("firstAt: firstUseOf(readSavedDestination(), destination.address, now),"));
   ok("names on /send and /r are drawn isolated", send.includes("<NameIn words={copy.pay.payCta}") && send.includes("<bdi>{request.name}</bdi>") && ask.includes("<NameIn words={copy.pay.asksFor}"));
 

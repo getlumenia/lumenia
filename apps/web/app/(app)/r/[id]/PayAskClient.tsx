@@ -22,8 +22,8 @@ import { sendEvent } from "../../../../lib/events";
 import { formatUsd } from "../../../../lib/money";
 import { copy } from "../../../../lib/copy";
 import { knownAddresses } from "../../../../lib/contacts";
-import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, readAges, type Ages } from "../../../../lib/lookalike";
-import { keepUndecided, readOpening } from "../../../../lib/lookalike-memory";
+import { agesNeeded, mergeAges, NO_AGES, payByLinkHref, payGate, type Ages } from "../../../../lib/lookalike";
+import { readAndKeep } from "../../../../lib/lookalike-memory";
 import { NameIn, PersonChip } from "../../../../components/brand/PersonChip";
 import { LookalikeStop } from "../../../../components/brand/LookalikeStop";
 import { PrimaryButton } from "../../../../components/brand/PrimaryButton";
@@ -50,8 +50,8 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   /* WHAT THIS PHONE KNOWS (lib/contacts.ts), read once the wallet has answered, and only when the
      account in the link resembles one of those, when each was opened, from the ledger and this
      phone's memory of it (lib/lookalike-memory.ts). Never from the link itself. A pair the ledger
-     cannot order is kept, and neither of the two is paid directly from then on. Above the early
-     returns, like every hook. */
+     cannot order is kept, and neither of the two is paid directly from then on; so is a copy on
+     record. Above the early returns, like every hook. */
   const known = useMemo(() => (status === "ready" && account ? knownAddresses(accounts) : null), [status, account, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
@@ -63,9 +63,8 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
     const needed = agesNeeded(to, known);
     if (needed.length === 0) return;
     let alive = true;
-    void readAges(needed, readOpening).then((read) => {
+    void readAndKeep([to], needed, known).then((read) => {
       if (!alive) return;
-      keepUndecided([to], known, read);
       setAges((had) => mergeAges(had, read));
       setRetrying(false);
     });
@@ -93,12 +92,12 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   }
 
   const ownRequest = !!account && !!ask.to && ask.to === account.address;
-  /* A copy of an account this phone knows, one that resembles it when the ledger cannot say which
-     was opened first, and an account on record this phone once could not order against a lookalike,
-     are refused here, before the pay button, and again on /send, which also pays no account that is
-     not open (lib/lookalike.ts payGate, directGate). The way forward is the amount paid with a money
-     link, which needs no account address, and which answers no request: the refused request is most
-     often a forged one, and its writer must not be the one the link goes "back" to
+  /* A copy of an account this phone knows, one that resembles it when the ledger cannot say which was
+     opened first, and an account this phone found before to be a copy or could not order against a
+     lookalike, are refused here, before the pay button, and again on /send, which also pays no account
+     that is not open (lib/lookalike.ts payGate, directGate). The way forward is the amount paid with a
+     money link, which needs no account address, and which answers no request: the refused request is
+     most often a forged one, and its writer must not be the one the link goes "back" to
      (lib/lookalike.ts payByLinkHref). */
   const gate = ask.to && !ownRequest ? payGate(ask.to, known, ages) : null;
   const byLink = payByLinkHref(ask.amount);

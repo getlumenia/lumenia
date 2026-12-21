@@ -1,8 +1,8 @@
 import { netKey } from "./scoped-store";
 import { clampAskName } from "./request";
 import { baseAccountOf } from "./strkey";
-import { disputedWith, keptDisputes } from "./lookalike-memory";
-import type { KnownAddress } from "./lookalike";
+import { copiedFrom, disputedWith, keptCopies, keptDisputes } from "./lookalike-memory";
+import { baseOf, type KnownAddress } from "./lookalike";
 import type { AccountKind } from "./keystore";
 /**
  * Contacts — derived entirely from YOUR OWN local history, never a server address book. When you
@@ -86,13 +86,6 @@ export interface SavedSlice {
   at?: string;
   /** The first one (ISO). Absent on a record written before 2026-12-20. */
   firstAt?: string;
-  /**
-   * A check found this address to be the newer of two that look alike: a copy of `copyOf`, the address
-   * entered on /send-out after it (lib/lookalike.ts destinationCheck). It is known nowhere from then on,
-   * and `copyOf` is counted in its place. A cash-out that the ledger accepts writes a record without them.
-   */
-  copy?: boolean;
-  copyOf?: string;
 }
 
 /** The saved cash-out address, or null when there is none or storage is blocked. */
@@ -112,7 +105,7 @@ export function readSavedDestination(): SavedSlice | null {
  */
 export function savedHeldBack(saved: SavedSlice | null): "copy" | "disputed" | null {
   if (!saved?.address) return null;
-  if (saved.copy === true) return "copy";
+  if (copiedFrom(saved.address).length > 0) return "copy";
   return disputedWith(saved.address).length > 0 ? "disputed" : null;
 }
 
@@ -130,39 +123,53 @@ export function firstUseOf(previous: SavedSlice | null, address: string, now: st
 
 /**
  * The saved cash-out address as lib/lookalike.ts counts it: the address itself; or, once a check found
- * it to be a copy, the address it copies in its place (never sent to, so said as entered, not as sent
- * to: KnownAddress.insteadOf); or nothing, for a copy whose original was not kept.
+ * it to be a copy, each older address it copies in its place (never sent to, so said as entered, not as
+ * sent to: KnownAddress.insteadOf). The copy itself is then held back (knownAddresses).
  */
-function savedKnown(saved: SavedSlice | null): KnownAddress[] {
+function savedKnown(saved: SavedSlice | null, originals: (address: string) => string[]): KnownAddress[] {
   if (!saved?.address) return [];
-  if (saved.copy !== true) return [{ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at }];
-  return typeof saved.copyOf === "string" && saved.copyOf ? [{ address: saved.copyOf, kind: "saved", insteadOf: saved.address }] : [];
+  const copied = originals(saved.address);
+  if (copied.length > 0) return copied.map((address): KnownAddress => ({ address, kind: "saved", insteadOf: saved.address }));
+  return [{ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at }];
 }
 
 /**
- * Every account this device has a reason to trust, for lib/lookalike.ts: its own accounts, the ones
- * it paid before, and the address it last sent money out to. Read at the moment of asking, never
- * kept, so a payment made a second ago is in it.
+ * Every account this device has a reason to trust, for lib/lookalike.ts, and every one it holds back:
+ * its own accounts, the ones it paid before, the address it last sent money out to, and the accounts it
+ * found to be a copy or could not order against a lookalike. Read at the moment of asking, never kept,
+ * so a payment made a second ago is in it.
  *
  * OWN MEANS KIND "user" (lib/keystore.ts): an account somebody created or restored here on purpose.
  * A "throwaway" is the per-link account a claim produced, and whoever made the link holds its key
  * too, so it is neither own nor known: one practice link would otherwise make any account "yours",
  * and every real account that resembles it a copy.
  *
- * A SAVED ADDRESS FOUND TO BE A COPY is known nowhere, and the address it copies counts in its place,
- * so the copy is compared with it and refused (savedKnown). AN ACCOUNT ON RECORD THIS PHONE ONCE COULD
- * NOT ORDER against a lookalike carries the pair (KnownAddress.disputedWith, lib/lookalike-memory.ts):
- * it is no longer vouched for, and neither is the lookalike. Own accounts are never in doubt.
+ * AN ACCOUNT FOUND TO BE A COPY, or one of a pair this phone could not order (lib/lookalike-memory.ts),
+ * carries that (KnownAddress.copyOf, disputedWith) wherever it is on record, and is held back even when
+ * it is on no record any more: a payment to it taken back, the saved cash-out address forgotten. The older
+ * account it copies counts in its place (KnownAddress.insteadOf), so another copy of that one is compared
+ * with it and refused, without being called an account this phone paid: it was only asked for, or entered
+ * on /send-out. Own accounts are never in doubt.
  */
 export function knownAddresses(accounts: readonly { address: string; kind: AccountKind }[]): KnownAddress[] {
   const pairs = keptDisputes();
+  const copies = keptCopies();
   const marked = (k: KnownAddress): KnownAddress => {
+    const [of] = copiedFrom(k.address, copies);
     const others = disputedWith(k.address, pairs);
-    return others.length > 0 ? { ...k, disputedWith: others } : k;
+    return { ...k, ...(of ? { copyOf: of } : {}), ...(others.length > 0 ? { disputedWith: others } : {}) };
   };
-  return [
-    ...accounts.filter((a) => a.kind === "user").map((a): KnownAddress => ({ address: a.address, kind: "own" })),
-    ...loadContacts().map((c): KnownAddress => marked({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
-    ...savedKnown(readSavedDestination()).map(marked),
-  ];
+  const own = accounts.filter((a) => a.kind === "user").map((a): KnownAddress => ({ address: a.address, kind: "own" }));
+  const paid = loadContacts().map((c): KnownAddress => marked({ address: c.address, kind: "paid", name: c.name, since: c.firstAt }));
+  const saved = savedKnown(readSavedDestination(), (address) => copiedFrom(address, copies)).map(marked);
+  const all = [...own, ...paid, ...saved];
+  const listed = new Set(all.map((k) => baseOf(k.address)));
+  const add = (k: KnownAddress) => {
+    if (listed.has(k.address)) return; // on record already, or listed once for another copy
+    listed.add(k.address);
+    all.push(marked(k));
+  };
+  for (const k of paid) for (const address of copiedFrom(k.address, copies)) add({ address, kind: "paid", insteadOf: k.address });
+  for (const address of [...copies.map(([copy]) => copy), ...pairs.flat()]) add({ address, kind: "held" });
+  return all;
 }

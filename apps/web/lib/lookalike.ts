@@ -28,13 +28,16 @@
  *     ("lookalike");
  *   - it was opened first: the one on record is the copy (an own account never is), the account
  *     asked about is what it would have been without it, and the standing names the copy so the
- *     screens can warn about it;
+ *     screens can warn about it. The screens keep the copy on this phone (foundCopies), and it is
+ *     refused from then on ("copied"), though the older account may never be paid;
  *   - the ledger cannot order them (both were opened in the same ledger, or nothing dates the one on
  *     record): nothing is paid, now or later. The screens keep the pair on this phone
  *     (undecidedPairs), and from then on neither of the two is paid directly: the one asked about is
  *     refused ("unsure", for good), and so is the one on record ("disputed"), which is no longer "the
  *     same account this phone paid before". An opening that could not be read: nothing is paid yet
  *     ("unsure", until a read works), and nothing is kept. Never trust on an unknown.
+ * What is kept holds whether or not either account is on record: a payment to it taken back, or a
+ * saved cash-out address forgotten, does not bring it back.
  *
  * HOW EACH IS DATED. The account asked about is whatever its maker made of it, so only what its maker
  * cannot move counts: the ledger its current sequence number carries, which starts at its opening and
@@ -66,8 +69,10 @@
  *
  * WHAT IS KNOWN (lib/contacts.ts knownAddresses): the device's own accounts of kind "user" (an
  * account a claim link produced is held by whoever made the link, so it is never own), the accounts
- * it paid (a payment whose money came back paid nobody), and the address it last sent money out to,
- * or, once that one was found to be a copy, the address it copies in its place.
+ * it paid (a payment whose money came back paid nobody), and the address it last sent money out to.
+ * One of these found to be a copy is known no more; the older account it copies counts in its place,
+ * so another copy of that one is caught too, and it is never said to have been paid. An account held
+ * back (a copy, or one of a pair) is refused on record or not.
  *
  * AN ACCOUNT IS ITS KEY. A muxed address (M...) is an account with a reference tag written into it,
  * so addresses are compared by the account they pay (lib/strkey.ts baseAccountOf): two tags on one
@@ -79,18 +84,22 @@
  *
  * Pure: no window, no storage, no network. The callers bring what the device knows and a reader of
  * the ledger's openings. The screens' decisions are here too (payGate, directGate, directPayLines,
- * refusalWords, destinationRefusal, destinationCheck, peopleRows, undecidedPairs), so
+ * refusalWords, destinationRefusal, destinationCheck, peopleRows, undecidedPairs, foundCopies), so
  * lib/lookalike.selftest.ts tests what the screens do, not what their source text looks like.
  */
 import { copy } from "./copy";
 import { baseAccountOf } from "./strkey";
 
-/** An account this device has a reason to trust. */
+/** An account this device has a reason to trust, or one it holds back for good. */
 export interface KnownAddress {
   /** As kept: a G... address, or for the cash-out address possibly a muxed M... one. */
   address: string;
-  /** Its own account (kind "user"), one it paid before, or the address it last cashed out to. */
-  kind: "own" | "paid" | "saved";
+  /**
+   * Its own account (kind "user"), one it paid before, or the address it last cashed out to. "held": an
+   * account on none of its records that it holds back, found to be a copy (`copyOf`) or one of a pair the
+   * ledger could not order (`disputedWith`); it is refused, never vouched for, and nothing is compared with it.
+   */
+  kind: "own" | "paid" | "saved" | "held";
   /** The name it was paid under, for "paid". */
   name?: string;
   /**
@@ -99,8 +108,10 @@ export interface KnownAddress {
    */
   since?: string;
   /**
-   * For "saved": this phone never sent money out to it. It is the address the saved one was found to
-   * copy (/send-out), counted in its place, and `insteadOf` is that copy, which is not known any more.
+   * For "saved" and "paid": this phone never sent money to it. It is the older account that one was found
+   * to be a copy of, counted in its place, and `insteadOf` is that copy, which is not known any more. A
+   * "saved" one was entered on /send-out, and is said so; a "paid" one was only asked for, and is new to a
+   * payment all the same.
    */
   insteadOf?: string;
   /**
@@ -108,6 +119,11 @@ export interface KnownAddress {
    * (lib/lookalike-memory.ts, undecidedPairs). It is no longer vouched for, and neither are they.
    */
   disputedWith?: readonly string[];
+  /**
+   * The account this phone once found it to be a copy of: opened before it, and alike
+   * (lib/lookalike-memory.ts, foundCopies). It is refused wherever it is asked for.
+   */
+  copyOf?: string;
 }
 
 /**
@@ -166,10 +182,15 @@ export type Standing =
    */
   | { kind: "unsure"; known: KnownAddress; lasting: boolean; plain: boolean }
   /**
-   * The very account on record (`known`), once set against a lookalike the ledger could not order
-   * (KnownAddress.disputedWith). No longer vouched for, and asking again cannot change that.
+   * The very account on record, or held back (`known`), once set against a lookalike the ledger could not
+   * order (KnownAddress.disputedWith). No longer vouched for, and asking again cannot change that.
    */
-  | { kind: "disputed"; known: KnownAddress };
+  | { kind: "disputed"; known: KnownAddress }
+  /**
+   * The very account on record, or held back (`known`), found before to be a copy of an older account
+   * (KnownAddress.copyOf). `plain`: as above, against that older account. Asking again cannot change it.
+   */
+  | { kind: "copied"; known: KnownAddress; plain: boolean };
 
 /**
  * /send's own account check (directGate): nothing on record resembles the account, and the ledger could
@@ -180,9 +201,9 @@ export interface Unchecked {
 }
 
 /** A decision nothing may be paid under. */
-export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" | "disputed" }> | Unchecked;
+export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" | "disputed" | "copied" }> | Unchecked;
 /** A standing a payment may go ahead under. */
-export type Cleared = Exclude<Standing, { kind: "lookalike" | "unsure" | "disputed" }>;
+export type Cleared = Exclude<Standing, { kind: "lookalike" | "unsure" | "disputed" | "copied" }>;
 
 /**
  * The line, in bits. Two unrelated accounts cross it about once in 500,000 pairs (2^-19: the last
@@ -229,17 +250,18 @@ export function baseOf(address: string): string {
 
 /**
  * The accounts on record that `address` resembles: another account (by its key) whose ends match
- * its own. Only these make the ledger worth asking.
+ * its own. Only these make the ledger worth asking. An account held back is on no record: it is
+ * refused when it is asked for, and it makes nothing else a copy.
  */
 export function resemblingKnown(address: string, known: readonly KnownAddress[]): KnownAddress[] {
   const base = baseOf(address);
   return known.filter((k) => {
     const other = baseOf(k.address);
-    return other !== base && resembles(base, other);
+    return k.kind !== "held" && other !== base && resembles(base, other);
   });
 }
 
-/** The record of this very account, by its key: own first, then paid, then saved, as knownAddresses lists them. */
+/** The record of this very account, by its key: own first, then paid, saved, and held back, as knownAddresses lists them. */
 function recordOf(address: string, known: readonly KnownAddress[]): KnownAddress | undefined {
   const base = baseOf(address);
   return known.find((k) => k.kind === "own" && baseOf(k.address) === base) ?? known.find((k) => baseOf(k.address) === base);
@@ -333,10 +355,16 @@ function orderOf(mine: Opening | null | undefined, theirs: Opening | null | unde
   return "older";
 }
 
-/** Every account on record that `address` resembles, the closest first, with how it stands against each. */
+/**
+ * Every account on record that `address` resembles, the closest first, with how it stands against each.
+ * A paid copy is not set against the older account counted in its place (KnownAddress.insteadOf): it was
+ * found to be its copy before, and the words say that instead.
+ */
 function againstEach(address: string, known: readonly KnownAddress[], ages: Ages) {
   const base = baseOf(address);
+  const itsOwnPlace = (k: KnownAddress) => k.kind === "paid" && k.insteadOf !== undefined && baseOf(k.insteadOf) === base;
   return resemblingKnown(address, known)
+    .filter((k) => !itsOwnPlace(k))
     .map((k) => ({ k, ...sharedEnds(base, baseOf(k.address)) }))
     .map((o) => ({ ...o, bits: coincidenceBits(o.lead, o.tail), order: orderOf(ages.get(base), ages.get(baseOf(o.k.address))) }))
     .sort((x, y) => y.bits - x.bits);
@@ -359,9 +387,14 @@ export function standingOf(address: string, known: readonly KnownAddress[], ages
   if (newer) return { kind: "lookalike", known: newer.k, lead: newer.lead, tail: newer.tail, plain: plain(newer) };
   // Nothing on the ledger orders the two, and nothing will, or this phone already kept the two as a pair it could
   // not order: refused, and the words do not promise a later answer.
-  const unclear = others.find((o) => o.order === "unclear" || (o.k.disputedWith?.includes(base) ?? false));
+  const unclear = others.find((o) => o.order === "unclear" || (record?.disputedWith?.includes(baseOf(o.k.address)) ?? false));
   if (unclear) return { kind: "unsure", known: unclear.k, lasting: true, plain: plain(unclear) };
-  // The account on record itself, once set against a lookalike the ledger could not order: no longer vouched for.
+  // Found to be a copy before, on record or not, and whether or not the account it copies is on record: refused.
+  if (record?.copyOf) {
+    const { lead, tail } = sharedEnds(base, baseOf(record.copyOf));
+    return { kind: "copied", known: record, plain: address === base && lead >= 3 && tail >= 2 };
+  }
+  // Once set against a lookalike the ledger could not order, on record or not: no longer vouched for.
   if (record?.disputedWith?.length) return { kind: "disputed", known: record };
   // An opening that could not be read: refused until a read works.
   const unread = others.find((o) => o.order === "unread");
@@ -375,11 +408,15 @@ export function standingOf(address: string, known: readonly KnownAddress[], ages
     seen.add(other);
     copies.push(k);
   }
-  return record ? { kind: "known", known: record, copies } : { kind: "new", copies };
+  // Held back, or only counted in a paid copy's place: never vouched for as paid before.
+  const vouched = record && record.kind !== "held" && !(record.kind === "paid" && record.insteadOf);
+  return vouched ? { kind: "known", known: record, copies } : { kind: "new", copies };
 }
 
 /** Two accounts this phone could not order on the ledger: the one asked about, then the one on record (G... addresses). */
 export type Pair = readonly [asked: string, onRecord: string];
+/** An account found to be a copy, then the older account it copies (G... addresses). */
+export type FoundCopy = readonly [copy: string, of: string];
 
 /**
  * The pairs a decision leaves undecided for good: the account asked about and each account on record
@@ -394,6 +431,19 @@ export function undecidedPairs(address: string, known: readonly KnownAddress[], 
   return againstEach(address, known, ages)
     .filter((o) => o.k.kind !== "own" && o.order === "unclear")
     .map((o): Pair => [base, baseOf(o.k.address)]);
+}
+
+/**
+ * The copies a decision names: each account on record that the account asked about resembles and was
+ * opened before (Standing `copies`). The screens keep them on this phone (lib/lookalike-memory.ts
+ * keepCopies), so that a copy named once is refused from then on, though the account it copies was
+ * never paid. A refusal names none.
+ */
+export function foundCopies(address: string, known: readonly KnownAddress[], ages: Ages): FoundCopy[] {
+  const standing = standingOf(address, known, ages);
+  if (standing.kind !== "new" && standing.kind !== "known") return [];
+  const of = baseOf(address);
+  return standing.copies.map((k): FoundCopy => [baseOf(k.address), of]);
 }
 
 /* ------------------------------------------- names ------------------------------------------- */
@@ -469,7 +519,12 @@ export function payGate(to: string, known: readonly KnownAddress[] | null, ages:
   if (!known) return { kind: "wait" };
   if (agesNeeded(to, known).some((a) => !ages.has(a))) return { kind: "wait" };
   const standing = standingOf(to, known, ages);
-  return standing.kind === "lookalike" || standing.kind === "unsure" || standing.kind === "disputed" ? { kind: "stop", standing } : { kind: "go", standing };
+  return isRefusal(standing) ? { kind: "stop", standing } : { kind: "go", standing };
+}
+
+/** Nothing may be paid under this standing. */
+function isRefusal(standing: Standing): standing is Exclude<Refusal, Unchecked> {
+  return standing.kind === "lookalike" || standing.kind === "unsure" || standing.kind === "disputed" || standing.kind === "copied";
 }
 
 export type DirectGate =
@@ -503,8 +558,9 @@ export function asksAgain(standing: Refusal): boolean {
 /** Of which account on record a standing speaks, in the words of lib/copy.ts. */
 export function ofKnown(known: KnownAddress, firstName: (name: string) => string): string {
   if (known.kind === "own") return copy.lookalike.ofOwn;
+  if (known.kind === "held") return copy.lookalike.ofHeld;
   if (known.kind === "saved") return known.insteadOf ? copy.lookalike.ofEntered : copy.lookalike.ofSaved;
-  return copy.lookalike.ofPaid(firstName(known.name ?? ""));
+  return known.insteadOf ? copy.lookalike.ofOriginal : copy.lookalike.ofPaid(firstName(known.name ?? ""));
 }
 
 /** How a refused account resembles the one on record, in words true of what the person sees (lib/copy.ts like). */
@@ -515,7 +571,12 @@ function likeKnown(standing: Extract<Refusal, { kind: "lookalike" | "unsure" }>,
 /** What a refusal says is wrong and why, without its way forward. */
 function refusalReason(standing: Refusal, firstName: (name: string) => string): { title: string; lines: string[] } {
   if (standing.kind === "unchecked") return { title: copy.lookalike.unsureTitle, lines: [copy.lookalike.unsure] };
-  if (standing.kind === "disputed") return { title: copy.lookalike.disputedTitle, lines: [copy.lookalike.disputedWhy(ofKnown(standing.known, firstName))] };
+  const held = "known" in standing && standing.known.kind === "held";
+  if (standing.kind === "disputed") return { title: copy.lookalike.disputedTitle, lines: [held ? copy.lookalike.disputedHeldWhy : copy.lookalike.disputedWhy(ofKnown(standing.known, firstName))] };
+  if (standing.kind === "copied") {
+    const like = copy.lookalike.like(copy.lookalike.ofHeld, standing.plain);
+    return { title: copy.lookalike.copiedTitle, lines: [held ? copy.lookalike.copiedHeldWhy(like) : copy.lookalike.copiedWhy(ofKnown(standing.known, firstName), like)] };
+  }
   const like = likeKnown(standing, firstName);
   if (standing.kind === "lookalike") return { title: copy.lookalike.title, lines: [copy.lookalike.body(like, standing.plain)] };
   if (standing.lasting) return { title: copy.lookalike.lastingTitle, lines: [copy.lookalike.lastingWhy(like)] };
@@ -559,7 +620,7 @@ export function withoutRequest(search: string): string {
 export function destinationRefusal(standing: Standing): string | null {
   const asKept = (name: string) => name;
   if (standing.kind === "own") return copy.lookalike.ownAccount;
-  if (standing.kind !== "lookalike" && standing.kind !== "unsure" && standing.kind !== "disputed") return null;
+  if (!isRefusal(standing)) return null;
   const { lines } = refusalReason(standing, asKept);
   // Asking again is the way forward only while an opening could not be read; otherwise the exchange's own page is.
   if (!asksAgain(standing)) lines.push(copy.lookalike.copyAgain);
@@ -570,19 +631,14 @@ export function destinationRefusal(standing: Standing): string | null {
  * What /send-out does with the address it is about to pay, from its standing: refuse it
  * (destinationRefusal), or let it go on to the ledger's checks, with a warning on the review when this
  * phone has a copy of that account on record (an earlier payment or cash-out went to an account made
- * to look like it, opened after it). `savedIsCopy`: that copy is the saved cash-out address, which the
- * screen then marks, with the address it copies (lib/contacts.ts knownAddresses counts that one in its
- * place), and stops offering ("Use this again" would otherwise fill it in).
+ * to look like it, opened after it). The copy is kept (foundCopies), so a saved one is not offered again
+ * and the address it copies counts in its place (lib/contacts.ts).
  */
-export function destinationCheck(standing: Standing, short: (address: string) => string): { refusal: string | null; warning: string | null; savedIsCopy: boolean } {
+export function destinationCheck(standing: Standing, short: (address: string) => string): { refusal: string | null; warning: string | null } {
   const refusal = destinationRefusal(standing);
-  if (refusal !== null || (standing.kind !== "new" && standing.kind !== "known")) return { refusal, warning: null, savedIsCopy: false };
+  if (refusal !== null || (standing.kind !== "new" && standing.kind !== "known")) return { refusal, warning: null };
   const copied = standing.copies[0];
-  return {
-    refusal: null,
-    warning: copied ? copy.lookalike.copyOnRecord(ofKnown(copied, (name) => name), short(copied.address)) : null,
-    savedIsCopy: standing.copies.some((c) => c.kind === "saved"),
-  };
+  return { refusal: null, warning: copied ? copy.lookalike.copyOnRecord(ofKnown(copied, (name) => name), short(copied.address)) : null };
 }
 
 /** A line /send shows above a direct pay's button: its words, its tone, and the test id it carries. */
@@ -658,6 +714,7 @@ export function peopleAgesNeeded(people: readonly { address: string }[], known: 
 function listedFlag(standing: Refusal, firstName: (name: string) => string): string {
   if (standing.kind === "unchecked") return copy.lookalike.unsure;
   if (standing.kind === "disputed") return copy.lookalike.listedDisputed;
+  if (standing.kind === "copied") return copy.lookalike.listedCopied(copy.lookalike.like(copy.lookalike.ofHeld, standing.plain));
   const like = likeKnown(standing, firstName);
   if (standing.kind === "lookalike") return copy.lookalike.listed(like);
   return standing.lasting ? copy.lookalike.listedLasting(like) : copy.lookalike.listedUnsure(like);

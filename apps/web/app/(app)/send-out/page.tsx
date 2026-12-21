@@ -47,8 +47,8 @@ import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { sendEvent } from "../../../lib/events";
 import { copy } from "../../../lib/copy";
 import { firstUseOf, knownAddresses, readSavedDestination, SAVED_DESTINATION_KEY, savedHeldBack } from "../../../lib/contacts";
-import { agesNeeded, destinationCheck, readAges, standingOf } from "../../../lib/lookalike";
-import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
+import { agesNeeded, destinationCheck, standingOf } from "../../../lib/lookalike";
+import { readAndKeep } from "../../../lib/lookalike-memory";
 import { shortAddress } from "../../../lib/account-label";
 import { clearToPost, isEarlierSend, numberIsUsed, setAside } from "../../../lib/refused-sends";
 import { useLandedAfterAll } from "../../../lib/use-landed-after-all";
@@ -88,15 +88,6 @@ interface SavedDestination {
    * changes. Absent on a record written before 2026-12-20.
    */
   firstAt?: string;
-  /**
-   * A check found this address to be the newer of two that look alike: a copy of `copyOf`, the
-   * address the person entered after it (lib/lookalike.ts destinationCheck). It is not offered again
-   * and is known nowhere, and `copyOf` counts in its place (lib/contacts.ts knownAddresses), so the
-   * copy is refused here and on /send and /r. A cash-out that the ledger accepts writes a new record
-   * without either.
-   */
-  copy?: boolean;
-  copyOf?: string;
 }
 
 interface PendingPayout {
@@ -239,31 +230,17 @@ export default function SendOutPage() {
    * accounts is a mistake. An address that is none of them but starts and ends like one is asked
    * about on the ledger: newer than it, it was built to be mistaken for it, and it is refused; when
    * the ledger cannot say, nothing is sent, and the pair is kept on this phone so that neither is used
-   * again (lib/lookalike-memory.ts). Older than it, the one on record is the copy, and the review says
-   * so. Compared by account, so another reference tag on the same exchange account (a muxed M...
-   * address) is the same account. Read when asked, so it holds at the review and again at the send.
-   * Never throws: a read that fails is an unknown opening.
+   * again. Older than it, the one on record is the copy, and the review says so; a copy is kept too
+   * (lib/lookalike-memory.ts), so a saved one is not offered again, the address just entered counts in
+   * its place, and the copy is refused here, on /send and on /r. Compared by account, so another
+   * reference tag on the same exchange account (a muxed M... address) is the same account. Read when
+   * asked, so it holds at the review and again at the send. Never throws: a read that fails is an
+   * unknown opening.
    */
   async function againstKnown(address: string): Promise<ReturnType<typeof destinationCheck>> {
     const known = knownAddresses(accounts);
-    const ages = await readAges(agesNeeded(address, known), readOpening);
-    keepUndecided([address], known, ages);
+    const ages = await readAndKeep([address], agesNeeded(address, known), known);
     return destinationCheck(standingOf(address, known, ages), shortAddress);
-  }
-
-  /**
-   * The saved address turned out to be a copy of `original`, the address just entered: it is not
-   * offered again, on this visit or the next, and `original` counts in its place
-   * (lib/contacts.ts knownAddresses), so the copy is refused wherever it is asked for.
-   */
-  function markSavedAsCopy(original: string) {
-    setSaved((s) => (s ? { ...s, copy: true, copyOf: original } : s));
-    try {
-      const kept = localStorage.getItem(SAVED_KEY());
-      if (kept) localStorage.setItem(SAVED_KEY(), JSON.stringify({ ...(JSON.parse(kept) as SavedDestination), copy: true, copyOf: original }));
-    } catch {
-      /* storage blocked: it is still not offered on this visit */
-    }
   }
 
   function useSaved() {
@@ -403,7 +380,6 @@ export default function SendOutPage() {
       const checked = await againstKnown(destination.address);
       if (checked.refusal) return setError(checked.refusal);
       setCopyWarning(checked.warning);
-      if (checked.savedIsCopy) markSavedAsCopy(destination.address);
       /* The asset comes from this build, not from /health. A check that never RAN is not a check
          that passed: the issuer used to be read off the sponsor at mount, and a single failed read
          walked the user to the confirm screen with no existence check, no trustline check and no

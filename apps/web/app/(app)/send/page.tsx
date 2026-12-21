@@ -49,8 +49,8 @@ import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
-import { directAgesNeeded, directGate, directPayLines, mergeAges, NO_AGES, readAges, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
-import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
+import { directAgesNeeded, directGate, directPayLines, mergeAges, NO_AGES, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
+import { readAndKeep } from "../../../lib/lookalike-memory";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -365,9 +365,10 @@ export default function SendPage() {
   /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts,
      the ones it paid before and the address it sent money out to, read from its own storage and
      never from the link. And from the ledger, through this phone's memory of it
-     (lib/lookalike-memory.ts readOpening): whether the account is open, and, when it resembles one of
+     (lib/lookalike-memory.ts readAndKeep): whether the account is open, and, when it resembles one of
      those, when each was opened: the one opened later is the copy. A pair the ledger cannot order is
-     kept, and neither of the two is paid directly from then on. The pay button waits (directGate). */
+     kept, and neither of the two is paid directly from then on; so is a copy on record, which is not
+     paid again. The pay button waits (directGate). */
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
@@ -382,11 +383,10 @@ export default function SendPage() {
   useEffect(() => {
     const to = request?.to;
     if (!to || !known) return;
-    const needed = directAgesNeeded(to, known); // always the account itself (is it open?), and those on record it resembles
     let alive = true;
-    void readAges(needed, readOpening).then((read) => {
+    // Always the account itself (is it open?), and those on record it resembles.
+    void readAndKeep([to], directAgesNeeded(to, known), known).then((read) => {
       if (!alive) return;
-      keepUndecided([to], known, read);
       setAges((had) => mergeAges(had, read));
       setRetrying(false);
     });
@@ -619,14 +619,13 @@ export default function SendPage() {
     }
     const directTo = request?.to; // paying a returning asker straight to her account
     /* ASKED AGAIN AT THE MOMENT OF PAYING, from storage and the ledger and not from what the screen
-       drew: a payment another tab recorded since then counts (lib/lookalike.ts), and so does an
-       account closed since. A refusal goes into the screen's own state, so the refusal is drawn in
+       drew: a payment another tab recorded since then counts (lib/lookalike.ts), and what a check found
+       meanwhile. A refusal goes into the screen's own state, so the refusal is drawn in
        place of the form, with its reason and its way forward; a line under the old note and a live
        button would contradict itself. An account that is not open turns this into a money link. */
     if (directTo) {
       const fresh = knownAddresses(accounts);
-      const freshAges = mergeAges(ages, await readAges(directAgesNeeded(directTo, fresh), readOpening));
-      keepUndecided([directTo], fresh, freshAges);
+      const freshAges = mergeAges(ages, await readAndKeep([directTo], directAgesNeeded(directTo, fresh), fresh));
       const now = directGate(directTo, fresh, freshAges);
       if (now.kind === "link") {
         dropRequestFromAddress();

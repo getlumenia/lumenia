@@ -17,23 +17,30 @@
  *   it, so two accounts this phone could order once stay ordered after that record has gone. It counts
  *   only while no sequence number of the account was ever read here.
  *
+ *   THE COPIES IT FOUND (lumenia.copies.<network>). When an account asked about was opened before one on
+ *   record that it resembles, the one on record is the copy, whether or not the older account is ever
+ *   paid. Kept with the older account, and refused from then on wherever it is asked for, on record or
+ *   not (lib/contacts.ts knownAddresses).
+ *
  *   THE PAIRS IT COULD NOT ORDER (lumenia.disputes.<network>). When the ledger cannot say which of two
  *   lookalike accounts was opened first (both opened in the same ledger, or nothing dates the one on
- *   record), the one asked about is refused, and the pair is kept: from then on the one on record is not
- *   vouched for either (lib/contacts.ts knownAddresses marks it), so neither of the two is paid directly.
- *   Kept for good: what left the pair undecided does not later become a reason to trust one. The way out
- *   stays a money link, which needs no account address.
+ *   record), the one asked about is refused, and the pair is kept: from then on neither of the two is
+ *   paid directly, on record or not (lib/contacts.ts knownAddresses). Kept for good: what left the pair
+ *   undecided does not later become a reason to trust one. The way out stays a money link, which needs no
+ *   account address.
  *
  * A read that fails keeps nothing: that is "not yet", and the next look reads again.
  */
 import { loadAccountOpening } from "./on-demand";
-import { baseOf, isOpening, undecidedPairs, type AgeReader, type Ages, type KnownAddress, type Opening, type Pair } from "./lookalike";
+import { baseOf, foundCopies, isOpening, readAges, undecidedPairs, type AgeReader, type Ages, type FoundCopy, type KnownAddress, type Opening, type Pair } from "./lookalike";
 import { netKey } from "./scoped-store";
 
 /** Where this phone keeps the earliest opening it saw in each account's sequence number, as a ledger number by G... address. */
 export const OPENINGS_KEY = () => netKey("lumenia.openings");
 /** Where it keeps the opening the history showed of an account it never saw open, the same way. */
 export const HISTORY_OPENINGS_KEY = () => netKey("lumenia.historyopenings");
+/** Where it keeps the accounts it found to be copies: [copy, the older account it copies]. */
+export const COPIES_KEY = () => netKey("lumenia.copies");
 /** Where it keeps the pairs of lookalike accounts the ledger could not order: [asked, on record]. */
 export const DISPUTES_KEY = () => netKey("lumenia.disputes");
 
@@ -105,26 +112,27 @@ export function keepingOpenings(read: AgeReader): AgeReader {
   };
 }
 
-/** How the screens read when an account was opened: the ledger, through lib/on-demand.ts, and this phone's memory of it. */
-export const readOpening: AgeReader = keepingOpenings(loadAccountOpening);
-
-/** The pairs of accounts this phone could not order, as kept. A malformed entry is no entry. */
-export function keptDisputes(): Pair[] {
-  const raw = readStored(DISPUTES_KEY());
+/** Two accounts kept together, by G... address. A malformed entry is no entry. */
+function keptPairs(key: string): [string, string][] {
+  const raw = readStored(key);
   if (!Array.isArray(raw)) return [];
   return raw.filter(
     (p): p is [string, string] => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && typeof p[1] === "string" && p[0] !== p[1],
   );
 }
 
+/** The copies this phone found, as kept: [copy, the older account it copies]. */
+export const keptCopies = (): FoundCopy[] => keptPairs(COPIES_KEY());
+/** The pairs of accounts this phone could not order, as kept. */
+export const keptDisputes = (): Pair[] => keptPairs(DISPUTES_KEY());
+
 /** The same pair, whichever way round it was kept. */
 const pairKey = ([a, b]: Pair) => (a < b ? `${a} ${b}` : `${b} ${a}`);
 
 /**
  * Keeps every pair the ledger cannot order among these accounts and the ones on record they resemble
- * (lib/lookalike.ts undecidedPairs), so that from then on neither of the two is paid directly. Called
- * by every screen once it has read the openings it decides with. How many pairs it kept that it did not
- * have already.
+ * (lib/lookalike.ts undecidedPairs), so that from then on neither of the two is paid directly. How
+ * many pairs it kept that it did not have already.
  */
 export function keepUndecided(addresses: readonly string[], known: readonly KnownAddress[], ages: Ages): number {
   const pairs = keptDisputes();
@@ -142,8 +150,46 @@ export function keepUndecided(addresses: readonly string[], known: readonly Know
   return added;
 }
 
+/**
+ * Keeps every copy a decision about these accounts names (lib/lookalike.ts foundCopies), with the older
+ * account it copies, so that it is refused from then on. How many it kept that it did not have already.
+ */
+export function keepCopies(addresses: readonly string[], known: readonly KnownAddress[], ages: Ages): number {
+  const copies = keptCopies();
+  const had = new Set(copies.map(([copy, of]) => `${copy} ${of}`));
+  let added = 0;
+  for (const address of addresses) {
+    for (const [copy, of] of foundCopies(address, known, ages)) {
+      if (had.has(`${copy} ${of}`)) continue;
+      had.add(`${copy} ${of}`);
+      copies.push([copy, of]);
+      added++;
+    }
+  }
+  if (added > 0) writeStored(COPIES_KEY(), copies);
+  return added;
+}
+
+/**
+ * What every screen does before it decides about `asked`: reads the openings `needed` through this
+ * phone's memory (keepingOpenings), and keeps what the decision leaves for good, the pairs the ledger
+ * cannot order and the copies it names. Answers the readings, for the decision itself.
+ */
+export async function readAndKeep(asked: readonly string[], needed: readonly string[], known: readonly KnownAddress[], read: AgeReader = loadAccountOpening): Promise<Map<string, Opening | null>> {
+  const ages = await readAges(needed, keepingOpenings(read));
+  keepUndecided(asked, known, ages);
+  keepCopies(asked, known, ages);
+  return ages;
+}
+
 /** The accounts this phone could not order against `address` (by its key), from the pairs it kept. */
 export function disputedWith(address: string, pairs: readonly Pair[] = keptDisputes()): string[] {
   const account = baseOf(address);
   return [...new Set(pairs.flatMap(([a, b]) => (a === account ? [b] : b === account ? [a] : [])))];
+}
+
+/** The older accounts this phone found `address` (by its key) to be a copy of, from the copies it kept. */
+export function copiedFrom(address: string, copies: readonly FoundCopy[] = keptCopies()): string[] {
+  const account = baseOf(address);
+  return [...new Set(copies.flatMap(([copy, of]) => (copy === account ? [of] : [])))];
 }
