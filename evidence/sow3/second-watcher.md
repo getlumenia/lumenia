@@ -269,7 +269,7 @@ checkpoints three minutes old and closed #96 itself at 04:56:14 UTC:
 Nothing waits now, and the follower's unit exits 0. Issues #95 and #98 are the owner's own planned steps
 (`mainnet-owner.md`, `governance-proof.md`) and were closed by hand with that note.
 
-**The mainnet canary runs.** Its two accounts were opened at 02:41 UTC and hold ten cents between them. The
+**The mainnet canary runs.** Its two accounts were opened at 02:41 UTC and hold 0.3547089 USDC between them (`24ae46c4...`, 02:48:47 UTC). The
 owner started the first run on the host at 02:50:47 UTC: A to B, deposit `23522a8c...` in ledger 66088736,
 claim `f9bbd78b...` in ledger 66088737, 11 seconds from funding to claim, and 0.01 USDC on B after it. The
 timer's first own run followed at 07:39:33 UTC and sent the same cent back, B to A (deposit `b93937a2...`,
