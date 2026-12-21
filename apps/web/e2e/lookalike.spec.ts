@@ -95,7 +95,7 @@ function freshAccount(): string {
 
 /* The words of lib/copy.ts, restated so a changed sentence fails here instead of agreeing with itself. */
 const SAID = {
-  like: (of: string, plain = true) => (plain ? `starts and ends like ${of}` : `is made to look like ${of}`),
+  like: (of: string, plain = true) => (plain ? `starts and ends like ${of}` : `looks like ${of}`),
   known: (name: string) => `Goes straight to the same account this phone paid before as ${name}.`,
   knownAs: (was: string, name: string) => `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
   fresh: (name: string, address: string) =>
@@ -119,7 +119,7 @@ const SAID = {
     `It is the account this phone paid before as ${name}, but it starts and ends like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it again.`,
   copiedHeld: "This account starts and ends like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.",
   disputedHeld: "Another account looks like this one, and this phone cannot tell which of the two was opened first, so it will not send to it.",
-  forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address: this phone will refuse that one from then on, and check this one again.",
+  forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address, then review the transfer again. From then on this phone will refuse the forgotten one.",
   forgetSavedCta: "Forget the saved address",
   savedCopy: "This phone found that this address may be a copy made to take your money, so it will not offer it again.",
   payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
@@ -753,7 +753,7 @@ test("an account built to look like a known one is refused before any pay button
       await page.goto(`${WEB}/send?${new URLSearchParams({ to: alike, reqName: "Ayse", a: ASK })}`, { waitUntil: "domcontentloaded" });
       await expect(stop).toContainText(SAID.lastingTitle, { timeout: 30_000 });
       // The two share their first six characters, and (by chance) perhaps a few at the end.
-      await expect.soft(stop).toContainText(/It (starts and ends like|is made to look like) the account this phone paid before as Ayse, and this phone cannot tell which of the two was opened first, so it will not send to it/);
+      await expect.soft(stop).toContainText(/(It|This address) (starts and ends like|looks like) the account this phone paid before as Ayse, and this phone cannot tell which of the two was opened first, so it will not send to it/);
       await expect.soft(stop).not.toContainText(/try again|just now/i);
       await expect.soft(stop.getByRole("button", { name: SAID.checkAgain })).toHaveCount(0);
       await expect.soft(stop.getByRole("button", { name: SAID.payByLinkCta })).toBeVisible();
@@ -867,7 +867,7 @@ test("an account built to look like a known one is refused before any pay button
     try {
       await seedPaid(page, own, [{ toAddress: PAYER, toName: "Ayse", at: PAID_AT, amount: ASK }]);
       // The two share their first six characters, and by chance perhaps a few at the end.
-      const said = /It (starts and ends like|is made to look like) the account this phone paid before as Ayse, but it is a different account, and a newer one\./;
+      const said = /(It|This address) (starts and ends like|looks like) the account this phone paid before as Ayse, but it is a different account, and a newer one\./;
       await page.goto(`${WEB}/send?${new URLSearchParams({ to: staged, reqName: "Ayse", a: ASK })}`, { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("lookalike-stop")).toContainText(said, { timeout: 30_000 });
       await expect.soft(page.getByTestId("direct-copy")).toHaveCount(0);
@@ -919,10 +919,17 @@ test("an account built to look like a known one is refused before any pay button
       await page.getByPlaceholder("e.g. 104882913").fill("12345");
       await page.getByPlaceholder("0.00").fill("0.10");
       await review.click();
-      await expect(page.getByText(/It (starts and ends like|is made to look like) the address this phone sent money out to before, and this phone cannot tell which of the two was opened first, so it will not send to it\./)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText(/(It|This address) (starts and ends like|looks like) the address this phone sent money out to before, and this phone cannot tell which of the two was opened first, so it will not send to it\./)).toBeVisible({ timeout: 15_000 });
       await expect.soft(page.getByText(SAID.forgetSaved, { exact: false })).toBeVisible();
       await expect.soft(reviewHeading).toHaveCount(0);
       await shot(page, "p13a-sendout-cannot-tell-from-saved");
+      // Another address in the field: the refusal and its button were about the one before, and go with it.
+      await address.fill(undated);
+      await expect.soft(page.getByRole("button", { name: SAID.forgetSavedCta })).toHaveCount(0);
+      await expect.soft(page.getByText(SAID.forgetSaved, { exact: false })).toHaveCount(0);
+      await address.fill(faucet);
+      await review.click();
+      await expect(page.getByRole("button", { name: SAID.forgetSavedCta })).toBeVisible({ timeout: 15_000 });
       await page.getByRole("button", { name: SAID.forgetSavedCta }).click();
       expect.soft(await keptList(page, DISPUTES_KEY), "the forgotten address is held back alone").toEqual([[faucet, undated, undated]]);
       await review.click();

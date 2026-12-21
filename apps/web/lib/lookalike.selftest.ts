@@ -200,6 +200,8 @@ const made = (of: string, like: string, lead: number, tail: number) => of.slice(
 /** The muxed address of account `g` with reference tag `id`, as the library writes it. */
 const mux = (g: string, id: string) => new MuxedAccount(new Account(g, "0"), id).accountId();
 
+/** What /send-out says, whose first line is about "this address" and not the panel's title. */
+const onAddress = (text: string) => text.replace(/^It is /, "This is ").replace(/^It /, "This address ");
 const own = (address: string): KnownAddress => ({ address, kind: "own" });
 const paid = (address: string, name: string, since?: string): KnownAddress => ({ address, kind: "paid", name, ...(since ? { since } : {}) });
 const saved = (address: string, since = "2026-12-01T10:00:00.000Z"): KnownAddress => ({ address, kind: "saved", since });
@@ -1151,7 +1153,7 @@ async function main() {
     const again6 = await sendOutScreen(PAYER_COPY, ledgerOf(OPENED));
     ok(
       "   ...entering the copy again: refused, as a copy of the address entered before",
-      again6.refusal === `${copy.lookalike.body(copy.lookalike.like(copy.lookalike.ofEntered, true), true)} ${copy.lookalike.copyAgain}`,
+      again6.refusal === onAddress(`${copy.lookalike.body(copy.lookalike.like(copy.lookalike.ofEntered, true), true)} ${copy.lookalike.copyAgain}`),
       again6.refusal ?? "",
     );
     const send6 = await sendScreen(PAYER_COPY, ledgerOf(OPENED));
@@ -1170,13 +1172,13 @@ async function main() {
     const t6 = await sendOutScreen(PAYER, tie6);
     ok(
       "   ...an entered address the ledger cannot order against the saved one: refused, the pair kept, the saved one held back too",
-      t6.refusal === `${copy.lookalike.lastingWhy(copy.lookalike.like(copy.lookalike.ofSaved, true))} ${copy.lookalike.forgetSaved}` && t6.forget && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]) && savedHeldBack(readSavedDestination()) === "disputed",
+      t6.refusal === onAddress(`${copy.lookalike.lastingWhy(copy.lookalike.like(copy.lookalike.ofSaved, true))} ${copy.lookalike.forgetSaved}`) && t6.forget && pairs() === JSON.stringify([[PAYER, PAYER_COPY]]) && savedHeldBack(readSavedDestination()) === "disputed",
       t6.refusal ?? "",
     );
     const t6b = await sendOutScreen(PAYER_COPY, tie6);
     ok(
       "   ...and entering the saved one itself is refused then, for good: another deposit address is the only way on",
-      t6b.refusal === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.otherAddress}` && !t6b.forget,
+      t6b.refusal === onAddress(`${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.otherAddress}`) && !t6b.forget,
       t6b.refusal ?? "",
     );
 
@@ -1201,7 +1203,7 @@ async function main() {
     const c10b = await sendScreen(PAYER_COPY, ledgerOf(new Map(dated).set(PAYER_COPY, openedIn(66_200_000))));
     ok(
       "   ...the forgotten one stays refused, entered again or named in a request, though it is open again",
-      c10.refusal === `${copy.lookalike.disputedHeldWhy} ${copy.lookalike.otherAddress}` && c10b.kind === "stop" && c10b.standing.kind === "disputed",
+      c10.refusal === onAddress(`${copy.lookalike.disputedHeldWhy} ${copy.lookalike.otherAddress}`) && c10b.kind === "stop" && c10b.standing.kind === "disputed",
       `${c10.refusal} ${said(c10b)}`,
     );
     // The cash-out to the real address lands and is saved: no kept pair holds it back.
@@ -1228,7 +1230,7 @@ async function main() {
     const c11b = await askScreen(PAYER_COPY, ledgerOf(openThen));
     ok(
       "   ...and the copy entered again, or named in a request, is refused all the same",
-      c11.refusal === `${copy.lookalike.copiedHeldWhy(copy.lookalike.like(copy.lookalike.ofHeld, true))} ${copy.lookalike.copyAgain}` && c11b.kind === "stop" && c11b.standing.kind === "copied",
+      c11.refusal === onAddress(`${copy.lookalike.copiedHeldWhy(copy.lookalike.like(copy.lookalike.ofHeld, true))} ${copy.lookalike.copyAgain}`) && c11b.kind === "stop" && c11b.standing.kind === "copied",
       `${c11.refusal} ${said(c11b)}`,
     );
     const e11b = await sendOutScreen(PAYER, ledgerOf(openThen));
@@ -1278,7 +1280,7 @@ async function main() {
       JSON.stringify([...rows8]),
     );
     const s8 = await sendOutScreen(PAYER_COPY, whileOpen);
-    ok("   ...and /send-out refuses it too, with where the real address comes from", s8.refusal === `${copy.lookalike.copiedWhy(copy.lookalike.ofPaid("Ayse"), copy.lookalike.like(copy.lookalike.ofHeld, true))} ${copy.lookalike.copyAgain}`, s8.refusal ?? "");
+    ok("   ...and /send-out refuses it too, with where the real address comes from", s8.refusal === onAddress(`${copy.lookalike.copiedWhy(copy.lookalike.ofPaid("Ayse"), copy.lookalike.like(copy.lookalike.ofHeld, true))} ${copy.lookalike.copyAgain}`), s8.refusal ?? "");
     const again8 = await sendScreen(PAYER, whileOpen);
     ok("   ...the real account asked for again is still payable as new, with the copy named", again8.kind === "go" && again8.standing.kind === "new" && copiesOf(again8).join() === PAYER_COPY, said(again8));
     // The payment to the copy came back: it is on no record any more, and is held back all the same.
@@ -1387,9 +1389,9 @@ async function main() {
     ok("  ...never 'ask them for a new request', which names the same account again", !JSON.stringify(refused).includes("new request"));
     const oneEnd = made(PAYER, OWNER, 1, 4);
     const tailWords = refusalWords(stop(standingOf(oneEnd, [real], ages([PAYER, openedIn(5)], [oneEnd, openedIn(6)]))), first);
-    ok("a copy alike at one end only is said to be made to look like it, not to start and end like it", tailWords.lines[0]!.startsWith("It is made to look like the account this phone paid before as Ayse, but it is a different account"), JSON.stringify(tailWords));
+    ok("a copy alike at one end only is said to be made to look like it, not to start and end like it", tailWords.lines[0]!.startsWith("It looks like the account this phone paid before as Ayse, but it is a different account"), JSON.stringify(tailWords));
     const muxWords = destinationRefusal(standingOf(mux(PAYER_COPY, "77"), [saved(PAYER)], OPENED)) ?? "";
-    ok("  ...and so is an address that holds a copy inside it", muxWords.startsWith("It is made to look like the address this phone sent money out to before,"), muxWords);
+    ok("  ...and so is an address that holds a copy inside it", muxWords.startsWith("This address looks like the address this phone sent money out to before,"), muxWords);
     ok("  ...and the trick it names is the one used: never 'the first and last characters' for a one-end match",
       tailWords.lines[0]!.includes("Making an account look like a real one is a known way to steal money") && !tailWords.lines[0]!.includes("first and last characters"), tailWords.lines[0]);
     ok("  ...nor for an address that holds a copy inside it", muxWords.includes("Making an account look like a real one") && !muxWords.includes("first and last characters"), muxWords);
@@ -1450,7 +1452,7 @@ async function main() {
     const heldCopied = standingOf(made(PAYER, OWNER, 1, 4), [{ address: made(PAYER, OWNER, 1, 4), kind: "held", copyOf: PAYER }]);
     ok(
       "  ...one on no record is not called an account this phone paid, nor alike at both ends when it is not",
-      heldCopied.kind === "copied" && refusalWords(heldCopied, first).lines[0] === "This account is made to look like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.",
+      heldCopied.kind === "copied" && refusalWords(heldCopied, first).lines[0] === "This account looks like another account, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.",
       JSON.stringify(heldCopied),
     );
     ok(
@@ -1474,24 +1476,24 @@ async function main() {
     ok("/send-out, one of its own accounts: paste the exchange's address", destinationRefusal(standingOf(TEST_A, [home])) === copy.lookalike.ownAccount);
     ok(
       "/send-out, a copy of the saved address: refused, and told where the real one comes from",
-      destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], OPENED)) === `${copy.lookalike.body(like(copy.lookalike.ofSaved), true)} ${copy.lookalike.copyAgain}`,
+      destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], OPENED)) === onAddress(`${copy.lookalike.body(like(copy.lookalike.ofSaved), true)} ${copy.lookalike.copyAgain}`),
     );
     ok(
       "/send-out, an opening could not be read: nothing is sent yet, and it says to try again",
-      destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], ages([PAYER, null], [PAYER_COPY, openedIn(1)]))) === `${copy.lookalike.unsureWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.unsure}`,
+      destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], ages([PAYER, null], [PAYER_COPY, openedIn(1)]))) === onAddress(`${copy.lookalike.unsureWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.unsure}`),
     );
     ok(
       "/send-out, the ledger cannot order it against the saved address: refused for good, and told to forget the saved one if this one came from the exchange",
       destinationRefusal(standingOf(PAYER_COPY, [home, saved(PAYER)], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))) ===
-        `${copy.lookalike.lastingWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.forgetSaved}`,
+        onAddress(`${copy.lookalike.lastingWhy(like(copy.lookalike.ofSaved))} ${copy.lookalike.forgetSaved}`),
     );
     ok(
       "/send-out, the saved address this phone could not order against a lookalike: refused, and copying it again would not help, so another address",
-      destinationRefusal(standingOf(PAYER, [home, { ...saved(PAYER), disputedWith: [PAYER_COPY] }])) === `${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.otherAddress}`,
+      destinationRefusal(standingOf(PAYER, [home, { ...saved(PAYER), disputedWith: [PAYER_COPY] }])) === onAddress(`${copy.lookalike.disputedWhy(copy.lookalike.ofSaved)} ${copy.lookalike.otherAddress}`),
     );
     ok(
       "/send-out, an address the ledger cannot order against one this phone paid: no saved address to forget, so another address",
-      destinationRefusal(standingOf(PAYER_COPY, [home, paid(PAYER, "Ayse")], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))) === `${copy.lookalike.lastingWhy(like(copy.lookalike.ofPaid("Ayse")))} ${copy.lookalike.otherAddress}`,
+      destinationRefusal(standingOf(PAYER_COPY, [home, paid(PAYER, "Ayse")], ages([PAYER, openedIn(5)], [PAYER_COPY, openedIn(5)]))) === onAddress(`${copy.lookalike.lastingWhy(like(copy.lookalike.ofPaid("Ayse")))} ${copy.lookalike.otherAddress}`),
     );
     ok("/send-out, another tag on the saved exchange account: not refused", destinationRefusal(standingOf(E2, [home, saved(E1)])) === null);
     ok("/send-out, the real exchange address when the saved one is its copy: not refused", destinationRefusal(standingOf(PAYER, [home, saved(PAYER_COPY)], OPENED)) === null);
@@ -1563,6 +1565,9 @@ async function main() {
   const ask = read("r", "[id]", "PayAskClient.tsx");
   const out = read("send-out", "page.tsx");
   const list = read("contacts", "page.tsx");
+  ok("/send-out, another address in the field: the last refusal and its forget button go with the address they were about",
+    /setRaw\(next\);[\s\S]{0,260}if \(next !== raw\) \{\s*setError\(""\);\s*setForgetOffered\(false\);/.test(out));
+  ok("/contacts, while the ledger is asked: a row says so instead of nothing", list.includes("row.checking") && list.includes("copy.lookalike.checkingAccount"));
   const panel = readFileSync(join(app, "..", "..", "components", "brand", "LookalikeStop.tsx"), "utf8");
   /** Each mark appears, in this order. */
   const order = (text: string, ...marks: string[]) => {

@@ -283,7 +283,7 @@ export const copy = {
     /* How it resembles {of}, true of what the person can compare: "starts and ends like" only when the
        two addresses as written share both ends. A muxed address holds its account in the middle, and a
        match at one end only does not "start and end" alike. */
-    like: (of: string, plain: boolean) => (plain ? `starts and ends like ${of}` : `is made to look like ${of}`),
+    like: (of: string, plain: boolean) => (plain ? `starts and ends like ${of}` : `looks like ${of}`),
     // A copy is newer: opened after the one it copies, or not open at all.
     /* The second sentence names the trick that was used: both ends copied, or (a match at one end, or
        the account inside a muxed address) an account made to look like another. */
@@ -301,7 +301,7 @@ export const copy = {
     /* /send-out, when the entered address cannot be told from the saved one, now or ever: which of the
        two came from the exchange is for the person to say, and forgetting the other holds it back for good.
        Said only for an address just copied from the exchange's page: that is what makes it the real one. */
-    forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address: this phone will refuse that one from then on, and check this one again.",
+    forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address, then review the transfer again. From then on this phone will refuse the forgotten one.",
     forgetSavedCta: "Forget the saved address",
     // /send-out, an address held back for good: copying it again gives the same address.
     otherAddress: "Use another deposit address, if the exchange can give you one.",

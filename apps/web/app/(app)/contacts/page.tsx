@@ -120,6 +120,11 @@ export default function ContactsPage() {
                   {retrying ? copy.lookalike.checking : copy.lookalike.checkAgain}
                 </button>
               )}
+              {row.checking && (
+                <p className="text-sm text-ink-soft" data-testid="contact-checking">
+                  {copy.lookalike.checkingAccount}
+                </p>
+              )}
               {row.sameName && (
                 <p className="text-xs text-ink-soft" data-testid="contact-same-name">
                   {row.sameName}

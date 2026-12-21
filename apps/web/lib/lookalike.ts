@@ -652,6 +652,8 @@ export function destinationRefusal(standing: Standing): string | null {
     if (standing.kind === "lookalike" || standing.kind === "copied") lines.push(copy.lookalike.copyAgain);
     else lines.push(byForgetting(standing) ? copy.lookalike.forgetSaved : copy.lookalike.otherAddress);
   }
+  // Shown under the amount, without the panel's title: say what "it" is.
+  lines[0] = lines[0]!.replace(/^It is /, "This is ").replace(/^It /, "This address ");
   return lines.join(" ");
 }
 
@@ -730,6 +732,8 @@ export interface PersonRow {
   flag: string | null;
   /** The check could not be made: asking again may answer it. */
   retry: boolean;
+  /** The ledger is being asked right now: neither a button nor a flag yet. */
+  checking: boolean;
   /** Two accounts under one name: which one this is. */
   sameName: string | null;
 }
@@ -766,9 +770,9 @@ export function peopleRows(
   for (const p of people) names.set(nameKey(p.name), (names.get(nameKey(p.name)) ?? 0) + 1);
   return people.map((p) => {
     const gate = payGate(p.address, known, ages);
-    if (gate.kind === "wait") return { payAgain: false, flag: null, retry: false, sameName: null };
-    if (gate.kind === "stop") return { payAgain: false, flag: listedFlag(gate.standing, firstName), retry: asksAgain(gate.standing), sameName: null };
+    if (gate.kind === "wait") return { payAgain: false, flag: null, retry: false, checking: true, sameName: null };
+    if (gate.kind === "stop") return { payAgain: false, flag: listedFlag(gate.standing, firstName), retry: asksAgain(gate.standing), checking: false, sameName: null };
     const shared = (names.get(nameKey(p.name)) ?? 0) > 1;
-    return { payAgain: true, flag: null, retry: false, sameName: shared ? copy.lookalike.sameName(short(p.address)) : null };
+    return { payAgain: true, flag: null, retry: false, checking: false, sameName: shared ? copy.lookalike.sameName(short(p.address)) : null };
   });
 }

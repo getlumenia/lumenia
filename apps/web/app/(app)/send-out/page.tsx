@@ -528,7 +528,7 @@ export default function SendOutPage() {
         if (isNeedsPassword(e)) {
           setError(
             (e as Error).message ||
-              "Set a password first — it's what keeps this money yours if this phone is lost.",
+              "Set a password first: it's what keeps this money yours if this phone is lost.",
           );
           setNeedsPassword(true);
           return;
@@ -872,7 +872,7 @@ export default function SendOutPage() {
               money is gone". Naming whose clock it runs on costs nothing and prevents the panic. */}
           <p className="mt-2 text-sm text-ink-soft">
             Your money leaves here in seconds. After that it&apos;s on the exchange&apos;s and your
-            bank&apos;s timing — a first withdrawal in particular can take longer than the rest.
+            bank&apos;s timing: a first withdrawal in particular can take longer than the rest.
             That part isn&apos;t ours to speed up, but nothing is stuck: it&apos;s yours the whole
             way, and you can follow it on the public record.
           </p>
@@ -945,7 +945,7 @@ export default function SendOutPage() {
           fewer chance to paste something wrong. Not one held back (above). */}
       {saved && raw.trim() === "" && (
         <MoneyCard className="p-4">
-          <p className="text-sm font-semibold text-ink">Send to the same place again</p>
+          <p className="text-sm font-semibold text-ink">{heldBack ? "The address you sent out to before" : "Send to the same place again"}</p>
           <p className="mt-1 break-all font-mono text-xs text-ink-soft">
             {saved.address.slice(0, 8)}…{saved.address.slice(-6)}
             {saved.memo ? ` · tag ${saved.memo}` : ""}
@@ -1010,6 +1010,11 @@ export default function SendOutPage() {
           onChange={(e) => {
             const next = e.target.value;
             setRaw(next);
+            // Another address: the last refusal, and its "forget" button, were about the one before.
+            if (next !== raw) {
+              setError("");
+              setForgetOffered(false);
+            }
             /* The tag kind that came with a saved destination belongs to that address. Once the
                address is changed it goes back to the default, instead of riding along onto an
                address it was never chosen for. */
