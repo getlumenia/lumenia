@@ -163,6 +163,8 @@ export const copy = {
       `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
     directOwn: "Goes straight to another account of yours on this phone.",
     directSaved: "Goes straight to the address this phone sent money out to before.",
+    // The address the saved cash-out address was found to copy, counted in its place: entered, never sent to.
+    directEntered: "Goes straight to the exchange address you entered before.",
     /* A request names an account the ledger says is not open. A request comes from someone who has an
        account, so this phone does not pay it directly: a money link pays the person instead, and it
        answers no request, so it goes to them in a chat the payer already has. */
@@ -261,6 +263,8 @@ export const copy = {
     ofPaid: (was: string) => `the account this phone paid before as ${was}`,
     ofOwn: "your own account",
     ofSaved: "the address this phone sent money out to before",
+    // The address the saved one was found to copy, counted in its place: entered on /send-out, never sent to.
+    ofEntered: "the exchange address you entered before",
     /* How it resembles {of}, true of what the person can compare: "starts and ends like" only when the
        two addresses as written share both ends. A muxed address holds its account in the middle, and a
        match at one end only does not "start and end" alike. */

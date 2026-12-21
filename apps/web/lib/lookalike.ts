@@ -55,7 +55,8 @@
  *
  * WHAT IS KNOWN (lib/contacts.ts knownAddresses): the device's own accounts of kind "user" (an
  * account a claim link produced is held by whoever made the link, so it is never own), the accounts
- * it paid (a payment whose money came back paid nobody), and the address it last sent money out to.
+ * it paid (a payment whose money came back paid nobody), and the address it last sent money out to,
+ * or, once that one was found to be a copy, the address it copies in its place.
  *
  * AN ACCOUNT IS ITS KEY. A muxed address (M...) is an account with a reference tag written into it,
  * so addresses are compared by the account they pay (lib/strkey.ts baseAccountOf): two tags on one
@@ -86,6 +87,11 @@ export interface KnownAddress {
    * It is NOT what tells an account from its copy: the ledger is (see the header).
    */
   since?: string;
+  /**
+   * For "saved": this phone never sent money out to it. It is the address the saved one was found to
+   * copy (/send-out), counted in its place, and `insteadOf` is that copy, which is not known any more.
+   */
+  insteadOf?: string;
   /**
    * The accounts this phone once found to resemble it and could not order against it on the ledger
    * (lib/lookalike-memory.ts, undecidedPairs). It is no longer vouched for, and neither are they.
@@ -479,7 +485,7 @@ export function asksAgain(standing: Refusal): boolean {
 /** Of which account on record a standing speaks, in the words of lib/copy.ts. */
 export function ofKnown(known: KnownAddress, firstName: (name: string) => string): string {
   if (known.kind === "own") return copy.lookalike.ofOwn;
-  if (known.kind === "saved") return copy.lookalike.ofSaved;
+  if (known.kind === "saved") return known.insteadOf ? copy.lookalike.ofEntered : copy.lookalike.ofSaved;
   return copy.lookalike.ofPaid(firstName(known.name ?? ""));
 }
 
@@ -547,8 +553,8 @@ export function destinationRefusal(standing: Standing): string | null {
  * (destinationRefusal), or let it go on to the ledger's checks, with a warning on the review when this
  * phone has a copy of that account on record (an earlier payment or cash-out went to an account made
  * to look like it, opened after it). `savedIsCopy`: that copy is the saved cash-out address, which the
- * screen then stops offering ("Use this again" would otherwise fill it in, and with the real address
- * not on record nothing would refuse it).
+ * screen then marks, with the address it copies (lib/contacts.ts knownAddresses counts that one in its
+ * place), and stops offering ("Use this again" would otherwise fill it in).
  */
 export function destinationCheck(standing: Standing, short: (address: string) => string): { refusal: string | null; warning: string | null; savedIsCopy: boolean } {
   const refusal = destinationRefusal(standing);
@@ -586,7 +592,7 @@ export function directPayLines(
   if (standing.kind === "new") {
     lines.push({ id: "direct-note", tone: "soft", text: copy.pay.directNew(name, short(request.to)) });
   } else if (standing.known.kind === "saved") {
-    lines.push({ id: "direct-note", tone: "soft", text: copy.pay.directSaved });
+    lines.push({ id: "direct-note", tone: "soft", text: standing.known.insteadOf ? copy.pay.directEntered : copy.pay.directSaved });
   } else {
     const was = standing.known.name ?? "";
     lines.push(

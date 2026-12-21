@@ -45,7 +45,8 @@
  *     switch the same-name warning off; a link's name is cleaned on the way in
  *   - what is known comes from this device's own storage: own means kind "user" (a claim link's
  *     account never is), a payment taken back paid nobody, the saved cash-out address counts, dated by
- *     its first use; a kept pair marks both of its accounts on record
+ *     its first use, and once found to be a copy it is known nowhere and the address it copies counts
+ *     in its place; a kept pair marks both of its accounts on record
  *   - the ledger reader: the opening from the sequence number, the oldest record and whether the
  *     account was opened in its ledger (a sponsored opening included), history from the primary
  *     alone, an open account kept for the session, a closed or unread one never kept
@@ -69,6 +70,7 @@ import { loadAccountOpening } from "./horizon";
 import {
   agesNeeded,
   asksAgain,
+  baseOf,
   coincidenceBits,
   destinationCheck,
   destinationRefusal,
@@ -577,6 +579,23 @@ async function main() {
   store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: E1, memo: "", memoKind: "none", at: "2026-12-10T10:00:00.000Z" }));
   ok("  ...and a record from before first use was kept is dated by the use it has", knownAddresses(accounts).some((x) => x.kind === "saved" && x.since === "2026-12-10T10:00:00.000Z"));
   {
+    // /send-out found the saved address to be a copy of the address entered after it, and marked it (the last review's third finding).
+    const copyE = made(SPONSOR, PAYER, 4, 4);
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z", copy: true, copyOf: SPONSOR }));
+    const withCopy = knownAddresses(accounts);
+    ok(
+      "a saved address found to be a copy is known nowhere, and the address it copies counts in its place, as entered (never sent to)",
+      !withCopy.some((x) => baseOf(x.address) === copyE) && withCopy.some((x) => x.kind === "saved" && x.address === SPONSOR && x.insteadOf === copyE && x.since === undefined),
+      JSON.stringify(withCopy.filter((x) => x.kind === "saved")),
+    );
+    ok("  ...so the copy is compared with it and refused", standingOf(copyE, withCopy, ages([SPONSOR, openedIn(1)], [copyE, openedIn(2)])).kind === "lookalike");
+    ok("  ...and the saved card holds it back", savedHeldBack(readSavedDestination()) === "copy");
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z", copy: true }));
+    ok("  ...a copy whose original was not kept is known nowhere either", !knownAddresses(accounts).some((x) => x.kind === "saved"));
+    store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: copyE, memo: "7", memoKind: "text", at: "2026-12-10T10:00:00.000Z", copy: "yes", copyOf: 5 }));
+    ok("  ...and a flag that is not one leaves the record as it was", knownAddresses(accounts).some((x) => x.kind === "saved" && x.address === copyE) && savedHeldBack(readSavedDestination()) === null);
+    store.delete(SAVED_DESTINATION_KEY());
+
     // A pair this phone could not order, kept (lib/lookalike-memory.ts): its accounts on record carry it.
     store.set(DISPUTES_KEY(), JSON.stringify([[PAYER_COPY, PAYER]]));
     store.set(SAVED_DESTINATION_KEY(), JSON.stringify({ address: mux(PAYER_COPY, "3"), memo: "", memoKind: "none", at: "2026-12-10T10:00:00.000Z" }));
@@ -885,6 +904,12 @@ async function main() {
       "/send, a request naming an account that is not open: one plain line, why, and where the money link goes",
       copy.pay.notOpen("Ayse") === "The account in this request is not open, so you pay Ayse with a money link instead. Send the link to Ayse yourself.",
     );
+    const entered = { address: PAYER, kind: "saved" as const, insteadOf: PAYER_COPY };
+    ok(
+      "/send, the address a saved copy copies: said as entered, never as one this phone sent money to",
+      lines(standingOf(PAYER, [entered]), "Exchange", PAYER, [entered])[0]?.text === "Goes straight to the exchange address you entered before." &&
+        refusalWords(stop(standingOf(PAYER_COPY, [entered], OPENED)), first).lines[0]!.startsWith("It starts and ends like the exchange address you entered before, but it is a different account"),
+    );
 
     const home = own(TEST_A);
     const like = (of: string) => copy.lookalike.like(of, true);
@@ -1083,14 +1108,16 @@ async function main() {
   ok(
     "/send-out asks at the review and again at the send, through destinationCheck, keeps a pair it cannot order, and a refusal stops each",
     has(out, `const known = knownAddresses(accounts); const ages = await readAges(agesNeeded(address, known), readOpening); keepUndecided([address], known, ages); return destinationCheck(standingOf(address, known, ages), shortAddress);`) &&
-      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning); if (checked.savedIsCopy) markSavedAsCopy();`) &&
+      has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) return setError(checked.refusal); setCopyWarning(checked.warning); if (checked.savedIsCopy) markSavedAsCopy(destination.address);`) &&
       has(out, `const checked = await againstKnown(destination.address); if (checked.refusal) { sending.current = false; setBusy(false); setStep("form"); return setError(checked.refusal); }`) &&
       order(out, "async function review() {", "await againstKnown(destination.address)", "await checkDestination(") &&
       order(out, "async function confirm() {", "const held = heldPayment();", "sending.current = true;", "await againstKnown(destination.address)", "signer = await getSigner();", "await sendOut("),
   );
   ok(
-    "/send-out names a copy on record on its review, and never offers a saved address held back",
+    "/send-out names a copy on record on its review, marks a saved copy with the address it copies, and never offers a saved address held back",
     has(out, `{copyWarning && ( <p className="text-sm text-danger" data-testid="sendout-copy"> {copyWarning}`) &&
+      has(out, `function markSavedAsCopy(original: string) { setSaved((s) => (s ? { ...s, copy: true, copyOf: original } : s));`) &&
+      has(out, `if (kept) localStorage.setItem(SAVED_KEY(), JSON.stringify({ ...(JSON.parse(kept) as SavedDestination), copy: true, copyOf: original }));`) &&
       has(out, `const heldBack = savedHeldBack(saved);`) &&
       has(out, `{heldBack && ( <p className="mt-2 text-sm text-danger" data-testid="sendout-saved-copy"> {heldBack === "copy" ? copy.lookalike.savedCopy : copy.lookalike.savedDisputed}`) &&
       has(out, `{!heldBack && ( <button onClick={useSaved}`) &&

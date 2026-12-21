@@ -86,8 +86,13 @@ export interface SavedSlice {
   at?: string;
   /** The first one (ISO). Absent on a record written before 2026-12-20. */
   firstAt?: string;
-  /** A check found this address to be the newer of two that look alike (lib/lookalike.ts destinationCheck): it is not offered again. */
+  /**
+   * A check found this address to be the newer of two that look alike: a copy of `copyOf`, the address
+   * entered on /send-out after it (lib/lookalike.ts destinationCheck). It is known nowhere from then on,
+   * and `copyOf` is counted in its place. A cash-out that the ledger accepts writes a record without them.
+   */
   copy?: boolean;
+  copyOf?: string;
 }
 
 /** The saved cash-out address, or null when there is none or storage is blocked. */
@@ -124,6 +129,17 @@ export function firstUseOf(previous: SavedSlice | null, address: string, now: st
 }
 
 /**
+ * The saved cash-out address as lib/lookalike.ts counts it: the address itself; or, once a check found
+ * it to be a copy, the address it copies in its place (never sent to, so said as entered, not as sent
+ * to: KnownAddress.insteadOf); or nothing, for a copy whose original was not kept.
+ */
+function savedKnown(saved: SavedSlice | null): KnownAddress[] {
+  if (!saved?.address) return [];
+  if (saved.copy !== true) return [{ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at }];
+  return typeof saved.copyOf === "string" && saved.copyOf ? [{ address: saved.copyOf, kind: "saved", insteadOf: saved.address }] : [];
+}
+
+/**
  * Every account this device has a reason to trust, for lib/lookalike.ts: its own accounts, the ones
  * it paid before, and the address it last sent money out to. Read at the moment of asking, never
  * kept, so a payment made a second ago is in it.
@@ -133,12 +149,12 @@ export function firstUseOf(previous: SavedSlice | null, address: string, now: st
  * too, so it is neither own nor known: one practice link would otherwise make any account "yours",
  * and every real account that resembles it a copy.
  *
- * AN ACCOUNT ON RECORD THIS PHONE ONCE COULD NOT ORDER against a lookalike carries the pair
- * (KnownAddress.disputedWith, lib/lookalike-memory.ts): it is no longer vouched for, and neither is
- * the lookalike. Own accounts are never in doubt.
+ * A SAVED ADDRESS FOUND TO BE A COPY is known nowhere, and the address it copies counts in its place,
+ * so the copy is compared with it and refused (savedKnown). AN ACCOUNT ON RECORD THIS PHONE ONCE COULD
+ * NOT ORDER against a lookalike carries the pair (KnownAddress.disputedWith, lib/lookalike-memory.ts):
+ * it is no longer vouched for, and neither is the lookalike. Own accounts are never in doubt.
  */
 export function knownAddresses(accounts: readonly { address: string; kind: AccountKind }[]): KnownAddress[] {
-  const saved = readSavedDestination();
   const pairs = keptDisputes();
   const marked = (k: KnownAddress): KnownAddress => {
     const others = disputedWith(k.address, pairs);
@@ -147,6 +163,6 @@ export function knownAddresses(accounts: readonly { address: string; kind: Accou
   return [
     ...accounts.filter((a) => a.kind === "user").map((a): KnownAddress => ({ address: a.address, kind: "own" })),
     ...loadContacts().map((c): KnownAddress => marked({ address: c.address, kind: "paid", name: c.name, since: c.firstAt })),
-    ...(saved?.address ? [marked({ address: saved.address, kind: "saved", since: saved.firstAt ?? saved.at })] : []),
+    ...savedKnown(readSavedDestination()).map(marked),
   ];
 }

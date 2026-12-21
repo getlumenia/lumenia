@@ -89,11 +89,14 @@ interface SavedDestination {
    */
   firstAt?: string;
   /**
-   * A check found this address to be the newer of two that look alike: a copy of the address the
-   * person pasted after it (lib/lookalike.ts destinationCheck). It is not offered again. A cash-out
-   * that the ledger accepts writes a new record without it.
+   * A check found this address to be the newer of two that look alike: a copy of `copyOf`, the
+   * address the person entered after it (lib/lookalike.ts destinationCheck). It is not offered again
+   * and is known nowhere, and `copyOf` counts in its place (lib/contacts.ts knownAddresses), so the
+   * copy is refused here and on /send and /r. A cash-out that the ledger accepts writes a new record
+   * without either.
    */
   copy?: boolean;
+  copyOf?: string;
 }
 
 interface PendingPayout {
@@ -248,12 +251,16 @@ export default function SendOutPage() {
     return destinationCheck(standingOf(address, known, ages), shortAddress);
   }
 
-  /** The saved address turned out to be a copy: it is not offered again, on this visit or the next. */
-  function markSavedAsCopy() {
-    setSaved((s) => (s ? { ...s, copy: true } : s));
+  /**
+   * The saved address turned out to be a copy of `original`, the address just entered: it is not
+   * offered again, on this visit or the next, and `original` counts in its place
+   * (lib/contacts.ts knownAddresses), so the copy is refused wherever it is asked for.
+   */
+  function markSavedAsCopy(original: string) {
+    setSaved((s) => (s ? { ...s, copy: true, copyOf: original } : s));
     try {
       const kept = localStorage.getItem(SAVED_KEY());
-      if (kept) localStorage.setItem(SAVED_KEY(), JSON.stringify({ ...(JSON.parse(kept) as SavedDestination), copy: true }));
+      if (kept) localStorage.setItem(SAVED_KEY(), JSON.stringify({ ...(JSON.parse(kept) as SavedDestination), copy: true, copyOf: original }));
     } catch {
       /* storage blocked: it is still not offered on this visit */
     }
@@ -396,7 +403,7 @@ export default function SendOutPage() {
       const checked = await againstKnown(destination.address);
       if (checked.refusal) return setError(checked.refusal);
       setCopyWarning(checked.warning);
-      if (checked.savedIsCopy) markSavedAsCopy();
+      if (checked.savedIsCopy) markSavedAsCopy(destination.address);
       /* The asset comes from this build, not from /health. A check that never RAN is not a check
          that passed: the issuer used to be read off the sponsor at mount, and a single failed read
          walked the user to the confirm screen with no existence check, no trustline check and no
