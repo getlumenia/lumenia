@@ -118,7 +118,8 @@ export interface KnownAddress {
   insteadOf?: string;
   /**
    * The accounts this phone once found to resemble it and could not order against it on the ledger
-   * (lib/lookalike-memory.ts, undecidedPairs). It is no longer vouched for, and neither are they.
+   * (lib/lookalike-memory.ts, undecidedPairs). It is held back because of them, and so are they, unless
+   * the person forgot this one on /send-out (forgetInPairs).
    */
   disputedWith?: readonly string[];
   /**
