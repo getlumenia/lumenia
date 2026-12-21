@@ -228,11 +228,14 @@ export function forgetInPairs(address: string): number {
   return changed;
 }
 
-/** Those of `addresses` whose opening this phone never kept, by their G... address, each once. */
-export function neverRead(addresses: readonly string[]): string[] {
+/** How many accounts one look at a list reads for the first time: a long list is read over a few visits. */
+export const FIRST_READS = 20;
+
+/** Those of `addresses` whose opening this phone never kept, by their G... address, each once, at most `most`. */
+export function neverRead(addresses: readonly string[], most = FIRST_READS): string[] {
   const seen = keptOpenings();
   const shown = keptHistoryOpenings();
-  return [...new Set(addresses.map(baseOf))].filter((account) => !seen.has(account) && !shown.has(account));
+  return [...new Set(addresses.map(baseOf))].filter((account) => !seen.has(account) && !shown.has(account)).slice(0, most);
 }
 
 /**

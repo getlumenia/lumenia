@@ -35,9 +35,9 @@ export default function ContactsPage() {
      never gets it back (lib/lookalike-memory.ts keeps it), and while the ledger cannot say, both lose it;
      a pair the ledger cannot order is kept too, and both stay without it. And two different accounts
      under one name, told apart by their short address. The ledger is asked about rows that resemble
-     another account, and once about every row it was never asked about: a row paid before this check
-     existed was never read, and a copy closes its account after use, so its opening is kept while the
-     ledger still shows it. Above the early returns, like every hook. */
+     another account, and once, a few at a time, about every row it was never asked about: a row paid
+     before this check existed was never read, and a copy closes its account after use, so its opening is
+     kept while the ledger still shows it. Above the early returns, like every hook. */
   const known = useMemo(() => (status === "ready" ? knownAddresses(accounts) : null), [status, accounts]);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   /* A row whose check could not be made offers "Check again" (lib/lookalike.ts PersonRow.retry), which

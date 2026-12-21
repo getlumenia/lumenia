@@ -36,31 +36,39 @@
  *     claimable balance before it opened is still the newer one, and an opening that has left the
  *     history still counts once this phone read it. The limit: a real account that moved its sequence
  *     number, or was closed and opened again, looks newer when asked about, and the money link stays
- *   - UNDECIDED MEANS BOTH: when the ledger cannot order the two (the same ledger, or no opening of
- *     the one on record anywhere) the account asked about is refused for good and the pair is kept,
- *     so from then on the one on record is refused too, never "known", on every screen; an opening
- *     that cannot be read refuses for now, says so and keeps nothing; an own account is never called
- *     a copy and never in doubt
+ *   - WHAT IS FOUND STAYS FOUND: a copy named by a decision about the older account is kept and refused
+ *     from then on, wherever it is asked for, on record or not (the older account never paid, the
+ *     payment to it taken back, the saved address forgotten), and the older account counts in its place
+ *     without ever being called one this phone paid
+ *   - UNDECIDED MEANS BOTH: when the ledger cannot order the two (the same ledger, or nothing dates
+ *     the one on record) the account asked about is refused for good and the pair is kept, so from
+ *     then on neither is paid, on record or not; an opening that cannot be read refuses for now, says so
+ *     and keeps nothing; an own account is never called a copy and never in doubt. On /send-out the
+ *     person may forget the saved half, which is then held back alone
  *   - /send never pays an account that is not open: a request naming one becomes a money link that
- *     answers no request; its own opening that cannot be read refuses for now
- *   - the last review's scenarios, played on a device: both accounts' standings each time, and what
- *     the device kept (the copy paid first and not open when paid; the copy's opening gone from the
- *     history; a real account bumped, or closed and opened again; the same ledger; a failed read; the
- *     saved cash-out address found to be a copy)
+ *     answers no request; its own opening that cannot be read refuses for now. /send and /send-out read
+ *     every account they are about to pay or send to, and keep when it was opened
+ *   - the reviews' scenarios, played on a device: both accounts' standings each time, and what the
+ *     device kept (the copy paid first and not open when paid; the copy's opening gone from the history;
+ *     a real account bumped, or closed and opened again; a key opened long ago and opened again to be
+ *     named; the same ledger; a failed read; the saved cash-out address found to be a copy, or left
+ *     undecided and forgotten; a copy found by a request that is never paid; records read once)
  *   - names are compared through one fold, so invisible, borrowed and decomposed letters do not
  *     switch the same-name warning off; a link's name is cleaned on the way in
  *   - what is known comes from this device's own storage: own means kind "user" (a claim link's
  *     account never is), a payment taken back paid nobody, the saved cash-out address counts, dated by
- *     its first use, and once found to be a copy it is known nowhere and the address it copies counts
- *     in its place; a kept pair marks both of its accounts on record
- *   - the ledger reader: the opening from the sequence number, the oldest record and whether the
- *     account was opened in its ledger (a sponsored opening included), history from the primary
- *     alone, an open account kept for the session, a closed or unread one never kept
- *   - the device's memory: the earliest opening per account and network, nothing from a failed read,
- *     pairs kept once whichever way round
+ *     its first use, and once found to be a copy the address it copies counts in its place
+ *   - the ledger reader: the opening from the sequence number, asked alone of an open account, and
+ *     for one that is not open its oldest record and whether the account was opened in its ledger (a
+ *     sponsored opening included), its history from the primary alone and an unreadable one said to be
+ *     unknown; an open account kept for the session, a closed or unread one never kept
+ *   - the device's memory: the earliest opening its sequence number showed, per account and network,
+ *     a history's opening only for an account never seen open, nothing from a failed read or from one
+ *     the network was switched under, copies and pairs kept once whichever way round
  *   - the screens' decisions (payGate, directGate, directPayLines, refusalWords, destinationRefusal,
- *     peopleRows)
- *   - the screens call those decisions before their buttons and again at the moment of paying
+ *     destinationCheck, peopleRows), and their words
+ *   - the screens call those decisions before their buttons and again at the moment of paying, and draw
+ *     the way out every refusal names
  *
  * RUN: pnpm --filter @lumenia/web test:lookalike   (offline, no keys, no network)
  */
@@ -1238,6 +1246,8 @@ async function main() {
     askedOnce.length = 0;
     await peopleScreen(counting(today12));
     ok("   ...after that, only the rows that resemble another are asked about", askedOnce.sort().join() === [PAYER, PAYER_COPY].sort().join(), askedOnce.join());
+    const many = Array.from({ length: 25 }, (_, i) => made(OWNER, SPONSOR, 2 + (i % 3), 0).slice(0, 55) + "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[i]!);
+    ok("   ...a long list is read a few at a time, over the next visits", neverRead(many).length === 20 && neverRead(many, 100).length === new Set(many).size);
     askedOnce.length = 0;
     await keepOpeningsOf([PAYER, SIGNER_C], counting(new Map([[SIGNER_C, openedIn(5)]])));
     ok("   ...and /send-out reads its saved address once, when it was never read", askedOnce.join() === SIGNER_C && keptOpenings().get(SIGNER_C) === 5 && neverRead([SIGNER_C, OWNER]).join() === OWNER);
