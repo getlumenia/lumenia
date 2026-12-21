@@ -39,6 +39,8 @@
  *     so from then on the one on record is refused too, never "known", on every screen; an opening
  *     that cannot be read refuses for now, says so and keeps nothing; an own account is never called
  *     a copy and never in doubt
+ *   - /send never pays an account that is not open: a request naming one becomes a money link that
+ *     answers no request; its own opening that cannot be read refuses for now
  *   - names are compared through one fold, so invisible, borrowed and decomposed letters do not
  *     switch the same-name warning off; a link's name is cleaned on the way in
  *   - what is known comes from this device's own storage: own means kind "user" (a claim link's
@@ -49,7 +51,8 @@
  *     alone, an open account kept for the session, a closed or unread one never kept
  *   - the device's memory: the earliest opening per account and network, nothing from a failed read,
  *     pairs kept once whichever way round
- *   - the screens' decisions (payGate, directPayLines, refusalWords, destinationRefusal, peopleRows)
+ *   - the screens' decisions (payGate, directGate, directPayLines, refusalWords, destinationRefusal,
+ *     peopleRows)
  *   - the screens call those decisions before their buttons and again at the moment of paying
  *
  * RUN: pnpm --filter @lumenia/web test:lookalike   (offline, no keys, no network)
@@ -69,6 +72,8 @@ import {
   coincidenceBits,
   destinationCheck,
   destinationRefusal,
+  directAgesNeeded,
+  directGate,
   directPayLines,
   isOpening,
   LOOKALIKE_BITS,
@@ -413,6 +418,40 @@ async function main() {
   );
   ok("two of its own accounts are never set against each other", standingOf(PAYER_COPY, [own(PAYER), own(PAYER_COPY)]).kind === "own");
   ok("a copy that was paid once, and opened later, is still a copy", standingOf(PAYER_COPY, [real, paid(PAYER_COPY, "Ayse", "2026-12-11T10:00:00.000Z")], OPENED).kind === "lookalike");
+
+  console.log("\n== /send pays no account that is not open (directGate) ==");
+  {
+    const g1 = directGate(SPONSOR, [real], NO_AGES);
+    ok(
+      "/send asks about the account itself before any direct pay, even one that resembles nothing, and waits for the answer",
+      g1.kind === "wait" && directAgesNeeded(SPONSOR, [real]).join() === SPONSOR && directAgesNeeded(PAYER_COPY, [real])[0] === PAYER_COPY,
+    );
+    ok("  ...and still asks about every account on record it resembles", directAgesNeeded(PAYER_COPY, [real]).sort().join() === [PAYER, PAYER_COPY].sort().join() && directGate(PAYER_COPY, [real], ages([PAYER_COPY, openedIn(9)])).kind === "wait");
+    ok("an account that is not open is paid with a money link instead", directGate(SPONSOR, [real], ages([SPONSOR, { now: null, first: null }])).kind === "link");
+    ok("  ...also one that was open once and is closed now", directGate(SPONSOR, [real], ages([SPONSOR, closedAfter(5)])).kind === "link");
+    ok("  ...and one of this phone's own accounts that is not open on this network", directGate(TEST_A, [own(TEST_A)], ages([TEST_A, { now: null, first: null }])).kind === "link");
+    const copyNotOpen = directGate(PAYER_COPY, [real], OPENED);
+    ok("  ...but a copy that is not open is refused as a copy first: the words say what it is", copyNotOpen.kind === "stop" && copyNotOpen.standing.kind === "lookalike", JSON.stringify(copyNotOpen));
+    const unread = directGate(SPONSOR, [real], ages([SPONSOR, null]));
+    ok(
+      "its own opening could not be read: refused until a read works, with Check again",
+      unread.kind === "stop" && unread.standing.kind === "unchecked" && asksAgain(unread.standing),
+      JSON.stringify(unread),
+    );
+    const open = directGate(SPONSOR, [real], ages([SPONSOR, openedIn(5)]));
+    ok("an open account that resembles nothing goes, as new", open.kind === "go" && open.standing.kind === "new");
+    const knownOpen = directGate(PAYER, [real], ages([PAYER, openedIn(66_086_502)]));
+    ok("  ...and an open account it paid goes, as known", knownOpen.kind === "go" && knownOpen.standing.kind === "known");
+    ok("  ...a refusal of the decision every screen makes stays a refusal", directGate(PAYER, [{ ...real, disputedWith: [PAYER_COPY] }], ages([PAYER, openedIn(66_086_502)])).kind === "stop");
+    ok(
+      "asking again is offered only while a read failed",
+      asksAgain({ kind: "unchecked" }) &&
+        asksAgain({ kind: "unsure", known: real, lasting: false, plain: true }) &&
+        !asksAgain({ kind: "unsure", known: real, lasting: true, plain: true }) &&
+        !asksAgain({ kind: "lookalike", known: real, lead: 4, tail: 4, plain: true }) &&
+        !asksAgain({ kind: "disputed", known: real }),
+    );
+  }
 
   console.log("\n== asking the ledger, and waiting for it ==");
   {
@@ -836,6 +875,16 @@ async function main() {
         disputed.lines.at(-1) === copy.lookalike.linkYourself("Ayse"),
       JSON.stringify(disputed),
     );
+    const unchecked = refusalWords({ kind: "unchecked" }, first, "Ayse");
+    ok(
+      "the refusal when /send could not see whether the account is open: what could not be done, and to try again",
+      unchecked.title === "This account could not be checked yet" && unchecked.lines[0] === copy.lookalike.unsure && unchecked.lines.at(-2) === copy.lookalike.payByLink("Ayse"),
+      JSON.stringify(unchecked),
+    );
+    ok(
+      "/send, a request naming an account that is not open: one plain line, why, and where the money link goes",
+      copy.pay.notOpen("Ayse") === "The account in this request is not open, so you pay Ayse with a money link instead. Send the link to Ayse yourself.",
+    );
 
     const home = own(TEST_A);
     const like = (of: string) => copy.lookalike.like(of, true);
@@ -955,26 +1004,35 @@ async function main() {
 
   ok("/send no longer names an account by its last four characters", !/request\.to\.slice\(-4\)/.test(send) && !send.includes("directNote"));
   ok(
-    "/send reads what this phone knows from its own records once the wallet answers, asks the ledger about the account in the request, and keeps a pair it cannot order",
+    "/send reads what this phone knows from its own records once the wallet answers, asks the ledger about the account in the request (always), and keeps a pair it cannot order",
     has(send, `useEffect(() => { if (status !== "ready") return; setKnown(knownAddresses(accounts)); }, [status, accounts]);`) &&
-      has(send, `const to = request?.to; if (!to || !known) return; const needed = agesNeeded(to, known);`) &&
-      has(send, `void readAges(needed, readOpening).then((read) => { if (!alive) return; keepUndecided([to], known, read); setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
+      has(send, `const to = request?.to; if (!to || !known) return; const needed = directAgesNeeded(to, known);`) &&
+      has(send, `let alive = true; void readAges(needed, readOpening).then((read) => { if (!alive) return; keepUndecided([to], known, read); setAges((had) => mergeAges(had, read)); setRetrying(false); }); return () => { alive = false; }; }, [request?.to, known, agesAsked]);`),
   );
   ok(
-    "/send draws the refusal in place of the form when the gate stops, and its notes only for a gate that lets the payment go",
-    has(send, `const gate = request?.to ? payGate(request.to, known, ages) : null; if (request && gate?.kind === "stop") { return ( <LookalikeStop standing={gate.standing}`) &&
+    "/send draws the refusal in place of the form when the direct gate stops, and its notes only for a gate that lets the payment go",
+    has(send, `const gate = request?.to ? directGate(request.to, known, ages) : null; if (request && gate?.kind === "stop") { return ( <LookalikeStop standing={gate.standing}`) &&
       has(send, `const lines = request?.to && gate?.kind === "go" ? directPayLines(gate.standing, { name: request.name, to: request.to }, known ?? [], shortName, shortAddress) : [];`) &&
       order(send, 'if (request && gate?.kind === "stop") {', "<LookalikeStop", "data-testid={line.id}"),
   );
-  ok("/send holds its pay button while the gate waits", has(send, `loading={busy || (paying && (balance === null || gate?.kind === "wait"))}`));
   ok(
-    "/send asks again at the moment of paying, keeps a pair it cannot order, and a refusal becomes the screen's state, before anything is signed",
+    "/send holds its pay button while the gate waits, and while a request naming an account that is not open turns into a money link",
+    has(send, `loading={busy || (paying && (balance === null || gate?.kind === "wait" || gate?.kind === "link"))}`),
+  );
+  ok(
+    "/send asks again at the moment of paying, keeps a pair it cannot order, turns an account that is not open into a money link, and a refusal becomes the screen's state, before anything is signed",
     has(send, `const directTo = request?.to;`) &&
       has(
         send,
-        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), readOpening)); keepUndecided([directTo], fresh, freshAges); if (payGate(directTo, fresh, freshAges).kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
+        `if (directTo) { const fresh = knownAddresses(accounts); const freshAges = mergeAges(ages, await readAges(directAgesNeeded(directTo, fresh), readOpening)); keepUndecided([directTo], fresh, freshAges); const now = directGate(directTo, fresh, freshAges); if (now.kind === "link") { dropRequestFromAddress(); setNotOpenName(request!.name); setRequest(null); return; } if (now.kind !== "go") { setKnown(fresh); setAges(freshAges); return; } }`,
       ) &&
       order(send, "async function sendOnce() {", "const directTo = request?.to;", "if (directTo) {", "signer = await getSigner();", "await payToAddress(", "to: directTo,"),
+  );
+  ok(
+    "/send turns a request naming an account that is not open into a money link that answers no request, and says why in one line",
+    has(send, `useEffect(() => { if (!request?.to || directGate(request.to, known, ages).kind !== "link") return; dropRequestFromAddress(); setNotOpenName(request.name); setRequest(null); }, [request, known, ages]);`) &&
+      has(send, 'function dropRequestFromAddress(): void { const rest = withoutRequest(window.location.search); window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`); }') &&
+      has(send, `{!request && notOpenName && ( <p className="mt-1 text-sm text-ink-soft" data-testid="direct-not-open"> {copy.pay.notOpen(shortName(notOpenName))}`),
   );
   ok("  ...never as a one-line error under a live button", !send.includes("setError(copy.lookalike"));
   ok(
@@ -996,7 +1054,7 @@ async function main() {
     "the way forward from a refusal makes a link that answers no request, on /r and on /send",
     has(ask, `const byLink = payByLinkHref(ask.amount);`) &&
       !ask.includes("req: ask.nonce, reqName: ask.name") &&
-      has(send, 'function payByLinkInstead() { const rest = withoutRequest(window.location.search); window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`); setRequest(null); }') &&
+      has(send, "function payByLinkInstead() { dropRequestFromAddress(); setRequest(null); }") &&
       has(send, `pay={{ name: shortName(request.name), onClick: payByLinkInstead }}`),
   );
   ok(

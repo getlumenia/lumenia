@@ -15,7 +15,9 @@
  * <nonce>&reqName=<asker>[&to=<address>]. With `to` (a returning asker) the money
  * goes straight to her address via payToAddress — no bearer link at all; without
  * it the normal bearer link is created and the payer sends it back in the same
- * chat. Both fire request_paid with the nonce (the funnel's join key). The query
+ * chat. Both fire request_paid with the nonce (the funnel's join key). A `to` the
+ * ledger says is not open is never paid directly: the screen turns into a money
+ * link that answers no request (lib/lookalike.ts directGate). The query
  * is read once from window.location on mount — the /unlock idiom — so the page
  * stays out of the useSearchParams/Suspense machinery.
  */
@@ -47,7 +49,7 @@ import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
 import { knownAddresses } from "../../../lib/contacts";
-import { agesNeeded, directPayLines, mergeAges, NO_AGES, payGate, readAges, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
+import { directAgesNeeded, directGate, directPayLines, mergeAges, NO_AGES, readAges, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
 import { keepUndecided, readOpening } from "../../../lib/lookalike-memory";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
@@ -181,6 +183,15 @@ type Ready =
 /** First name, capped — the submit button is nowrap and must survive 40-char names. */
 function shortName(name: string): string {
   return (name.trim().split(/\s+/)[0] ?? name).slice(0, 12);
+}
+
+/**
+ * The address bar without the request (lib/lookalike.ts withoutRequest): its account, its id and its
+ * name. For a money link that answers no request, so a reload does not bring the request back.
+ */
+function dropRequestFromAddress(): void {
+  const rest = withoutRequest(window.location.search);
+  window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
 }
 
 /* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
@@ -353,15 +364,17 @@ export default function SendPage() {
 
   /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts,
      the ones it paid before and the address it sent money out to, read from its own storage and
-     never from the link. And, only when the account resembles one of those, when each was opened,
-     read from the ledger through this phone's memory of it (lib/lookalike-memory.ts readOpening): the
-     one opened later is the copy. A pair the ledger cannot order is kept, and neither of the two is
-     paid directly from then on. The pay button waits for both (payGate). */
+     never from the link. And from the ledger, through this phone's memory of it
+     (lib/lookalike-memory.ts readOpening): whether the account is open, and, when it resembles one of
+     those, when each was opened: the one opened later is the copy. A pair the ledger cannot order is
+     kept, and neither of the two is paid directly from then on. The pay button waits (directGate). */
   const [known, setKnown] = useState<KnownAddress[] | null>(null);
   const [ages, setAges] = useState<Ages>(NO_AGES);
   const [agesAsked, setAgesAsked] = useState(0);
   /** "Check again" was pressed: the refusal stays, busy, until the new answer replaces the old one. */
   const [retrying, setRetrying] = useState(false);
+  /** The request named an account that is not open, so it is paid with a money link: the name the line says why to. */
+  const [notOpenName, setNotOpenName] = useState<string | null>(null);
   useEffect(() => {
     if (status !== "ready") return;
     setKnown(knownAddresses(accounts));
@@ -369,8 +382,7 @@ export default function SendPage() {
   useEffect(() => {
     const to = request?.to;
     if (!to || !known) return;
-    const needed = agesNeeded(to, known);
-    if (needed.length === 0) return; // the usual payment: nothing on record looks like it, nothing to ask
+    const needed = directAgesNeeded(to, known); // always the account itself (is it open?), and those on record it resembles
     let alive = true;
     void readAges(needed, readOpening).then((read) => {
       if (!alive) return;
@@ -382,6 +394,15 @@ export default function SendPage() {
       alive = false;
     };
   }, [request?.to, known, agesAsked]);
+  /* A REQUEST THAT NAMES AN ACCOUNT THAT IS NOT OPEN is not paid to it (lib/lookalike.ts directGate): a
+     request comes from someone who has an account. It is paid with a money link that answers no
+     request, as for somebody asking for the first time, and one line says why. */
+  useEffect(() => {
+    if (!request?.to || directGate(request.to, known, ages).kind !== "link") return;
+    dropRequestFromAddress();
+    setNotOpenName(request.name);
+    setRequest(null);
+  }, [request, known, ages]);
 
   /* REAL MONEY STARTS LOCKED. A bearer link is cash: anyone who reads it in the chat, a forward or
      a shoulder can take the money, and on mainnet that money is not coming back from a faucet. So
@@ -598,14 +619,22 @@ export default function SendPage() {
     }
     const directTo = request?.to; // paying a returning asker straight to her account
     /* ASKED AGAIN AT THE MOMENT OF PAYING, from storage and the ledger and not from what the screen
-       drew: a payment another tab recorded since then counts (lib/lookalike.ts). A refusal goes into
-       the screen's own state, so the refusal is drawn in place of the form, with its reason and its
-       way forward; a line under the old note and a live button would contradict itself. */
+       drew: a payment another tab recorded since then counts (lib/lookalike.ts), and so does an
+       account closed since. A refusal goes into the screen's own state, so the refusal is drawn in
+       place of the form, with its reason and its way forward; a line under the old note and a live
+       button would contradict itself. An account that is not open turns this into a money link. */
     if (directTo) {
       const fresh = knownAddresses(accounts);
-      const freshAges = mergeAges(ages, await readAges(agesNeeded(directTo, fresh), readOpening));
+      const freshAges = mergeAges(ages, await readAges(directAgesNeeded(directTo, fresh), readOpening));
       keepUndecided([directTo], fresh, freshAges);
-      if (payGate(directTo, fresh, freshAges).kind !== "go") {
+      const now = directGate(directTo, fresh, freshAges);
+      if (now.kind === "link") {
+        dropRequestFromAddress();
+        setNotOpenName(request!.name);
+        setRequest(null);
+        return;
+      }
+      if (now.kind !== "go") {
         setKnown(fresh);
         setAges(freshAges);
         return;
@@ -946,8 +975,7 @@ export default function SendPage() {
    * reload would bring the refusal back.
    */
   function payByLinkInstead() {
-    const rest = withoutRequest(window.location.search);
-    window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+    dropRequestFromAddress();
     setRequest(null);
   }
 
@@ -1102,9 +1130,10 @@ export default function SendPage() {
   }
 
   /* WHERE A DIRECT PAY GOES, by what this phone knows of that account and what the ledger says of
-     it, never by what the link says (lib/lookalike.ts payGate). A copy, or an account that resembles
-     one on record when the ledger could not be asked, is refused before the form is drawn. */
-  const gate = request?.to ? payGate(request.to, known, ages) : null;
+     it, never by what the link says (lib/lookalike.ts directGate). A copy, an account that resembles
+     one on record when the ledger could not order the two, or one the ledger could not be asked
+     about, is refused before the form is drawn. One that is not open becomes a money link (above). */
+  const gate = request?.to ? directGate(request.to, known, ages) : null;
   if (request && gate?.kind === "stop") {
     return (
       <LookalikeStop
@@ -1140,11 +1169,17 @@ export default function SendPage() {
             {line.text}
           </p>
         ))}
-        {/* While the ledger is asked about an account that resembles one on record, say so: the pay
-            button waits, and a form with no word about the account would read as if it had passed. */}
+        {/* While the ledger is asked about the account, say so: the pay button waits, and a form with
+            no word about the account would read as if it had passed. */}
         {request?.to && gate?.kind === "wait" && (
           <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking">
             {copy.lookalike.checkingAccount}
+          </p>
+        )}
+        {/* The request named an account that is not open: this is a money link now, and it answers no request. */}
+        {!request && notOpenName && (
+          <p className="mt-1 text-sm text-ink-soft" data-testid="direct-not-open">
+            {copy.pay.notOpen(shortName(notOpenName))}
           </p>
         )}
         {balance !== null && (
@@ -1423,7 +1458,7 @@ export default function SendPage() {
               guaranteed-underfunded pay before the "more than you have" guard
               has anything to compare against. */}
           <PrimaryButton
-            loading={busy || (paying && (balance === null || gate?.kind === "wait"))}
+            loading={busy || (paying && (balance === null || gate?.kind === "wait" || gate?.kind === "link"))}
             loadingLabel={paying ? (busy ? "Paying…" : "One moment…") : "Making your link…"}
             onClick={send}
           >

@@ -45,10 +45,13 @@
  * that has rolled past an opening (SDF's public Horizon keeps about a year) does not undo an order
  * this phone once read.
  * What the ledger cannot know is when an address was first SHOWN to someone: a request link can name
- * an account that is not open yet, and a copy made from that link can be opened first. Such a copy is
- * older than the real account, and is taken for the original: the README's honest limits say so.
- * Only a resemblance costs a read. A payment to an account that resembles nothing asks the ledger
- * nothing.
+ * an account that is not open yet, and a copy made from that link can be opened first. /send never
+ * pays an account that is not open (directGate: a request comes from someone who has an account, and
+ * one that names an account that is not open is paid with a money link instead), so this phone's own
+ * payment never dates an address. A copy opened before the real account, though, is older than it,
+ * and is taken for the original: the README's honest limits say so.
+ * Only a resemblance costs a read, and on /send the account itself (is it open?). A payment to an
+ * account that resembles nothing asks the ledger nothing else.
  *
  * WHAT IS KNOWN (lib/contacts.ts knownAddresses): the device's own accounts of kind "user" (an
  * account a claim link produced is held by whoever made the link, so it is never own), the accounts
@@ -63,9 +66,9 @@
  * to pay is whatever its writer typed, and the paste field of /send-out.
  *
  * Pure: no window, no storage, no network. The callers bring what the device knows and a reader of
- * the ledger's openings. The screens' decisions are here too (payGate, directPayLines, refusalWords,
- * destinationRefusal, destinationCheck, peopleRows, undecidedPairs), so lib/lookalike.selftest.ts
- * tests what the screens do, not what their source text looks like.
+ * the ledger's openings. The screens' decisions are here too (payGate, directGate, directPayLines,
+ * refusalWords, destinationRefusal, destinationCheck, peopleRows, undecidedPairs), so
+ * lib/lookalike.selftest.ts tests what the screens do, not what their source text looks like.
  */
 import { copy } from "./copy";
 import { baseAccountOf } from "./strkey";
@@ -148,8 +151,16 @@ export type Standing =
    */
   | { kind: "disputed"; known: KnownAddress };
 
-/** A standing nothing may be paid under. */
-export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" | "disputed" }>;
+/**
+ * /send's own account check (directGate): nothing on record resembles the account, and the ledger could
+ * not be asked whether it is open. Refused until a read works.
+ */
+export interface Unchecked {
+  kind: "unchecked";
+}
+
+/** A decision nothing may be paid under. */
+export type Refusal = Extract<Standing, { kind: "lookalike" | "unsure" | "disputed" }> | Unchecked;
 /** A standing a payment may go ahead under. */
 export type Cleared = Exclude<Standing, { kind: "lookalike" | "unsure" | "disputed" }>;
 
@@ -223,6 +234,14 @@ export function agesNeeded(address: string, known: readonly KnownAddress[]): str
   const others = resemblingKnown(address, known);
   if (others.length === 0) return [];
   return [...new Set([baseOf(address), ...others.map((k) => baseOf(k.address))])];
+}
+
+/**
+ * What /send asks the ledger before a direct pay (directGate): the account itself, always, because it
+ * pays no account that is not open, and the accounts agesNeeded names. The account comes first.
+ */
+export function directAgesNeeded(to: string, known: readonly KnownAddress[]): string[] {
+  return [...new Set([baseOf(to), ...agesNeeded(to, known)])];
 }
 
 /** A ledger number as the ledger writes one (an account opened at the network's start reads 0). */
@@ -429,9 +448,32 @@ export function payGate(to: string, known: readonly KnownAddress[] | null, ages:
   return standing.kind === "lookalike" || standing.kind === "unsure" || standing.kind === "disputed" ? { kind: "stop", standing } : { kind: "go", standing };
 }
 
+export type DirectGate =
+  | PayGate
+  /** The account is not open: /send pays with a money link instead, which answers no request. */
+  | { kind: "link" };
+
+/**
+ * /send's decision before a direct pay, before its button and again at the moment of paying: payGate,
+ * and the account must be open. A request comes from someone who has an account, so one that names an
+ * account the ledger says is not open is not paid there: no claimable balance names an address before
+ * it exists, and a money link pays the person instead ("link"). A refusal comes first: a copy is said to
+ * be one. When the account's own opening could not be read and nothing on record resembles it, it is
+ * refused until a read works ("unchecked"). `ages` must hold directAgesNeeded(to, known).
+ */
+export function directGate(to: string, known: readonly KnownAddress[] | null, ages: Ages): DirectGate {
+  if (!known) return { kind: "wait" };
+  if (directAgesNeeded(to, known).some((a) => !ages.has(a))) return { kind: "wait" };
+  const gate = payGate(to, known, ages);
+  if (gate.kind !== "go") return gate;
+  const itself = ages.get(baseOf(to));
+  if (!itself) return { kind: "stop", standing: { kind: "unchecked" } };
+  return itself.now === null ? { kind: "link" } : gate;
+}
+
 /** Whether asking the ledger again can change a refusal: only while a read failed. Only then is "Check again" offered. */
 export function asksAgain(standing: Refusal): boolean {
-  return standing.kind === "unsure" && !standing.lasting;
+  return standing.kind === "unchecked" || (standing.kind === "unsure" && !standing.lasting);
 }
 
 /** Of which account on record a standing speaks, in the words of lib/copy.ts. */
@@ -448,6 +490,7 @@ function likeKnown(standing: Extract<Refusal, { kind: "lookalike" | "unsure" }>,
 
 /** What a refusal says is wrong and why, without its way forward. */
 function refusalReason(standing: Refusal, firstName: (name: string) => string): { title: string; lines: string[] } {
+  if (standing.kind === "unchecked") return { title: copy.lookalike.unsureTitle, lines: [copy.lookalike.unsure] };
   if (standing.kind === "disputed") return { title: copy.lookalike.disputedTitle, lines: [copy.lookalike.disputedWhy(ofKnown(standing.known, firstName))] };
   const like = likeKnown(standing, firstName);
   if (standing.kind === "lookalike") return { title: copy.lookalike.title, lines: [copy.lookalike.body(like, standing.plain)] };
@@ -589,6 +632,7 @@ export function peopleAgesNeeded(people: readonly { address: string }[], known: 
 
 /** Why a row of /contacts lost its "Pay again", in a line under its name. */
 function listedFlag(standing: Refusal, firstName: (name: string) => string): string {
+  if (standing.kind === "unchecked") return copy.lookalike.unsure;
   if (standing.kind === "disputed") return copy.lookalike.listedDisputed;
   const like = likeKnown(standing, firstName);
   if (standing.kind === "lookalike") return copy.lookalike.listed(like);

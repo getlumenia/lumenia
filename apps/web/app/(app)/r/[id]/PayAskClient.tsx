@@ -95,10 +95,11 @@ export function PayAskClient({ ask }: { ask: Ask | null }) {
   const ownRequest = !!account && !!ask.to && ask.to === account.address;
   /* A copy of an account this phone knows, one that resembles it when the ledger cannot say which
      was opened first, and an account on record this phone once could not order against a lookalike,
-     are refused here, before the pay button, and again on /send (lib/lookalike.ts payGate). The way
-     forward is the amount paid with a money link, which needs no account address, and which answers
-     no request: the refused request is most often a forged one, and its writer must not be the one
-     the link goes "back" to (lib/lookalike.ts payByLinkHref). */
+     are refused here, before the pay button, and again on /send, which also pays no account that is
+     not open (lib/lookalike.ts payGate, directGate). The way forward is the amount paid with a money
+     link, which needs no account address, and which answers no request: the refused request is most
+     often a forged one, and its writer must not be the one the link goes "back" to
+     (lib/lookalike.ts payByLinkHref). */
   const gate = ask.to && !ownRequest ? payGate(ask.to, known, ages) : null;
   const byLink = payByLinkHref(ask.amount);
   if (account && gate?.kind === "stop") {

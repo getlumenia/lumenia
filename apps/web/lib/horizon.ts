@@ -408,9 +408,10 @@ export async function loadBalanceClaimer(
 
 /**
  * When an account was opened, as the ledger shows it, for lib/lookalike.ts (its Opening type says
- * what each half means), asked only when an account resembles one this device knows. The screens
- * reach it through lib/lookalike-memory.ts readOpening, which keeps the earliest opening it reads of
- * each account on the device: a history that has rolled past an opening then still has it. Two reads:
+ * what each half means), asked when an account resembles one this device knows, and by /send before
+ * any direct pay (is it open?). The screens reach it through lib/lookalike-memory.ts readOpening,
+ * which keeps the earliest opening it reads of each account on the device: a history that has rolled
+ * past an opening then still has it. Two reads:
  *
  *   - THE ACCOUNT ITSELF (/accounts/<G>): an account opened in ledger N starts with sequence number
  *     N << 32, and nothing lowers a sequence number (a bump only raises it; an account closed and

@@ -163,6 +163,11 @@ export const copy = {
       `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
     directOwn: "Goes straight to another account of yours on this phone.",
     directSaved: "Goes straight to the address this phone sent money out to before.",
+    /* A request names an account the ledger says is not open. A request comes from someone who has an
+       account, so this phone does not pay it directly: a money link pays the person instead, and it
+       answers no request, so it goes to them in a chat the payer already has. */
+    notOpen: (name: string) =>
+      `The account in this request is not open, so you pay ${name} with a money link instead. Send the link to ${name} yourself.`,
     directNew: (name: string, short: string) =>
       `Goes straight to the account in this request (${short}). This phone has not paid it before. If you were not expecting this, check with ${name} first.`,
     directNamesake: (name: string) =>
