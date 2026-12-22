@@ -15,7 +15,9 @@
  * <nonce>&reqName=<asker>[&to=<address>]. With `to` (a returning asker) the money
  * goes straight to her address via payToAddress — no bearer link at all; without
  * it the normal bearer link is created and the payer sends it back in the same
- * chat. Both fire request_paid with the nonce (the funnel's join key). The query
+ * chat. Both fire request_paid with the nonce (the funnel's join key). A `to` the
+ * ledger says is not open is never paid directly: the screen turns into a money
+ * link that answers no request (lib/lookalike.ts directGate). The query
  * is read once from window.location on mount — the /unlock idiom — so the page
  * stays out of the useSearchParams/Suspense machinery.
  */
@@ -40,12 +42,15 @@ import { depositRefusalWords } from "../../../lib/deposit-refusal";
 import { pilotRefusal, practiceMoneyWords, sendRefusalWords } from "../../../lib/send-refusal";
 import { openAccountFailure } from "../../../lib/open-account-failure";
 import { getTestMoney } from "../../../lib/receive";
-import { isValidAddress } from "../../../lib/request";
+import { clampAskName, isValidAddress } from "../../../lib/request";
 import { sendEvent } from "../../../lib/events";
 import { formatUsd, sanitizeAmountInput } from "../../../lib/money";
 import { activeNetwork } from "../../../lib/network";
 import { accountsForTotal } from "../../../lib/accounts-total";
 import { shortAddress } from "../../../lib/account-label";
+import { knownAddresses } from "../../../lib/contacts";
+import { directAgesNeeded, directGate, directPayLines, mergeAges, NO_AGES, withoutRequest, type Ages, type KnownAddress } from "../../../lib/lookalike";
+import { readAndKeep } from "../../../lib/lookalike-memory";
 import { standingCopy } from "../../../lib/pilot-access";
 import { copy } from "../../../lib/copy";
 import {
@@ -68,6 +73,8 @@ import { MoneyCard } from "../../../components/brand/MoneyCard";
 import { AmountDisplay } from "../../../components/brand/AmountDisplay";
 import { PrimaryButton } from "../../../components/brand/PrimaryButton";
 import { LinkReadyCard } from "../../../components/brand/LinkReadyCard";
+import { LookalikeStop } from "../../../components/brand/LookalikeStop";
+import { NameIn } from "../../../components/brand/PersonChip";
 import { useLinksComeHome } from "../../../lib/use-links-come-home";
 import { clearToPost, confirmSend, isEarlierSend, setAside } from "../../../lib/refused-sends";
 import { askAboutLink, askAboutPayment, ruledBy } from "../../../lib/open-send";
@@ -176,6 +183,15 @@ type Ready =
 /** First name, capped — the submit button is nowrap and must survive 40-char names. */
 function shortName(name: string): string {
   return (name.trim().split(/\s+/)[0] ?? name).slice(0, 12);
+}
+
+/**
+ * The address bar without the request (lib/lookalike.ts withoutRequest): its account, its id and its
+ * name. For a money link that answers no request, so a reload does not bring the request back.
+ */
+function dropRequestFromAddress(): void {
+  const rest = withoutRequest(window.location.search);
+  window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
 }
 
 /* This screen opens by reading the ledger, so the code that reads it is fetched as this file runs
@@ -331,7 +347,8 @@ export default function SendPage() {
     if (askedAmount) setAmount(askedAmount);
     setSeeded(q.get("seeded") === "1");
     const nonce = q.get("req");
-    const name = q.get("reqName")?.trim().slice(0, 40);
+    // Cleaned as /r cleans a request's name (lib/request.ts): nothing invisible, nothing that turns the text around.
+    const name = clampAskName(q.get("reqName") ?? "");
     const rawTo = q.get("to");
     const to = rawTo && isValidAddress(rawTo) ? rawTo : undefined;
     if (nonce && name) {
@@ -344,6 +361,48 @@ export default function SendPage() {
       setRequest({ nonce: "", name, to, amount: askedAmount });
     }
   }, []);
+
+  /* WHAT THIS PHONE KNOWS ABOUT THE ACCOUNT A DIRECT PAY NAMES (lib/lookalike.ts): its own accounts,
+     the ones it paid before and the address it sent money out to, read from its own storage and
+     never from the link. And from the ledger, through this phone's memory of it
+     (lib/lookalike-memory.ts readAndKeep): whether the account is open, and, when it resembles one of
+     those, when each was opened: the one opened later is the copy. A pair the ledger cannot order is
+     kept, and neither of the two is paid directly from then on; so is a copy on record, which is not
+     paid again. The pay button waits (directGate). */
+  const [known, setKnown] = useState<KnownAddress[] | null>(null);
+  const [ages, setAges] = useState<Ages>(NO_AGES);
+  const [agesAsked, setAgesAsked] = useState(0);
+  /** "Check again" was pressed: the refusal stays, busy, until the new answer replaces the old one. */
+  const [retrying, setRetrying] = useState(false);
+  /** The account to pay is not open, so it is paid with a money link: the name the line says why to, and whether a request named it. */
+  const [notOpen, setNotOpen] = useState<{ name: string; asked: boolean } | null>(null);
+  useEffect(() => {
+    if (status !== "ready") return;
+    setKnown(knownAddresses(accounts));
+  }, [status, accounts]);
+  useEffect(() => {
+    const to = request?.to;
+    if (!to || !known) return;
+    let alive = true;
+    // Always the account itself (is it open?), and those on record it resembles.
+    void readAndKeep([to], directAgesNeeded(to, known), known).then((read) => {
+      if (!alive) return;
+      setAges((had) => mergeAges(had, read));
+      setRetrying(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [request?.to, known, agesAsked]);
+  /* A REQUEST THAT NAMES AN ACCOUNT THAT IS NOT OPEN is not paid to it (lib/lookalike.ts directGate): a
+     request comes from someone who has an account. It is paid with a money link that answers no
+     request, as for somebody asking for the first time, and one line says why. */
+  useEffect(() => {
+    if (!request?.to || directGate(request.to, known, ages).kind !== "link") return;
+    dropRequestFromAddress();
+    setNotOpen({ name: request.name, asked: request.nonce !== "" });
+    setRequest(null);
+  }, [request, known, ages]);
 
   /* REAL MONEY STARTS LOCKED. A bearer link is cash: anyone who reads it in the chat, a forward or
      a shoulder can take the money, and on mainnet that money is not coming back from a faucet. So
@@ -559,6 +618,27 @@ export default function SendPage() {
       return setError(`During the pilot you can send up to $${PILOT_TX_CAP_USD} at a time.`);
     }
     const directTo = request?.to; // paying a returning asker straight to her account
+    /* ASKED AGAIN AT THE MOMENT OF PAYING, from storage and the ledger and not from what the screen
+       drew: a payment another tab recorded since then counts (lib/lookalike.ts), and what a check found
+       meanwhile. A refusal goes into the screen's own state, so the refusal is drawn in
+       place of the form, with its reason and its way forward; a line under the old note and a live
+       button would contradict itself. An account that is not open turns this into a money link. */
+    if (directTo) {
+      const fresh = knownAddresses(accounts);
+      const freshAges = mergeAges(ages, await readAndKeep([directTo], directAgesNeeded(directTo, fresh), fresh));
+      const now = directGate(directTo, fresh, freshAges);
+      if (now.kind === "link") {
+        dropRequestFromAddress();
+        setNotOpen({ name: request!.name, asked: request!.nonce !== "" });
+        setRequest(null);
+        return;
+      }
+      if (now.kind !== "go") {
+        setKnown(fresh);
+        setAges(freshAges);
+        return;
+      }
+    }
     /* No name, no problem. This used to refuse the send — which was fine while the form ASKED for
        a name, and became a dead end the moment it stopped: the field is collapsed now, so the
        person would have been blocked by something they could not see. An unnamed sender is a
@@ -885,6 +965,19 @@ export default function SendPage() {
     }
   }
 
+  /**
+   * The way forward from a refused account: the amount, paid with a money link instead of to an
+   * account. A link needs no account address, so the copy in the request has nothing to take. It
+   * answers no request (lib/lookalike.ts withoutRequest): a refused request is most often a forged
+   * one, so the link's card must not say "send this link back to" its name, and the refusal said to
+   * send the link in a chat the person already has. The address bar loses the request too, or a
+   * reload would bring the refusal back.
+   */
+  function payByLinkInstead() {
+    dropRequestFromAddress();
+    setRequest(null);
+  }
+
   /** The person's explicit choice to start a new send while the open one is undecided; lifted for this visit only. */
   function startAnyway() {
     anyway.current = true;
@@ -1035,21 +1128,57 @@ export default function SendPage() {
     );
   }
 
+  /* WHERE A DIRECT PAY GOES, by what this phone knows of that account and what the ledger says of
+     it, never by what the link says (lib/lookalike.ts directGate). A copy, an account that resembles
+     one on record when the ledger could not order the two, or one the ledger could not be asked
+     about, is refused before the form is drawn. One that is not open becomes a money link (above). */
+  const gate = request?.to ? directGate(request.to, known, ages) : null;
+  if (request && gate?.kind === "stop") {
+    return (
+      <LookalikeStop
+        standing={gate.standing}
+        firstName={shortName}
+        pay={{ name: shortName(request.name), onClick: payByLinkInstead }}
+        retrying={retrying}
+        onRetry={() => {
+          setRetrying(true);
+          setAgesAsked((n) => n + 1);
+        }}
+      />
+    );
+  }
+  const lines = request?.to && gate?.kind === "go" ? directPayLines(gate.standing, { name: request.name, to: request.to }, known ?? [], shortName, shortAddress) : [];
+
   return (
     <div className="flex flex-col gap-5 py-4">
       <header>
         <h1 className="text-xl font-bold text-ink">
-          {paying ? `Pay ${request.name}` : "Send money"}
+          {paying ? <NameIn words={copy.pay.payCta} name={request.name} /> : "Send money"}
         </h1>
         {paying && request.amount && (
           <p className="mt-1 text-sm text-ink-soft">
-            {request.name} asked for {formatUsd(request.amount)}.
+            <bdi>{request.name}</bdi> asked for {formatUsd(request.amount)}.
           </p>
         )}
-        {/* The one attacker-independent signal on a direct pay: where it goes. */}
-        {request?.to && (
-          <p className="mt-1 text-sm text-ink-soft">
-            {copy.pay.directNote(shortName(request.name), request.to.slice(-4))}
+        {/* The one attacker-independent signal on a direct pay: whether this phone has paid that
+            very account before, and under which name. Its last four characters, which this line
+            used to show, are free to imitate. */}
+        {lines.map((line) => (
+          <p key={line.id} className={`mt-1 text-sm ${line.tone === "danger" ? "text-danger" : "text-ink-soft"}`} data-testid={line.id}>
+            {line.text}
+          </p>
+        ))}
+        {/* While the ledger is asked about the account, say so: the pay button waits, and a form with
+            no word about the account would read as if it had passed. */}
+        {request?.to && gate?.kind === "wait" && (
+          <p className="mt-1 text-sm text-ink-soft" data-testid="direct-checking">
+            {copy.lookalike.checkingAccount}
+          </p>
+        )}
+        {/* The account to pay is not open: this is a money link now, and it answers no request. */}
+        {!request && notOpen && (
+          <p className="mt-1 text-sm text-ink-soft" data-testid="direct-not-open">
+            {(notOpen.asked ? copy.pay.notOpen : copy.pay.notOpenAgain)(shortName(notOpen.name))}
           </p>
         )}
         {balance !== null && (
@@ -1328,13 +1457,19 @@ export default function SendPage() {
               guaranteed-underfunded pay before the "more than you have" guard
               has anything to compare against. */}
           <PrimaryButton
-            loading={busy || (paying && balance === null)}
+            loading={busy || (paying && (balance === null || gate?.kind === "wait" || gate?.kind === "link"))}
             loadingLabel={paying ? (busy ? "Paying…" : "One moment…") : "Making your link…"}
             onClick={send}
           >
-            {paying
-              ? `${copy.pay.payCta(shortName(request.name))}${amount ? ` ${formatUsd(amount)}` : ""}`
-              : "Create a money link"}
+            {paying ? (
+              // One span, one item of the button's flex row: the name's <bdi> keeps normal word spacing.
+              <span>
+                <NameIn words={copy.pay.payCta} name={shortName(request.name)} />
+                {amount ? ` ${formatUsd(amount)}` : ""}
+              </span>
+            ) : (
+              "Create a money link"
+            )}
           </PrimaryButton>
         </>
       )}

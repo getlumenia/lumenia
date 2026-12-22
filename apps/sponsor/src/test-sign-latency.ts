@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Account, Keypair, Networks, Operation, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
-import { loadStoreEnv, storeFileArg, storeFromEnv } from "./cli/store-env.js";
+import { loadStoreEnv, localStoreNote, storeFileArg, storeFromEnv } from "./cli/store-env.js";
 import type { SponsorSigner } from "./lib/signer.js";
 import { EnvKeypairSigner } from "./lib/signer.js";
 import {
@@ -217,6 +217,9 @@ async function main(): Promise<void> {
   check("and nothing else in it, a signing key least of all", process.env.SPONSOR_SECRET_FOR_THIS_TEST === undefined);
   names.forEach((n, i) => (before[i] === undefined ? delete process.env[n] : (process.env[n] = before[i])));
   rmSync(file);
+  const local = ["http://127.0.0.1:8767", "http://localhost/", "HTTPS://[::1]:443/x"].every((u) => localStoreNote("a.env", u)?.startsWith("note: a.env names a store on this machine"));
+  const hosted = ["https://kv.example", "https://localhost.example", "https://127.example/", ""].every((u) => localStoreNote("a.env", u) === null);
+  check("a stand-in on this machine is named as one, and nothing else is", local && hosted);
 
   console.log(fail === 0 ? `\n SIGN LATENCY TESTS PASS (${pass}/${pass})` : `\n SIGN LATENCY TESTS: ${fail} FAILED (${pass} passed)`);
   if (fail > 0) process.exit(1);

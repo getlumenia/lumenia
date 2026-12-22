@@ -132,7 +132,12 @@ export default function CashOut() {
                 On the global account, go to Deposit, choose USDC, and pick <strong>Stellar</strong>{" "}
                 as the network. It gives you a deposit address and a reference tag. Copy both, then
                 open <strong>Send to an exchange</strong>{" "}in Lumenia and paste them there. That screen
-                makes you confirm the tag before anything moves.
+                makes you confirm the tag before anything moves, and it refuses an address that only
+                looks like the last one you sent money out to from this phone, or like an account this
+                phone paid. If it finds that the address it saved was itself the copy, it stops offering
+                it and never sends to it again. If it cannot tell which of the two is the real one, it
+                sends to neither. Did you just copy the new one from the exchange&apos;s own deposit
+                page? Then forget the saved address there, and only that one stays refused.
               </li>
               <li>
                 Once the dollars land, use <strong>Binance TRansfer</strong>{" "}to move them from the
@@ -151,13 +156,17 @@ export default function CashOut() {
                   entity (&apos;, &ldquo;) — the entity splits the text into fragments and the
                   leading space goes with the split. Two bullets below rendered as "period.After"
                   and "transfers.Transfers" until this was made explicit. */}
-              <strong>The two mistakes that lose money:</strong>{" "}the wrong network, and the wrong
-              reference tag. Your dollars travel on Stellar, so Stellar has to be selected on both
-              sides. Pick Ethereum or Tron on the deposit screen and the money is gone for good. The
-              tag is how the exchange tells your deposit apart from thousands of others arriving at
-              the same address; leave it out and your money lands in their common pot with nothing
-              to prove it was yours. Neither of these has an undo. Send a couple of dollars first,
-              wait for them to appear, then send the rest.
+              <strong>The three mistakes that lose money:</strong>{" "}the wrong network, the wrong
+              reference tag, and an address copied from the wrong place. Your dollars travel on
+              Stellar, so Stellar has to be selected on both sides. Pick Ethereum or Tron on the
+              deposit screen and the money is gone for good. The tag is how the exchange tells your
+              deposit apart from thousands of others arriving at the same address; leave it out and
+              your money lands in their common pot with nothing to prove it was yours. Copy the
+              address from the exchange&apos;s deposit page every time, never from a list of past
+              transfers: strangers send tiny payments from addresses made to start and end like real
+              ones. Compare the whole address with the deposit page, not only its first and last
+              characters. None of these has an undo. Send a couple of dollars first, wait for them to
+              appear, then send the rest.
             </div>
           </div>
 

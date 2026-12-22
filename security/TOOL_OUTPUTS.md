@@ -44,7 +44,7 @@ wasm: row 21 rebuilds the contract with the third file in the tree and gets the 
 
 | # | Check | Result (2026-12-11 unless the row gives another date) | Raw output |
 |---|---|---|---|
-| 1 | `stellar contract build --locked` | exit 0; wasm sha256 `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`, 34,602 bytes (38,994 before optimization), 29 exported functions; a macOS arm64 build, the hash proposed on testnet. The release pin is the public runner's build of the same source, `f09e9f14...` (see Build and reproducibility) | [00](tool-outputs/00-stellar-contract-build.txt) |
+| 1 | `stellar contract build --locked` | exit 0; wasm sha256 `29828751e4a31fd8f6cd7c3d88ea48e4e26fc3e065e9179e47a4476552c89b06`, 34,602 bytes (38,994 before optimization), 29 exported functions; a macOS arm64 build, the hash proposed on testnet on 2026-12-11 and installed there on 2026-12-18. The release pin is the public runner's build of the same source, `f09e9f14...` (see Build and reproducibility) | [00](tool-outputs/00-stellar-contract-build.txt) |
 | 2 | The same build in a fresh, empty target directory | exit 0; the same hash, byte for byte | [12](tool-outputs/12-clean-rebuild-wasm.txt) |
 | 3 | `cargo test` | exit 0; 63 tests: **61 passed, 0 failed, 2 ignored** (both opt-in, run separately in rows 4 and 5), 4.59 s. Repeated with one more test in row 17 | [01](tool-outputs/01-cargo-test.txt) |
 | 4 | `cargo test -- --ignored upgrade_into_this_crates_own_wasm` | exit 0; 1 passed: the escrow upgrades itself through the timelock into the wasm from row 1 and its drops stay claimable | [08](tool-outputs/08-cargo-test-ignored-real-wasm-upgrade.txt) |
@@ -265,7 +265,7 @@ leftover after the expiry.
   this one mutant.
 
 What stays open is the comment at `src/lib.rs:575-580`, which still calls the mutant equivalent.
-`lib.rs` is frozen at the pinned and proposed build, so the comment is corrected with the next
+`lib.rs` is frozen at the pinned build, which testnet runs since 2026-12-18, so the comment is corrected with the next
 contract version ([REMEDIATION_LOG.md](REMEDIATION_LOG.md), P1-55, partly fixed).
 
 ### Fuzzing and soroban-scanner (rows 14, 15, 22 and 23)

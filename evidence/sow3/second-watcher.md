@@ -1,10 +1,10 @@
 # The second watcher (SOW 3 D3)
 
-What was built, what ran on the build machine on 2026-12-11 (all times UTC), and what is left for
-the owner. The kit is `ops/monitor/second-watcher/` (README, `install.sh`, `run.sh`,
-`oz-liveness.sh`, nine systemd user units, three env templates); the OpenZeppelin Monitor rules are
-in `ops/monitor/` (README section 2). Nothing was installed on any remote host, nothing was signed
-on mainnet, and no mainnet key was used: every mainnet call below is a read.
+What was built, what ran on the build machine on 2026-12-11 (sections 1 to 4, all times UTC), what
+runs on a separate host since 2026-12-15 (section 6), and what is left for the owner (section 5). The
+kit is `ops/monitor/second-watcher/` (README, `install.sh`, `run.sh`, `oz-liveness.sh`, eleven systemd
+user units, three env templates); the OpenZeppelin Monitor rules are in `ops/monitor/` (README section
+2). Nothing was signed on mainnet and no mainnet key was used: every mainnet call below is a read.
 
 ## 1. Heartbeat, both Workers, read-only (2026-12-11 20:58 UTC)
 
@@ -120,22 +120,158 @@ place:
 - `shellcheck` 0.11.0 on `install.sh`, `run.sh`, `oz-liveness.sh`: clean. `tsc --noEmit` on
   apps/sponsor (strict, including the new `src/cli/canary-setup.ts`): 0 errors.
 
-## 5. What the owner does
+## 5. What is left for the owner
 
-1. On the watcher host, as root: create the `lumenia-monitor` user and enable lingering; as that
-   user: clone the repository and run `install.sh` (`ops/monitor/second-watcher/README.md`,
-   "One-time setup").
-2. Create the pager token (fine-grained, this repository only, Issues read and write) and put it in
-   `~/etc/pager.env`; watch the repository's issues in GitHub.
-3. Choose the RPC endpoints in `~/etc/oz.env` (about 50 GB a day for mainnet through the monitor),
-   or start with `LUMENIA_OZ_NETWORKS=testnet`.
-4. Testnet canary accounts on the host (`run.sh canary-setup --network testnet --dir ~/keys`), then
-   `install.sh` again: `--check`, the monitor and its liveness check start, the testnet canary timer
-   is enabled.
-5. Replay ledger 6197553 and 6197546 through the monitor with the dry-run switch before
-   2026-12-18 (they then leave the public RPC's window), and record the first real monitor alert.
+Steps 1, 3, 4 and 5 of this list are done (section 6).
+
+1. Done 2026-12-15: the host, its user with hard limits, the repository, `install.sh`.
+2. Done 2026-12-20, 02:41 UTC (section 8): the pager token (fine-grained, this repository only, Issues read
+   and write) is in `~/etc/pager.env`. Until then the watcher logged and could not page.
+3. Done: the public RPC endpoints are enough for the way the rules run now.
+4. Done: the testnet canary's two accounts and its timer.
+5. Done: the replays. The next governance event, the testnet install of 0.4.0 (ledger 6322022,
+   2026-12-18 22:42:45 UTC), was matched by the rules at 22:47:22 UTC. Its page could not go out
+   without the token (step 2), and the unit reported itself failed until it could: 2026-12-20 04:52:32 UTC
+   (section 8).
 6. The mainnet canary, in the order of the kit README's "Enabling the mainnet canary": the two
    accounts and their XLM and cent, pilot approval, `CANARY_ACCOUNTS` on the mainnet Worker (since
    2026-12-14 an account listed there has six transactions a UTC day instead of five for life, so the
    canary no longer runs out on its sixth day), one run by hand, then the timer. Seven consecutive days
-   of its log lines become `canary-mainnet.md`.
+   of its log lines become `canary-mainnet.md`. Running since 2026-12-20 02:50 UTC (section 8).
+
+## 6. On a separate host (2026-12-15)
+
+A separate Linux host that the watcher shares. It got its own
+unprivileged user with a ceiling of 600 MB of memory and 30 % of one core (1000 MB and 50 % during the
+install, which peaked at 945 MB). Before and after, every other service there had the same process id and
+the same start time, and the list of open ports was the same.
+
+| UTC | What | Result |
+|---|---|---|
+| 19:40:42 | `install.sh` | 50 seconds, 0.65 GB; 0.75 GB with the monitor |
+| 19:41:04 | Heartbeat, started by hand | both networks ok |
+| 19:42:50 | Testnet canary, A to B, through the public routes | ok, funded to claimed in 12.3 s: deposit `e04515526ed0078c6a8171692e37f9bf2d2faba1642f1b44a71aa553cd70bbab` (ledger 6268025), claim `2454ef75c6a943f97bd72dc222ebcd5fdeba8cc3e90ad4656bc1a94a7ff4a3b0` (ledger 6268026) |
+| 19:52:26 | Heartbeat, the first one by its timer | both networks ok |
+| 19:56:22 | `openzeppelin-monitor --check`, the released v1.7.0 binary | passed: 4 active monitors, 2 networks |
+| 19:57:10, 20:02:10, 20:07:11 | The monitor's rules by their timer | both networks looked through to the newest ledger, nothing to judge |
+
+**The binary cannot read today's RPC, and now gets help.** Its first run on a known ledger ended with
+"missing field `inSuccessfulContractCall`": v1.7.0 requires it on every event and the RPC no longer sends
+it, so the rules had never been able to match anything, in any mode. The follower gives the monitor an
+address on its own machine that puts the field back (`apps/sponsor/src/lib/oz-relay.ts`).
+
+**The rules match what they are for.** Replayed at 20:05 with the same binary, in a dry run (a page is
+written and not sent):
+
+| Testnet ledger, 2026-12-11 | Event or call | Result |
+|---|---|---|
+| 6197546 | `upgrade()`, the one-step install of 0.3.0, which emits no event | 1 match (`upgrade(Bytes32,Address)`) |
+| 6197549, 6197550 | `paused`, `unpaused` | 1 match each |
+| 6197553 | `upgrade_proposed` | 1 match (`upgrade_proposed(Bytes32,Map<String,U64>)`), transaction `b3e4d6db...` |
+| 6197778 | `upgrade_cancelled` | 1 match |
+| 6197780 | `upgrade_proposed`, the 0.4.0 proposal (installed on 2026-12-18) | 1 match |
+| 6198294, 6198296 | `paused`, `unpaused` | 1 match each |
+
+The follower found the seven ledgers with events among 70,000 by itself. 6197546 was given by hand at
+20:05, because the instance entry had changed again since. Since `5ea0a95` it also asks for the network's own
+event for a change of code and finds all eight: asked again at 20:48 UTC from this repository, read only,
+about the 78,814 ledgers from 6190000 on, it named those eight and no other.
+
+**Updated at 22:29 UTC** to `main` at `8036bba`, which has the repairs of PK-83: the rules stood still for the
+second it took to link their files, went on from their old place, and looked both networks through to the
+newest ledger. The configuration check passed, and every other service on the host had the same process id and
+start time afterwards.
+
+**The first live match, 2026-12-18.** LumenDrop 0.4.0 was installed on the testnet escrow at 22:42:45 UTC
+(ledger 6322022, transaction `e1de6ba5...`). The rules' run of 22:47:22 UTC on the watcher's host logged:
+
+```
+[oz-follow] testnet: ledger 6322022, lumendrop_governance: WAITS, its page did not go out (try 1)
+[oz-follow] testnet: looked through ledger 6322075 of 6322075, 1 judged, 1 waiting
+```
+
+The rule matched within five minutes of the ledger; the page has nowhere to go until the token is there, so
+the follower keeps it waiting, goes on with newer ledgers, and its unit reports itself failed on every run
+until the page is out (by design: a page that cannot go out is a fault). The first page the token lets out
+is likely to be this one. (It was the third, on 2026-12-20 at 04:52:32 UTC: section 8.)
+
+**Not yet:** a page that went out (the token is the owner's), and the mainnet canary, whose two accounts were
+made on the host at 21:33 UTC and wait for their first XLM. (Both came on 2026-12-20: section 8.)
+
+## 7. Run history next to the first heartbeat's (2026-12-15 19:40 to 2026-12-19 00:07 UTC)
+
+The first heartbeat is the GitHub workflow `watchdog-heartbeat.yml`, scheduled at minutes 7 and 37 of every
+hour. The second is the timer on the separate host, every 15 minutes. Both ask each Worker's `/health`.
+Read on 2026-12-19 at 00:10 UTC: the host's from its own journal (read-only, as its unprivileged user), GitHub's
+from `gh run list --workflow watchdog-heartbeat.yml`.
+
+| Day (UTC) | Second watcher, runs | GitHub heartbeat, runs |
+|---|---|---|
+| 2026-12-15, from 19:40 | 18 | 0 |
+| 2026-12-16 | 96 | 2 |
+| 2026-12-17 | 96 | 5 |
+| 2026-12-18 | 96 | 5 |
+| 2026-12-19, to 00:07 | 1 | 0 |
+| **Total** | **307**, each "testnet: ok" and "mainnet: ok", none failed | **12**, all `success`, all by the schedule |
+| Time between two runs | median 15 min, longest 15.5 min | median 6.0 h, longest 10.9 h (from 2026-12-16 07:58) |
+
+GitHub runs a schedule when it has room, not when it is asked: 48 runs a day were asked for and between two and
+five came. The second watcher closes that gap. It still cannot page: every run says that no pager token is
+configured (section 5, step 2), so a problem it saw would be in its journal, and nobody would be told.
+(Since 2026-12-20 02:41 UTC it can: section 8.)
+
+## 8. The pager on, and the pages that went out (2026-12-20)
+
+The owner put the pager token on the host on 2026-12-20 at 02:41 UTC with `second-watcher/pager-token.sh`
+(fine-grained, this repository only, Issues read and write, 90 days). The script's test page is issue #93
+(opened 02:41:34 UTC, closed 02:43:58 UTC).
+
+Three governance ledgers were waiting. The OpenZeppelin Monitor rules had matched each within five minutes
+of its close and kept it, because no page could go out. The follower asks again on every run for twelve
+tries, then every 55 minutes, then every 355 minutes, so each page left on its own next turn after the
+token arrived:
+
+| Network | Ledger, closed (UTC) | What it was | First matched (UTC) | Page out (UTC) | Where |
+|---|---|---|---|---|---|
+| mainnet | 66086596, 2026-12-19 23:52:30 | the proposal of 0.4.0 (`c7640ff6...`) | 2026-12-19 23:57:33 | 2026-12-20 02:52:32, try 14 | issue #95 |
+| mainnet | 66086557, 2026-12-19 23:49:15 | the install of 0.3.0 (`26cb72fa...`) | 2026-12-19 23:52:32 | 2026-12-20 03:37:33, try 15 | issue #95, comment of 03:37:32 |
+| testnet | 6322022, 2026-12-18 22:42:45 | the install of 0.4.0 (`e1de6ba5...`) | 2026-12-18 22:47:22 | 2026-12-20 04:52:32, try 37 | issue #98 |
+
+From the host's journal:
+
+```
+2026-12-20T01:52:27+00:00 [oz-follow] mainnet: ledger 66086596, lumendrop_governance: WAITS, its page did not go out (try 13)
+2026-12-20T02:52:32+00:00 [oz-follow] mainnet: ledger 66086596, lumendrop_governance: 1 match
+2026-12-20T03:37:33+00:00 [oz-follow] mainnet: ledger 66086557, lumendrop_governance: 1 match
+2026-12-20T04:52:32+00:00 [oz-follow] testnet: ledger 6322022, lumendrop_governance: 1 match
+```
+
+The page for the mainnet install names the call the monitor read from the ledger, `upgrade(Bytes32,Address)`
+with `new_wasm_hash = a51afdd3b3111a5597bb1fcb2aa2343b880dc0dab3cecf28627dfa2890981366`: the released 0.3.0.
+
+The sponsor Worker's own watchdog paged the same proposal by mail at 00:00:21 UTC (`watchdog-pages.md`), so
+two watchers on two hosts saw one event. The second one matched it first (23:57:33 against 00:00:21) and
+could say so only once it had a token. The three pages are late by the days the watcher had no pager
+(2026-12-15 to 2026-12-20 02:41 UTC, sections 5 and 7), not by the rules.
+
+**The liveness check paged as well, and resolved itself.** While a page waits, the follower keeps the
+monitor's checkpoint before that ledger, on purpose, and goes on looking through newer ledgers on every
+run. With the token there, the liveness check could say what it had been seeing: issue #96, opened at
+02:56:13 UTC, "last ledger 66086532 was processed 188 minutes ago" on mainnet and "last ledger 6322015 was
+processed 1693 minutes ago" on testnet. Once the last waiting page was out, the next liveness run found both
+checkpoints three minutes old and closed #96 itself at 04:56:14 UTC:
+
+```
+2026-12-20T04:56:06+00:00 oz-liveness: stellar_mainnet: ok, last ledger 66090192 processed 3 min ago
+2026-12-20T04:56:06+00:00 oz-liveness: stellar_testnet: ok, last ledger 6343736 processed 3 min ago
+```
+
+Nothing waits now, and the follower's unit exits 0. Issues #95 and #98 are the owner's own planned steps
+(`mainnet-owner.md`, `governance-proof.md`) and were closed by hand with that note.
+
+**The mainnet canary runs.** Its two accounts were opened at 02:41 UTC and hold 0.3547089 USDC between them (`24ae46c4...`, 02:48:47 UTC). The
+owner started the first run on the host at 02:50:47 UTC: A to B, deposit `23522a8c...` in ledger 66088736,
+claim `f9bbd78b...` in ledger 66088737, 11 seconds from funding to claim, and 0.01 USDC on B after it. The
+timer's first own run followed at 07:39:33 UTC and sent the same cent back, B to A (deposit `b93937a2...`,
+claim `4c629200...`). The timer runs at 05:40 and 17:40 UTC plus up to two hours. Seven consecutive days of
+its log become `canary-mainnet.md` on 2026-12-27.

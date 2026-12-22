@@ -6,7 +6,8 @@ It holds a hot Ed25519 signing key (testnet scope; a KMS raw-signer drops in beh
 with the anti-drain allowlist.
 
 **Live (testnet):** a single Cloudflare Worker at https://lumenia-sponsor.avakit.workers.dev —
-`GET /health` plus the POST endpoints below. Deploy = `cd apps/sponsor && npx wrangler deploy`.
+`GET /health` plus the POST endpoints below. Deploy = `cd apps/sponsor && npx wrangler deploy --tag "$(git rev-parse --short HEAD)"`, from a commit: `/health`
+names it, and the tools read what a Worker runs from there.
 (The old Vercel host and its esbuild `api/*.js` bundle have been deleted — the Worker is the
 only host.) Evidence: [../../EVIDENCE.md](../../EVIDENCE.md).
 
@@ -44,7 +45,7 @@ pnpm install                                       # at the repo root
 pnpm --filter @lumenia/sponsor test:antidrain      # 60/60, no network
 pnpm --filter @lumenia/sponsor test:integration    # 6/6, testnet (friendbot)
 pnpm --filter @lumenia/sponsor dev                 # local server (needs .env — see .env.example)
-# deploy: cd apps/sponsor && npx wrangler deploy   # Cloudflare Worker (the only host)
+# deploy: cd apps/sponsor && npx wrangler deploy --tag "$(git rev-parse --short HEAD)"   # Cloudflare Worker (the only host)
 ```
 
 ## NEAR relayer
@@ -139,7 +140,7 @@ routes off a Stellar-testnet environment and refuses `NEAR_NETWORK=mainnet` as "
 
 ```bash
 pnpm --filter @lumenia/sponsor test:near-relay   # 139/139 offline: routes, policy, caps, halt, store down, watchdog page
-# deploy (testnet Worker):  cd apps/sponsor && npx wrangler deploy
+# deploy (testnet Worker):  cd apps/sponsor && npx wrangler deploy --tag "$(git rev-parse --short HEAD)"
 # the secret, once:         cd apps/sponsor && npx wrangler secret put NEAR_RELAYER_PRIVATE_KEY
 ```
 

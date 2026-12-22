@@ -3,7 +3,7 @@
  * evidence/sow3/halt-drill.md.
  *
  *   pnpm -C apps/sponsor halt-drill --network testnet --store .dev.vars
- *   pnpm -C apps/sponsor halt-drill --network mainnet --store .dev.vars.mainnet --yes-halt-mainnet
+ *   pnpm -C apps/sponsor halt-drill --network mainnet --store .dev.vars --yes-halt-mainnet
  *
  * The store file supplies KV_REST_API_URL and KV_REST_API_TOKEN (or the UPSTASH_ names): the store
  * the Worker reads its halt from. Its values are loaded into this process only and never printed.

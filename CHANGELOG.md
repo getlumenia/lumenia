@@ -21,26 +21,201 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
-### SOW 3: where it runs (2026-12-14)
+### SOW 3: the mainnet steps (2026-12-19 to 2026-12-22)
 
-The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73); the
-website runs it since that evening. The testnet Worker has run its sponsor code since 2026-12-11, and
-since 2026-12-14 it runs a commit of it (version `f088cd20`, tag `de0264e`). The testnet escrow runs
-LumenDrop 0.3.0 with 0.4.0 proposed (installable from 2026-12-18 18:09 UTC). **Neither mainnet's
-Worker nor its escrow has any of it yet:** the mainnet Worker still runs the 2026-10-10 deploy and the mainnet
-escrow still runs LumenDrop 0.2.0. Every mainnet step
-(the Worker deploy, the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00 transfer to Base) is the
-owner's and is listed in the evidence index. On real money the new screens stay quiet until then:
-the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link comes back by
-itself only when the escrow answers that it can.
+What the older entries below call the owner's and still owed. Each line has its record in
+[evidence/sow3/README.md](evidence/sow3/README.md).
+
+- **2026-12-19, the mainnet escrow runs LumenDrop 0.3.0** (23:49:15 UTC, two of the owner's three keys, the
+  released and attested file). From here every change of its code waits seven days in public. 0.4.0 was
+  proposed at 23:52:30 UTC and can be installed from 2026-12-26 23:52:30 UTC; until then a link nobody
+  claims on mainnet still waits for its sender, and the contract holds no limits there.
+- **2026-12-20, the testnet sponsor signs with AWS KMS** (00:49:22 UTC). With the key disabled for 86 seconds
+  every signing request was refused with a 503 and nothing was sent. The second watcher can page, the
+  mainnet canary runs twice a day, and the mainnet halt was timed.
+- **2026-12-21, one real $1.00 claim landed on Base** (burned on Stellar at 17:34:25 UTC, minted on Base 8
+  seconds later, 0.947405 USDC received after Circle's fee). The route was open for the project's payer
+  account alone and is closed again.
+- **2026-12-22, the mainnet sponsor signs with AWS KMS** (`/health` from 21:02:52 UTC; the first fee bumps
+  the KMS key signed landed at 21:24). Both Workers then gave up the old key: testnet at 20:47:23 UTC,
+  mainnet at 21:25:24. Each sponsor account still lists its old key for one week as the way back. During
+  the mainnet cutover an AWS access key was seen in a screenshot; it was replaced and deleted the same
+  hour, and the runbook's step was changed.
+- **Still owed on mainnet:** LumenDrop 0.4.0 (returns with nobody signing, limits kept in the contract),
+  a returned link and a refused over-limit deposit there, and the canary's seven-day record.
+
+### An account built to look like one you know (2026-12-20)
+
+Pull request #97. Measured on mainnet on 2026-12-20: ten seconds after each of our own transfers, a
+stranger sent 0.0001 XLM from an address with the same first four and last four characters as the
+other side of the transfer. Such a copy waits in an account's history for someone to copy it, and a
+request link can name one.
+
+#### Fixed
+
+- **A pay screen no longer names an account by its last four characters,** which a copy shares. It
+  says whether this browser has paid that very account before.
+- **Paying a request, paying someone again and sending out to an exchange refuse an account that only
+  looks like one this browser knows:** one of its own accounts (made on this phone, not a claim link's),
+  an account it paid (and did not take back), or the address it last sent money out to, compared by the
+  account inside a muxed address. The check runs before the pay button and again before anything is
+  signed (`apps/web/lib/lookalike.ts`, `test:lookalike`).
+- **Which of two such accounts is the copy, the ledger says:** the one opened later. The account asked
+  about is dated by the ledger in its current sequence number alone, which its maker cannot move back:
+  a key opened once long ago, closed, and opened again to be named in a request is still the newer one.
+  The account on record is dated by the earliest opening this browser saw in its sequence number, read
+  right before it is paid or sent to, or, for one it never saw open, by that account's own opening in
+  the history the public provider keeps for about a year (`apps/web/lib/lookalike-memory.ts`). Not by
+  the order this phone paid them, which a forged request can set, and not by the oldest record that
+  names an account, which anyone can place before the account exists.
+- **A copy found this way is refused from then on** in this browser, wherever it is asked for: even when
+  the older account is never paid, when the payment to the copy comes back, or when the saved cash-out
+  address it was is forgotten.
+- **When the ledger cannot order them** (both opened in the same ledger, or nothing dates the one on
+  record), both are refused: the one asked for at once, and the one on record from then on, because the
+  pair is kept on this browser. Neither is "the same account this phone paid before" again, neither keeps
+  "Pay again", and a saved cash-out address in such a pair is not offered again. The words do not promise
+  that trying again will help. On the cash-out screen, which has no money link to fall back on, the
+  refusal says to forget the saved address if the new one was just copied from the exchange's own page;
+  the forgotten one is then refused alone.
+- **A request that names an account that is not open is not paid to it:** the pay screen turns into a
+  money link that answers no request, with one line saying why, so this browser's own payment never
+  dates an address before it exists. A read that fails refuses for now, with "Check again".
+- **A saved cash-out address found to be a copy is known nowhere:** the address it copies counts in its
+  place, so the copy is refused on the cash-out screen, the pay screen and the request page. Each address
+  sent out to is read before every cash-out and its opening kept, so a copy closed since can still be told
+  from the real address entered after it.
+- **The way forward from a refusal is a money link that answers no request,** with a line to send it
+  in a chat the person already uses: a refused request is most often a forged one.
+- Left: a copy of an account this browser does not know is not caught. A lookalike opened before the real
+  account (its address was shown in a link before it was opened, or the lookalike was kept open in
+  advance) is taken for the original, and the real one, once paid here, for its copy. A real account that
+  was closed and opened again, or whose sequence number was moved forward, looks newer than it is and is
+  refused against a lookalike dated earlier; a money link still pays that person. A restored account or
+  another browser has no record of who it paid or of what it found.
+
+#### Changed
+
+- The README's honest limits and the risk page's known limits say that a request link names the
+  account to pay, that anyone can write one, and what the check cannot see. The cash-out guide names a
+  third mistake (an address copied from a list of past transfers) and says when the saved address is
+  no longer offered and what to do when the app cannot tell a new address from it, and the FAQ says that
+  a request opens on our real address too and that a backup does not bring back the list of people paid
+  or what the app learned about their accounts. The privacy page says that the app also asks the public
+  ledger when the accounts you pay, are asked to pay or sent money out to were opened.
+
+### SOW 3: where it runs (2026-12-18)
+
+The engineering was committed on 2026-12-13 and merged on 2026-12-14 (pull requests #72 and #73) and
+2026-12-15 (#76). The website runs all of it since 2026-12-15 16:46 UTC, and both Workers since that
+evening: mainnet as version `550fe84f` (commit `46afaf4`) since 19:42:07 UTC, testnet as version
+`6b82a096` (commit `8036bba`, with #81 and #82) since 22:29:14, after two earlier ones that day, and as
+`b48e3ee9` (commit `0ea5978`, pinned to LumenDrop 0.4.0) since 2026-12-18 22:44:29 UTC. The testnet escrow runs
+LumenDrop 0.4.0 since 2026-12-18 22:42:45 UTC, installed by two of its owner's three keys after the seven-day
+notice; nothing is proposed on it. **The mainnet
+escrow has none of it yet:** it still runs LumenDrop 0.2.0 and nothing is proposed on it, so an upgrade
+there needs no notice, the contract holds no limits, and a link nobody claims waits until its sender
+takes it back. Every mainnet step that is left (the 0.3.0 install, the 0.4.0 proposal, KMS, the $1.00
+transfer to Base) is the owner's and is listed in the evidence index. On real money the new screens
+stay quiet until then: the Base choice sits behind `NEXT_PUBLIC_BASE_LANDING`, and a screen says a link
+comes back by itself only when the escrow answers that it can.
+
+### SOW 3: LumenDrop 0.4.0 runs on testnet (2026-12-18)
+
+#### Changed
+
+- **The testnet escrow runs LumenDrop 0.4.0** since 2026-12-18 22:42:45 UTC, seven days after its
+  proposal: two of its owner's three keys installed it (`e1de6ba5...`, ledger 6,322,022). The second
+  half of the governance proof passed, 12 of 12: a link made under 0.3.0 was claimed under 0.4.0, an
+  expired link was sent home by a stranger and a second return of it was refused
+  ([evidence/sow3/governance-proof.md](evidence/sow3/governance-proof.md)).
+- **The testnet Worker is pinned to it** (version `b48e3ee9`, commit `0ea5978`, 22:44:29 UTC) and
+  announces no next code; its deploy check passed. Mainnet is unchanged: 0.2.0, nothing proposed.
+- **Links come back by themselves on testnet.** `return-backfill` listed the 21 open links that no list
+  named, and the sweep's first run, at 22:48:29 UTC, sent two expired links home with nobody signing
+  ([evidence/sow3/returns-testnet.md](evidence/sow3/returns-testnet.md)). One link made on
+  getlumenia.com lives the full seven days, so its return can be read on 2026-12-25.
+
+#### Added
+
+- `RETURN_HOME_WEEK=1` in `apps/web/e2e/return-home.spec.ts`: one link with the app's own week, nothing
+  set back, for the deployed sweep to send home a week later.
+
+### SOW 3: the mainnet Worker, the brand page, the owner's script (2026-12-15, evening)
+
+Pull requests #79 and #80 were merged at 19:16 UTC, and the website runs them since 19:17:16. The two
+Workers followed from commit `46afaf4`.
+
+#### Added
+
+- **A new brand page**, `/brand`: thirteen chapters on the logo, the messenger, colours, type, icons,
+  pictures, the product's screens, motion, words and ready-made posts. Its 91 files can be taken one by
+  one or as one ZIP, and colours and thin icons are copied at a press.
+- **`ops/mainnet-owner.sh next`** reads the ledger, says which of the owner's steps comes next and takes
+  it: the two uploads, 0.3.0, the proposal of 0.4.0, and 0.4.0 once its notice has run. `sign` takes one
+  envelope through both signatures, and `check FILE` says what an envelope does, whose signatures it
+  carries and whether it is ready to send. The script has a suite of its own now (`test:mainnet-owner`,
+  75 offline checks against a stand-in ledger).
+- **The upgrade rehearsal on the two released files.** Downloaded from the releases and checked against
+  their pins and attestations, they were walked through on the mainnet escrow's state of 19:19:53 UTC:
+  0.3.0 in one step, 0.4.0 proposed, refused one second early and installed at its notice, and the three
+  open links returned ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)).
+- **The second watcher runs on a separate host** since 19:41:04 UTC. It reads both Workers every 15
+  minutes and sends a testnet link from one account to another twice a day; the first one took 12.3 s
+  from funding to claim. It has no pager token yet, so it logs what it finds and cannot page. The
+  OpenZeppelin Monitor rules run there every five minutes on the ledgers they can match; its own loop would
+  have downloaded about 180 GB a day, and the released version cannot read today's RPC answers without the
+  small relay it is given (`security/REMEDIATION_LOG.md`, PK-81).
+
+#### Changed
+
+- **The mainnet Worker runs what the testnet Worker runs,** after nine weeks on the 2026-10-10 deploy.
+  With it every sponsor fix made until then reaches real money. Among them are the two about visitors who
+  leave, the allowlist behind the automatic halt, the watch over the escrow's owner, the issuer's freeze
+  and the escrow's books, and a second provider behind the first. The pilot's approvals and its dollar
+  caps are as they were, and transfers to Base stay off. The first full watchdog run on it, at 19:45:17
+  UTC, paged nothing and halted nothing ([evidence/sow3/deploy-check.md](evidence/sow3/deploy-check.md)).
+- The links at the bottom of every page and the word "Received" in the app are darker by day, so that
+  they are easy to read.
+
+#### Fixed
+
+- **A replaced version of a Worker went on answering.** Every version ever uploaded had kept an address
+  of its own and ran there with its old secrets and today's store, so a deploy that repaired something
+  left the code without the repair within reach, on both networks. An independent review found it right
+  before the mainnet deploy. `workers_dev = true` and `preview_urls = false` in
+  `apps/sponsor/wrangler.toml` leave each Worker its own address only, and the seven old ones that were
+  tried answer 404 since the two deploys. `deploy-check` asks for such an address after every deploy now
+  (`security/REMEDIATION_LOG.md`, PK-79).
+- **The owner's script called an empty file an envelope to sign** when the build or the simulation had
+  been refused. `send` also noticed neither a single signature, nor the same key twice, nor a key that is
+  not the owner's, nor an install the mainnet Worker had not been told about, which would have halted
+  the sponsor. It refuses all of them now, and a signature made for another network too. Nothing had been
+  signed with it on mainnet (`security/REMEDIATION_LOG.md`, PK-80).
+- **The second watcher could pass a ledger over** when the node that answered was a few ledgers behind,
+  when an endpoint served the other network, or when an install that emits nothing was followed by another
+  change, and after more than a week away its rules would not have started again. It had missed nothing. A
+  change of the escrow's code that none of the rules matches is paged now as well
+  (`security/REMEDIATION_LOG.md`, PK-83).
+- **The address people are given receives mail.** The one on the brand page and in the code of conduct had
+  never been set up, and a letter to it came back (pull request #82). Our own mails were sent from that
+  address too, the one that opens real money for somebody among them, and it says "Reply to this email
+  anytime": every reply came back. Replies reach a person from each Worker's next deploy on: on testnet
+  since 22:29 UTC that evening.
+- **The risk page says where links cannot come back by themselves yet.** The mainnet service reports its
+  list of links to return since that evening, and the page would have read as if the contract there could
+  return them.
+- **A claim page that gets no answer from the network says that the network is busy.** It printed the
+  service's own sentence, with an account in it.
 
 ### SOW 3: what the reviews had left open (2026-12-14)
 
 The rows of [security/REMEDIATION_LOG.md](security/REMEDIATION_LOG.md) that were still open when the
-engineering was committed: 25 then, 3 now. This part merges last, and the web goes live before the
-Workers, because a sign-in now comes back with its ticket after the `#`, which only the new pages read.
-Until that deploy the sponsor's lines below are true of the code and of a local run against testnet
-([evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md)), not of either Worker.
+engineering was committed: 25 then, 3 now (pull request #76). The web went live before the testnet
+Worker, because a sign-in now comes back with its ticket after the `#`, which only the new pages read;
+mainnet's Worker followed in the same order on 2026-12-15 at 19:42 UTC. What was run before and after the
+testnet deploy is in
+[evidence/sow3/follow-up-rehearsal.md](evidence/sow3/follow-up-rehearsal.md).
 
 #### Added
 
@@ -164,8 +339,8 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 - **The Worker's key on Base is watched (2026-12-14):** a balance too low for three mints, a key that
   cannot sign, and a transfer that left Stellar more than an hour ago and has not been minted.
 - **A second-watcher kit** for a separate host (`ops/monitor/second-watcher/`), OpenZeppelin
-  Monitor rules (`ops/monitor/`) and the logic of a mainnet canary. Installing them on a host,
-  and the canary's accounts, are the owner's steps.
+  Monitor rules (`ops/monitor/`) and the logic of a mainnet canary. The watcher runs on a host since
+  2026-12-15 (above); the mainnet canary's accounts are the owner's step.
 - **The risk page**, `/safety`: what can go wrong with the money, each sentence with the value
   read from the ledger or the Worker under it. `/safety/feed.xml` is an Atom feed with one entry
   per pending proposal and per recent governance event, and `/safety/data.json` hands out the
@@ -193,7 +368,7 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 - **A refusal says what was wrong** where the relay used to answer with the text of a crash: a trustline on
   a liquidity pool, and a fee bump sent in place of the transaction.
 
-### SOW 3, D2: LumenDrop 0.4.0 (proposed on testnet on 2026-12-11, installable from 2026-12-18)
+### SOW 3, D2: LumenDrop 0.4.0 (proposed on testnet on 2026-12-11, installed there on 2026-12-18)
 
 #### Added
 
@@ -248,7 +423,7 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
 
 #### Added
 
-- **LumenDrop 0.3.0 runs on testnet** since 2026-12-11, installed by its owner, which is a 2-of-3
+- **LumenDrop 0.3.0 ran on testnet** from 2026-12-11 until 0.4.0 replaced it on 2026-12-18, installed by its owner, which is a 2-of-3
   account since the same day. The rehearsal there: a proposal, an early upgrade refused, a wrong
   hash refused, a second proposal refused, a cancel, and a pause and unpause with two of three
   keys ([evidence/sow3/governance-proof.md](evidence/sow3/governance-proof.md)).
@@ -273,7 +448,7 @@ Until that deploy the sponsor's lines below are true of the code and of a local 
   Cloudflare Workers a promise dies with the request that made it, and the kill switch shared its
   store read between requests as one. Found on testnet on 2026-12-14, where one location was refused
   for at least 19 minutes, and fixed and redeployed there the same morning. No money was at risk.
-  **The mainnet Worker has the fault until its next deploy**
+  **The mainnet Worker had the fault until its deploy of 2026-12-15, 19:42:07 UTC**
   ([evidence/sow3/incident-2026-12-14-cancelled-request.md](evidence/sow3/incident-2026-12-14-cancelled-request.md)).
 - **What a visitor had asked for is finished after they leave.** The platform stops the work of a
   request whose connection drops. A sender who closed the app two seconds into making a link had a
@@ -363,7 +538,8 @@ since 09:37 UTC; an earlier deploy that day, `afb6aa3c` (tag `7e699f0`), carried
 alone. The mainnet Worker runs version `dd9408b4` (tag `c961c69`) since 13:16 UTC, deployed by the
 owner, with `PILOT_MODE=1` kept and the caps unchanged ($5 a link, $25 a day per sender, $50 a day
 in total, a 15 XLM fee budget). The website runs `main` at `c961c69` (the Vercel production
-deployment succeeded). Read at 13:26 UTC, both Workers' `/health` showed those versions and an `env`
+deployment succeeded). Correction (2026-12-15): all three run later releases by now; the mainnet Worker ran
+`dd9408b4` until 2026-12-15, 19:42:07 UTC. Read at 13:26 UTC, both Workers' `/health` showed those versions and an `env`
 signer: the KMS cutover, and metrics 1 and 2 of SOW 2, are still pending.
 
 Checked after the deploys: the full offline gate on `c961c69`, 54 commands, all green (sponsor

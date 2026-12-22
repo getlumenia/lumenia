@@ -16,6 +16,14 @@
  */
 
 /**
+ * Where a money link that answers no request goes: to the person, never back into the chat a refused
+ * request came from, whose writer chose the account in it (lookalike, pay.notOpen).
+ */
+const sendItYourself = (name: string) => `Send the link to ${name} yourself, in a chat you already use with them.`;
+/** The same, when the account is somebody else's choice: whoever wrote the request may be a forger. */
+const sendItYourselfInstead = (name: string) => `${sendItYourself(name)} Whoever chose this account may not be ${name}.`;
+
+/**
  * What a sender is told about a money link they made. One sentence per fact, used everywhere it is
  * said, so the landing page, the send screens and the status pages can never disagree.
  */
@@ -150,7 +158,38 @@ export const copy = {
     // Self-pay: her own request opened on her own device.
     ownRequestTitle: "This is your own request",
     ownRequestBody: "Share the link with the person you're asking. When they pay, the money shows up on your home screen.",
-    directNote: (name: string, tail: string) => `Goes straight to ${name}'s account (ending ${tail}).`,
+    /* WHERE A DIRECT PAY GOES, said from this phone's own records (lib/lookalike.ts directPayLines).
+       The line used to name the account by its last four characters, and four characters at each
+       end of an account are free to imitate (measured on mainnet, 2026-12-20). What cannot be
+       imitated is the account itself, so the line says whether this phone has paid that very
+       account before. "This phone", because nothing else stands behind it: another browser, or the
+       same account restored, has no record to read. And a new account is "the account in this
+       request", never "{name}'s": the name is whatever the link's writer typed. */
+    directKnown: (name: string) => `Goes straight to the same account this phone paid before as ${name}.`,
+    // Red, not grey: the account is known, the name is not the one it was paid under (a request can borrow any name).
+    directKnownAs: (was: string, name: string) =>
+      `This phone paid this account before as ${was}, not as ${name}. Check with ${name} first.`,
+    directOwn: "Goes straight to another account of yours on this phone.",
+    directSaved: "Goes straight to the address this phone sent money out to before.",
+    // The address the saved cash-out address was found to copy, counted in its place: entered, never sent to.
+    directEntered: "Goes straight to the exchange address you entered before.",
+    /* A request names an account the ledger says is not open. A request comes from someone who has an
+       account, so this phone does not pay it directly: a money link pays the person instead, and it
+       answers no request, so it goes to them in a chat the payer already has. Nobody who has an account
+       names one that is not open, so whoever wrote the request may not be that person. */
+    notOpen: (name: string) =>
+      `The account in this request is not open, so you pay ${name} with a money link instead. ${sendItYourselfInstead(name)}`,
+    // The same, when no request was answered: "Pay again" on /contacts, whose account has closed since.
+    notOpenAgain: (name: string) => `That account is not open now, so you pay ${name} with a money link instead. ${sendItYourself(name)}`,
+    directNew: (name: string, short: string) =>
+      `Goes straight to the account in this request (${short}). This phone has not paid it before. If you were not expecting this, check with ${name} first.`,
+    directNamesake: (name: string) =>
+      `This phone paid someone called ${name} before, at a different account. Check with ${name} before you pay this one.`,
+    // The same account this phone paid under this name, when it also paid another account under it (two
+    // people of one first name): which is which, in grey. A red line on every repeat payment would teach
+    // people to skip the red line where it matters.
+    directNamesakeKnown: (name: string, other: string, here: string) =>
+      `This phone also paid another account as ${name} (${other}). This one is ${here}.`,
     paidDirectTitle: "Paid, and on its way",
     // A direct pay is found again from the account itself (the ledger lists it), so unlike a link
     // it can be taken back from any device that holds the account.
@@ -220,6 +259,95 @@ export const copy = {
    * currency is handled by a licensed provider, never by Lumenia. UI placeholder
    * only. Lives on /home + /cash-out now — NOT on the claim success screen.
    */
+  /**
+   * AN ACCOUNT BUILT TO PASS FOR ONE THIS PHONE KNOWS (lib/lookalike.ts). Said the same way wherever
+   * money is about to leave: paying a request, paying a person again, sending out to an exchange.
+   * It is a refusal, not a warning to tap through: by accident two accounts share their ends about
+   * once in 500,000 pairs, and on purpose it costs nothing. Which of the two is the copy is the
+   * ledger's to say (the one opened later), so a refusal never rests on which one this phone paid
+   * first. Every refusal says what is wrong, why, and a way forward a copy cannot use: a money link
+   * needs no account address, and an exchange's own deposit page is where its address comes from.
+   * A refusal promises a later answer only when asking again can give one.
+   */
+  lookalike: {
+    title: "This account only looks like one you know",
+    ofPaid: (was: string) => `the account this phone paid before as ${was}`,
+    ofOwn: "your own account",
+    ofSaved: "the address this phone sent money out to before",
+    // The address the saved one was found to copy, counted in its place: entered on /send-out, never sent to.
+    ofEntered: "the exchange address you entered before",
+    // The older account a paid one was found to copy, counted in its place: asked for, never paid.
+    ofOriginal: "an account this phone saw before",
+    // An account on none of this phone's records that it holds back: said without saying what it is.
+    ofHeld: "another account",
+    /* How it resembles {of}, true of what the person can compare: "starts and ends like" only when the
+       two addresses as written share both ends. A muxed address holds its account in the middle, and a
+       match at one end only does not "start and end" alike. */
+    like: (of: string, plain: boolean) => (plain ? `starts and ends like ${of}` : `looks like ${of}`),
+    // A copy is newer: opened after the one it copies, or not open at all.
+    /* The second sentence names the trick that was used: both ends copied, or (a match at one end, or
+       the account inside a muxed address) an account made to look like another. */
+    body: (like: string, plain: boolean) =>
+      `It ${like}, but it is a different account, and a newer one. ${plain ? "Copying the first and last characters of a real account" : "Making an account look like a real one"} is a known way to steal money, so this phone will not send to it.`,
+    payByLink: (name: string) => `You can still pay ${name} with a money link: a link needs no account address.`,
+    /* A refused request is most often a forged one, and a money link pays whoever opens it first. So
+       the link answers no request, and this line says where it goes: never back into the chat the
+       request came from, whose writer chose the account in it. */
+    linkYourself: sendItYourselfInstead,
+    // For an account this phone paid under that very name, which only could not be read just now: it is theirs.
+    linkYourselfKnown: sendItYourself,
+    payByLinkCta: "Pay with a money link",
+    copyAgain: "Copy the address again from the exchange's own deposit page.",
+    /* /send-out, when the entered address cannot be told from the saved one, now or ever: which of the
+       two came from the exchange is for the person to say, and forgetting the other holds it back for good.
+       Said only for an address just copied from the exchange's page: that is what makes it the real one. */
+    forgetSaved: "If you copied this one from the exchange's own deposit page just now, forget the saved address, then review the transfer again. From then on this phone will refuse the forgotten one.",
+    forgetSavedCta: "Forget the saved address",
+    // /send-out, an address held back for good: copying it again gives the same address.
+    otherAddress: "Use another deposit address, if the exchange can give you one.",
+    ownAccount: "That is one of your own Lumenia accounts. Paste the address the exchange gave you.",
+    // The ledger could not be asked which of the two was opened first: nothing is paid until it can.
+    unsureTitle: "This account could not be checked yet",
+    unsureWhy: (like: string) => `It ${like}, so this phone checks which of the two was opened first.`,
+    unsure: "This phone could not check this account just now, so it will not send to it yet. Try again in a minute.",
+    // The ledger was asked and cannot order the two (both were opened in the same ledger, or the one on
+    // record shows no opening at all): asking again gives the same answer, so nothing here says "try again".
+    lastingTitle: "This account looks like another one you know",
+    lastingWhy: (like: string) =>
+      `It ${like}, and this phone cannot tell which of the two was opened first, so it will not send to it.`,
+    /* The account on record itself, once this phone could not order it against a lookalike: it keeps the
+       pair, and pays neither of the two directly from then on (lib/lookalike-memory.ts). */
+    disputedTitle: "Another account looks like this one",
+    disputedWhy: (of: string) =>
+      `It is ${of}, but another account looks like it, and this phone cannot tell which of the two was opened first. So it will not send to either of them.`,
+    // The same, for one that is on none of this phone's records any more.
+    disputedHeldWhy: "Another account looks like this one, and this phone cannot tell which of the two was opened first, so it will not send to it.",
+    /* An account this phone found to be a copy of an older one, on a decision about that one: refused
+       from then on, on record or not (lib/lookalike-memory.ts keepCopies). {like}: how it resembles it. */
+    copiedTitle: "This account may be a copy",
+    copiedWhy: (of: string, like: string) =>
+      `It is ${of}, but it ${like}, which was opened before it. It may be a copy made to take your money, so this phone will not send to it again.`,
+    copiedHeldWhy: (like: string) => `This account ${like}, which was opened before it. It may be a copy made to take your money, so this phone will not send to it.`,
+    checkAgain: "Check again",
+    // While it asks again, the refusal stays on screen: the account has not passed anything yet.
+    checking: "Checking...",
+    // /send, while the ledger is asked about an account that resembles one on record; the pay button waits.
+    checkingAccount: "Checking this account...",
+    // /contacts, on a row that lost its "Pay again".
+    listed: (like: string) => `This account ${like}, but it is newer. It may be a copy made to take your money.`,
+    listedUnsure: (like: string) => `This account ${like}, and this phone could not check just now which of the two was opened first.`,
+    listedLasting: (like: string) => `This account ${like}, and this phone cannot tell which of the two was opened first.`,
+    listedDisputed: "Another account looks like this one, and this phone cannot tell which of the two was opened first.",
+    listedCopied: (like: string) => `This account ${like}, which was opened before it. It may be a copy made to take your money.`,
+    sameName: (short: string) => `Another account here uses this name. This one is ${short}.`,
+    // /send-out's saved card, once a check found the saved address to be the newer of two that look alike.
+    savedCopy: "This phone found that this address may be a copy made to take your money, so it will not offer it again.",
+    // /send-out's saved card, once a check could not order the saved address against a lookalike.
+    savedDisputed: "Another account looks like this address, and this phone cannot tell which of the two was opened first, so it will not offer it again.",
+    // /send, paying the older account of two when this phone has the newer one on record.
+    copyOnRecord: (of: string, short: string) =>
+      `Careful: ${of} (${short}) starts and ends like this account, but it was opened later. It may be a copy made to take your money. Do not use it again.`,
+  },
   cashOut: {
     title: "Use your money",
     spendCard: "Spend with a card",

@@ -80,8 +80,8 @@
  * (0x9c0330b8...acfd, sent by 0xea14...7835, not by us; forwardState CONFIRMED, forwardTxHash equal
  * to destinationMintTxHash, feeExecuted = maxFee = 52267, i.e. 0.052267 USDC), 8 s from the Stellar
  * ledger's close to the Base block. A plain burn minted by our own receiveMessage took 10 s. See
- * evidence/sow3/cctp-outbound-testnet.md. MAINNET forwarding from Stellar to Base is UNVERIFIED
- * until the builder's $1.00 proof is recorded.
+ * evidence/sow3/cctp-outbound-testnet.md. MAINNET forwarding from Stellar to Base was seen
+ * once, in the builder's $1.00 proof of 2026-12-21 (evidence/sow3/cctp-mainnet-proof.md).
  *
  * Message layout [D8]: header version@0, sourceDomain@4, destinationDomain@8, nonce@12,
  * sender@44, recipient@76, destinationCaller@108, minFinalityThreshold@140,

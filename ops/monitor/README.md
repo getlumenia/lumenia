@@ -10,8 +10,10 @@ scheduler, no single node"):
    running the rules in this directory. Section 2 below; the host kit (systemd units, install
    script, pager) is [second-watcher/README.md](second-watcher/README.md).
 
-Either one alone pages on a stolen owner key or a stolen sponsor key. The second watcher also pages
-when the first one stops (a stale watchdog stamp in `/health`).
+Either one alone sees value leaving the sponsor and every governance call on the escrow. A change of an
+account's signers only the Worker watchdog sees ("What these rules cannot see" below). The second watcher
+also pages when the first one stops (a stale watchdog stamp in `/health`). It runs since 2026-12-15 and has no pager
+token yet: until it has one it logs what it finds and pages nobody.
 
 ## 1. The Worker watchdog
 
@@ -88,12 +90,42 @@ started with `autoHalt`, which only the Worker's scheduled handler passes, can h
 Written for **OpenZeppelin Monitor v1.7.0** (released 2026-10-22; still the latest release on
 2026-12-11), run as its native Linux binary under systemd on the second watcher host.
 `second-watcher/install.sh` downloads the release archive (sha256-pinned), links this directory's
-files into the monitor's working directory and runs `openzeppelin-monitor --check` before every
-restart.
+files into the monitor's working directory and runs `openzeppelin-monitor --check`.
+
+### How they run
+
+Every 5 minutes `apps/sponsor/src/cli/oz-follow.ts` asks each network's RPC which ledgers since the last
+run hold an event of the escrow a rule knows by name, a change of its code, or XLM or USDC leaving the
+sponsor. An upgrade of 0.2.0 emits no event of its own, but the network does (`executable_update`, a system
+event), and the ledger in which the escrow's instance entry last changed is looked at as well. The monitor is
+run once on each of those (`--block`), judges it with the rules below and pages.
+
+An answer counts only for what it covers: the endpoint has to serve the right network, a node that is a few
+ledgers behind is believed up to the ledger it has seen, and a ledger the monitor could not judge, or whose
+page did not go out, waits and is tried again (every run for an hour, then once an hour for a day, then every
+six hours). The checkpoint that `oz-liveness.sh` watches moves only when nothing is open. A host that was away
+for more than the RPC's seven days goes on where the RPC begins, and a page (`oz-monitor-lost`) names the
+ledgers that can only be read by hand. A change of the escrow's code that the monitor did not match is paged
+by the follower itself.
+
+Two reasons the monitor is not left to its own loop:
+
+- **What it downloads** ("RPC load" below).
+- **It cannot read what a current RPC answers.** v1.7.0 requires the field `inSuccessfulContractCall` on
+  every event and the RPC no longer sends it, so with any endpoint of today it judges no ledger at all
+  ("missing field", seen with the released binary on 2026-12-15 on testnet). The follower gives the monitor
+  an address on its own machine that passes its requests on and puts that field back
+  (`apps/sponsor/src/lib/oz-relay.ts`). `LUMENIA_OZ_MODE=stream`, the monitor's own loop, waits for a release
+  that reads today's answers.
+
+Proven with the released binary against testnet on 2026-12-15, in a dry run: the seven governance ledgers of
+2026-12-11 (pause, unpause, two proposals, one cancellation, and the second pause and unpause) each gave one
+match and one page, and so did ledger 6197546, the one-step install of 0.3.0, through the `upgrade()` rule.
+The follower finds all eight by itself.
 
 | File | What it does |
 |---|---|
-| `networks/stellar_testnet.json`, `networks/stellar_mainnet.json` | One RPC endpoint each, read from `LUMENIA_OZ_TESTNET_RPC_URL` / `LUMENIA_OZ_MAINNET_RPC_URL` (`~/etc/oz.env` on the host, so a private provider's key never lands in this public repository). A tick every minute; after downtime at most 720 ledgers (one hour) are caught up, older ones are skipped; failed ledgers are retried by the recovery job. |
+| `networks/stellar_testnet.json`, `networks/stellar_mainnet.json` | One RPC endpoint each, read from `LUMENIA_OZ_TESTNET_RPC_URL` / `LUMENIA_OZ_MAINNET_RPC_URL` (`~/etc/oz.env` on the host, so a private provider's key never lands in this public repository). In the monitor's own loop: a tick every minute; after downtime at most 720 ledgers (one hour) are caught up, older ones are skipped; failed ledgers are retried by the recovery job. |
 | `monitors/lumendrop_governance_testnet.json`, `..._mainnet.json` | The escrow's 12 governance events and every successful `upgrade()` call. |
 | `monitors/sponsor_outflow_testnet.json`, `..._mainnet.json` | Any XLM or USDC leaving the sponsor account. |
 | `triggers/github_issue.json`, `triggers/scripts/github_issue.js` | A match becomes a GitHub issue (label `oz-monitor-testnet` or `oz-monitor-mainnet`) through the sponsor's page CLI, the same pager as the heartbeat and the canary (`second-watcher/README.md`, "The pager"). |
@@ -154,7 +186,7 @@ other seven start to match on their own once 0.3.0 is installed there. The depos
 quiet.
 
 The function rule `upgrade(Bytes32,Address)` (the spec's `BytesN<32>` is written `Bytes32`) is the
-only trace an upgrade of 0.2.0 leaves, and catches the timelocked install of 0.3.0+ a second time.
+only one of these rules that an upgrade of 0.2.0 matches, and catches the timelocked install of 0.3.0+ a second time.
 Both monitors require `"status": "Success"`, so a failed or unauthorized call pages nothing.
 
 ### Sponsor outflow: how the rules match
@@ -199,35 +231,35 @@ ledgers before 2026-12-11 21:00 UTC, every one 0), which `3 > 0` keeps quiet. Fe
 
 ### RPC load
 
-The monitor reads every transaction of every ledger in full (`getTransactions`, 200 per page, with
-envelope, result and meta XDR) and every contract event (`getEvents` with no contract filter), then
-filters locally. Measured on 2026-12-11 by replaying those calls for a few ledgers: a mainnet
-ledger held 134 to 218 transactions, 2.4 to 3.9 MB of transaction data and 777 to 905 contract
-events (about 0.5 MB); a testnet ledger cost 2 to 2.5 MB. With a ledger every 5 to 6 seconds that is
-in the order of **50 GB a day for mainnet and 40 GB a day for testnet**. The public endpoints in
-`oz.env.example` work but are not meant for this; a private RPC provider is the sound choice for
-mainnet. Until one is chosen, `LUMENIA_OZ_NETWORKS=testnet second-watcher/install.sh` runs the
-monitor on testnet only (a network with no active monitor is not polled), while the Worker watchdog
-and the heartbeat keep covering mainnet.
+In its own loop the monitor reads every ledger in full (`getLedgers`), every transaction of it
+(`getTransactions`, 200 per page, with envelope, result and meta XDR) and every contract event
+(`getEvents` with no contract filter), then filters locally. Measured on 2026-12-15 by replaying those
+calls for four ledgers of each network: 4.1 MB a testnet ledger and 6.4 MB a mainnet one, so about
+**70 GB a day for testnet and 110 GB for mainnet** (the measurement of 2026-12-11, 40 and 50 GB, had left
+out `getLedgers`). After an hour offline one answer it loads is about 90 MB on testnet and 400 MB on
+mainnet. That needs a host and a private RPC provider of its own.
+
+The follower asked both networks about a whole day with 39 calls and 0.2 MB each, and downloads about 5 MB
+for a ledger the monitor has to judge; on most days there is none.
 
 ### Testing a rule against a past ledger
 
-`second-watcher/install.sh` runs `--check` on the host. A single ledger can be replayed; block mode
-fires the trigger, so set the dry-run switch to print the page instead of opening an issue:
+`second-watcher/install.sh` runs `--check` on the host. Past ledgers are replayed through the follower with
+`--dry-run`: it prints the page instead of sending it, and writes down neither a place nor a checkpoint. It
+wants a `--state-dir` without a place in it:
 
 ```bash
-cd ~/oz
 set -a; . ~/etc/oz.env; set +a      # only if oz.env holds no URL with & or ; in it
-export LUMENIA_HOME=$HOME LUMENIA_PAGE_DRY_RUN=1
-./bin/openzeppelin-monitor --check
-./bin/openzeppelin-monitor --monitor-path config/monitors/lumendrop_governance_testnet.json --network stellar_testnet --block 6197553   # upgrade_proposed
-./bin/openzeppelin-monitor --monitor-path config/monitors/lumendrop_governance_testnet.json --network stellar_testnet --block 6197546   # the 0.3.0 install: upgrade()
+LUMENIA_HOME=$HOME ~/repo/ops/monitor/second-watcher/run.sh oz-follow --oz-dir ~/oz --state-dir "$(mktemp -d)" --from LEDGER --dry-run
 ```
+
+It starts at LEDGER on every configured network, so give it an `--oz-dir` that links only one
+(`config/networks`, `config/monitors`) when the number belongs to that one. The RPC keeps seven days.
 
 Ledgers 6197546 (the `upgrade()` that installed 0.3.0), 6197549 (`paused`), 6197550 (`unpaused`),
 6197553 (`upgrade_proposed`) and 6197778 (`upgrade_cancelled`) are all on testnet on 2026-12-11 and
-leave the public RPC's seven-day window around 2026-12-18. These runs have **not** been made yet:
-on the build machine the binary was not run, and the files were checked instead against v1.7.0's
-config structs (every required and allowed key, the enums, the cross-references, the addresses) and
-by rebuilding the signatures above from real events. Evidence:
-`evidence/sow3/second-watcher.md`.
+left the public RPC's seven-day window around 2026-12-18. They were replayed on 2026-12-15 on the
+watcher's host, with the released binary, and each matched. The newest real case, the 0.4.0 install on
+testnet (ledger 6322022, 2026-12-18), was matched live at 22:47:22 UTC; it stays in the window until
+about 2026-12-25. Evidence: `evidence/sow3/second-watcher.md`,
+section 6.

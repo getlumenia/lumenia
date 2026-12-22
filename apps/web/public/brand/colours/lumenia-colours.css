@@ -1,0 +1,30 @@
+/* Lumenia, the colours. Day is the default; night follows the device. */
+:root {
+  --lumenia-paper: #f5f3ef;
+  --lumenia-ink: #1e1b22;
+  --lumenia-accent: #6e5fce;
+  --lumenia-surface: #fbfaf8;
+  --lumenia-accent-soft: #e8e3f7;
+  --lumenia-line: #e5dfe8;
+  --lumenia-muted: #67626e;
+  --lumenia-accent-hover: #5f50c2;
+  --lumenia-accent-pressed: #4e40a8;
+  --lumenia-on-accent: #f6f4fd;
+  --lumenia-warning: #d98a2b;
+  --lumenia-danger: #c4362b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lumenia-paper: #15121c;
+    --lumenia-ink: #edeaf3;
+    --lumenia-accent: #b7ace8;
+    --lumenia-surface: #1d1926;
+    --lumenia-accent-soft: #2a2338;
+    --lumenia-line: #2c2536;
+    --lumenia-muted: #a59db2;
+    --lumenia-accent-hover: #c7bef0;
+    --lumenia-accent-pressed: #a99ce0;
+    --lumenia-on-accent: #1a1622;
+    --lumenia-danger: #e5695f;
+  }
+}

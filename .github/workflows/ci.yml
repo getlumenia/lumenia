@@ -116,7 +116,10 @@ jobs:
           node ops/counted.mjs apps/sponsor test:cctp-proof
           node ops/counted.mjs apps/sponsor test:failover
           node ops/counted.mjs apps/sponsor test:canary
+          node ops/counted.mjs apps/sponsor test:canary-report
           node ops/counted.mjs apps/sponsor test:owner-watch
+          node ops/counted.mjs apps/sponsor test:mainnet-owner
+          node ops/counted.mjs apps/sponsor test:oz-follow
           node ops/counted.mjs apps/sponsor test:heartbeat-workflow
           node ops/counted.mjs apps/sponsor test:watchdog-offline
           # No promise is kept between two requests outside lib/shared-read.ts (2026-12-14).
@@ -137,6 +140,7 @@ jobs:
           node ops/counted.mjs apps/web test:suggest
           node ops/counted.mjs apps/web test:txguard
           node ops/counted.mjs apps/web test:money
+          node ops/counted.mjs apps/web test:lookalike
           # No screen may pull the payment library into its first load again (2026-12-14).
           node ops/counted.mjs apps/web test:weight
           node ops/counted.mjs apps/web test:cctp-web

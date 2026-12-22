@@ -42,3 +42,24 @@ Escrow `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4`, ledgers 65872
 - Every movement has its event with the same amount, and every event its movement.
 - No link was made or paid in these ledgers.
 - Held at ledger 65993649: 1.5 USDC, so 1.5 USDC at ledger 65872749.
+
+## testnet, 2026-12-15 17:01 UTC: PASS
+
+Escrow `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3`, ledgers 6145182 to 6266081 (about 7.0 days).
+
+| The escrow's event | Times | USDC |
+|---|---|---|
+| deposit (in) | 168 | 31.92 USDC |
+| newpool (in) | 31 | 5.73 USDC |
+| claim (out) | 131 | 27.32 USDC |
+| share (out) | 47 | 4.12 USDC |
+| reclaim (out) | 0 | 0 USDC |
+| repool (out) | 0 | 0 USDC |
+| returned (out) | 0 | 0 USDC |
+| pool_returned (out) | 0 | 0 USDC |
+
+- The USDC contract moved the escrow's balance 377 times: 37.65 USDC in, 31.44 USDC out.
+- Every movement has its event with the same amount, and every event its movement.
+- 168 links and 31 group links: none was paid more than it held; 54 still hold money.
+- Held at ledger 6266081: 18.31 USDC, so 12.1 USDC at ledger 6145181.
+- The Worker's books: last compared at ledger 6266074 on 18.11 USDC, nothing missing.

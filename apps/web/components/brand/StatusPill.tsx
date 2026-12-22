@@ -1,7 +1,8 @@
 /**
  * StatusPill — a link/transfer's state in PLAIN WORDS (FRONTEND_PLAN component
  * inventory: waiting / received / returned — never crypto/ledger jargon).
- * Server-safe. Money-green is reserved for "received" (money arrived).
+ * Server-safe. The accent is reserved for "received" (money arrived), in its deeper shade: on its own tint
+ * the plain one reaches 4.0 to 1, and words this small need 4.5.
  */
 import { cn } from "@/lib/utils";
 
@@ -9,7 +10,7 @@ type Status = "waiting" | "received" | "returned";
 
 const STYLE: Record<Status, string> = {
   waiting: "bg-secondary text-ink-soft",
-  received: "bg-money/10 text-money",
+  received: "bg-money/10 text-money-pressed",
   returned: "bg-secondary text-ink",
 };
 

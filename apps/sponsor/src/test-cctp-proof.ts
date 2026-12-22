@@ -4,9 +4,10 @@
  * Holds: the plan refuses before anything is signed (amount, limits, fee, nobody to mint); the run
  * goes health, quote, approve, burn, status, in that order; the posted calls are the ones the
  * sponsor's own parser accepts (forwarded and plain); halted, wrong-network, refused and failed
- * answers stop the run; the timeline and the evidence block come out of the clocks it was given.
+ * answers stop the run; the timeline and the evidence block come out of the clocks it was given;
+ * the balances on both sides and Circle's own record are read around the transfer and never stop it.
  */
-import { Account, Keypair, Networks, SorobanDataBuilder, TransactionBuilder, Address, scValToNative, xdr, type Transaction, type rpc } from "@stellar/stellar-sdk";
+import { Account, Keypair, Networks, SorobanDataBuilder, TransactionBuilder, Address, nativeToScVal, scValToNative, xdr, type Transaction, type rpc } from "@stellar/stellar-sdk";
 import { ProofError, formatProof, planProof, runCctpProof, type ProofDeps } from "./lib/cctp-proof.js";
 import { cctpOutPolicyFromEnv, parseCctpOutInner, CCTP_OUT_PINS } from "./lib/cctp-outbound.js";
 import { makeConfig, USDC_ISSUERS } from "./lib/config.js";
@@ -55,10 +56,16 @@ const config = makeConfig({ network: "testnet", sponsorSecret: sponsorKp.secret(
 const sponsorSigner = signerFromSecret(sponsorKp.secret());
 const policy = cctpOutPolicyFromEnv("testnet");
 
-function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unknown]; statuses?: unknown[]; base?: boolean } = {}) {
+function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unknown]; burnLost?: "drop" | "gateway"; landsAfter?: number; neverLands?: boolean; statuses?: unknown[]; base?: boolean; iris?: boolean; irisMint?: string } = {}) {
   let t = 1_800_000_000_000;
   const posted: { fn: string; contract: string; tx: Transaction }[] = [];
   const order: string[] = [];
+  const asked: string[] = [];
+  let burned = false;
+  let baseReads = 0;
+  let lookups = 0;
+  const OUTER = "c".repeat(64);
+  const MINT = "0x" + "e".repeat(64);
   const statuses = [...(o.statuses ?? [
     { state: "pending-attestation", steps: { burned: true, attested: false, minted: false } },
     { state: "attested", steps: { burned: true, attested: true, minted: false } },
@@ -74,7 +81,12 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
     rpc: {
       getAccount: async (a: string) => new Account(a, "7"),
       getLatestLedger: async () => ({ id: "x", sequence: 9000, protocolVersion: 30 }) as never,
-      simulateTransaction: async () => ({ _parsed: true, latestLedger: 1, events: [], minResourceFee: "40000", transactionData: new SorobanDataBuilder().setResourceFee(40_000), result: { auth: [], retval: xdr.ScVal.scvVoid() } }) as unknown as rpc.Api.SimulateTransactionResponse,
+      simulateTransaction: async (tx: Transaction) => {
+        // The token's own balance: 1.00 before the burn, 0.50 after it.
+        const fn = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func.invokeContract().functionName().toString();
+        const retval = fn === "balance" ? nativeToScVal(burned ? 5_000_000n : 10_000_000n, { type: "i128" }) : xdr.ScVal.scvVoid();
+        return { _parsed: true, latestLedger: 1, events: [], minResourceFee: "40000", transactionData: new SorobanDataBuilder().setResourceFee(40_000), result: { auth: [], retval } } as unknown as rpc.Api.SimulateTransactionResponse;
+      },
       // A string of digits, the way the RPC sends it (and the SDK passes it on).
       getTransaction: async () => ({ status: "SUCCESS", createdAt: String(Math.floor(t / 1000)) }) as never,
     },
@@ -90,7 +102,10 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
         const fn = ic.functionName().toString();
         posted.push({ fn, contract: Address.fromScAddress(ic.contractAddress()).toString(), tx });
         order.push(fn);
+        if (fn !== "approve") burned = true;
         if (fn !== "approve" && o.burnReply) return json(...o.burnReply);
+        if (fn !== "approve" && o.burnLost === "drop") throw new TypeError("fetch failed");
+        if (fn !== "approve" && o.burnLost === "gateway") return new Response("<html>502 Bad Gateway</html>", { status: 502 });
         return json(200, { kind: fn === "approve" ? "approve" : "burn", hash: (fn === "approve" ? "a" : "b").repeat(64), confirmed: true });
       }
       if (url.startsWith("https://sponsor.test/cctp-burn/status?hash=")) { order.push("status"); t += 1000; return json(200, statuses.shift() ?? statuses[statuses.length - 1] ?? {}); }
@@ -98,17 +113,32 @@ function play(o: { health?: unknown; quote?: unknown; burnReply?: [number, unkno
         const m = JSON.parse(String(init?.body)) as { method: string };
         if (o.base === false) return json(500, {});
         if (m.method === "eth_getTransactionReceipt") return json(200, { result: { blockNumber: "0x10" } });
+        // The recipient's USDC on Base: 1.000000 before, 1.450000 after.
+        if (m.method === "eth_call") return json(200, { result: "0x" + (baseReads++ === 0 ? 1_000_000 : 1_450_000).toString(16).padStart(64, "0") });
         return json(200, { result: { timestamp: "0x" + Math.floor((t - 2000) / 1000).toString(16) } });
+      }
+      // Horizon, asked by the burn's inner hash once the sponsor's answer is lost.
+      if (url.startsWith("https://horizon-testnet.stellar.org/transactions/")) {
+        lookups += 1;
+        const inner = url.split("/").pop()!;
+        const signed = posted.find((p) => p.fn !== "approve");
+        if (o.neverLands || !signed || inner !== signed.tx.hash().toString("hex") || lookups <= (o.landsAfter ?? 2)) return json(404, { status: 404 });
+        return json(200, { hash: OUTER, successful: true, inner_transaction: { hash: inner } });
+      }
+      if (url.startsWith(`${pins.irisUrl}/v2/messages/27?transactionHash=`)) {
+        asked.push(url);
+        if (o.iris === false) return json(404, {});
+        return json(200, { messages: [{ status: "complete", cctpVersion: 2, eventNonce: "0x" + "1".repeat(64), forwardState: "COMPLETE", forwardTxHash: o.irisMint ?? MINT, destinationMintTxHash: o.irisMint ?? MINT, decodedMessage: { sourceDomain: "27", destinationDomain: "6", finalityThresholdExecuted: "2000", decodedMessageBody: { amount: "500000", maxFee: "50000", feeExecuted: "50000", mintRecipient: TO.toLowerCase() } } }] });
       }
       return json(404, {});
     }) as typeof fetch,
   };
-  return { deps, posted, order };
+  return { deps, posted, order, asked, lookups: () => lookups, OUTER };
 }
 
 console.log("\n[2] a forwarded run");
 {
-  const { deps, posted, order } = play();
+  const { deps, posted, order, asked } = play();
   const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
   ok("health, quote, approve, burn, then status until minted", order.join(",") === "health,quote,approve,deposit_for_burn_with_hook,status,status,status");
   ok("approve on Circle's USDC, burn on the TokenMessengerMinter", posted[0]!.contract === pins.usdcSac && posted[1]!.contract === pins.tokenMessengerMinter);
@@ -121,6 +151,26 @@ console.log("\n[2] a forwarded run");
   ok("the Base block time is read from the mint's receipt", r.baseBlockAt !== null);
   const md = formatProof(r);
   ok("the evidence block says PASS and carries the timings and links", md.includes("testnet PASS") && r.burnClosedAt !== null && md.includes(`| Burn ledger close | ${r.burnClosedAt} |`) && md.includes("Burn close to Base block") && md.includes(r.burnHash) && md.includes("sepolia.basescan.org") && /^[\x20-\x7e\n|]*$/.test(md));
+  ok("the balances before and after: the account's USDC on Stellar and the recipient's on Base",
+    r.balances.stellarBefore === "1.0000000" && r.balances.stellarAfter === "0.5000000" && r.balances.baseBefore === "1.000000" && r.balances.baseAfter === "1.450000" &&
+      md.includes("| USDC of the account on Stellar, before and after | 1.0000000 -> 0.5000000 |") && md.includes("| USDC of the recipient on Base, before and after | 1.000000 -> 1.450000 |"));
+  ok("Circle's record, read once the mint is seen: status complete, 27 to 6, and it names the same mint",
+    r.circle?.status === "complete" && r.circle.sourceDomain === "27" && r.circle.destinationDomain === "6" && r.circle.destinationMintTxHash === r.mintTxHash && md.includes("status complete") && md.includes("(the mint above)"));
+  ok("...asked by the burn's hash in lowercase hex without 0x, and its whole answer kept for the evidence",
+    asked.length === 1 && asked[0]!.endsWith(`transactionHash=${"b".repeat(64)}`) && JSON.stringify(r.circleRaw).includes("eventNonce"));
+}
+
+console.log("\n[2b] what Circle's record and the balances may not do");
+{
+  const { deps } = play({ iris: false });
+  const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
+  const md = formatProof(r);
+  ok("an Iris that does not answer does not stop a run that minted: PASS, and the record says n/a", r.mintedSeenAt !== null && r.circle === null && md.includes("testnet PASS") && md.includes("n/a (Iris did not answer)"));
+}
+{
+  const { deps } = play({ irisMint: "0x" + "f".repeat(64) });
+  const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
+  ok("a record that names another mint is said, not passed over", formatProof(r).includes("(NOT the mint above)"));
 }
 
 console.log("\n[3] a run the Worker mints");
@@ -157,7 +207,31 @@ console.log("\n[4] what stops a run");
   const { deps } = play({ statuses: [{ state: "pending-attestation", steps: { burned: true } }], base: false });
   const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 60_000, timeoutMs: 180_000 });
   ok("no mint inside the timeout: the result says so instead of passing", r.mintedSeenAt === null && formatProof(r).includes("NOT MINTED YET"));
+  ok("...Circle is not asked, and a Base that does not answer leaves its balances n/a", r.circle === null && r.balances.baseBefore === null && r.balances.baseAfter === null && formatProof(r).includes("| USDC of the recipient on Base, before and after | n/a -> n/a |"));
 }
+console.log("\n[9] the sponsor's answer to the burn is lost (testnet run 7, 2026-12-20)");
+{
+  const { deps, posted, lookups, OUTER } = play({ burnLost: "drop", landsAfter: 2 });
+  const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
+  ok("a dropped connection after the burn: the run finds the burn on the ledger by the hash it signed, and passes", r.burnHash === OUTER && r.mintedSeenAt !== null && formatProof(r).includes("testnet PASS"));
+  ok("...the burn was posted once, never again", posted.filter((p) => p.fn !== "approve").length === 1 && lookups() === 3);
+}
+{
+  const { deps, posted, OUTER } = play({ burnLost: "gateway", landsAfter: 0 });
+  const r = await runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }, { pollMs: 3000 });
+  ok("a gateway's 502 in place of the sponsor's answer is looked for on the ledger, not taken as a refusal", r.burnHash === OUTER && posted.filter((p) => p.fn !== "approve").length === 1);
+}
+{
+  const { deps, posted } = play({ burnLost: "drop", neverLands: true });
+  ok("a lost answer and nothing on the ledger past the call's time bounds: the run stops and says nothing moved",
+    await rejectsWith(runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }), /relay burn: .*can no longer land: nothing moved, and nothing was posted twice/));
+  ok("...and still posted the burn only once", posted.filter((p) => p.fn !== "approve").length === 1);
+}
+{
+  const { deps } = play({ burnReply: [503, { error: "busy, try again" }] });
+  ok("the sponsor's own JSON 503 is still a refusal, not a lost answer", await rejectsWith(runCctpProof(deps, { amountStroops: 5_000_000n, recipient: TO }), /relay burn: the sponsor answered HTTP 503/));
+}
+
 ok("ProofError names its step", new ProofError("x", "quote").message === "quote: x");
 
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"} test-cctp-proof: ${pass}/${pass + fail}`);

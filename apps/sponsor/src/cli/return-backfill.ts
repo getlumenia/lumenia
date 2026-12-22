@@ -11,7 +11,7 @@
  *   DRY RUN (the default; read-only, no keys; reads the index too when the store env is set):
  *     pnpm --filter @lumenia/sponsor return-backfill -- --network testnet
  *   APPLY (writes the index; needs that deployment's store, from a file or from the env):
- *     pnpm -C apps/sponsor return-backfill --network mainnet --store .dev.vars.mainnet --apply
+ *     pnpm -C apps/sponsor return-backfill --network mainnet --store .dev.vars --apply
  *
  *   --store FILE         the store's address and token (KV_REST_API_URL / _TOKEN or the UPSTASH_ pair);
  *                        nothing else in the file is read, and nothing in it is printed

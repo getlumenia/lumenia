@@ -524,7 +524,7 @@ async function otpChecks(): Promise<void> {
   ok("a real-money code's mail opens with its own line", codeEmailLines("pilot").first === "Your code to ask for real money:");
 
   const realFetch = globalThis.fetch;
-  const sent: Array<{ subject?: string; text?: string; html?: string }> = [];
+  const sent: Array<{ subject?: string; text?: string; html?: string; reply_to?: string }> = [];
   process.env.RESEND_API_KEY = "re_test";
   globalThis.fetch = (async (url: string | URL, init?: { body?: string }) => {
     if (String(url).startsWith("https://api.resend.com/")) sent.push(JSON.parse(String(init?.body ?? "{}")));
@@ -545,6 +545,7 @@ async function otpChecks(): Promise<void> {
     /^Your Lumenia code: \d{6}$/.test(pilot?.subject ?? "") && !!pilot?.text?.startsWith("Your code to ask for real money: "),
     pilot?.text?.slice(0, 60),
   );
+  ok("an answer to either reaches somebody, not the address that only sends", sent.length === 2 && sent.every((m) => m.reply_to === "getlumenia@gmail.com"), backup?.reply_to);
   ok("ASCII only in both mails' visible text", sent.every((m) => !/[^\x00-\x7F]/.test(`${m.subject}${m.text}`)));
 
   // A budget that cannot be read fails CLOSED, and says so instead of "wrong code" or "wait an hour".

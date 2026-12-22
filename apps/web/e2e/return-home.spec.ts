@@ -208,12 +208,21 @@ async function runSweep(): Promise<void> {
   expect(res.ok, `the scheduled run answered (HTTP ${res.status})`).toBe(true);
 }
 
-/** Wait until the escrow holds nothing for the link any more. */
+/**
+ * Wait until the escrow holds nothing for the link any more. A read that fails is read again: one lost
+ * request to the RPC (seen 2026-12-19, 37 s after the sweep had sent the link home) says nothing about
+ * the escrow. Only the deadline fails the wait, and it names the last read that failed.
+ */
 async function untilEmpty(escrow: string, linkHex: string, group: boolean, seconds: number): Promise<void> {
   const deadline = Date.now() + seconds * 1000;
+  let lastError = "";
   for (;;) {
-    if ((await stored(escrow, linkHex, group)).held === 0n) return;
-    if (Date.now() > deadline) throw new Error(`the escrow still holds ${linkHex.slice(0, 8)} after ${seconds} s`);
+    try {
+      if ((await stored(escrow, linkHex, group)).held === 0n) return;
+    } catch (e) {
+      lastError = (e as Error).message.split("\n")[0] ?? "";
+    }
+    if (Date.now() > deadline) throw new Error(`the escrow still holds ${linkHex.slice(0, 8)} after ${seconds} s${lastError ? ` (the last failed read: ${lastError})` : ""}`);
     await sleep(3_000);
   }
 }
@@ -321,14 +330,14 @@ async function madeLink(page: Page): Promise<Made> {
   return { url, linkHex, id: linkHex.slice(-8) };
 }
 
-/** Make a one-to-one link for SENT from the account this page holds. */
-async function makeLink(page: Page): Promise<Made> {
+/** Make a one-to-one link for SENT from the account this page holds; `shorten` false keeps the app's own week. */
+async function makeLink(page: Page, shorten = true): Promise<Made> {
   await page.goto(`${WEB}/send`, { waitUntil: "domcontentloaded" });
   await page.getByPlaceholder("0.00").fill(SENT);
   // The balance has been read, so nothing but the new link itself asks the RPC for an account.
   await expect(page.getByText(/^You have \$\d+\.\d{2} to send\.$/)).toBeVisible({ timeout: 60_000 });
   await hold(page, 3_000);
-  await shortLife(page, WEEK);
+  if (shorten) await shortLife(page, WEEK);
   await page.getByRole("button", { name: /create a money link/i }).click();
   await expect(page.getByText(/your money link is ready/i)).toBeVisible({ timeout: 120_000 });
   return madeLink(page);
@@ -529,5 +538,38 @@ test("a group link: one person takes a share, what nobody took comes home", asyn
   expect(await dollars(before.sender), "the sender has what nobody took").toBe(left + cents(rest));
   await expectToldEverywhere(page, info, made, rest, true);
   await report(`a group link of ${SHARES} shares, one taken, the rest returned by the sweep`, made, before, hash, tx);
+  await ctx.close();
+});
+
+/**
+ * Opt-in, and it does not wait: one link made with the app's own expiry, nothing set back, so that
+ * the DEPLOYED sweep sends it home a week later with nothing of ours running. It prints the link's
+ * id (never its address: whoever holds what follows the "#" could claim it). After its expiry:
+ *   pnpm -C apps/sponsor return-proof --network testnet --link <id> --write
+ */
+test("a true week: one link that lives the app's own seven days, left for the sweep", async ({ browser }, info) => {
+  test.skip(process.env.RETURN_HOME_WEEK !== "1", "opt-in: RETURN_HOME_WEEK=1 makes one link that lives the full week");
+  test.setTimeout(420_000);
+  const { escrow } = await deployment();
+
+  const ctx = await phone(browser, info);
+  const page = await withMoney(ctx);
+  const made = await makeLink(page, false);
+  await expect(page.getByText(/If nobody claims it by .+, it comes back to you by itself, and nobody has to sign anything\./)).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const at = await stored(escrow, made.linkHex, false);
+  const life = at.expiry - nowSeconds();
+  expect(at.held, "the escrow holds the whole amount").toBe(BigInt(cents(SENT)) * 100_000n);
+  expect(life, "the link lives the app's own week, not a test's minutes").toBeGreaterThan(WEEK - 600);
+  expect(life, "and no longer").toBeLessThanOrEqual(WEEK);
+  console.log(
+    `\n[week] one link that lives the full week\n` +
+      `  link     ${made.linkHex}\n` +
+      `  sender   ${at.sender}\n` +
+      `  expires  ${new Date(at.expiry * 1000).toISOString()}\n` +
+      `  then     pnpm -C apps/sponsor return-proof --network testnet --link ${made.linkHex} --write\n`,
+  );
   await ctx.close();
 });

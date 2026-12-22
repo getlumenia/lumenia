@@ -1,8 +1,8 @@
 # One cancelled request stopped a whole copy of the Worker (2026-12-14)
 
 Found while testing the web app against the live testnet Worker, fixed and redeployed on testnet the
-same morning. The mainnet Worker has carried the same fault since its 2026-10-10 deploy and gets the
-fix with its next deploy, which is the owner's step. In the remediation log this is PK-21.
+same morning. The mainnet Worker carried the same fault from its deploy of 2026-10-08 on, and got the fix
+with the deploy of 2026-12-15 at 19:42:07 UTC. In the remediation log this is PK-21.
 
 A second fault of the same family was found and fixed later that morning: what the visitor who leaves
 had asked for was left half done (PK-27). It has its own section at the end.
@@ -36,12 +36,12 @@ reads, its read in flight was shared: the first request started it, the others a
 promise. If the first visitor left during those few milliseconds, the dead promise stayed behind and
 every later request of that copy awaited it, until Cloudflare recycled the copy.
 
-The sharing came in with `227db3f` (2026-10-08), which is also in the mainnet Worker (`c961c69`,
-deployed 2026-10-10). The same commit shared the KMS bootstrap (`lib/service.ts`; no Worker signs with
-KMS yet) and the readings behind `/health` the same way. Later code repeated it in the signer probe, the
-Base mint's availability, and the caches behind `/near/health` and the name lookups, which only the
-testnet Worker runs. The caches drop a dead promise after five to ten seconds. The kill switch, the KMS
-bootstrap and the signer probe never did.
+The sharing came in with `227db3f` (2026-10-08). The mainnet Worker had it from its deploy of that day on,
+and in `c961c69` (deployed 2026-10-10) as well. The same commit shared the KMS bootstrap (`lib/service.ts`; no Worker
+signs with KMS yet) and the readings behind `/health` the same way. Later code repeated it in the signer
+probe, the Base mint's availability, and the caches behind `/near/health` and the name lookups, which only
+the testnet Worker ran then. The caches drop a dead promise after five to ten seconds. The kill switch, the
+KMS bootstrap and the signer probe never did.
 
 Node has no such rule. Every offline suite runs in Node, so none of them could show it.
 
@@ -63,7 +63,7 @@ Node has no such rule. Every offline suite runs in Node, so none of them could s
 | Network | State |
 |---|---|
 | Testnet | Fixed. Version `06a5727e`, deployed 2026-12-14 04:54:35 UTC from the tree of `6b4cd48` (`/health` named it `bb9c132`); `/health` answered 200 four times out of four right after, and the checks are in [deploy-check.md](deploy-check.md). |
-| Mainnet | **Open.** The running version still shares the kill switch's read. `/health` answered 200 when it was checked that morning; a visitor who leaves at the wrong moment can stop a copy of it at any time, until the copy is recycled. The fix goes live with the next mainnet deploy. |
+| Mainnet | **Fixed on 2026-12-15 at 19:42:07 UTC**, a day and a half after testnet: version `550fe84f`, from commit `46afaf4`. `/health` answered and the first full watchdog run followed at 19:45:17 ([deploy-check.md](deploy-check.md)). What shows that the fix holds is the test below and the testnet Worker; mainnet runs the same code. Until then the running version (`dd9408b4`) shared the kill switch's read. `/health` answered 200 when it was checked on the morning of 2026-12-14, but a visitor who left at the wrong moment could stop a copy of it at any time, until the copy was recycled. |
 
 **A limit that stays:** the outside checks ask from one place. A fault in one copy of the Worker shows
 only to the visitors Cloudflare routes to that copy, so a green heartbeat is not proof that every
@@ -214,4 +214,4 @@ The Base half of the same test, both sides of the fix, is run 6 of
 | Network | State of the second fault |
 |---|---|
 | Testnet | Fixed. Version `bf59be91`, deployed 2026-12-14 09:51:54 UTC from the tree of `9476cda`. The first of the three links above is not on the list: `return-backfill --apply`, which runs after the 0.4.0 install, reads the sponsor's history and lists it. |
-| Mainnet | **Open.** The running version keeps no return list at all, and its escrow does not return links yet. After the owner's Worker deploy and the 0.4.0 install, the backfill lists whatever is still open. |
+| Mainnet | **Fixed on 2026-12-15 at 19:42:07 UTC**, with the same deploy (version `550fe84f`): the work of a visitor who leaves goes on, and a link is listed when its deposit is sent. The version before it kept no return list at all. The escrow there is still LumenDrop 0.2.0 and does not return links yet; after the 0.4.0 install the backfill lists whatever is still open. |

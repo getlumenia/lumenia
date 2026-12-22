@@ -81,9 +81,12 @@ the mainnet dry run above priced its instance and code at 13.29 XLM. Simulate ag
 
 ## Not proven here
 
-- **A mainnet run.** The mainnet Worker runs the 2026-10-10 build, which has no keeper, and its
-  monthly budget is 0 by default: after the deploy it pages with the simulated cost and pays
-  nothing until the owner sets a budget.
+- **A mainnet run.** The mainnet Worker has the keeper since 2026-12-15, 19:42:07 UTC (version
+  `550fe84f`; the build before it had none). Its monthly budget is 0: when an entry is due it pages
+  with the simulated cost, and it pays nothing until the owner sets a budget. No entry is due there yet.
+  The escrow's code runs out first, and on 2026-12-15 it had 54 days left
+  ([mainnet-worker-preflight.md](mainnet-worker-preflight.md)). So this file holds neither an extension
+  nor a page of the keeper's from mainnet.
 - **The refusal paths on a live network** (cost above the per-run cap, the month's budget spent, a
   signer that cannot be reached). They are covered offline: `pnpm --filter @lumenia/sponsor
   test:expiry-keeper`, 75 checks.

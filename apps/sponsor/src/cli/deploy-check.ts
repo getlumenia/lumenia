@@ -1,16 +1,17 @@
 /**
  * After `wrangler deploy`, check the live Worker (lib/deploy-check.ts) and wait for the watchdog's
- * first full run on the new version; append the result to evidence/sow3/deploy-check.md.
+ * first full run and the first return run on the new version; append the result to
+ * evidence/sow3/deploy-check.md.
  *
  *   pnpm -C apps/sponsor deploy-check --network testnet --since 2026-12-11T19:30:00Z --write
  *   pnpm -C apps/sponsor deploy-check --network mainnet --version <id from wrangler> --signer env --write
  *
- * --since defaults to the version's own upload time; --timeout-min to 20.
+ * --since defaults to the version's own upload time; --timeout-min to 35.
  */
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatChecks, waitForDeploy, type DeployExpectations, type HealthSnapshot } from "../lib/deploy-check.js";
+import { formatChecks, versionUrl, waitForDeploy, type DeployExpectations, type HealthSnapshot } from "../lib/deploy-check.js";
 import { SPONSOR_URL, argFail, argValue, networkArg } from "./deployment.js";
 
 const CLI = "deploy-check";
@@ -18,7 +19,7 @@ const network = networkArg(CLI);
 const base = SPONSOR_URL[network].replace(/\/$/, "");
 const signer = argValue("--signer");
 if (signer && signer !== "env" && signer !== "kms") argFail(CLI, "--signer is env or kms");
-const timeoutMin = Number(argValue("--timeout-min") ?? "20");
+const timeoutMin = Number(argValue("--timeout-min") ?? "35");
 if (!Number.isFinite(timeoutMin) || timeoutMin <= 0 || timeoutMin > 120) argFail(CLI, "--timeout-min is 1 to 120");
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -39,15 +40,18 @@ async function main(): Promise<void> {
   const sinceArg = argValue("--since");
   const since = sinceArg ? Date.parse(sinceArg) : first?.version?.timestamp ? Date.parse(first.version.timestamp) : Number.NaN;
   if (!Number.isFinite(since)) argFail(CLI, "no --since and /health reports no version timestamp");
+  const running = first?.version?.id;
+  const own = running ? await fetch(`${versionUrl(base, running)}/health`, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status, () => null) : null;
   const e: DeployExpectations = {
     network,
     since,
+    versionUrlStatus: own,
     versionId: argValue("--version"),
     account: argValue("--account"),
     contract: argValue("--contract"),
     signerKind: signer as DeployExpectations["signerKind"],
   };
-  console.log(`checking ${base} (deploy ${new Date(since).toISOString()}), waiting up to ${timeoutMin} min for a full watchdog run`);
+  console.log(`checking ${base} (deploy ${new Date(since).toISOString()}), waiting up to ${timeoutMin} min for a full watchdog run and a return run`);
   const r = await waitForDeploy(
     { read, now: () => Date.now(), sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)) },
     e,
