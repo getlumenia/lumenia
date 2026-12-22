@@ -46,13 +46,33 @@ transactions are the ones in this file. What changes in the procedure: CloudShel
 when the page is loaded again, so the tab is cleared with its scrollback (`clear; printf '\033[3J'`) by the
 person who pasted, before anybody else looks at it (`ops/RUNBOOK_SPONSOR_KEY.md`, section 2).
 
+## The first real signature, and the old key leaves the Worker (2026-12-22)
+
+| UTC | Step | Proof |
+|---|---|---|
+| 19:09:51 | For comparison, the last transfer before the cutover: the canary's claim `2b2feef8...`, its fee bump signed by the old key | Horizon; the SDK check below |
+| 21:24:12 | **The first fee bump the KMS key signed on mainnet**: the canary's deposit [`9c8ea5db...`](https://stellar.expert/explorer/public/tx/9c8ea5dbad0a618de92f11963d4636f8b9e6c8ecc3b1e56c614fc3de24f94708), ledger 66,136,650. The owner started this run by hand (one cent between the canary's two accounts, B to A) | `second-watcher` log: outcome ok, 19.6 s from funding to claim, sponsor version `4ed98ec` |
+| 21:24:22 | Its claim [`55ae789b...`](https://stellar.expert/explorer/public/tx/55ae789ba879864c86ae21a6d25f41356c145f1502360cf1340f493babc99298), ledger 66,136,652 | the same |
+| 21:25:24 | `ops/kms/cutover.sh mainnet --finish`: `SPONSOR_SECRET` deleted from the mainnet Worker | `wrangler secret list` names 11 secrets and no `SPONSOR_SECRET`; `/health` after it: ok, `kms`, available, not halted |
+| 21:25:55 | The Worker deployed from `main` (`a93f6f7`) with its tag, version `fdd817c9` | [deploy-check.md](deploy-check.md) |
+
+Both envelopes were read back from Horizon and checked with the SDK: each is a fee bump paid by the sponsor
+account `GBLBAKFV...YZZ2`, each carries ONE outer signature, and that signature verifies with the KMS key
+`GCZTVP3XMIR5JCHUSIPOXDKBNJTLABNEENYLGPIZTQNGLGPN47O4XIDZ` and not with the account's old key. For the
+19:09 claim it is the other way round.
+
+The mainnet Worker now holds no key that can sign for the sponsor account: every signature is a call to AWS
+KMS. The old key is still a signer of the account at weight 1 (thresholds 1/1/1), as the way back for one
+week, to 2026-12-29 (`ops/RUNBOOK_SPONSOR_KEY.md`, section 2, step 8). The owner keeps it; it is not in the
+repository, and the laptop's local settings file for mainnet holds a stand-in key of another account
+(read on 2026-12-22 by deriving the address). Where else the owner keeps it cannot be shown from here.
+Lowering its weight after the week is a separate decision and is not part of the cutover.
+
 ## Not done yet
 
-- **The first fee bump the KMS key signs on mainnet.** No real transfer has gone through since the cutover.
-  The canary's next run (twice a day, [second-watcher.md](second-watcher.md)) is the first: its fee bump's
-  signature is then checked against `GCZTVP3X...4XIDZ` and recorded here.
-- **The hot key is still a secret of the Worker.** `ops/kms/cutover.sh mainnet --finish` removes
-  `SPONSOR_SECRET` after that first signature, followed by a tagged deploy. The Worker does not sign with it:
-  in KMS mode it is not read.
-- **The master key stays a signer of the account**, kept offline by the owner, as the way back for one week
-  after the finish step. Lowering its weight is a separate decision.
+- **A KMS outage on mainnet has not been drilled.** The fail-closed behaviour was shown live on testnet
+  ([kms-cutover-testnet.md](kms-cutover-testnet.md)) and is the same code; disabling the mainnet key for a
+  drill would stop real transfers and was not done.
+- **CloudTrail's `Sign` entries** for these two signatures were not read or exported for this record (they
+  name the AWS account, so they could not be published as they are). The setup script's own note says the
+  account's event history keeps them for 90 days; the lookup it prints is the owner's to run.
