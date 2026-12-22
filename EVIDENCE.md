@@ -490,7 +490,7 @@ weekly job records that it could not run; see [SECURITY.md](SECURITY.md).)
 - **AWS-KMS Ed25519 signer**: code-complete behind the existing signer interface, **13/13**
   offline tests then (**142/142** at `24d0f4e`, after SOW 2's D3 split the sponsor account from its
   signer; **153/153** on the merged tree of 2026-10-09 and at `c961c69`). **Live AWS provisioning has not happened** as of 2026-10-10: both deployed Workers still
-  sign with an environment key (both `/health` pages read `"signer": {"kind": "env"}` at 13:26 UTC that day). The cutover is the last open part of SOW 2's metric 3.
+  sign with an environment key (both `/health` pages read `"signer": {"kind": "env"}` at 13:26 UTC that day). The cutover was the last open part of SOW 2's metric 3; it was done under SOW 3, on testnet on 2026-12-20 and on mainnet on 2026-12-22.
 - **Kill-switch**: can halt every value-moving endpoint.
 - **Canary caps** (`apps/sponsor/src/lib/caps.ts`): a per-drop and a rolling-UTC-day ceiling on the
   escrow the sponsor will facilitate, live on both escrow-creating paths (`/send-link`, `/v2-deposit`).
