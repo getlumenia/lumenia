@@ -745,6 +745,8 @@ next)
         list_old_links || echo "   not on the list yet. Nothing is lost by that: '$0 next' tries again, tonight or any other day" >&2
       fi
       echo "== Done. Nothing is left to sign. Next, and not yours: the mainnet Worker is deployed again with the new hash"
+      echo "   Mails about this come by themselves: the events \"upgraded\" and \"limits_lowered\", and perhaps links that are"
+      echo "   overdue. They ask whether it was you. It was: do nothing. Only a subject with CRITICAL in it needs a look"
       exit 0
     fi
     [ "$live" = "$p3" ] || { echo "the escrow runs code this script does not know, ${live:0:12}...: stop, and find out who installed it" >&2; exit 1; }
