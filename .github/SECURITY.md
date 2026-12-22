@@ -8,7 +8,7 @@ wallets only, $5 per transfer, $50 per day. Treat anything reaching the mainnet 
 real-money finding.
 
 **The full policy, with the scope table, the severity scale and the honest posture (no professional
-audit yet, the mainnet sponsor key still an env hot key), lives in [/SECURITY.md](../SECURITY.md). This
+audit yet, one person holding all three owner keys), lives in [/SECURITY.md](../SECURITY.md). This
 page is the short version; where they could ever differ, that one is canonical.**
 
 ## Reporting a vulnerability

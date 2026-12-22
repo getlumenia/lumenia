@@ -13,9 +13,11 @@ pause in thirty seconds without co-signers. That argument is retired. Since 2026
 owner `GBHB3NAY...BUK2` is a 2-of-3 multisig (three weight-1 signers, thresholds 2/2/2; see
 `docs/OWNER_MULTISIG_RUNBOOK.md` and `docs/MAINNET_EVIDENCE.md`), so every owner action on the
 contract, `pause` included, takes two signatures: build it unsigned, sign twice, send. The exact
-commands are under "If something looks wrong" below. There is no timelock yet. The sponsor still
-signs with a hot key in the Worker; the KMS path is code-complete and not provisioned
-(`ops/kms/cutover.sh`).
+commands are under "If something looks wrong" below. Since 2026-12-19 the mainnet escrow runs LumenDrop
+0.3.0, so an upgrade waits seven days after its proposal. Since 2026-12-22 the mainnet sponsor signs with
+an AWS KMS key and the Worker no longer has `SPONSOR_SECRET`: the lines below that set that secret
+describe the first setup and must not be run on today's Worker, where they would put a hot key back
+(`ops/RUNBOOK_SPONSOR_KEY.md`, `evidence/sow3/kms-cutover-mainnet.md`).
 
 The risk that *is* real once a sponsor is on a public URL is strangers spending its float. That is
 covered by what already ships: the anti-drain validator, rate limits, the canary caps below, and

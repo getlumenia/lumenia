@@ -23,7 +23,9 @@ Read on the ledger after the cutover: the sponsor account has two signers, the m
 ## Done since
 
 - **The hot key has left the Worker** (2026-12-22, the finish step at the end of this file). The master key
-  stays a signer of the account, kept offline by the owner, as the way back for one week.
+  stays a signer of the account as the way back for one week. It is not offline: it is still in the
+  owner's local settings file on the laptop (`apps/sponsor/.dev.vars`, never committed), where the local
+  test runs read it.
 - **The 48-hour signing latency table** is in [kms-latency.md](kms-latency.md) (read 2026-12-22 01:07 UTC).
 - **Mainnet** followed on 2026-12-22: [kms-cutover-mainnet.md](kms-cutover-mainnet.md).
 
@@ -71,7 +73,9 @@ removed the environment key from the testnet Worker (UTC):
 | 20:49:22 | one real claim in a browser on getlumenia.com (`e2e/claim.spec.ts`) | transaction `000add5217c9c38a38b397c79103035ccc5b4c6f59a749dcc78202659a528afa`, ledger 6,389,781, success; its fee bump is paid by the sponsor account and carries one signature, which verifies with the KMS key `GB5I7PPVKV5AXFNPJCOH4P2WWG3UGJJBEEHMLCCH2KOPTQX7NXDJVOXI` |
 
 The Worker now holds no key that can sign for the sponsor account: every signature is a call to AWS KMS.
-The old key is still a signer of the account at weight 1 (thresholds 1/1/1), offline, as the way back for one
-week, to 2026-12-29 (`ops/RUNBOOK_SPONSOR_KEY.md`, section 2, step 8). Lowering its weight after that is a
-separate decision and is not part of the cutover.
+The old key is still a signer of the account at weight 1 (thresholds 1/1/1), as the way back for one
+week, to 2026-12-29 (`ops/RUNBOOK_SPONSOR_KEY.md`, section 2, step 8). It left the Worker, not the laptop:
+the owner's local settings file (`apps/sponsor/.dev.vars`, never committed) still holds it, read on
+2026-12-22 by deriving the address of the value in that file, which is the sponsor account's. Lowering its
+weight after the week is a separate decision and is not part of the cutover.
 

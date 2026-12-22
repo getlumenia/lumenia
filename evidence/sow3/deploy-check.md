@@ -352,3 +352,28 @@ asked about. The tagged deploy that followed, `148f75e9`, is checked below
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-22T21:15:16.995Z, deploy 2026-12-22T21:14:00Z |
 | one return run after the deploy | pass | last return run 2026-12-22T21:18:16.256Z |
+
+## mainnet, version fdd817c9-1725-4f2f-b100-d14ec5035119, checked 2026-12-22 21:33 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | pass | version=fdd817c9-1725-4f2f-b100-d14ec5035119 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-22T21:00:28.877Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-22T21:30:16.942Z, deploy 2026-12-22T21:25:55Z |
+| one return run after the deploy | pass | last return run 2026-12-22T21:33:16.533Z |
+
+This is the first mainnet version that holds no key of the sponsor account: `SPONSOR_SECRET` was deleted
+from the Worker at 21:25:24 UTC, 31 seconds before this deploy from `main` (`a93f6f7`), and every signature
+since is a call to AWS KMS ([kms-cutover-mainnet.md](kms-cutover-mainnet.md)). The ten-cent link the tool
+asks for was not sent by hand. The real transfer of that evening is the canary's one cent at 21:24 UTC, on
+the version before this one (`148f75e9`, the same Worker code with the old key still among its secrets,
+unread). No real transfer had run on this version when this was written.
