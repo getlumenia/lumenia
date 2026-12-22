@@ -21,6 +21,16 @@ export const SPONSOR_URL: Record<StellarNetwork, string> = {
 };
 
 /**
+ * The accounts a deployment paid its relayed fees from before the one its /health names today. What they
+ * relayed is this service's to send home too, and only their own histories name it. Mainnet's first
+ * sponsor account was replaced on 2026-08-08, and three links it carried on 2026-07-26 are still open.
+ */
+const EARLIER_SPONSORS: Record<StellarNetwork, readonly string[]> = {
+  testnet: [],
+  mainnet: ["GDPKVOT7VIFJLTZR6QRLOXISA4EWORAPVHB23LSGZEBMF4KYBHJ4JWWO"],
+};
+
+/**
  * One `NAME = "value"` line of wrangler.toml as the named Worker would receive it: the top-level
  * [vars] for testnet, [env.mainnet.vars] for mainnet (vars do not inherit between the two).
  * Undefined when that Worker's block declares no such line. `toml` is for tests.
@@ -64,6 +74,8 @@ export interface Deployment {
   contract: string;
   /** The account that pays the relayed fees: the sponsor account. */
   feeAccount: string;
+  /** Every account whose history can hold a deposit this service relayed: that one, then the earlier ones. */
+  feeAccounts: string[];
   usdcIssuer?: string;
 }
 
@@ -85,7 +97,8 @@ export async function readDeployment(
   const feeAccount = over.feeAccount ?? health.account ?? health.sponsorPublicKey;
   if (!contract || !/^C[A-Z2-7]{55}$/.test(contract)) argFail(cli, "no escrow contract (pass --contract)");
   if (!feeAccount || !/^G[A-Z2-7]{55}$/.test(feeAccount)) argFail(cli, "no fee account (pass --fee-account)");
-  return { network, sponsorUrl, contract, feeAccount, ...(health.usdcIssuer ? { usdcIssuer: health.usdcIssuer } : {}) };
+  const feeAccounts = over.feeAccount ? [feeAccount] : [feeAccount, ...EARLIER_SPONSORS[network]];
+  return { network, sponsorUrl, contract, feeAccount, feeAccounts, ...(health.usdcIssuer ? { usdcIssuer: health.usdcIssuer } : {}) };
 }
 
 /**
@@ -111,6 +124,11 @@ export async function* feePaidTransactions(
     if (n % 10 === 0) opts.log?.(`  ...${n * 200} transactions read`);
     page = await page.next();
   }
+}
+
+/** The same for several accounts, one after the other: the bounds hold for each of them. */
+export async function* relayedTransactions(horizon: Horizon.Server, accounts: readonly string[], opts: Parameters<typeof feePaidTransactions>[2]): ReturnType<typeof feePaidTransactions> {
+  for (const account of accounts) yield* feePaidTransactions(horizon, account, opts);
 }
 
 /** `--since YYYY-MM-DD` as milliseconds (undefined when absent), `--max-pages N` (default 250). */
