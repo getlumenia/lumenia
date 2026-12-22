@@ -76,12 +76,28 @@ const open = (text) => {
   if (!text.startsWith("XDR ")) { process.stderr.write("error: failed to decode XDR\\n"); process.exit(1); }
   return JSON.parse(text.slice(4));
 };
-const now = () => (fs.existsSync(ledger + "/installed") ? fs.readFileSync(ledger + "/installed", "utf8") : ${JSON.stringify(OLD)});
+// The public RPC is several nodes. LATE names an answer that comes from the ledger before the last transaction, LOST
+// one that does not come: "limits:2" is the second time that this run asks for the limits.
+let from = ledger;
+const asked = (name) => {
+  const count = ledger + "/count-" + name;
+  const n = (fs.existsSync(count) ? Number(fs.readFileSync(count, "utf8")) : 0) + 1;
+  fs.writeFileSync(count, String(n));
+  const named = (list) => (list || "").split(" ").some((one) => one === name + ":" + n || one === name + ":always");
+  if (named(process.env.LOST)) { process.stderr.write("A local config was found at \\"/somebody/.stellar\\" but is no longer read.\\n     Run stellar config migrate to move it\\nerror: HTTP error: status code 429\\n"); process.exit(1); }
+  if (named(process.env.LATE) && fs.existsSync(ledger + "/before")) from = ledger + "/before";
+};
+const remember = () => {
+  fs.rmSync(ledger + "/before", { recursive: true, force: true });
+  fs.mkdirSync(ledger + "/before");
+  for (const f of ["installed", "pending", "limits"]) if (fs.existsSync(ledger + "/" + f)) fs.copyFileSync(ledger + "/" + f, ledger + "/before/" + f);
+};
+const now = () => (fs.existsSync(from + "/installed") ? fs.readFileSync(from + "/installed", "utf8") : ${JSON.stringify(OLD)});
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const codes = Object.fromEntries(${JSON.stringify([OLD, V3, V4])}.map((text) => [digest(text), text]));
 const flag = (name) => argv[argv.indexOf(name) + 1];
 const account = JSON.parse(fs.readFileSync(process.env.ACCOUNT, "utf8"));
-const kept = (name) => (fs.existsSync(ledger + "/" + name) ? JSON.parse(fs.readFileSync(ledger + "/" + name, "utf8")) : null);
+const kept = (name) => (fs.existsSync(from + "/" + name) ? JSON.parse(fs.readFileSync(from + "/" + name, "utf8")) : null);
 const pending = () => kept("pending");
 const runsLimits = () => digest(now()) === digest(${JSON.stringify(V4)});
 const callOf = (envelope) => envelope.tx.tx.operations[0].body.invoke_host_function.host_function.invoke_contract;
@@ -90,7 +106,8 @@ const refusal = (call) => {
   if (!call || digest(now()) === digest(${JSON.stringify(OLD)})) return null;
   const waiting = pending();
   const limits = kept("limits");
-  if (call.function_name === "deposit" && limits && !process.env.TAKES_ALL && Number(call.args[2].i128) > Number(limits.per_link)) return 17;
+  if (call.function_name === "deposit" && !limits) return 13; // the token's own: whoever asks holds no USDC
+  if (call.function_name === "deposit" && !process.env.TAKES_ALL && Number(call.args[2].i128) > Number(limits.per_link)) return 17;
   if (call.function_name === "propose_upgrade" && waiting) return 13;
   if (call.function_name !== "upgrade") return null;
   if (!waiting) return 14;
@@ -110,6 +127,7 @@ if (a === "keys" && b === "address") {
   process.exit(0);
 }
 if (a === "contract" && b === "fetch") {
+  if (argv.includes("--id")) asked("code");
   if (argv.includes("--wasm-hash") && !fs.existsSync(ledger + "/code-" + flag("--wasm-hash"))) { process.stderr.write("error: Contract Code not found\\n"); process.exit(1); }
   fs.writeFileSync(flag("--out-file"), argv.includes("--wasm-hash") ? codes[flag("--wasm-hash")] : now());
   process.exit(0);
@@ -129,18 +147,22 @@ if (a === "contract" && b === "invoke") {
   const kinds = { "--new_wasm_hash": "bytes", "--link": "bytes", "--per_link": "i128", "--total": "i128", "--amount": "i128", "--expiry": "u64" };
   for (let i = 1; i < call.length; i += 2) args.push({ [kinds[call[i]] || "address"]: call[i + 1] });
   if (!argv.includes("--build-only")) {
+    asked(call[0]);
     if (call[0] === "pending_upgrade" && digest(now()) === digest(${JSON.stringify(OLD)})) process.exit(1);
     if (call[0] === "limits" && !runsLimits()) process.exit(1);
     process.stdout.write(JSON.stringify(call[0] === "pending_upgrade" || call[0] === "limits" ? kept(call[0].replace("_upgrade", "")) : call[0] === "get_owner" ? process.env.OWNER_IS || "GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2" : null) + "\\n");
     process.exit(0);
   }
   if (process.env.BUILD === "fails") { process.stderr.write("error: account not found\\n"); process.exit(1); }
+  asked("build-" + call[0]);
+  if (from !== ledger) account.sequence = String(Number(account.sequence) - 1);
   process.stdout.write("XDR " + JSON.stringify({ tx: { tx: { seq_num: String(Number(account.sequence) + 1), operations: [{ body: { invoke_host_function: { host_function: { invoke_contract: { contract_address: "C", function_name: call[0], args } } } } }] }, signatures: [] } }) + "\\n");
   process.exit(0);
 }
 if (a === "tx" && b === "simulate") {
   const text = stdin();
   if (process.env.SIMULATE === "fails") { process.stderr.write("error: HostError: Error(Storage, MissingValue)\\n"); process.exit(1); }
+  asked("simulate-" + (callOf(open(text)) || { function_name: "upload" }).function_name);
   const no = refusal(callOf(open(text)));
   if (no) { process.stderr.write("error: transaction simulation failed: HostError: Error(Contract, #" + no + ")\\n"); process.exit(1); }
   process.stdout.write(text);
@@ -163,6 +185,7 @@ if (a === "tx" && b === "send") {
   const envelope = open(stdin());
   if (process.env.SEND) { process.stderr.write("A local config was found at \\"/somebody/.stellar\\" but is no longer read.\\n     Run stellar config migrate to move it\\nerror: " + process.env.SEND + "\\n"); process.exit(1); }
   const call = callOf(envelope);
+  remember();
   fs.appendFileSync(ledger + "/sent", call.function_name + "\\n");
   if (call.function_name === "upgrade") {
     fs.writeFileSync(ledger + "/installed", codes[call.args[0].bytes]);
@@ -214,8 +237,9 @@ if (process.argv[2] === "alone") envelope.tx.signatures = [];
 envelope.tx.signatures.push({ hint: "${hintOf("second")}", signature: sign(null, createHash("sha256").update(JSON.stringify(envelope.tx.tx)).digest(), key).toString("hex") });
 process.stdout.write("XDR " + JSON.stringify(envelope));
 `);
-// A pause is a moment here, whatever was asked for: what waits for a time has to read the clock again.
-writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexec /bin/sleep 0.05\n");
+// A pause is a moment here, whatever was asked for: what waits for a time has to read the clock again. After
+// five seconds or more every node of the RPC has seen the last transaction.
+writeFileSync(join(bin, "sleep"), `#!/bin/sh\n[ "$1" -lt 5 ] || rm -rf "${ledger}/before"\nexec /bin/sleep 0.05\n`);
 writeFileSync(join(bin, "caffeinate"), `#!/bin/sh\necho "$*" >>"${join(home, "awake")}"\n`);
 // `pnpm ... return-backfill`: what it prints, in its own columns, and where it was asked to write.
 writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env bash
@@ -245,6 +269,7 @@ for (const f of ["stellar", "curl", "pbcopy", "pbpaste", "sleep", "caffeinate", 
 
 function run(args: string[], env: Record<string, string> = {}, typed = ""): { code: number | null; out: string } {
   for (const f of ["reads", "asked"]) rmSync(join(home, f), { force: true });
+  for (const f of readdirSync(ledger)) if (f.startsWith("count-")) rmSync(join(ledger, f));
   const r = spawnSync("bash", [join(repo, "ops/mainnet-owner.sh"), ...args], {
     cwd: home,
     encoding: "utf8",
@@ -424,7 +449,7 @@ try {
 
   console.log("\nthe next step, whatever it is");
   const fresh = (): void => {
-    for (const f of readdirSync(ledger)) rmSync(join(ledger, f));
+    for (const f of readdirSync(ledger)) rmSync(join(ledger, f), { recursive: true });
     for (const f of readdirSync(OUT)) if (f.includes(".xdr")) rmSync(join(OUT, f));
     rmSync(join(home, "copied"), { force: true });
     account("7");
@@ -508,6 +533,40 @@ try {
   writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
   r = run(["next"], V4_TOLD, "\nMAINNET\n\nMAINNET\n");
   check("the whole of that night in one go: two rounds of two signatures, and every line of the record", r.code === 0 && sent() === "upgrade\nlower_limits\n" && r.out.includes("== Done") && ["install_0.4.0", "read back after the install", "limits-lower_5_per_link__50_in_escrow", "read back the limits", "refusal: a link of", "list the links older than the sponsor's list"].every((stage) => logged().includes(`| ${stage}`)) && !logged().includes("UNEXPECTED") && !logged().includes("FAILED"), `${r.out}\n${logged()}`);
+
+  console.log("\nan answer that comes late, or not at all, on that night");
+  const night = (env: Record<string, string>): string[] => {
+    fresh();
+    rmSync(join(repo, "evidence/sow3/mainnet-owner.md"), { force: true });
+    writeFileSync(join(ledger, "installed"), V3);
+    writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
+    r = run(["next"], { ...V4_TOLD, ...env }, "\nMAINNET\n\nMAINNET\n\nMAINNET\n");
+    return logged().split("\n").filter((row) => /UNEXPECTED|NOT as expected|no answer/.test(row));
+  };
+  for (const [what, env] of [
+    ["the proposal, asked for right after the install", { LATE: "pending_upgrade:2" }],
+    ["the limits, asked for right after the install", { LATE: "limits:1" }],
+    ["the owner's sequence number, right after the install", { LATE: "build-lower_limits:1" }],
+    ["the limits, asked for right after they were set", { LATE: "limits:2" }],
+    ["the link over the limit, right after they were set", { LATE: "limits:2 limits:3 limits:4 simulate-deposit:1" }],
+  ] as const) {
+    const wrong = night(env);
+    check(`late, ${what}: two rounds of signatures, and nothing wrong in the record`, r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && wrong.length === 0, `${wrong.join("\n")}\n${r.out}`);
+  }
+  for (const [what, env] of [
+    ["the read-back", { LOST: "pending_upgrade:2 get_owner:1" }],
+    ["the limits before they are built", { LOST: "limits:1 build-lower_limits:1" }],
+    ["the link over the limit", { LOST: "build-deposit:1 simulate-deposit:1" }],
+  ] as const) {
+    const wrong = night(env);
+    check(`lost, ${what}: asked again, and nothing wrong in the record`, r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && wrong.length === 0, `${wrong.join("\n")}\n${r.out}`);
+  }
+  const silent = night({ LOST: "simulate-deposit:always" });
+  check("an answer that never comes is written down as that, without the CLI's note about a private folder", r.code === 1 && silent.length === 1 && silent[0]!.includes("UNEXPECTED: no answer: status code 429") && !logged().includes("/somebody/") && !r.out.includes("/somebody/"), `${silent.join("\n")}\n${r.out}`);
+  r = run(["next"], V4_TOLD);
+  check("...and the next run writes the refusal down", r.code === 0 && r.out.includes("== Done") && /refusal: a link of .*refused, as it must be/.test(logged()), r.out);
+  check("between the two rounds it says what the mail about the install is", (night({}), r.out.indexOf("It was: do nothing") > 0 && r.out.indexOf("It was: do nothing") < r.out.indexOf("Next, and last: its first limits")), r.out);
+
   fresh();
   writeFileSync(join(ledger, "installed"), V3);
   writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha("somebody's code") }));

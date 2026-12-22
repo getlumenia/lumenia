@@ -165,12 +165,17 @@ at_ledger() {
   echo "${n:+ledger $n, }no transaction"
 }
 # After an install, what the escrow says about itself, read back and written down: nothing is pending and
-# the owner did not change (SOW 3 D1). Read-only; an answer the RPC does not give is written down as such.
+# the owner did not change (SOW 3 D1). Read-only. An answer that is lost, or comes from a node that has not
+# seen the install yet, is asked for again before it is written down as what the escrow says.
 read_back() { # WHAT HASH
-  local pend owner said
-  pend="$(read_only pending_upgrade || echo '(no answer)')"
-  owner="$(read_only get_owner | tr -d '"' || echo '(no answer)')"
-  if [ "$pend" = null ] && [ "$owner" = "$OWNER" ]; then said="nothing pending, the owner unchanged"; else said="NOT as expected: read the escrow before anything else"; fi
+  local pend owner said try
+  for try in 1 2 3 4 5 6; do
+    pend="$(read_only pending_upgrade || echo '(no answer)')"
+    owner="$(read_only get_owner | tr -d '"' || echo '(no answer)')"
+    if [ "$pend" = null ] && [ "$owner" = "$OWNER" ]; then said="nothing pending, the owner unchanged"; break; fi
+    said="NOT as expected: read the escrow before anything else"
+    [ "$try" = 6 ] || sleep 5
+  done
   log_row "read back $1" "none (read)" "$(at_ledger)" "runs ${2:0:12}..., pending_upgrade $pend, get_owner $owner: $said"
   echo "   read back: pending_upgrade $pend, get_owner $owner ($said)"
 }
@@ -268,8 +273,12 @@ build_call() { # stage, then the contract call
   shift
   file="$OUT/$(printf '%s' "$stage" | tr -c 'A-Za-z0-9._-' '_').unsigned.xdr"
   rm -f "$file" "$file.hash"
-  "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --inclusion-fee "$BID" --build-only -- "$@" >"$WORK/call.raw" || return 1
-  "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/call.raw" >"$WORK/call.xdr" || return 1
+  # The CLI repeats a note about an old settings folder some fifty times, with a command nobody should run
+  # between two signatures: its reason is shown when it fails, and nothing when it does not.
+  "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --inclusion-fee "$BID" --build-only -- "$@" >"$WORK/call.raw" 2>"$WORK/call.err" ||
+    { echo "   $(reason "$(cat "$WORK/call.err")")" >&2; return 1; }
+  "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/call.raw" >"$WORK/call.xdr" 2>"$WORK/call.err" ||
+    { echo "   $(reason "$(cat "$WORK/call.err")")" >&2; return 1; }
   [ -s "$WORK/call.xdr" ] || return 1
   "$S" tx hash --network "$NET" <"$WORK/call.xdr" >"$WORK/call.hash" || return 1
   cp "$WORK/call.xdr" "$file" && cp "$WORK/call.hash" "$file.hash" || return 1
@@ -399,6 +408,7 @@ send_signed() { # stage, signed file, signers label
   if out="$("$S" tx send --network "$NET" <"$file" 2>&1)"; then
     log_row "$stage" "$who" "$h" "ok"
     echo "   $stage: landed"
+    sleep 6 # the RPC is several nodes, and for a moment one of them can still answer from the ledger before
   else
     log_row "$stage" "$who" "$h" "FAILED: $(reason "$out")"
     echo "   $stage: FAILED ($h)" >&2
@@ -420,6 +430,7 @@ send_ready() { # FILE, signers label
   echo "   the escrow runs ${CODE:0:12}... now"
   read_back "after the install" "$CODE"
   echo "   for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
+  echo "   A mail about this comes within a quarter of an hour and tells you to halt if it was not you. It was: do nothing"
 }
 
 # The same for an envelope on its way through the signatures, with patience for a Horizon or a Worker that
@@ -543,17 +554,27 @@ step() { # stage, then the contract call
   local stage="$1" file
   shift
   if [ -n "${OWNER_KEYS:-}" ]; then run_owner "$stage" "$@"; return; fi
-  file="$(build_call "$stage" "$@")" || { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign" >&2; exit 1; }
+  # Asked twice: one answer of the RPC can get lost, and that is not a no.
+  file="$(build_call "$stage" "$@" || { sleep 10; build_call "$stage" "$@"; })" ||
+    { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign. If it is the network, run this again in a minute" >&2; exit 1; }
   sign_and_send "$file"
 }
 
+# What the contract answers to a call, by simulation: its error, or ACCEPTED. Only the contract's own number
+# is an answer; anything else is a question that did not arrive, and it is asked again.
 must_refuse() {
-  "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/r.raw"
-  if "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/r.raw" >"$WORK/r.xdr" 2>"$WORK/r.err"; then
-    echo "ACCEPTED"
-  else
-    grep -o -E 'Error\(Contract, #[0-9]+\)' "$WORK/r.err" | head -1 || echo "refused: $(tr '\n' ' ' <"$WORK/r.err" | cut -c1-120)"
-  fi
+  local try no
+  for try in 1 2 3 4 5 6; do
+    if "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/r.raw" 2>"$WORK/r.err" &&
+      "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/r.raw" >"$WORK/r.xdr" 2>"$WORK/r.err"; then
+      echo "ACCEPTED"
+      return
+    fi
+    no="$(grep -o -E 'Error\(Contract, #[0-9]+\)' "$WORK/r.err" | sed -n 1p)" || no=""
+    if [ -n "$no" ]; then echo "$no"; return; fi
+    [ "$try" = 6 ] || sleep 5
+  done
+  echo "no answer: $(reason "$(cat "$WORK/r.err")")"
 }
 
 # By simulation only, while a proposal is pending: what the timelock refuses, written to the log.
@@ -726,7 +747,7 @@ next)
       continue
     fi
     if [ "$live" = "$p4" ]; then
-      now="$(limits_now)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+      now="$(within_a_minute limits_now)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
       if [ "$now" = none ]; then
         echo "== The escrow runs 0.4.0. Next, and last: its first limits, $link_usdc USDC for one link and $escrow_usdc USDC in the whole escrow"
         echo "   They hold at once. Smaller ones later do too; bigger ones need seven days of notice."
