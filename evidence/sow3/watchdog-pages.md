@@ -40,7 +40,7 @@ cooldown being mailed and a re-read of the same event not).
 The 0.4.0 proposal was on chain and readable by anyone until its install on 2026-12-18 at 22:42:45
 UTC (since then `pending_upgrade` returns nothing). Until the install it returned
 `{wasm_hash: 29828751..., proposed_at: 1797012551 (18:09:11), not_before: 1797617351 (2026-12-18 18:09:11)}`.
-The mainnet proposal will be the first one paged by the fixed code.
+The mainnet proposal of 2026-12-19 was the first one paged by the fixed code (below).
 
 ## Mainnet, 2026-12-19 and 20
 
@@ -49,8 +49,8 @@ The owner's `ops/mainnet-owner.sh next` installed LumenDrop 0.3.0 in one step ov
 
 | Event | Ledger (closed) | Seen by | Page |
 |---|---|---|---|
-| `upgrade()` to `a51afdd3...` (0.3.0), in one step over 0.2.0, which emits no event | 66,086,557 (23:49:15) | the second watcher's OpenZeppelin rules, run of 23:52:32 | matched; the page waits for the pager token |
-| `upgrade_proposed` for `f09e9f14...` (0.4.0) | 66,086,596 (23:52:30) | the mainnet Worker's watchdog, run of 00:00:17, mailed 00:00:21 (7 min 51 s after the ledger); the second watcher, run of 23:57:33 | **CRITICAL**, with the install date (2026-12-26T23:52:30Z) and the cancel instruction; the second watcher's page waits for the token |
+| `upgrade()` to `a51afdd3...` (0.3.0), in one step over 0.2.0, which emits no event | 66,086,557 (23:49:15) | the second watcher's OpenZeppelin rules, run of 23:52:32 | matched; its page went out on 2026-12-20 at 03:37:33, once the watcher had its token (issue #95) |
+| `upgrade_proposed` for `f09e9f14...` (0.4.0) | 66,086,596 (23:52:30) | the mainnet Worker's watchdog, run of 00:00:17, mailed 00:00:21 (7 min 51 s after the ledger); the second watcher, run of 23:57:33 | **CRITICAL**, with the install date (2026-12-26T23:52:30Z) and the cancel instruction; the second watcher's page went out on 2026-12-20 at 02:52:32, once it had its token (issue #95) |
 
 The Worker's watchdog did not page the 0.3.0 install. Its last run before it was at 23:45:16, and at 23:55:15 the Worker
 was deployed again, pinned to 0.3.0 (`6d486ae6`). Its first run after that, at 00:00:17, found the code it expects.
