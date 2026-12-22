@@ -1,0 +1,78 @@
+{
+    "ok": true,
+    "service": "lumenia-sponsor",
+    "network": "mainnet",
+    "version": {
+        "id": "fdd817c9-1725-4f2f-b100-d14ec5035119",
+        "tag": "a93f6f7",
+        "timestamp": "2026-12-22T21:25:55.147023Z"
+    },
+    "sponsorPublicKey": "GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2",
+    "account": "GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2",
+    "accountSource": "SPONSOR_ACCOUNT_ID",
+    "signer": {
+        "kind": "kms",
+        "publicKey": "GCZTVP3XMIR5JCHUSIPOXDKBNJTLABNEENYLGPIZTQNGLGPN47O4XIDZ",
+        "available": true
+    },
+    "pilotMode": true,
+    "usdcCode": "USDC",
+    "usdcIssuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    "contract": "CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4",
+    "halt": {
+        "halted": false,
+        "source": null,
+        "reason": null
+    },
+    "watchdog": {
+        "lastRun": "2026-12-22T22:45:16.967Z",
+        "ageSeconds": 756,
+        "lastFullRun": "2026-12-22T22:45:16.967Z",
+        "fullAgeSeconds": 756
+    },
+    "alerting": {
+        "configured": true,
+        "missing": [],
+        "lastOwnerMail": {
+            "accepted": true,
+            "at": "2026-12-22T21:00:28.877Z",
+            "status": 200
+        }
+    },
+    "fees": {
+        "day": "2026-12-22",
+        "spentXlm": "0.158028",
+        "grossXlm": "1.9837527",
+        "maxXlm": "15",
+        "used": 0.011
+    },
+    "counters": {
+        "day": "2026-12-22",
+        "maxDayUsdc": "50",
+        "maxDayAccounts": 60,
+        "escrowUsdc": "0.03",
+        "accounts": 0,
+        "maxDaySourceAccounts": 8
+    },
+    "returns": {
+        "waiting": 8,
+        "due": 0,
+        "parked": 0,
+        "lastSweep": {
+            "at": "2026-12-22T22:48:16.344Z",
+            "looked": 0,
+            "returned": 0,
+            "unconfirmed": 0,
+            "settled": 0,
+            "waiting": 0,
+            "parked": 0
+        },
+        "maxDayReturns": 60
+    },
+    "canary": {
+        "accounts": [
+            "GBIGJN27HJ5XMEV7LHJNP7STCFTD7MGDY7W5HUYGKHZAKLQMIQ2XGKWD",
+            "GCRTRFYNOOXTME474YE62ICJMWKP3KR6EPXGTL5ITBTMMVDH735UGTGP"
+        ]
+    }
+}

@@ -19,6 +19,13 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
   written earlier, CI runs and Worker versions name the earlier commits, and [commit-map.md](commit-map.md)
   has both names. On 2026-12-15 the records after pull request #76 (#79, merge `440aed6`, 19:16:22 UTC) and a
   new brand page (#80, merge `598cc54`, 19:16:40 UTC) followed; CI passed on `main` (run 49625221442).
+- **The ledger's own answers are saved here.** Every transaction these files name is kept as Horizon gave it
+  (ledger, time, who paid, envelope, result, signatures), one line of JSON each:
+  [transactions-testnet.jsonl](transactions-testnet.jsonl) and
+  [transactions-mainnet.jsonl](transactions-mainnet.jsonl), written by `ops/save-transactions.py`. So the
+  records hold also after a testnet reset. What both Workers said of themselves on 2026-12-22 at 22:57 UTC is
+  in [health-testnet-2026-12-22.json](health-testnet-2026-12-22.json) and
+  [health-mainnet-2026-12-22.json](health-mainnet-2026-12-22.json).
 - **Both contract versions are released.** The tags `lumen-drop-v0.3.0` (on `27215e0`) and `lumen-drop-v0.4.0`
   (on `2e3a8e8`) were pushed after the merge. The release workflow built each on the public runner, got the
   pinned hash, attested it and published the file (runs 49366643393 and 49367060377, 18:59 and 19:02 UTC).
