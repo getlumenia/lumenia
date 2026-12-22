@@ -30,9 +30,10 @@ src/spike*.ts             proof spikes (#1/#1b/#1c/#4/#5/#6/#7/#8/#9/#10 + Lumen
 
 Endpoints (Worker): `/health`, `/create-account`, `/feebump`, `/send-link`, `/sweep`, `/payout`,
 `/faucet`, `/demo-link`, `/waitlist`, `/feedback`, `/events`, plus the v2 Soroban group
-(`/v2-deposit` `/v2-claim` `/v2-reclaim` `/v2-return`), the recovery group (`/recovery-otp` `/recovery`
-`/recovery-fetch` `/recovery-check` `/recovery-release` `/recovery-alias-fetch`), the pilot
-group (`/pilot-*`) and the NEAR rail (`/near/relay` `/near/health` `/near/policy`, the testnet
+(`/v2-deposit` `/v2-claim` `/v2-reclaim` `/v2-return`), the Base group (`/cctp-relay` `/cctp-burn`
+`/cctp-burn/quote` `/cctp-burn/status`), the names and ways back in (`/handle*`, `/identity-*`), the
+recovery group (`/recovery-otp` `/recovery` `/recovery-fetch` `/recovery-check` `/recovery-release`
+`/recovery-alias-fetch`), the pilot group (`/pilot-*`) and the NEAR rail (`/near/relay` `/near/health` `/near/policy`, the testnet
 Worker only; see "NEAR relayer" below).
 
 Two switches, unset by default (unset keeps the old behavior): `RECOVERY_REQUIRE_OWNER=1` on the
