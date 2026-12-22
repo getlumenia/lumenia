@@ -1223,6 +1223,13 @@ interface Incident {
 /** Real, dated, each with its public write-up in the repository. Newest first. */
 const INCIDENTS: Incident[] = [
   {
+    date: "22 Dec 2026",
+    title: "The secret half of an access key was seen in a screenshot",
+    body:
+      "The fee service asks a separate key service for every signature, and names itself there with an access key. On the evening the real-money service moved to that key service, a screenshot of the setup screen showed the access key's secret. Whoever had it could have asked for signatures with the fee service's key; they could not have taken that key away, and it cannot move money held for a link. A new access key was in place the same hour, and the old one was deleted 4 minutes 38 seconds later. Nothing shows that anyone else used it.",
+    links: [{ label: "Write-up", href: `${onMain("evidence/sow3/kms-cutover-mainnet.md")}#the-access-key-was-replaced-the-same-hour` }],
+  },
+  {
     date: "14 Dec 2026",
     title: "A visitor who closed the tab could stop the fee service for the visitors after them",
     body:
