@@ -1,6 +1,7 @@
 # Halt drills (SOW 3 D1)
 
-Written by `apps/sponsor/src/cli/halt-drill.ts` (lib/halt-drill.ts).
+Written by `apps/sponsor/src/cli/halt-drill.ts` (lib/halt-drill.ts). A halt answer is HTTP 503; the tool counts
+nothing else.
 
 ## Halt drill, testnet, 2026-12-11 18:58 UTC
 
