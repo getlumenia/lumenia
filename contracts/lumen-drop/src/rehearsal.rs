@@ -209,11 +209,14 @@ fn upgrade_rehearsal_on_the_live_escrow() {
     assert!(held >= open_before, "insolvent before any upgrade: holds {held}, owes {open_before}");
 
     // 1. The install, after its notice: of the proposal that waits on the network, or of one made here.
-    let h_next = env.deployer().upload_contract_wasm(Bytes::from_slice(&env, &wasm_next));
+    //    Not uploaded again where it runs already: the test host's fee meter overflows on that.
+    let code = Bytes::from_slice(&env, &wasm_next);
+    let h_next = env.crypto().sha256(&code).to_bytes();
     let next = hex(&h_next.to_array());
     if live == h_next.to_array() {
         println!("  the escrow runs this version already ({next}): nothing to install");
     } else {
+        assert_eq!(env.deployer().upload_contract_wasm(code), h_next, "the code goes onto the ledger under its own hash");
         let waiting = c.pending_upgrade();
         if waiting.is_none() {
             c.propose_upgrade(&h_next, &owner);

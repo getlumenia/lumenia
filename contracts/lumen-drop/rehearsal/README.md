@@ -45,6 +45,7 @@ are regenerated on every run.
 | 2026-12-11 | testnet | 6,197,435 | `4b5780eb...` (0.2.0) | 250 | 20 links, 12.10 USDC | 19, 11.10 USDC | 1 (1.00 USDC: its sender's account no longer exists) | pass |
 | 2026-12-15 | mainnet, **the two released files** | 66,014,218 | `38941538...` (0.2.0) | 9 | 3 links, 1.50 USDC | 3, 1.50 USDC | 0 | pass |
 | 2026-12-22 | mainnet, **the proposal that waits there** | 66,137,283 | `a51afdd3...` (0.3.0) | 17 | 3 links, 1.50 USDC | 3, 1.50 USDC | 0 | pass |
+| 2026-12-22 | testnet, which runs this version (nothing to install) | 6,391,009 | `29828751...` (0.4.0) | 399 | 5 links, 2.00 USDC | 4, 1.00 USDC | 1 (the same link as in the second row) | pass |
 
 **The run of 2026-12-22** is the rehearsal of the install that is due on mainnet from 2026-12-26
 23:52:30 UTC, on a snapshot taken at 22:16:58 UTC. The escrow has run the released 0.3.0 since
