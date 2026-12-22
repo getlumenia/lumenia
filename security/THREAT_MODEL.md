@@ -27,7 +27,10 @@ This model covers two things:
   watcher could page and the mainnet halt drill was run. The entries that named mainnet's 0.2.0, an
   environment key on testnet, a watcher that cannot page or a mainnet halt drill not yet run were
   brought up to date on 2026-12-20. Those that named the mainnet Worker of 2026-12-19, or said that
-  its route to Base is off, were brought up to date after its deploy of 2026-12-20 19:18:27 UTC.
+  its route to Base is off, were brought up to date after its deploy of 2026-12-20 19:18:27 UTC. On
+  2026-12-22 the mainnet sponsor began to sign with AWS KMS, both Workers gave up the old key, and the
+  mainnet route to Base was closed again; the entries that named an environment key on mainnet, the old
+  key among a Worker's secrets or that open route were brought up to date that evening.
 
 It is our own work, written with AI assistance. It is not a third-party audit, and no
 third-party audit has been done yet.
@@ -39,16 +42,18 @@ Each mitigation carries one of these status words:
 - **both Workers**: live on the testnet and the mainnet sponsor. "Mainnet since" with a date says when
   the mainnet sponsor got it.
 - **testnet Worker**: live on the testnet sponsor only: switched off on mainnet (the Worker's own mint on
-  Base: the mainnet Worker has no minter key; its burn route is open there since 2026-12-20 19:18:27 UTC
-  for the project's payer account alone, at most 1 USDC a transfer), needed on one network alone (the
-  protocol tripwire), or, since 2026-12-20, the KMS signer, which the
-  mainnet sponsor gets with its own cutover (Elevation.2.R.3). Until 2026-12-15, 19:42:07 UTC the word also
+  Base: the mainnet Worker has no minter key; its burn route was open there from 2026-12-20 19:18:27 UTC
+  to 2026-12-22 21:03:44 UTC for the project's payer account alone, at most 1 USDC a transfer) or needed
+  on one network alone (the protocol tripwire). From 2026-12-20 to 2026-12-22 the word also stood for the
+  KMS signer, which the mainnet sponsor got with its own cutover on 2026-12-22 (Elevation.2.R.3). Until
+  2026-12-15, 19:42:07 UTC the word also
   stood for what the mainnet sponsor did not have yet, because it ran the 2026-10-10 build (version
   `dd9408b4`, commit `c961c69`). The mainnet sponsor ran `46afaf4` from then (version `550fe84f`) and
-  `329e6cb` from 2026-12-19 (version `6d486ae6`), pinned to 0.3.0 with 0.4.0 announced, and runs
-  `e38d22c` since 2026-12-20 19:18:27 UTC (version `b3972e2c`): the same Worker code and pins, with
-  that route to Base; the testnet sponsor runs `bad969d` since 2026-12-20 (version `a1cc253a`), `main`'s
-  code with its own 0.4.0 pin.
+  `329e6cb` from 2026-12-19 (version `6d486ae6`), pinned to 0.3.0 with 0.4.0 announced, and ran
+  `e38d22c` from 2026-12-20 19:18:27 UTC (version `b3972e2c`): the same Worker code and pins, with
+  that route to Base. Since 2026-12-22 21:25:55 UTC it runs `a93f6f7` (version `fdd817c9`): `main`'s code,
+  the same pins, that route closed again, and the KMS signer. The testnet sponsor runs `4ed98ec` since
+  2026-12-22 20:47:53 UTC (version `7bf1381c`), `main`'s code with its own 0.4.0 pin.
 - **web**: in the web app on `main`, which the web host deploys.
 - **code only**: on `main`, and not deployed or installed anywhere yet.
 - **pull request #72**: in the web app since that request was merged; getlumenia.com runs it since
@@ -103,7 +108,7 @@ and a mainnet one, which runs a capped, hand-approved pilot.
   since 2026-12-20 19:18:27 UTC for one account alone, the project's payer, at most 1 USDC a
   transfer (the owner's $1.00 proof).
 
-### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19 and 2026-12-20 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md` and `kms-cutover-testnet.md`)
+### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19, 2026-12-20 and 2026-12-22 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md`, `kms-cutover-testnet.md` and `kms-cutover-mainnet.md`)
 
 Each value below was read from the network or from the Workers' public `/health`, or, for those
 changes, taken from the records named above:
@@ -119,8 +124,8 @@ changes, taken from the records named above:
 | Pending upgrade | none (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18) | 0.4.0, the release pin `f09e9f14...5dcc`, proposed 2026-12-19 23:52:30 UTC (`c7640ff6...`), installable from 2026-12-26 23:52:30 UTC |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker (2026-12-20) | version `a1cc253a` (tag `bad969d`), deployed 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each), deployed 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
-| Sponsor signing key | AWS KMS key `GB5I7PPV...JVOXI` since 2026-12-20 00:49:22 UTC, a signer of the sponsor account `GDQFGINJ...XDLL`; the account's environment key stays among the Worker's secrets until the cutover's finish step, and a signer of the account after it, offline, as the rollback | environment hot key `GBLBAKFV...YZZ2` |
+| Sponsor Worker (2026-12-22) | version `7bf1381c` (tag `4ed98ec`), deployed 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before it `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `fdd817c9` (tag `a93f6f7`: `main`'s code, pinned to 0.3.0 with 0.4.0 announced, no route to Base), deployed 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
+| Sponsor signing key | AWS KMS key `GB5I7PPV...JVOXI` since 2026-12-20 00:49:22 UTC, a signer of the sponsor account `GDQFGINJ...XDLL`. The account's own key left the Worker on 2026-12-22 at 20:47:23 UTC and stays a signer of the account for a week as the way back, with the owner (still in the laptop's local settings file) | AWS KMS key `GCZTVP3X...4XIDZ` since 2026-12-22 21:02:52 UTC, a signer of the sponsor account `GBLBAKFV...YZZ2`. The account's own key, the environment hot key until then, left the Worker at 21:25:24 UTC and stays a signer of the account for a week as the way back, with the owner |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
 What this means: every sponsor fix made between 2026-10-10 and the deploy of 2026-12-15 is live on
@@ -238,7 +243,7 @@ Trust boundaries:
 | A3 | Users' account keys, in the browser keystore and in backup boxes, and the money in those accounts. |
 | A4 | The sponsor key, the channel-account keys and the sponsor's XLM float. |
 | A5 | The owner keys: code, pause, limits and ownership. |
-| A6 | Worker secrets: the store token, the mail key, the sponsor secret, the approval-link key and, on the testnet Worker since 2026-12-20, the AWS credentials and key id of the KMS signer. Where it is set, the Base minter key and the ETH it holds for gas; it never holds a user's USDC. |
+| A6 | Worker secrets: the store token, the mail key, the sponsor secret, the approval-link key and the AWS credentials and key id of the KMS signer (testnet since 2026-12-20, mainnet since 2026-12-22). Until 2026-12-22 also the sponsor account's own secret key, which neither Worker holds any more. Where it is set, the Base minter key and the ETH it holds for gas; it never holds a user's USDC. |
 | A7 | Personal data: email addresses (one-time codes, pilot requests, waitlist), the contact somebody may leave with a problem report, and names linked to addresses. |
 | A8 | The availability of claims and returns, and the integrity of monitoring. |
 
@@ -338,7 +343,7 @@ Severity uses the scale of the Stellar monitoring template:
 | ID | Issue | Flows | Severity |
 |---|---|---|---|
 | Elevation.1 | **Owner quorum compromise or a malicious upgrade.** Two of the three owner keys replace the escrow's rules. | F8 | Critical |
-| Elevation.2 | **Sponsor key compromise.** The environment hot key lets an attacker spend the float, sponsor reserves and sign fee bumps as Lumenia. | F1, F2, F5 | High |
+| Elevation.2 | **Sponsor key compromise.** A key that signs for the sponsor account lets an attacker spend the float, sponsor reserves and sign fee bumps as Lumenia. Until 2026-12-22 that was an environment hot key on the mainnet Worker; since then it is the Worker's AWS credentials, which can ask KMS to sign, and the account's old key, which the owner keeps. | F1, F2, F5 | High |
 | Elevation.3 | **Platform account takeover.** Cloudflare, the web host, GitHub, Upstash, Resend or the extension stores give an attacker code, secrets or release control. | F2, F9, F13 | Critical |
 | Elevation.4 | **USDC issuer freeze.** Circle's issuer can freeze balances, including the escrow's: `auth_revocable` is set and clawback is disabled (Horizon, 2026-12-11). | network | High |
 | Elevation.5 | **Cross-chain trust.** The CCTP path depends on Circle's contracts, attestation and Forwarding Service, and a wrong Base address is unrecoverable. Where the Worker mints a plain burn itself, a hot Base key spends ETH on gas. | F7 | Medium |
@@ -1166,7 +1171,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - It holds only its XLM float and the reserves it sponsors.
 - **Elevation.2.R.2**: the allowlist tripwire with auto-halt (Tamper.2.R.3), float and capacity
   floors that page, and the day fee budget.
-- **Elevation.2.R.3** (testnet Worker since 2026-12-20; mainnet planned from 2026-12-22): the KMS signer.
+- **Elevation.2.R.3** (both Workers: testnet since 2026-12-20, mainnet since 2026-12-22): the KMS signer.
   - AWS KMS Ed25519 raw signing sits behind `apps/sponsor/src/lib/signer.ts`
     (`apps/sponsor/src/lib/kms-signer.ts`).
   - A KMS failure answers 503, and `/health` reports the signer unavailable
@@ -1176,14 +1181,28 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
     added it to the sponsor account, the first fee bump it signed is `c2cd66a8...`, and with the key
     disabled for a live drill the signing route answered 503 and `/health` reported the signer
     unavailable, both back within seconds of the key's return (`evidence/sow3/kms-cutover-testnet.md`).
-    The environment key is still a signer of that account and among the Worker's secrets. The
-    cutover's finish step takes it out of the Worker once KMS has signed for long enough, planned after
-    the 48-hour latency record due from 2026-12-22; the account then keeps it as a signer, offline, as
-    the rollback for at least a week (`ops/RUNBOOK_SPONSOR_KEY.md` section 2, steps 7 and 8).
-  - The mainnet Worker still signs with an environment hot key: KMS-ready, not KMS-backed.
+    After 48 hours of recorded signatures (`evidence/sow3/kms-latency.md`) the cutover's finish step took
+    the old key out of that Worker on 2026-12-22 at 20:47:23 UTC.
+  - The mainnet Worker signs with an AWS KMS key since 2026-12-22 21:02:52 UTC: the owner's SetOptions
+    `f0bcb69d...` added it to the sponsor account (its unsigned envelope was decoded and checked first),
+    the first fee bumps it signed are the canary's `9c8ea5db...` and `55ae789b...` (each with one outer
+    signature, which verifies with the KMS key and not with the old one), and the finish step took the
+    old key out of the Worker at 21:25:24 UTC (`evidence/sow3/kms-cutover-mainnet.md`). A KMS outage was
+    not drilled on mainnet: that would stop real transfers.
 - **Residual:**
-  - Theft of the environment secret, through the Cloudflare account or a malicious deploy, gives
-    the attacker the float, sponsored account creation and the fee budget.
+  - The Worker's secrets no longer hold a key. They hold AWS credentials that may ask KMS to sign with
+    that one key and nothing else. Whoever steals them, through the Cloudflare account or a malicious
+    deploy, can sign as the sponsor for as long as they are valid: the float, sponsored account creation
+    and the fee budget. What changed is that the key cannot be copied out and kept, and that the
+    credentials can be switched off in AWS without touching the account's signers. That was done once:
+    during the mainnet cutover the first access key was seen in a screenshot and was replaced and deleted
+    the same hour.
+  - The old key is still a signer of each sponsor account at weight 1 for a week, as the way back (to
+    2026-12-29). The owner keeps it, and on testnet it is still in a local settings file on the laptop.
+    Until its weight is lowered, its theft is the old threat unchanged
+    (`ops/RUNBOOK_SPONSOR_KEY.md` sections 2 and 3).
+  - AWS keeps its own record of the signing calls (CloudTrail). It was not read for this package, nobody
+    watches it, and no alarm is set on it.
 
 **Elevation.3, platform account takeover (Critical)**
 
@@ -1193,8 +1212,8 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - The account security of these platforms (second factors, who has access) is not recorded in
     the repository and was not checked for this package.
   - No required status check on `main` (P1-49).
-  - A compromised Worker can sign anything the hot key can sign (Elevation.2), and can answer
-    browsers maliciously; Tamper.1.R.1 limits that.
+  - A compromised Worker can sign anything the sponsor's key can sign, by asking KMS (Elevation.2), and
+    can answer browsers maliciously; Tamper.1.R.1 limits that.
   - A compromised web deploy is Tamper.7.
 
 **Elevation.4, USDC issuer freeze (High)**
@@ -1254,8 +1273,9 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
     sets an endpoint of their own (BM-22).
   - The browser's half is on the website since 2026-12-14, for practice money only. The mainnet Worker
     has the code since 2026-12-15. The Worker's own mint on Base is off on mainnet (no minter key);
-    its burn route is open there since 2026-12-20 19:18:27 UTC for the project's payer account alone,
-    at most 1 USDC a transfer.
+    its burn route was open there from 2026-12-20 19:18:27 UTC to 2026-12-22 21:03:44 UTC for the
+    project's payer account alone, at most 1 USDC a transfer, and one real transfer of $1.00 went that
+    way on 2026-12-21 (`evidence/sow3/cctp-mainnet-proof.md`). It is closed again.
 
 ## 4. Did we do a good job?
 
@@ -1288,11 +1308,12 @@ For the contract and the sponsor's value paths, largely yes, in code. Not yet fo
 - **The deployment lag:** the mainnet escrow runs LumenDrop 0.3.0 since 2026-12-19, with the notice and
   without the limits and the returns, which wait for 0.4.0 (installable there from 2026-12-26 23:52:30
   UTC). The Worker's half of this lag ended on 2026-12-15 (PK-10).
-- **Key custody:** one person holds the three owner keys, and KMS signs on testnet only (since
-  2026-12-20).
-- **Open findings:** the quota flood (S5), and a payment straight to an account that confirms it by four
-  characters (Spoof.4, PK-84; its fix waits in pull request #97). How seldom GitHub runs the outside
-  heartbeat (N3) is covered since 2026-12-20, when the second watcher could page.
+- **Key custody:** one person holds the three owner keys. KMS signs for both sponsors (testnet since
+  2026-12-20, mainnet since 2026-12-22), and each sponsor account still lists its old key for a week.
+- **Open findings:** the quota flood (S5). A payment straight to an account that was confirmed by four
+  characters (Spoof.4, PK-84) is checked since 2026-12-21; Spoof.4 says what that check cannot see. How
+  seldom GitHub runs the outside heartbeat (N3) is covered since 2026-12-20, when the second watcher
+  could page.
 
 **Have additional issues been found after the threat model?**
 
@@ -1320,7 +1341,11 @@ had been replaced stayed reachable (PK-79, section 1.2). The model had taken a d
 the code before it.
 
 On 2026-12-20 address-poisoning dust on mainnet showed that a payment straight to an account was
-confirmed by four characters only (Spoof.4, PK-84).
+confirmed by four characters only (Spoof.4, PK-84; fixed on 2026-12-21).
+
+On 2026-12-22, during the mainnet KMS cutover, an AWS access key was seen in a screenshot of a terminal
+that the browser had restored. The model had no entry for a secret leaking through the operator's own
+screen; Elevation.2's residual names it now, and the runbook's step was changed.
 
 New findings go to REMEDIATION_LOG.md, with the threat they belong to.
 
