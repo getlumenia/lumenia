@@ -41,8 +41,31 @@ What the older entries below call the owner's and still owed. Each line has its 
   mainnet at 21:25:24. Each sponsor account still lists its old key for one week as the way back. During
   the mainnet cutover an AWS access key was seen in a screenshot; it was replaced and deleted the same
   hour, and the runbook's step was changed.
+- **2026-12-22, the install that is due was rehearsed on the live state,** with the released file and the
+  proposal that waits there: refused one second early, installed at its notice, nothing a sender is owed
+  changed, the first limits in force, and the three links open since 2026-07-26 sent home
+  ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)).
 - **Still owed on mainnet:** LumenDrop 0.4.0 (returns with nobody signing, limits kept in the contract),
   a returned link and a refused over-limit deposit there, and the canary's seven-day record.
+
+#### Changed
+
+- **`ops/mainnet-owner.sh next` goes on after the install:** it sets the escrow's first limits (5 USDC for
+  one link, 50 USDC in the whole escrow), writes down what the escrow says they are and that it refuses a
+  link one unit over, and puts the links that are older than the sponsor's list on it. Started in the last quarter of an hour before a notice ends, it waits.
+- **The upgrade rehearsal starts from what the network has today,** the waiting proposal included, takes
+  the file that was proposed (`WASM=`), and goes on through the first limits and a new link within them.
+
+#### Fixed
+
+- **Links carried by an earlier sponsor account are found.** `return-backfill`, `return-proof` and the
+  escrow snapshot read only the history of today's account. Mainnet's first one was replaced on
+  2026-08-08, and three links it carried are still open; the sweep would never have heard of them
+  (`security/REMEDIATION_LOG.md`, PK-85).
+- **`return-proof` recognises a signature made with a key that was added to an account,** as AWS KMS signs
+  for both sponsors. It had called such returns failed (PK-86). Two testnet links that waited the full
+  seven days and came home on 2026-12-21 are recorded with it
+  ([evidence/sow3/returns-testnet.md](evidence/sow3/returns-testnet.md)).
 
 ### An account built to look like one you know (2026-12-20)
 
