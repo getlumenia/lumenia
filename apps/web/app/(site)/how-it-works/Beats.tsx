@@ -50,7 +50,8 @@ const BEATS = [
       <>
         A link&apos;s money is locked into <strong>LumenDrop</strong>, our escrow contract, behind a key
         made for that one link. The contract pays two people: whoever holds the link, whose signature
-        also fixes the address the money goes to, and you, after 7 days if nobody claimed it. None of
+        also fixes the address the money goes to, and, once its 7 days are over, you. What nobody claimed by
+        then goes back to you by itself, with nobody signing anything. None of
         its functions moves held money anywhere else, the ones its owner may call included. The owner
         can install new code, though, so who holds that key matters: the{" "}
         <Link href="/safety">safety page</Link> reads it from the ledger, along with the notice a change
@@ -59,8 +60,8 @@ const BEATS = [
       </>
     ),
     chips: [
-      ["can take it out", "2"],
-      ["recipient", "any time"],
+      ["it can go to", "2"],
+      ["recipient", "within 7 days"],
       ["sender", "after 7 days"],
     ],
   },
