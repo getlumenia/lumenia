@@ -99,6 +99,11 @@ const refusal = (call) => {
 };
 const [a, b] = argv;
 if (process.env.RPC === "down" && (a === "contract" || b === "simulate")) { process.stderr.write("error: networking\\n"); process.exit(1); }
+if (a === "ledger" && b === "latest") {
+  if (process.env.RPC === "down") process.exit(1);
+  process.stdout.write(JSON.stringify({ id: "00", protocolVersion: 30, sequence: 66200000 }) + "\\n");
+  process.exit(0);
+}
 if (a === "keys" && b === "address") {
   if (argv[2] !== process.env.PAYER_IS) { process.stderr.write("error: invalid signing key or identity name\\n"); process.exit(1); }
   process.stdout.write("GPAYER\\n");
@@ -357,7 +362,7 @@ try {
   const log = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
   check("the log has the failure and the success, each with its transaction", /FAILED: transaction submission timeout/.test(log) && !log.includes("/somebody/") && /\| signed elsewhere \| `[0-9a-f]{64}` \| ok \|/.test(log), log);
   check("...and each was written down before it left, so an interrupted wait leaves a trace", (log.match(/sent, waiting for the ledger/g) ?? []).length === 2, log);
-  check("...and after the install the escrow's own answers are written down: nothing pending, the owner unchanged", /\| read back after the install \| none \(read\) \| `no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2: nothing pending, the owner unchanged \|/.test(log) && r.out.includes("read back: pending_upgrade null"), log);
+  check("...and after the install the escrow's own answers are written down: nothing pending, the owner unchanged", /\| read back after the install \| none \(read\) \| `ledger 66200000, no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2: nothing pending, the owner unchanged \|/.test(log) && r.out.includes("read back: pending_upgrade null"), log);
 
   console.log("\nthe proposal after it");
   r = run(["propose", "0.4.0"]);
@@ -445,8 +450,8 @@ try {
   check("run again it pays for nothing twice, installs 0.3.0 and proposes 0.4.0, with two signatures each", r.code === 0 && sent() === evening && existsSync(join(ledger, "pending")), r.out);
   check("...shows the three refusals, and says when to come back", ["#15", "#16", "#13"].every((n) => r.out.includes(n)) && !r.out.includes("UNEXPECTED") && r.out.includes("It can be installed from 20"), r.out);
   const told = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
-  check("...with every step in the log, each written down before it left", (told.match(/refused, as it must be/g) ?? []).length === 3 && /\| upload 0\.3\.0 \| lumenia-payer \(payer\) \| `wasm [0-9a-f]{64}` \| sent, waiting for the ledger \|/.test(told) && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
-  check("...and the 0.3.0 install is read back before the proposal: nothing pending, the owner unchanged", (told.slice(mark).match(/\| read back after the install \| none \(read\) \| `no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g) ?? []).length === 1 && told.slice(mark).indexOf("read back after the install") < told.slice(mark).lastIndexOf("propose"), told);
+  check("...with every step in the log, each written down before it left", (told.match(/\| none \(simulated\) \| `ledger 66200000, no transaction` \| refused, as it must be/g) ?? []).length === 3 && /\| upload 0\.3\.0 \| lumenia-payer \(payer\) \| `wasm [0-9a-f]{64}` \| sent, waiting for the ledger \|/.test(told) && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
+  check("...and the 0.3.0 install is read back before the proposal: nothing pending, the owner unchanged", (told.slice(mark).match(/\| read back after the install \| none \(read\) \| `ledger 66200000, no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g) ?? []).length === 1 && told.slice(mark).indexOf("read back after the install") < told.slice(mark).lastIndexOf("propose"), told);
   r = run(["next"]);
   check("before the notice has run there is nothing to do, and it says so", r.code === 0 && r.out.includes("Nothing to do until then") && sent() === evening, r.out);
   const waiting = JSON.parse(readFileSync(join(ledger, "pending"), "utf8")) as { not_before: number; wasm_hash: string };
@@ -485,7 +490,7 @@ try {
   check("nor is one that does not answer", r.code === 1 && r.out.includes("run this again in a minute") && !r.out.includes("== Done"), r.out);
   const LISTED = "| list the links older than the sponsor's list |";
   r = run(["next"], { ...V4_TOLD, BACKFILL: "fails" });
-  check("the next run writes down the limits and the refusal, and is done", r.code === 0 && sent() === whole && r.out.includes("== Done. Nothing is left to sign") && /\| read back the limits \| none \(read\) \| `no transaction` \| 5 USDC for one link \(50000000 units\), 50 USDC in the whole escrow \(500000000 units\) \|/.test(logged()) && /\| refusal: a link of 50000001 units, one over the limit of 50000000 \(7 decimals\) \| none \(simulated\) \| `no transaction` \| refused, as it must be: Error\(Contract, #17\) \|/.test(logged()), r.out);
+  check("the next run writes down the limits and the refusal, and is done", r.code === 0 && sent() === whole && r.out.includes("== Done. Nothing is left to sign") && /\| read back the limits \| none \(read\) \| `ledger 66200000, no transaction` \| 5 USDC for one link \(50000000 units\), 50 USDC in the whole escrow \(500000000 units\) \|/.test(logged()) && /\| refusal: a link of 50000001 units, one over the limit of 50000000 \(7 decimals\) \| none \(simulated\) \| `ledger 66200000, no transaction` \| refused, as it must be: Error\(Contract, #17\) \|/.test(logged()), r.out);
   check("...also when the links from before the sponsor's list could not be put on it, which it says", r.out.includes("fetch failed") && r.out.includes("not on the list yet. Nothing is lost") && !logged().includes(LISTED), r.out);
   r = run(["next"], { ...V4_TOLD, BACKFILL: "unread" });
   check("a link the escrow did not answer for is not passed over", r.code === 0 && r.out.includes("could not be read from the escrow") && !logged().includes(LISTED), r.out);

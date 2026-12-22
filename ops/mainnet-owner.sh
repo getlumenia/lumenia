@@ -158,6 +158,12 @@ wait_until() { # UNIX TIME
   while left=$(($1 - $(date +%s))) && [ "$left" -gt 0 ]; do sleep "$((left < 5 ? left : 5))"; done
 }
 local_time() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M", time.localtime(int(sys.argv[1]))))' "$1"; }
+# What the record has where a transaction would be: the ledger it was read or simulated at, when the RPC says.
+at_ledger() {
+  local n
+  n="$("$S" ledger latest --network "$NET" --output json 2>/dev/null | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["sequence"]))' 2>/dev/null)" || n=""
+  echo "${n:+ledger $n, }no transaction"
+}
 # After an install, what the escrow says about itself, read back and written down: nothing is pending and
 # the owner did not change (SOW 3 D1). Read-only; an answer the RPC does not give is written down as such.
 read_back() { # WHAT HASH
@@ -165,7 +171,7 @@ read_back() { # WHAT HASH
   pend="$(read_only pending_upgrade || echo '(no answer)')"
   owner="$(read_only get_owner | tr -d '"' || echo '(no answer)')"
   if [ "$pend" = null ] && [ "$owner" = "$OWNER" ]; then said="nothing pending, the owner unchanged"; else said="NOT as expected: read the escrow before anything else"; fi
-  log_row "read back $1" "none (read)" "no transaction" "runs ${2:0:12}..., pending_upgrade $pend, get_owner $owner: $said"
+  log_row "read back $1" "none (read)" "$(at_ledger)" "runs ${2:0:12}..., pending_upgrade $pend, get_owner $owner: $said"
   echo "   read back: pending_upgrade $pend, get_owner $owner ($said)"
 }
 
@@ -552,18 +558,19 @@ must_refuse() {
 
 # By simulation only, while a proposal is pending: what the timelock refuses, written to the log.
 show_refusals() {
-  local pend ph other row what rest code call got
+  local pend ph other row what rest code call got at
   pend="$(read_only pending_upgrade)" || { echo "the RPC does not answer, or the escrow still runs 0.2.0, which has no proposals: read '$0 status'" >&2; exit 1; }
   [ "$pend" != "null" ] || { echo "nothing is pending: propose first (the refusals are the timelock's)" >&2; exit 1; }
   ph="$(echo "$pend" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wasm_hash"])')"
   other="$(printf 'not-a-release-%s' "$(date +%s)" | shasum -a 256 | cut -d' ' -f1)"
+  at="$(at_ledger)"
   for row in "early install of the proposed hash|15|upgrade --new_wasm_hash $ph --operator $OWNER" \
              "install of another hash|16|upgrade --new_wasm_hash $other --operator $OWNER" \
              "second proposal while one is pending|13|propose_upgrade --new_wasm_hash $other --operator $OWNER"; do
     what="${row%%|*}"; rest="${row#*|}"; code="${rest%%|*}"; call="${rest#*|}"
     # shellcheck disable=SC2086
     got="$(must_refuse $call)"
-    log_row "refusal: $what" "none (simulated)" "no transaction" "$( [ "$got" = "Error(Contract, #$code)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
+    log_row "refusal: $what" "none (simulated)" "$at" "$( [ "$got" = "Error(Contract, #$code)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
     echo "   $what: $got"
   done
 }
@@ -572,19 +579,20 @@ show_refusals() {
 # limit for one, both written to the log. The limit is checked before the token is asked for anything, so
 # whoever asks needs no USDC. Returns 1 when the escrow does not refuse it, or does not answer.
 show_limits() {
-  local now l t what got
+  local now l t what got at
   now="$(limits_now)" || { echo "the RPC does not answer, or the escrow runs a version before 0.4.0, which has no limits: read '$0 status'" >&2; return 1; }
   [ "$now" != none ] || { echo "no limits in force: a first limits-lower comes first" >&2; return 1; }
   read -r l t <<<"$now"
-  log_row "read back the limits" "none (read)" "no transaction" "$(usdc "$l") USDC for one link ($l units), $(usdc "$t") USDC in the whole escrow ($t units)"
+  at="$(at_ledger)"
+  log_row "read back the limits" "none (read)" "$at" "$(usdc "$l") USDC for one link ($l units), $(usdc "$t") USDC in the whole escrow ($t units)"
   echo "   in force: $(usdc "$l") USDC for one link, $(usdc "$t") USDC in the whole escrow"
   got="$(must_refuse deposit --from "$OWNER" --link "$(openssl rand -hex 32)" --amount "$((l + 1))" --expiry "$(($(date +%s) + 86400))")"
   what="a link of $((l + 1)) units, one over the limit of $l (7 decimals)"
   if [ "$got" = "Error(Contract, #17)" ]; then
-    log_row "refusal: $what" "none (simulated)" "no transaction" "refused, as it must be: $got"
+    log_row "refusal: $what" "none (simulated)" "$at" "refused, as it must be: $got"
     echo "   $what: $got"
   else
-    log_row "refusal: $what" "none (simulated)" "no transaction" "UNEXPECTED: $got"
+    log_row "refusal: $what" "none (simulated)" "$at" "UNEXPECTED: $got"
     echo "   $what: UNEXPECTED: $got" >&2
     return 1
   fi
