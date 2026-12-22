@@ -95,7 +95,11 @@ downloaded and checked.
    after that; propose again). Under 0.3.0 rules it waits until installed or cancelled. The watchdog
    pages "Escrow governance event: upgraded" and "Escrow runs the announced new code: re-pin the
    Worker", and does not halt.
-9. **Re-pin:** set `LUMENDROP_WASM_HASH` to the new hash, delete `LUMENDROP_WASM_NEXT`, deploy.
+9. **Re-pin, only after the install:** set `LUMENDROP_WASM_HASH` to the new hash, delete
+   `LUMENDROP_WASM_NEXT`, commit. From that commit `pnpm -C apps/sponsor watchdog-preflight --network <net>`
+   has to say `would halt the sponsor: no`; then deploy. The same pin deployed while the escrow still runs
+   the old code halts the sponsor at the next quarter hour, claims and take-backs included. There is no
+   hurry: with the announced hash the watchdog only pages, at most once in six hours, and everything works.
    Note the install transaction next to the version in `release-pins.txt`.
 10. **Once 0.4.0 runs on mainnet: the links older than the sweep's list.** The Worker lists a link when it
    relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 are older and still open.
