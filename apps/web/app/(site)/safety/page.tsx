@@ -1378,10 +1378,11 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             next step.
           </li>
           <li>
-            <strong>The fee service&apos;s key is a hosted secret</strong> until it moves into a separate key service (the
-            &quot;What kind of key signs&quot; line above says which kind signs today). That key pays fees and opens accounts;
-            it is never a signer on anyone&apos;s account and cannot move money held for a link. A stolen key could spend the
-            service&apos;s own fee money, which the daily fee budget limits.
+            <strong>The fee service can ask for a signature at any time.</strong> Its key sits in a separate key service
+            that never hands it out (the &quot;What kind of key signs&quot; line above says which kind signs today). That
+            key pays fees and opens accounts; it is never a signer on anyone&apos;s account and cannot move money held
+            for a link. Whoever took over the fee service could spend the money it keeps for fees, until its access
+            to the key service is switched off.
           </li>
           <li>
             <strong>Your key lives in the browser your account was opened in.</strong> A backup brings it back on another
@@ -1455,6 +1456,11 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
           <li>
             <strong>Cloudflare Workers</strong> runs the fee service. <em>If it is down:</em> new links cannot be made and claims
             through Lumenia stop; money already in links stays in the escrow until it is back.
+          </li>
+          <li>
+            <strong>AWS Key Management Service</strong> holds the fee service&apos;s key and makes every signature with it.{" "}
+            <em>If it is down:</em> the fee service cannot sign, so new links, claims and returns through Lumenia wait; money
+            already in links stays in the escrow until it is back.
           </li>
           <li>
             <strong>Upstash</strong> keeps the fee service&apos;s counters: today&apos;s caps and budgets, and the stored halt
