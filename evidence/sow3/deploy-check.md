@@ -310,3 +310,45 @@ Written by `pnpm -C apps/sponsor deploy-check` after each deploy: `/health` and 
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-22T21:00:21.267Z, deploy 2026-12-22T20:47:53Z |
 | one return run after the deploy | pass | last return run 2026-12-22T20:48:29.203Z |
+
+## mainnet, version 19f5c38b-d39f-4224-abb2-df8532d7d6b9, checked 2026-12-22 21:10 UTC: FAIL
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | FAIL | version=19f5c38b-d39f-4224-abb2-df8532d7d6b9 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-22T21:00:28.877Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | FAIL | last full run 2026-12-22T21:00:16.955Z, deploy 2026-12-22T21:03:44Z |
+| one return run after the deploy | FAIL | last return run 2026-12-22T21:03:16.268Z |
+
+This check was started for `509617d4` (tag `4ed98ec`, deployed 21:03:44 UTC, the first tagged deploy after the
+mainnet KMS cutover). At 21:10:16 the Worker's AWS access key was replaced, which deployed `19f5c38b` by
+itself before the next watchdog run, so the check found another version and no run after the deploy it was
+asked about. The tagged deploy that followed, `148f75e9`, is checked below
+([kms-cutover-mainnet.md](kms-cutover-mainnet.md)).
+
+## mainnet, version 148f75e9-1002-4a14-949d-2a6c4fcc3310, checked 2026-12-22 21:18 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | pass | version=148f75e9-1002-4a14-949d-2a6c4fcc3310 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-22T21:00:28.877Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-22T21:15:16.995Z, deploy 2026-12-22T21:14:00Z |
+| one return run after the deploy | pass | last return run 2026-12-22T21:18:16.256Z |
