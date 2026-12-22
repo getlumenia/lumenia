@@ -169,7 +169,7 @@ const TESTNET_HEALTH = {
   watchdog: { lastRun: "2026-12-11T19:30:21.419Z", ageSeconds: 611, lastFullRun: "2026-12-11T19:30:21.419Z", fullAgeSeconds: 611 },
   alerting: { configured: true, missing: [] },
   fees: { day: "2026-12-11", spentXlm: "0.0200293", grossXlm: "1.2264368", maxXlm: "2000", used: 0 },
-  counters: { day: "2026-12-11", maxDayUsdc: "1000", maxDayAccounts: 600, escrowUsdc: "0.4", accounts: 11, maxDaySourceAccounts: 120 },
+  counters: { day: "2026-12-11", maxDropUsdc: "100", maxDaySenderUsdc: "1000", maxDayUsdc: "1000", maxDayAccounts: 600, escrowUsdc: "0.4", accounts: 11, maxDaySourceAccounts: 120 },
   returns: {
     waiting: 1,
     due: 0,
@@ -217,7 +217,7 @@ console.log("[a] the sponsor's /health");
 const mh = parseHealth(MAINNET_HEALTH);
 ok("the mainnet shape reads: env signer, pilot mode, not halted", mh?.signer?.kind === "env" && mh.pilotMode === true && mh.halt?.halted === false);
 ok("...its build is named (tag and deploy time, normalized)", mh?.version?.tag === "c961c69" && mh.version.timestamp === "2026-10-10T13:16:32.553Z");
-ok("...today's caps and usage keep their exact strings", same(mh?.counters, { day: "2026-12-11", maxDayUsdc: "50", escrowUsdc: "0", accounts: 0, maxDayAccounts: 60, maxDaySourceAccounts: 8 }));
+ok("...today's caps and usage keep their exact strings", same(mh?.counters, { day: "2026-12-11", maxDropUsdc: null, maxDaySenderUsdc: null, maxDayUsdc: "50", escrowUsdc: "0", accounts: 0, maxDayAccounts: 60, maxDaySourceAccounts: 8 }));
 ok("...and the field its older build does not send is null, never a zero", mh?.returns === null);
 const th = parseHealth(TESTNET_HEALTH);
 const CANARY_A = "GC5ISZLTYZWWVJVBAIWF6NOQRRDS3HC3X2DGK27AATLSZUGCLBSVGSXY";
@@ -229,18 +229,19 @@ ok(
 );
 ok("...a canary block without a list names nobody", same(parseHealth({ canary: {} })?.canary?.accounts, []) && same(parseHealth({ canary: { accounts: "x" } })?.canary?.accounts, []));
 ok("the testnet shape reads its returns and last sweep", th?.returns?.waiting === 1 && th.returns.maxDayReturns === 500 && th.returns.lastSweep?.at === "2026-12-11T19:33:28.966Z");
+ok("the cap for one link and for one sender's day are read where the build reports them", th?.counters?.maxDropUsdc === "100" && th.counters.maxDaySenderUsdc === "1000");
 ok("...a null version tag stays null", th?.version?.tag === null && th.version.id === "e9990d9f-5110-4044-8281-2928cdb57254");
 ok("...seven-decimal fee amounts survive as written", th?.fees?.spentXlm === "0.0200293" && th.fees.grossXlm === "1.2264368");
 ok("the watchdog stamps are read as instants", mh?.watchdog?.lastRun === "2026-12-11T19:30:16.925Z" && th?.watchdog?.lastFullRun === "2026-12-11T19:30:21.419Z");
 ok("not an object at all: null (the page says it could not be read)", parseHealth(null) === null && parseHealth([1]) === null && parseHealth("ok") === null);
 const junk = parseHealth({
   signer: { kind: 7, publicKey: "not-a-key" },
-  counters: { accounts: -1, maxDayAccounts: 1.5, maxDayUsdc: "1e5", escrowUsdc: "12.123456789" },
+  counters: { accounts: -1, maxDayAccounts: 1.5, maxDropUsdc: 5, maxDaySenderUsdc: "-25", maxDayUsdc: "1e5", escrowUsdc: "12.123456789" },
   watchdog: { lastRun: "yesterday" },
   account: "GBAD",
 });
 ok("malformed fields become null one by one, the rest of the report still reads", junk !== null && junk.signer?.kind === null && junk.signer.publicKey === null && junk.account === null);
-ok("...negative or fractional counts and non-decimal amounts are refused", junk?.counters?.accounts === null && junk.counters.maxDayAccounts === null && junk.counters.maxDayUsdc === null && junk.counters.escrowUsdc === null);
+ok("...negative or fractional counts and non-decimal amounts are refused", junk?.counters?.accounts === null && junk.counters.maxDayAccounts === null && junk.counters.maxDayUsdc === null && junk.counters.escrowUsdc === null && junk.counters.maxDropUsdc === null && junk.counters.maxDaySenderUsdc === null);
 ok("...an unreadable timestamp is not a timestamp", junk?.watchdog?.lastRun === null);
 ok("signer words: env names the hosting secret, kms the key service", signerWords("env").includes("Cloudflare") && signerWords("kms").includes("AWS Key Management Service"));
 ok("...an unknown kind is quoted, a missing one is said to be missing", signerWords("hsm").includes('"hsm"') && signerWords(null).includes("did not describe"));

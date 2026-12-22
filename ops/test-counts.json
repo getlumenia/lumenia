@@ -56,7 +56,7 @@
   "apps/web test:pilotaccess": 243,
   "apps/web test:linkreturn": 90,
   "apps/web test:base-landing": 101,
-  "apps/web test:safety": 181,
+  "apps/web test:safety": 182,
   "apps/web test:failover": 127,
   "apps/web test:near": 304,
   "contracts/lumen-drop test": 65,

@@ -958,11 +958,20 @@ function CapsRow({ s }: { s: NetworkSafety }) {
   } else {
     items.push(<li key="d">Money into new links today: not reported by this service.</li>);
   }
-  items.push(
-    <li key="pl">
-      Per link: not reported by this service{s.net.mainnet ? "; the pilot's published caps are under Known limits below" : ""}.
-    </li>,
-  );
+  if (c && c.maxDropUsdc !== null && c.maxDaySenderUsdc !== null) {
+    items.push(
+      <li key="pl">
+        At most <strong>{moneyDec(s, c.maxDropUsdc)}</strong> in one link, and at most{" "}
+        <strong>{moneyDec(s, c.maxDaySenderUsdc)}</strong> into new links from one sender per day.
+      </li>,
+    );
+  } else {
+    items.push(
+      <li key="pl">
+        Per link: not reported by this service{s.net.mainnet ? "; the pilot's published caps are under Known limits below" : ""}.
+      </li>,
+    );
+  }
   if (c && c.accounts !== null && c.maxDayAccounts !== null) {
     items.push(
       <li key="a">
@@ -998,6 +1007,8 @@ function CapsRow({ s }: { s: NetworkSafety }) {
   if (c) {
     exact.push(
       { label: "counters.day", value: c.day ?? <Missing>not reported</Missing> },
+      { label: "maxDropUsdc", value: c.maxDropUsdc ?? <Missing>not reported</Missing> },
+      { label: "maxDaySenderUsdc", value: c.maxDaySenderUsdc ?? <Missing>not reported</Missing> },
       { label: "maxDayUsdc", value: c.maxDayUsdc ?? <Missing>not reported</Missing> },
       { label: "escrowUsdc", value: c.escrowUsdc ?? <Missing>not reported</Missing> },
       {
@@ -1330,10 +1341,23 @@ function baseLandingWords(): string {
   return practice ? "practice money only for now" : "switched off today";
 }
 
+/** The pilot's caps in words: the real-money service's own numbers when it reports them, else the published ones. */
+function capsWords(reads: Array<NetworkSafety | null>): { words: string; live: boolean } {
+  const s = reads.find((r) => r?.net.mainnet) ?? null;
+  const c = s?.health.ok ? s.health.value.counters : null;
+  if (!s || !c || c.maxDropUsdc === null || c.maxDaySenderUsdc === null || c.maxDayUsdc === null) return { words: pilotCaps(), live: false };
+  const m = (dec: string) => moneyDec(s, dec);
+  return {
+    words: `${m(c.maxDropUsdc)} a link and up to ${m(c.maxDaySenderUsdc)} a day from you (${m(c.maxDayUsdc)} a day across the whole pilot)`,
+    live: true,
+  };
+}
+
 function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<NetworkSafety | null> }) {
   const issuer =
     reads.find((r) => r?.net.mainnet && r.issuer.ok)?.issuer ?? reads.find((r) => r?.issuer.ok)?.issuer ?? null;
   const issuerNet = reads.find((r) => r?.issuer === issuer)?.net ?? null;
+  const caps = capsWords(reads);
   return (
     <section className="sf-plain" id="stated-plainly" aria-labelledby="stated-plainly-h">
       <div className="ed-prose sf-prose">
@@ -1355,8 +1379,9 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
         <ul>
           <li>
             <strong>Real money is a hand-approved pilot.</strong> Every account is admitted by hand, and the pilot caps what you
-            send at {pilotCaps()}. The day total is read live above; the per-link cap is not reported by the service, so it is
-            stated here.
+            send at {caps.words}. {caps.live
+              ? "These are the service's own numbers, read live."
+              : "The day total is read live above; the per-link cap is not reported by the service, so it is stated here."}
           </li>
           <li>
             <strong>A link works like cash.</strong> Anyone who has the whole link can claim the money, so share it only with the
