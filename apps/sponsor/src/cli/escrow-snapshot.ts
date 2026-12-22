@@ -6,16 +6,16 @@
  *   pnpm --filter @lumenia/sponsor escrow-snapshot -- --network mainnet
  *   pnpm --filter @lumenia/sponsor escrow-snapshot -- --network testnet --since 2026-09-06
  *
- * Which links: every deposit the sponsor account relayed into this escrow (the same scan as the
+ * Which links: every deposit the sponsor accounts relayed into this escrow (the same scan as the
  * return backfill, lib/return-backfill.ts), every other link id a call in that history names (a
  * group link its sender created with their own fee still shows up in the claims the sponsor
  * relayed; both kinds are asked for), plus any `--link drop:<hex>` / `--link pool:<hex>` given by
  * hand.
  *
- * What it writes (lib/escrow-snapshot.ts has the format): the escrow's instance and code, every
- * link record that still exists, the USDC contract's instance and the escrow's balance in it, each
- * sender's account and USDC trustline, the issuer's account, and the network's state-archival
- * settings, at one ledger.
+ * What it writes (lib/escrow-snapshot.ts has the format): the escrow's instance and code, the code
+ * of a proposal that waits out its notice, every link record that still exists, the USDC contract's
+ * instance and the escrow's balance in it, each sender's account and USDC trustline, the issuer's
+ * account, and the network's state-archival settings, at one ledger.
  *
  *   --out PATH        default contracts/lumen-drop/rehearsal/<network>.snap
  *   --account G...    another history to read in the first round (repeatable)
@@ -130,12 +130,19 @@ async function main(): Promise<void> {
 
   const inst = (await fetchEntries([instanceKey(dep.contract)])).get(instanceKey(dep.contract).toXDR("hex"));
   if (!inst) argFail(CLI, `the escrow ${dep.contract} has no live instance on ${network}`);
-  const { wasmHash, token } = readInstance(inst.data);
+  const { wasmHash, token, pendingUpgrade } = readInstance(inst.data);
   if (!wasmHash || !token) argFail(CLI, "the escrow instance does not read as a LumenDrop (no wasm code or no pinned token)");
   console.log(`  instance: code ${wasmHash.toString("hex")}, token ${token}`);
   const archival = stateArchivalKey();
   const escrowBalanceKey = sacBalanceKey(token, dep.contract);
-  const codeRow = (await fetchEntries([codeKey(wasmHash), instanceKey(token), escrowBalanceKey, archival])).get(codeKey(wasmHash).toXDR("hex"));
+  const waiting = pendingUpgrade ? [codeKey(pendingUpgrade.wasmHash)] : [];
+  const first = await fetchEntries([codeKey(wasmHash), instanceKey(token), escrowBalanceKey, archival, ...waiting]);
+  const codeRow = first.get(codeKey(wasmHash).toXDR("hex"));
+  if (pendingUpgrade) {
+    const code = first.get(codeKey(pendingUpgrade.wasmHash).toXDR("hex"));
+    console.log(`  waiting: code ${pendingUpgrade.wasmHash.toString("hex")}, installable from ${new Date(pendingUpgrade.notBefore * 1000).toISOString()}`);
+    console.log(`  ${code ? `that code is on the ledger, live until ledger ${code.liveUntil ?? "?"}` : "NOTE: that code is NOT on the ledger, so the install would fail: upload it again"}`);
+  }
   const installers = codeRow ? await installersOf(horizon, codeRow.lastModified, wasmHash) : [];
   if (installers.length > 0) console.log(`  the code was installed by ${installers.join(", ")} (their history is read too: deploy-day links live there)`);
 
@@ -148,7 +155,7 @@ async function main(): Promise<void> {
   const named = new Set<string>(); // link ids other calls name, kind unknown
   const records = new Map<string, { link: IndexedLink; sender: string; open: boolean; amount: bigint }>();
   const scannedAccounts = new Set<string>();
-  let toScan = [...new Set([dep.feeAccount, ...installers, ...extraAccounts()])];
+  let toScan = [...new Set([...dep.feeAccounts, ...installers, ...extraAccounts()])];
   const created = new Set<string>();
   for (const l of extraLinks()) links.set(memberOf(l), l);
   for (let round = 0; round < 3 && toScan.length > 0; round++) {
@@ -159,7 +166,7 @@ async function main(): Promise<void> {
         scanned += 1;
         for (const d of depositsInEnvelope(t.envelopeXdr, dep.contract)) links.set(memberOf(d), { kind: d.kind, linkHex: d.linkHex });
         for (const id of linkIdsInEnvelope(t.envelopeXdr, dep.contract)) named.add(id);
-        if (account === dep.feeAccount) for (const a of accountsCreatedIn(t.envelopeXdr)) created.add(a);
+        if (dep.feeAccounts.includes(account)) for (const a of accountsCreatedIn(t.envelopeXdr)) created.add(a);
       }
       if (round === 0 || scanned > 0) console.log(`  round ${round}: ${scanned} transactions of ${account}`);
     }

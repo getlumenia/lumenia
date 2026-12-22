@@ -2,16 +2,18 @@
 //! that runs a built wasm: `rehearsal/run.sh testnet|mainnet` writes the inputs and runs it.
 //!
 //! The inputs: the escrow's state as the network holds it today (apps/sponsor `escrow-snapshot`:
-//! the instance, its live code, every link record found, the USDC balances involved), the LumenDrop
-//! 0.3.0 wasm built from git, and this crate's own wasm. On that state the test walks the path the
-//! owner will take:
+//! the instance with the proposal that may wait in it, its live code, every link record found, the
+//! USDC balances involved) and the wasm that is to be installed. On that state the test walks what
+//! comes next, in the order it will happen:
 //!
-//!   live code (0.2.0)  --one-step upgrade-->  0.3.0  --propose, seven days, upgrade-->  this crate
+//!   the proposal that waits, or one made here  --its notice runs out, install-->  the next version
+//!   --the owner's first limits-->  every link still open goes home  -->  a new link, there and back
 //!
-//! and checks that every record, the owner and the pause flag read back unchanged after each step,
-//! that an early install is refused, and then that every link still open goes home to the sender
-//! it stores, with nobody's signature, moving the escrow's USDC by exactly that amount. Solvency is
-//! checked throughout: the escrow holds at least what its open records owe.
+//! and checks that every record, the owner and the pause flag read back unchanged after the install,
+//! that an early install is refused, that the escrow itself refuses a link over the limit, and that
+//! every open link goes home to the sender it stores, with nobody's signature, moving the escrow's
+//! USDC by exactly that amount. Solvency is checked throughout: the escrow holds at least what its
+//! open records owe.
 //!
 //! What it does not prove: the host is this soroban-sdk's, at its protocol, not the network's
 //! (the snapshot records the network's); the ledger sequence stands still while time moves, so no
@@ -22,7 +24,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::arithmetic_side_effects, clippy::panic)]
 extern crate std;
 
-use crate::LumenDropClient;
+use crate::{Error, Limits as EscrowLimits, LumenDropClient};
 use std::boxed::Box;
 use std::string::{String, ToString};
 use std::vec::Vec;
@@ -33,6 +35,9 @@ use soroban_sdk::{token, Address, Bytes, BytesN, Env};
 
 /// The seven-day notice, as the contract has it.
 const DELAY: u64 = 7 * 24 * 60 * 60;
+/// The first limits the owner sets once 0.4.0 runs (`ops/mainnet-owner.sh next`): 5 USDC for one
+/// link and 50 USDC in the whole escrow, in the token's seven decimals.
+const FIRST_LIMITS: EscrowLimits = EscrowLimits { per_link: 50_000_000, total: 500_000_000 };
 
 struct Snapshot {
     network: String,
@@ -146,12 +151,11 @@ fn hex(b: &[u8]) -> String {
 }
 
 #[test]
-#[ignore = "needs the snapshot and two wasms: `contracts/lumen-drop/rehearsal/run.sh testnet|mainnet`"]
+#[ignore = "needs the snapshot and a wasm: `contracts/lumen-drop/rehearsal/run.sh testnet|mainnet`"]
 fn upgrade_rehearsal_on_the_live_escrow() {
     let path = |var: &str| std::env::var(var).unwrap_or_else(|_| panic!("{var} is not set: run rehearsal/run.sh"));
     let snap = read_snapshot(&path("LUMENDROP_SNAPSHOT"));
-    let wasm_030 = std::fs::read(path("LUMENDROP_WASM_FROM")).expect("the 0.3.0 wasm");
-    let wasm_next = std::fs::read(path("LUMENDROP_WASM_TO")).expect("this crate's wasm");
+    let wasm_next = std::fs::read(path("LUMENDROP_WASM_TO")).expect("the wasm that is to be installed");
 
     // The network's state, under this SDK's host (see the module comment for what that leaves out).
     let mut ls = Env::default().to_ledger_snapshot();
@@ -165,7 +169,7 @@ fn upgrade_rehearsal_on_the_live_escrow() {
     ls.ledger_entries = snap.entries.iter().map(|(k, e, live)| (Box::new(k.clone()), (Box::new(e.clone()), *live))).collect();
     let host_protocol = ls.protocol_version;
     let mut env = Env::from_ledger_snapshot(ls);
-    // A written test snapshot would embed live network state and both wasms, and churn on every run.
+    // A written test snapshot would embed live network state and the wasm, and churn on every run.
     env.set_config(EnvTestConfig { capture_snapshot_at_drop: false });
     env.mock_all_auths();
     env.cost_estimate().budget().reset_unlimited();
@@ -173,6 +177,7 @@ fn upgrade_rehearsal_on_the_live_escrow() {
     let escrow = Address::from_str(&env, &snap.escrow);
     let usdc = token::Client::new(&env, &Address::from_str(&env, &snap.token));
     let c = LumenDropClient::new(&env, &escrow);
+    let live = executable(&env, &escrow);
     println!(
         "rehearsal on {} at ledger {} (network protocol {}, host protocol {}): escrow {}, live code {}",
         snap.network,
@@ -180,7 +185,7 @@ fn upgrade_rehearsal_on_the_live_escrow() {
         snap.protocol,
         host_protocol,
         snap.escrow,
-        hex(&executable(&env, &escrow))
+        hex(&live)
     );
 
     let read_all = |c: &LumenDropClient| -> Vec<Option<Rec>> { snap.links.iter().map(|(k, id, _)| read_rec(&env, c, k, id)).collect() };
@@ -203,33 +208,70 @@ fn upgrade_rehearsal_on_the_live_escrow() {
     println!("  {} records ({} open, owing {} stroops); the escrow holds {} stroops; paused {}", before.len(), before.iter().flatten().filter(|r| r.open).count(), open_before, held, paused);
     assert!(held >= open_before, "insolvent before any upgrade: holds {held}, owes {open_before}");
 
-    // 1. The one-step install of 0.3.0 (the live code has no timelock).
-    let h030 = env.deployer().upload_contract_wasm(Bytes::from_slice(&env, &wasm_030));
-    c.upgrade(&h030, &owner);
-    assert_eq!(executable(&env, &escrow), h030.to_array(), "0.3.0 is installed");
-    assert_eq!(read_all(&c), before, "every record reads the same under 0.3.0");
-    assert_eq!((c.get_owner(), c.paused(), usdc.balance(&escrow)), (Some(owner.clone()), paused, held));
-    println!("  0.3.0 installed in one step ({}); every record, the owner and the pause flag unchanged", hex(&h030.to_array()));
-
-    // 2. The seven-day proposal: refused one second early, installed at the notice.
-    let h_next = env.deployer().upload_contract_wasm(Bytes::from_slice(&env, &wasm_next));
-    let t0 = env.ledger().timestamp();
-    c.propose_upgrade(&h_next, &owner);
-    env.ledger().set_timestamp(t0 + DELAY - 1);
-    assert!(c.try_upgrade(&h_next, &owner).is_err(), "an install before the seven days is refused");
-    env.ledger().set_timestamp(t0 + DELAY);
-    c.upgrade(&h_next, &owner);
-    assert_eq!(executable(&env, &escrow), h_next.to_array(), "the next version is installed");
+    // 1. The install, after its notice: of the proposal that waits on the network, or of one made here.
+    //    Not uploaded again where it runs already: the test host's fee meter overflows on that.
+    let code = Bytes::from_slice(&env, &wasm_next);
+    let h_next = env.crypto().sha256(&code).to_bytes();
+    let next = hex(&h_next.to_array());
+    if live == h_next.to_array() {
+        println!("  the escrow runs this version already ({next}): nothing to install");
+    } else {
+        assert_eq!(env.deployer().upload_contract_wasm(code), h_next, "the code goes onto the ledger under its own hash");
+        let waiting = c.pending_upgrade();
+        if waiting.is_none() {
+            c.propose_upgrade(&h_next, &owner);
+        }
+        let p = c.pending_upgrade().expect("a proposal reads back");
+        println!(
+            "  {} {}, proposed at {}, installable from {}",
+            if waiting.is_some() { "waiting on the network:" } else { "proposed here:" },
+            hex(&p.wasm_hash.to_array()),
+            p.proposed_at,
+            p.not_before
+        );
+        assert_eq!(p.wasm_hash, h_next, "the proposal names another code than the wasm given: pass the file that was proposed (WASM=... run.sh)");
+        assert_eq!(p.not_before, p.proposed_at + DELAY, "the notice is seven days");
+        if env.ledger().timestamp() < p.not_before {
+            env.ledger().set_timestamp(p.not_before - 1);
+            assert_eq!(c.try_upgrade(&h_next, &owner), Err(Ok(soroban_sdk::Error::from_contract_error(Error::UpgradeTooEarly as u32))), "one second early is refused");
+            env.ledger().set_timestamp(p.not_before);
+            println!("  refused one second before its notice ends (#15)");
+        }
+        c.upgrade(&h_next, &owner);
+        assert_eq!(executable(&env, &escrow), h_next.to_array(), "the next version is installed");
+        assert_eq!(c.pending_upgrade().map(|p| p.not_before), None, "nothing is pending after an install");
+        println!("  installed: {next}; nothing is pending any more");
+    }
     let after = read_all(&c);
     assert_eq!(after, before, "every record reads the same under the next version");
     assert_eq!((c.get_owner(), c.paused(), usdc.balance(&escrow)), (Some(owner.clone()), paused, held));
-    println!("  next version installed after the notice ({}); refused one second early; every record unchanged", hex(&h_next.to_array()));
+    println!("  every record, the owner, the pause flag and the balance are unchanged");
+
+    // 2. The limits: the first ones, in force at once, or those the escrow has.
+    let had = c.limits();
+    if had.is_none() {
+        c.lower_limits(&FIRST_LIMITS.per_link, &FIRST_LIMITS.total, &owner);
+        assert_eq!(c.limits(), Some(FIRST_LIMITS), "the first limits are in force");
+    }
+    let limits = c.limits().expect("limits");
+    let hour = env.ledger().timestamp() + 60 * 60;
+    let fresh = BytesN::from_array(&env, &[0xA5; 32]);
+    // Refused before the token is asked for anything, so the owner account needs no USDC for it.
+    assert_eq!(c.try_deposit(&owner, &fresh, &(limits.per_link + 1), &hour), Err(Ok(Error::OverLinkLimit)), "a link one unit over the limit");
+    println!(
+        "  limits {}: {} per link, {} in the escrow; a link of {} is refused by the contract (#17)",
+        if had.is_some() { "in force on the network" } else { "set at once" },
+        limits.per_link,
+        limits.total,
+        limits.per_link + 1
+    );
 
     // 3. Every link still open goes home, with nobody's signature, once it has expired.
     let latest = after.iter().flatten().filter(|r| r.open).map(|r| r.expiry).max().unwrap_or(0);
     env.ledger().set_timestamp(env.ledger().timestamp().max(latest));
     env.set_auths(&[]);
     let (mut returned, mut blocked, mut moved) = (0u32, 0u32, 0i128);
+    let mut paid: Option<Address> = None;
     for r in after.iter().flatten().filter(|r| r.open) {
         let link = BytesN::from_array(&env, &r.id);
         let (escrow_was, sender_was) = (usdc.balance(&escrow), usdc.try_balance(&r.sender).ok().and_then(|x| x.ok()));
@@ -242,6 +284,7 @@ fn upgrade_rehearsal_on_the_live_escrow() {
                 assert_eq!(usdc.balance(&r.sender), sender_was.unwrap_or(0) + r.left, "the stored sender receives it");
                 let now = read_rec(&env, &c, &r.kind, &r.id).expect("the record stays");
                 assert!(!now.open, "a returned link is closed");
+                paid = Some(r.sender.clone());
                 println!("  returned {} {}..: {} stroops to its sender", r.kind, &hex(&r.id)[..12], r.left);
             }
             (Err(_), None) => {
@@ -254,9 +297,28 @@ fn upgrade_rehearsal_on_the_live_escrow() {
             (Err(e), Some(_)) => panic!("{} {}: the sender can hold USDC, yet the return was refused: {e:?}", r.kind, hex(&r.id)),
         }
     }
-    env.mock_all_auths();
     let left = usdc.balance(&escrow);
     assert_eq!(left, held - moved, "the escrow moved by exactly what was returned");
     assert!(left >= owed(&read_all(&c)), "solvent after the returns");
     println!("  {returned} returned, {blocked} blocked; {moved} stroops went home; the escrow holds {left}");
+
+    // 4. A link made after all that, by a sender the escrow just paid: within the limits it goes in,
+    //    and seven days later it comes home the same way.
+    let Some(sender) = paid else {
+        println!("  no sender was paid here, so no new link is tried");
+        return;
+    };
+    let had_before = usdc.balance(&sender);
+    let amount = had_before.min(limits.per_link).min(limits.total - left);
+    let expiry = env.ledger().timestamp() + DELAY;
+    env.mock_all_auths();
+    c.deposit(&sender, &fresh, &amount, &expiry);
+    assert_eq!((usdc.balance(&escrow), usdc.balance(&sender)), (left + amount, had_before - amount), "a link within the limits goes in");
+    env.set_auths(&[]);
+    env.ledger().set_timestamp(expiry - 1);
+    assert_eq!(c.try_return_drop(&fresh), Err(Ok(Error::NotExpired)), "nobody can return it early");
+    env.ledger().set_timestamp(expiry);
+    c.return_drop(&fresh);
+    assert_eq!((usdc.balance(&escrow), usdc.balance(&sender)), (left, had_before), "and it comes home in full");
+    println!("  a new link of {amount} within the limits went in, stayed its seven days and came home with no signature");
 }

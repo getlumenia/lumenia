@@ -212,7 +212,7 @@ All commands run in `contracts/lumen-drop`:
 | Build, then a clean rebuild | `stellar contract build --locked`, then `CARGO_TARGET_DIR=<empty dir> stellar contract build --locked` |
 | Tests | `cargo test` |
 | Upgrade into its own wasm | `cargo test -- --ignored upgrade_into_this_crates_own_wasm --nocapture` (after the build) |
-| Upgrade rehearsal on recorded ledger state | `rehearsal/run.sh mainnet` and `rehearsal/run.sh testnet` (read-only; see `rehearsal/README.md`) |
+| Upgrade rehearsal on recorded ledger state | `rehearsal/run.sh testnet` and `rehearsal/run.sh mainnet` (read-only; while a proposal waits on the network, `WASM=<file>` names the file that was proposed; see `rehearsal/README.md`) |
 | Lints | `cargo clippy --all-targets -- -D warnings -W clippy::arithmetic_side_effects -W clippy::unwrap_used -W clippy::panic` |
 | Advisories and policy | `cargo audit`; `cargo deny check` |
 | Static analysis | `cargo scout-audit` (could not run on 2026-12-11 or 2026-12-13; see TOOL_OUTPUTS.md); OpenZeppelin `soroban-scanner` in `.github/workflows/contract-security.yml` |
@@ -244,7 +244,7 @@ All commands run in `contracts/lumen-drop`:
 - **The monitoring plan maps what is and is not monitored.** The Stellar template advises keeping
   a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
   goes to the chapter lead and to reviewers on request.
-- **Open findings are open.** REMEDIATION_LOG.md has 223 rows: 3 are open, 13 partly fixed, and 11 wait
+- **Open findings are open.** REMEDIATION_LOG.md has 225 rows: 3 are open, 13 partly fixed, and 11 wait
   for a step of the owner's. Each of those rows says what is left and why. 26 more are closed on testnet
   only.
 

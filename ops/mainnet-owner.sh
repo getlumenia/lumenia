@@ -6,10 +6,13 @@
 #
 #   ops/mainnet-owner.sh STAGE [ARGS]
 #
-#   next                    THE ONE TO USE for the way to 0.4.0: reads the ledger, says which step comes next,
-#                           and takes it, both signatures included. Run it again after anything that went
-#                           wrong, and again on the day the notice has run; a step that is done is not
-#                           repeated. The stages below are its parts.
+#   next                    THE ONE TO USE for the way to 0.4.0 and its first limits: reads the ledger, says which
+#                           step comes next, and takes it, both signatures included. Run it again after
+#                           anything that went wrong, and again on the day the notice has run (from a
+#                           quarter of an hour before it, it waits); a step that is done is not repeated.
+#                           The first limits are 5 USDC for one link and 50 USDC in the whole escrow;
+#                           LIMITS="PER_LINK TOTAL" takes others. Last it puts the links that are older than
+#                           the sponsor's list on it, so that they go home too. The stages below are its parts.
 #   status                  the owner's signers and thresholds, the installed code, the pending proposal
 #   fetch VERSION           download the wasm the public release workflow built for lumen-drop-vVERSION,
 #                           check its sha256 against contracts/lumen-drop/release-pins.txt and its
@@ -28,8 +31,8 @@
 #   limits-propose L T      announce a raise; applicable seven days later, for 14 days
 #   limits-apply L T        apply the announced raise (the same two values)
 #   limits-cancel           withdraw the pending raise
-#   limits-refusal          by simulation only, once limits are in force: a link one unit over the limit
-#                           for one link is refused by the contract itself (#17)
+#   limits-refusal          once limits are in force: writes down what the escrow says they are and, by
+#                           simulation only, that it refuses a link one unit over the limit for one (#17)
 #   sign [FILE]             both signatures of the newest envelope (or FILE) in one go, then send it: the first
 #                           key signs here, the second in Stellar Laboratory (see SIGNING)
 #   check FILE              what an envelope does, whose signatures it carries, and whether it is ready to
@@ -96,6 +99,8 @@ if d < 0 or d != d.quantize(Decimal("0.0000001")):
     sys.exit("amounts are USDC with at most 7 decimals, not negative: " + sys.argv[1])
 print(int(d * 10**7))' "$1"
 }
+# And back: 50000000 is 5, 502500000 is 50.25.
+usdc() { python3 -c 'import sys; whole, part = divmod(int(sys.argv[1]), 10**7); print(("%d.%07d" % (whole, part)).rstrip("0").rstrip("."))' "$1"; }
 
 log_row() {
   if [ ! -f "$LOG" ]; then
@@ -131,6 +136,13 @@ runs() { [ "$(installed_code)" = "$1" ]; } # HASH
 on_ledger() { "$S" contract fetch --wasm-hash "$1" --network "$NET" --out-file "$WORK/code.wasm" >/dev/null 2>&1; } # HASH
 pending_hash() { read_only pending_upgrade | python3 -c 'import json,sys; print((json.load(sys.stdin) or {}).get("wasm_hash", ""))' 2>/dev/null; }
 proposed() { [ "$(pending_hash)" = "$1" ]; } # HASH
+# The limits in force, "PER_LINK TOTAL" in the contract's units, or "none"; nothing, and 1, without an answer.
+limits_now() {
+  read_only limits | python3 -c 'import json,sys
+d = json.load(sys.stdin)
+print("none" if d is None else "%d %d" % (int(d["per_link"]), int(d["total"])))' 2>/dev/null
+}
+limited() { [ "$(limits_now)" = "$1 $2" ]; } # PER_LINK TOTAL
 # What was just sent can take the RPC a ledger or two to show.
 within_a_minute() { # COMMAND...
   local _
@@ -551,6 +563,47 @@ show_refusals() {
   done
 }
 
+# Once limits are in force: what the escrow says they are, and what it says to a link one unit over the
+# limit for one, both written to the log. The limit is checked before the token is asked for anything, so
+# whoever asks needs no USDC. Returns 1 when the escrow does not refuse it, or does not answer.
+show_limits() {
+  local now l t what got
+  now="$(limits_now)" || { echo "the RPC does not answer, or the escrow runs a version before 0.4.0, which has no limits: read '$0 status'" >&2; return 1; }
+  [ "$now" != none ] || { echo "no limits in force: a first limits-lower comes first" >&2; return 1; }
+  read -r l t <<<"$now"
+  log_row "read back the limits" "none (read)" "no transaction" "$(usdc "$l") USDC for one link ($l units), $(usdc "$t") USDC in the whole escrow ($t units)"
+  echo "   in force: $(usdc "$l") USDC for one link, $(usdc "$t") USDC in the whole escrow"
+  got="$(must_refuse deposit --from "$OWNER" --link "$(openssl rand -hex 32)" --amount "$((l + 1))" --expiry "$(($(date +%s) + 86400))")"
+  what="a link of $((l + 1)) units, one over the limit of $l (7 decimals)"
+  if [ "$got" = "Error(Contract, #17)" ]; then
+    log_row "refusal: $what" "none (simulated)" "no transaction" "refused, as it must be: $got"
+    echo "   $what: $got"
+  else
+    log_row "refusal: $what" "none (simulated)" "no transaction" "UNEXPECTED: $got"
+    echo "   $what: UNEXPECTED: $got" >&2
+    return 1
+  fi
+}
+
+# The sponsor sends home the links on its list, and it lists a link when it carries the deposit. What was
+# deposited before there was a list is on none, so it is put there once (apps/sponsor `return-backfill`: it
+# reads public history and the escrow, writes the list, and signs nothing). Needs pnpm, and the list's
+# address and key in apps/sponsor/.dev.vars. 1 when it did not work: nothing is lost, and it can be done later.
+OLD_LINKS="list the links older than the sponsor's list"
+list_old_links() {
+  local listed
+  pnpm --silent -C "$ROOT/apps/sponsor" return-backfill --network "$NET" --store .dev.vars --apply >"$WORK/listed" 2>&1 || { tail -3 "$WORK/listed" | sed 's/^/      /' >&2; return 1; }
+  # Its rows: 41a30aa8...70804c (drop)  2026-08-02 11:35  listed  541c16ce75e1...
+  if awk '$5 == "unread" { found = 1 } END { exit !found }' "$WORK/listed"; then
+    echo "      one of them could not be read from the escrow" >&2
+    return 1
+  fi
+  listed="$(awk '$5 == "listed" || $5 == "already-listed" { printf "%s%s", (n++ ? ", " : ""), $1 }' "$WORK/listed")"
+  log_row "$OLD_LINKS" "none (the sponsor's store)" "no transaction" "on it now: ${listed:-no link is open}"
+  echo "   on it now: ${listed:-no link is open}"
+  echo "   The sponsor sends an expired link back to its sender by itself, two at a time, at minutes 3, 18, 33 and 48. Nobody signs"
+}
+
 case "${1:-status}" in
 status)
   curl -fsS --max-time 20 "$HORIZON/accounts/$OWNER" 2>/dev/null |
@@ -629,13 +682,7 @@ limits-cancel)
   run_owner "cancel the pending limits raise" cancel_limits --operator "$OWNER"
   ;;
 limits-refusal)
-  l="$(read_only limits | python3 -c 'import json,sys; print(json.load(sys.stdin)["per_link"])' 2>/dev/null || true)"
-  [ -n "$l" ] || { echo "no limits in force: 0.4.0 and a first limits-lower come first" >&2; exit 1; }
-  # The limit is checked before the token is asked for anything, so the caller needs no USDC.
-  got="$(must_refuse deposit --from "$OWNER" --link "$(openssl rand -hex 32)" --amount "$((l + 1))" --expiry "$(($(date +%s) + 86400))")"
-  what="a link of $((l + 1)) units, one over the limit of $l (7 decimals)"
-  log_row "refusal: $what" "none (simulated)" "no transaction" "$( [ "$got" = "Error(Contract, #17)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
-  echo "   $what: $got"
+  show_limits
   ;;
 sign)
   file="${2:-}"
@@ -650,6 +697,9 @@ next)
   PAYER="${PAYER:-lumenia-payer}"
   p3="$(pin_of 0.3.0)"
   p4="$(pin_of 0.4.0)"
+  read -r link_usdc escrow_usdc <<<"${LIMITS:-5 50}"
+  link_units="$(units "$link_usdc")"
+  escrow_units="$(units "${escrow_usdc:?LIMITS=\"PER_LINK TOTAL\", both in USDC}")"
   while :; do
     live="$(installed_code)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
     if [ "$live" = "$RUNS_020" ]; then
@@ -661,7 +711,25 @@ next)
       continue
     fi
     if [ "$live" = "$p4" ]; then
-      echo "== The escrow runs 0.4.0. What is left are the limits: '$0 limits-lower PER_LINK_USDC TOTAL_USDC', then '$0 sign'"
+      now="$(limits_now)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+      if [ "$now" = none ]; then
+        echo "== The escrow runs 0.4.0. Next, and last: its first limits, $link_usdc USDC for one link and $escrow_usdc USDC in the whole escrow"
+        echo "   They hold at once. Smaller ones later do too; bigger ones need seven days of notice."
+        echo "   (Other numbers: q at the next question, then LIMITS=\"PER_LINK TOTAL\" $0 next)"
+        step "limits-lower $link_usdc per link, $escrow_usdc in escrow" lower_limits --per_link "$link_units" --total "$escrow_units" --operator "$OWNER"
+        within_a_minute limited "$link_units" "$escrow_units" || { echo "   the RPC does not show the limits yet: run this again in a minute" >&2; exit 1; }
+        continue
+      fi
+      echo "== The escrow runs 0.4.0 and has its limits"
+      # Asked once more only when no run before this one could write the refusal down.
+      if ! grep -q '^|[^|]*| refusal: a link of .*refused, as it must be' "$LOG" 2>/dev/null; then
+        show_limits || { echo "   the refusal is not on record yet: run this again in a minute" >&2; exit 1; }
+      fi
+      if ! grep -qF "| $OLD_LINKS |" "$LOG" 2>/dev/null; then
+        echo "== Links from before the sponsor kept a list of what goes home by itself: they are put on it now"
+        list_old_links || echo "   not on the list yet. Nothing is lost by that: '$0 next' tries again, tonight or any other day" >&2
+      fi
+      echo "== Done. Nothing is left to sign. Next, and not yours: the mainnet Worker is deployed again with the new hash"
       exit 0
     fi
     [ "$live" = "$p3" ] || { echo "the escrow runs code this script does not know, ${live:0:12}...: stop, and find out who installed it" >&2; exit 1; }
@@ -680,9 +748,15 @@ next)
       echo "something else is proposed, ${ph:0:12}...: if that was not you, two of the owner's keys are in somebody else's hands. Withdraw it: '$0 cancel', then '$0 sign'" >&2
       exit 1
     fi
-    if [ "$(date +%s)" -lt "$ready" ]; then
+    # The contract asks the ledger's clock, which is a few seconds behind this one.
+    left=$((ready + 15 - $(date +%s)))
+    if [ "$left" -gt 900 ]; then
       echo "== 0.4.0 is proposed. It can be installed from $(local_time "$ready") (this computer's time). Nothing to do until then; run '$0 next' again after that"
       exit 0
+    fi
+    if [ "$left" -gt 0 ]; then
+      echo "== 0.4.0 is proposed. It can be installed from $(local_time "$ready") (this computer's time). Waiting for that; leave this open"
+      sleep "$left"
     fi
     echo "== The seven days are over. Next: 0.4.0"
     step "install 0.4.0" upgrade --new_wasm_hash "$p4" --operator "$OWNER"

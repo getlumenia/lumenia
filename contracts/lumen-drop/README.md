@@ -332,9 +332,10 @@ cargo llvm-cov --summary-only --ignore-filename-regex 'src/rehearsal\.rs$'   # l
 # the real self-upgrade through the timelock, into the wasm built from this source (opt-in,
 # because CI runs the tests before the wasm build):
 stellar contract build --locked && cargo test -- --ignored upgrade_into_this_crates_own_wasm
-# the upgrade rehearsal on a network's LIVE escrow state: 0.2.0 -> 0.3.0 -> seven days -> this
-# version -> every open link returned (read-only on the network; see rehearsal/README.md):
-rehearsal/run.sh mainnet
+# the upgrade rehearsal on a network's LIVE escrow state: the proposal that waits there (or one made
+# here) -> its install after seven days -> the first limits -> every open link returned (read-only on
+# the network; WASM=<file> names the proposed file; see rehearsal/README.md):
+rehearsal/run.sh testnet
 # Soroban-specific static analysis (CoinFabrik Scout). Scout drives its own pinned nightly and
 # defaults to wasm32-unknown-unknown, which soroban-sdk 26 rejects - pin the host target:
 CARGO_BUILD_TARGET=$(rustc -vV | awk '/^host:/{print $2}') cargo scout-audit

@@ -6,7 +6,8 @@
 #   ops/testnet-owner-rehearsal.sh STAGE
 #
 #   keys          create the signers B and C and the upload payer (if absent); print their addresses
-#   upload        upload the 0.3.0 wasm and this crate's wasm (built by contracts/lumen-drop/rehearsal/run.sh)
+#   upload        upload the released 0.3.0 wasm (`ops/mainnet-owner.sh fetch 0.3.0` downloads and checks it)
+#                 and this crate's (built by contracts/lumen-drop/rehearsal/run.sh)
 #   multisig      the runbook's steps 1-3 (docs/OWNER_MULTISIG_RUNBOOK.md): add B and C, thresholds
 #                 2/2/2, then prove it: one key is refused, A+C and B+C pass
 #   install-030   the one-step install of 0.3.0 over the live 0.2.0 (A+B)
@@ -38,7 +39,7 @@ C=lumendrop-testnet-owner-c
 PAYER=lumendrop-testnet-payer
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 LOG="$ROOT/evidence/sow3/testnet-owner-rehearsal.md"
-WASM_030="$ROOT/contracts/lumen-drop/rehearsal/lumen_drop-0.3.0.wasm"
+WASM_030="$ROOT/evidence/sow3/mainnet-owner/lumen_drop-0.3.0.wasm"
 WASM_NEXT="$ROOT/contracts/lumen-drop/rehearsal/lumen_drop-next.wasm"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -142,7 +143,7 @@ keys)
   ;;
 upload)
   for w in "$WASM_030" "$WASM_NEXT"; do
-    [ -f "$w" ] || { echo "missing $w: run contracts/lumen-drop/rehearsal/run.sh testnet first" >&2; exit 1; }
+    [ -f "$w" ] || { echo "missing $w: run ops/mainnet-owner.sh fetch 0.3.0 and contracts/lumen-drop/rehearsal/run.sh testnet first" >&2; exit 1; }
     "$S" contract upload --wasm "$w" --source-account "$PAYER" --network "$NET" >/dev/null 2>"$WORK/up.err" || { cat "$WORK/up.err" >&2; exit 1; }
     echo "   uploaded $(basename "$w"): $(upload_hash "$w")"
   done

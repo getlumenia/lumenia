@@ -4,7 +4,8 @@
  * install; running it again is harmless (rows are written ZADD NX, and a listed link is left alone).
  *
  * How it finds them (lib/return-backfill.ts): every relayed deposit is a fee-bump the sponsor ACCOUNT
- * paid for, so Horizon's history of that account holds them all. Each candidate is read from the
+ * paid for, so Horizon's history of that account, and of the ones it was before (cli/deployment.ts),
+ * holds them all. Each candidate is read from the
  * escrow (a read-only simulation) and only a link the escrow still holds unclaimed is listed, at the
  * expiry the escrow stores.
  *
@@ -17,7 +18,8 @@
  *                        nothing else in the file is read, and nothing in it is printed
  *   --since YYYY-MM-DD   stop paging at transactions older than this (default: the whole history)
  *   --max-pages N        Horizon pages of 200, newest first (default 250, so 50,000 transactions)
- *   --fee-account G...   the account whose history is read (default: the sponsor account /health names)
+ *   --fee-account G...   the one account whose history is read (default: the sponsor account /health
+ *                        names, and the earlier ones)
  *   --contract C...      the escrow (default: the one /health names)
  *   --sponsor-url URL    the deployment asked for those defaults
  *
@@ -30,7 +32,7 @@ import { kvConfigFromEnv } from "../lib/rate-limit.js";
 import { backfill, type BackfillAction } from "../lib/return-backfill.js";
 import { lookupLink, recordLink } from "../lib/return-index.js";
 import { readLinkState } from "../lib/v2-return.js";
-import { argFail, argValue, feePaidTransactions, historyArgs, networkArg, readDeployment } from "./deployment.js";
+import { argFail, argValue, historyArgs, networkArg, readDeployment, relayedTransactions } from "./deployment.js";
 import { loadStoreEnv, storeFileArg } from "./store-env.js";
 
 const CLI = "return-backfill";
@@ -56,12 +58,12 @@ async function main(): Promise<void> {
   const server = new rpc.Server(config.sorobanRpcUrl);
 
   console.log(`${CLI} ${apply ? "APPLY" : "dry run"}: ${network}, escrow ${dep.contract}`);
-  console.log(`  reading the history of ${dep.feeAccount} (newest first, up to ${maxPages} pages${since ? `, back to ${since}` : ""})`);
+  console.log(`  reading the history of ${dep.feeAccounts.join(" and ")} (newest first, up to ${maxPages} pages${since ? `, back to ${since}` : ""})`);
   console.log(`  index store: ${kvConfigFromEnv() ? "configured" : "not configured (nothing is read from or written to it)"}`);
 
   const result = await backfill(
     {
-      transactions: () => feePaidTransactions(horizon, dep.feeAccount, { sinceMs, maxPages, log: (l) => console.log(l) }),
+      transactions: () => relayedTransactions(horizon, dep.feeAccounts, { sinceMs, maxPages, log: (l) => console.log(l) }),
       read: (link) => readLinkState(server, config, link),
       lookup: (link) => lookupLink(scope, link),
       record: (link, expiry) => recordLink(scope, link, expiry),

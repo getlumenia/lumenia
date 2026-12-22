@@ -13,7 +13,7 @@
   "apps/sponsor test:client-signed": 115,
   "apps/sponsor test:practice-money": 34,
   "apps/sponsor test:v2-return": 159,
-  "apps/sponsor test:return-proof": 56,
+  "apps/sponsor test:return-proof": 59,
   "apps/sponsor test:build-attestation": 44,
   "apps/sponsor test:expiry-keeper": 75,
   "apps/sponsor test:halt-drill": 38,
@@ -78,7 +78,7 @@
   "apps/web test:refusedsends": 109,
   "apps/web test:claimlost": 67,
   "apps/sponsor test:same-answer": 31,
-  "apps/sponsor test:mainnet-owner": 78,
+  "apps/sponsor test:mainnet-owner": 94,
   "apps/sponsor test:oz-follow": 117,
   "apps/sponsor test:canary-report": 17,
   "apps/web test:lookalike": 384
