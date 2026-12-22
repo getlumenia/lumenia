@@ -76,7 +76,7 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
 
 | Evidence | Where | Status |
 |---|---|---|
-| 0.3.0 install on testnet (2-of-3), pending_upgrade empty, owner unchanged | `testnet-owner-rehearsal.md` | done 2026-12-11 |
+| 0.3.0 install on testnet (2-of-3), pending_upgrade empty, owner unchanged | `testnet-owner-rehearsal.md` | done 2026-12-11 (`6a90311a...`). That file has no read-back row for testnet. What shows it: the next proposal, at 17:50 UTC (`b3e4d6db...`), was accepted, which the contract refuses (#13) while anything is pending, and the same owner account signed it. Read again on 2026-12-22: `pending_upgrade` null, `get_owner` `GDASCEEDNNHMJPYPTWXG65NFDSJKSEUIWSEV7EKRIEL67F4XN3HMSSKI` |
 | Testnet owner as a 2-of-3 account | `testnet-owner-rehearsal.md` | done 2026-12-11 |
 | Testnet rehearsal: proposal, early upgrade refused (#15), wrong hash refused (#16), second proposal refused (#13), cancel | `testnet-owner-rehearsal.md`, `governance-proof.md` | done 2026-12-11 |
 | The watchdog's critical page for a proposal (one 15-minute run) | `watchdog-pages.md` (17:50:16 proposal, mailed CRITICAL by the 18:00 run; the lost second page and its fix), `watchdog-critical-page.png` (the mail as it arrived) | done 2026-12-11 |
