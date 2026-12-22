@@ -97,10 +97,13 @@ downloaded and checked.
    Worker", and does not halt.
 9. **Re-pin, only after the install:** set `LUMENDROP_WASM_HASH` to the new hash, delete
    `LUMENDROP_WASM_NEXT`, commit. From that commit `pnpm -C apps/sponsor watchdog-preflight --network <net>`
-   has to say `would halt the sponsor: no`; then deploy. The same pin deployed while the escrow still runs
-   the old code halts the sponsor at the next quarter hour, claims and take-backs included. There is no
+   has to end with `DEPLOY THIS CHECKOUT: yes`; then deploy. The same pin deployed while the escrow still
+   runs the old code halts the sponsor at the next quarter hour, claims and take-backs included, and while
+   it is halted `ops/mainnet-owner.sh` does not install. The preflight says NO to that, NO to the old pin
+   once the new code runs, and NO when it could not read the ledger: then run it again. There is no
    hurry: with the announced hash the watchdog only pages, at most once in six hours, and everything works.
-   Note the install transaction next to the version in `release-pins.txt`.
+   Afterwards `deploy-check` asks the same of the deployed commit. Note the install transaction next to the
+   version in `release-pins.txt`.
 10. **Once 0.4.0 runs on mainnet: the links older than the sweep's list.** The Worker lists a link when it
    relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 are older and still open.
    `next` puts them on the list once the limits are set. By hand: `pnpm -C apps/sponsor return-backfill
@@ -111,9 +114,9 @@ downloaded and checked.
    the second of those sweeps the watchdog may mail once that expired links are overdue: it is right.
 11. **The texts.** The branch `web/returns-live-text` holds the public
    pages, the README and SECURITY.md in the words that are true from then on: a link nobody claims
-   goes back by itself, and every change of the code waits seven days. Set that day's date for `/`,
-   `/roadmap` and `/privacy` in `apps/web/app/sitemap.ts` and for the guides in
-   `apps/web/lib/learn.ts` (`GUIDES_UPDATED`), then merge it. Inside the app nothing has to change:
+   goes back by itself, and every change of the code waits seven days. Fill its tokens: the
+   UTC date and time of the install and of the limits, from `evidence/sow3/mainnet-owner.md`, and the day of
+   the merge. `git grep -nI '@@[A-Z]'` has to print nothing. Then merge it. Inside the app nothing has to change:
    those screens ask the escrow.
 
 **The first mainnet install (0.2.0 to 0.3.0) is the exception:** 0.2.0 installs in one step,
