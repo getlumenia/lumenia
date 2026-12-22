@@ -287,6 +287,7 @@ exists and verifies (section 3). It is found when the repository is named from o
 proposal. The repository's checker read it there at 18:14:07 UTC (`--wasm-hash f09e9f14...`):
 
 - 34,602 bytes, `source_repo github:getlumenia/lumenia`, release pin LumenDrop 0.4.0;
+- the attestation's page: <https://github.com/getlumenia/lumenia/attestations/81184545>;
 - attested by `contract-release.yml` at `refs/tags/lumen-drop-v0.4.0`;
 - commit `2e3a8e8a6f06a06220c3c3407795908bfba9707d`, run 49367060377.
 
