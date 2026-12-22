@@ -13,7 +13,7 @@ finding.
 | Deployment | Money | Who can use it |
 |---|---|---|
 | **Testnet**: `lumenia-sponsor.avakit.workers.dev` + the escrow at `CAMCI5VP...3HP3` (repointed to Circle testnet USDC on 2026-09-06; `CDVZN53V...ST6S` is exit-only) | Free-minted test USDC, no value | Anyone. This is where you should reproduce things. |
-| **Mainnet pilot**: `lumenia-sponsor-mainnet.avakit.workers.dev` + the escrow at `CAC5JYQ2...WGR4` | **Real Circle USDC** | An **owner-approved allowlist only**. Every wallet is admitted by hand; $5 per transfer, up to $25 a day from one sender and $50 a day across the whole pilot, a per-wallet budget of 5 value operations, escrow caps that fail **closed**. As of 2026-08-28: 74 approved wallets, 69 accounts opened, 53 of them funded, 109 real-money transfers. Re-counted from Horizon on 2026-09-06: 76 accounts opened by the sponsor (72 still open, 51 holding real USDC today), 92 USDC-moving operations attributable to the sponsor between 2026-08-24 and 2026-08-30, about **$4.4 moved in total**, of which $2.76 was 69 person-to-person payments with a **median of $0.002** and a maximum of $1.00; 65 of those 69 landed on 2026-08-24 in a scripted coverage run. The counts are real and small: this is a mechanism proven with real money, not volume. |
+| **Mainnet pilot**: `lumenia-sponsor-mainnet.avakit.workers.dev` + the escrow at `CAC5JYQ2...WGR4` | **Real Circle USDC** | An **owner-approved allowlist only**. Every wallet is admitted by hand; $5 per transfer, up to $25 a day from one sender and $50 a day across the whole pilot, a per-wallet budget of 5 value operations, escrow caps that fail **closed**, and since @@MAINNET-LIMITS-DATE@@ limits in the escrow contract itself ($5 a link, $50 in all). As of 2026-08-28: 74 approved wallets, 69 accounts opened, 53 of them funded, 109 real-money transfers. Re-counted from Horizon on 2026-09-06: 76 accounts opened by the sponsor (72 still open, 51 holding real USDC today), 92 USDC-moving operations attributable to the sponsor between 2026-08-24 and 2026-08-30, about **$4.4 moved in total**, of which $2.76 was 69 person-to-person payments with a **median of $0.002** and a maximum of $1.00; 65 of those 69 landed on 2026-08-24 in a scripted coverage run. The counts are real and small: this is a mechanism proven with real money, not volume. |
 | **Open public mainnet** | - | **Not open.** Dropping the allowlist waits only for a written legal opinion; since 2026-10-08 it is one configuration change (`PILOT_MODE`), rehearsed on the deployed testnet Worker on 2026-10-09. Raising the caps materially, and renouncing the escrow's upgrade key, wait for a professional security review; the timelock they also waited for runs on the mainnet escrow since 2026-12-19 ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md); see *Current security posture*). |
 
 ## Reporting a vulnerability
@@ -92,9 +92,8 @@ these levels describe **real dollars**, bounded by the caps above.
   owner who shipped a malicious wasm would be the one way around that, so the mainnet owner has
   been a **2-of-3 multisig** since 2026-09-18, separate from the always-online sponsor key since
   2026-08-08. What that does not mean, stated plainly: one person holds all three keys today. An owner
-  upgrade on mainnet is no longer instant: since 2026-12-19 the mainnet escrow runs LumenDrop 0.3.0, so
-  new code has to be proposed on the ledger and wait seven days in public, and the proposal can be
-  withdrawn ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md)).
+  upgrade on mainnet is not instant: since 2026-12-19 new code has to be proposed on the ledger and
+  wait seven days in public, and the proposal can be withdrawn ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md)).
 - Both sponsor Workers sign with a key held in **AWS KMS**: testnet since 2026-12-20, mainnet since
   2026-12-22. Until then each Worker held its key as an environment secret. The signer is an AWS KMS
   Ed25519 key behind the same interface, and the sponsor account is configured apart from its signer, so each cutover added the KMS
@@ -110,7 +109,7 @@ these levels describe **real dollars**, bounded by the caps above.
   key as a signer for one week, to 2026-12-29, kept by the owner as the way back
   (`ops/RUNBOOK_SPONSOR_KEY.md` section 2). The record also says what went wrong during the mainnet
   cutover: an AWS access key was seen in a screenshot and was replaced and deleted the same hour.
-- Pausing can only stop NEW escrow. Claims and reclaims are never pausable, so escrowed funds
+- Pausing can only stop NEW escrow. Claims, returns and reclaims are never pausable, so escrowed funds
   can always exit.
 - The link secret that authorizes a claim lives only in the URL fragment and is never sent to
   any server.
@@ -120,9 +119,10 @@ these levels describe **real dollars**, bounded by the caps above.
 Row by row, with the evidence, in [`evidence/sow3/README.md`](evidence/sow3/README.md). Which version
 runs where right now is read live on the risk page, <https://getlumenia.com/safety>. The website and both
 sponsor Workers run their part of it since 2026-12-15. The first two points live in the contract itself. The
-notice is on testnet since 2026-12-11 and on mainnet since 2026-12-19. Returns and the contract's limits
-run on testnet since 2026-12-18 and on mainnet since @@MAINNET-0.4.0-DATE@@ (LumenDrop 0.4.0, proposed there on
-2026-12-19 and installed after its seven days in public)
+notice is on testnet since 2026-12-11 and on mainnet since 2026-12-19. Returns run
+on testnet since 2026-12-18 and on mainnet since @@MAINNET-0.4.0-DATE@@ (LumenDrop 0.4.0, proposed there on
+2026-12-19 and installed after its seven days in public). The contract's own limits are in force on
+mainnet since @@MAINNET-LIMITS-DATE@@; on testnet the code can hold them and none is set
 ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md),
 [`evidence/sow3/watchdog-pages.md`](evidence/sow3/watchdog-pages.md)).
 
@@ -133,8 +133,9 @@ run on testnet since 2026-12-18 and on mainnet since @@MAINNET-0.4.0-DATE@@ (Lum
   0.2.0 allowed; the first proposal under it, of 0.4.0, was mailed to the owner as a critical page with
   its install date ([`evidence/sow3/watchdog-pages.md`](evidence/sow3/watchdog-pages.md)).
 - **An expired link goes home with nobody signing, and limits are kept in the contract** (0.4.0,
-  on testnet since 2026-12-18 and on mainnet since @@MAINNET-0.4.0-DATE@@). Raising a limit needs the same seven
-  days; lowering one is instant.
+  on testnet since 2026-12-18 and on mainnet since @@MAINNET-0.4.0-DATE@@). On mainnet the contract refuses a
+  link above $5 and any link that would lift what it holds above $50; on testnet no limit is set. Raising
+  a limit needs the same seven days; lowering one is instant.
 - **More that the watchdog reads:** the escrow's owner account and its signers against a pinned line,
   the issuer's freeze and clawback flags, the escrow's balance against its own events and every link's
   payments against what was paid into it, expired links that did not go home, and the accounts that
@@ -161,7 +162,9 @@ to both Workers that day; each one, with the test that holds it, is in
   actually execute, not from a client-supplied field. On a store outage the caps fail open by
   default; **the mainnet Worker runs `CAPS_FAIL_CLOSED=1`**, so there it creates no escrow at all
   rather than falling back to the per-drop cap alone. Live values: testnet 100 / 1000 USDC,
-  mainnet **5 / 50**.
+  mainnet **5 / 50**. On mainnet the contract has limits of its own since @@MAINNET-LIMITS-DATE@@, 5 USDC for one
+  link and 50 USDC in the whole escrow at any time, so a link above them is refused even when it does not
+  come through the sponsor.
 - **Per-sender day cap** (since 2026-10-08). One sender may use at most 25 USDC of the mainnet
   day's 50 (`MAX_DAY_USDC_PER_SENDER`), reserved and released with the day counter, so one wallet
   or a looping client cannot close the day for everyone.
