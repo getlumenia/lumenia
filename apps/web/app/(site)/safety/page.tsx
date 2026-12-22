@@ -1435,10 +1435,11 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             GitHub, which runs it only a few times a day.
           </li>
           <li>
-            <strong>The fee service pays at most 2 XLM for one transaction.</strong> The network sets the price, and it can jump:
-            on 22 Dec 2026 the practice network asked 12.3 XLM for one new link, and six hours later less than 0.01.
-            While it asks more than that limit, new links and claims through Lumenia are refused; no money moves, and money
-            already in links stays in the escrow.
+            <strong>The fee service pays at most 2 XLM for one new link or one claim,</strong> and 0.5 XLM to send one link
+            home. The network sets the price of storing a link and raises it steeply once all stored data together passes a
+            level it has set: on 22 Dec 2026 the practice network asked 12.3 XLM for one new link, until that level was raised
+            the same evening. While the price is above our limit, new links, claims and returns through Lumenia wait; no money
+            moves, and money already in links stays in the escrow.
           </li>
         </ul>
 

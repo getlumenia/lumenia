@@ -65,7 +65,7 @@ What the older entries below call the owner's and still owed. Each line has its 
   the service's `/health`, which reports both now. The first stood on the page as text. The mainnet service
   reports them from its next deploy on.
 - **`/safety` names the key service, two more limits and one more incident:** AWS KMS holds the fee
-  service's key; the service pays at most 2 XLM for one transaction; a second machine can alert since
+  service's key; the service pays at most 2 XLM for one new link or one claim; a second machine can alert since
   2026-12-20; and the access key above is on the list of incidents.
 - **The upgrade rehearsal starts from what the network has today,** the waiting proposal included, takes
   the file that was proposed (`WASM=`), and goes on through the first limits and a new link within them.
