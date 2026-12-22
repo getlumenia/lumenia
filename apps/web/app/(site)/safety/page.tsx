@@ -1414,7 +1414,8 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             that never hands it out (the &quot;What kind of key signs&quot; line above says which kind signs today). That
             key pays fees and opens accounts; it is never a signer on anyone&apos;s account and cannot move money held
             for a link. Whoever took over the fee service could spend the money it keeps for fees, until its access
-            to the key service is switched off.
+            to the key service is switched off. The key it used before is out of the service since 22 Dec 2026; it stays a
+            second signer of the service&apos;s own account, as our way back, until we remove it (planned for 29 Dec 2026).
           </li>
           <li>
             <strong>Your key lives in the browser your account was opened in.</strong> A backup brings it back on another
