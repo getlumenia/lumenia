@@ -849,7 +849,7 @@ async function main() {
     check("alerting says what is missing", h.alerting?.configured === false && Array.isArray(h.alerting?.missing));
     check("fees carries the day, the spend, the budget and the fraction", typeof h.fees?.day === "string" && typeof h.fees?.maxXlm === "string" && "spentXlm" in h.fees && "used" in h.fees, JSON.stringify(h.fees));
     check("and the gross (every bid accepted today, never lowered by a give-back)", "grossXlm" in h.fees, JSON.stringify(h.fees));
-    check("counters carries the day's escrow and account totals and their ceilings", typeof h.counters?.maxDayUsdc === "string" && typeof h.counters?.maxDayAccounts === "number" && "escrowUsdc" in h.counters && "accounts" in h.counters, JSON.stringify(h.counters));
+    check("counters carries the day's escrow and account totals and their ceilings", typeof h.counters?.maxDropUsdc === "string" && typeof h.counters?.maxDaySenderUsdc === "string" && typeof h.counters?.maxDayUsdc === "string" && typeof h.counters?.maxDayAccounts === "number" && "escrowUsdc" in h.counters && "accounts" in h.counters, JSON.stringify(h.counters));
     const text = JSON.stringify(h);
     check("no secret-shaped value anywhere in the page", !/S[A-Z2-7]{55}/.test(text) && !/Bearer|token|KEY_ID|arn:/i.test(text));
     // The readings are cached per isolate: a store change shows after the window, not per request,
