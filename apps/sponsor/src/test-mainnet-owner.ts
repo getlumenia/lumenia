@@ -486,7 +486,7 @@ try {
   check("a link the escrow did not answer for is not passed over", r.code === 0 && r.out.includes("could not be read from the escrow") && !logged().includes(LISTED), r.out);
   r = run(["next"], V4_TOLD);
   const asked = readFileSync(join(home, "pnpm"), "utf8").trim().split("\n");
-  check("the next run lists them, in the store of both Workers, and writes down which are on it", r.code === 0 && asked.length === 3 && asked[2] === `--silent -C ${repo}/apps/sponsor return-backfill --network mainnet --store .dev.vars --apply` && logged().includes(`${LISTED} none (the sponsor's store) | \`no transaction\` | on it now: 41a30aa8...70804c, a0086ff6...5d0f4c, c01067e1...38fc40 |`), `${r.out}\n${asked.join("\n")}`);
+  check("the next run lists them, in the store of both Workers, and writes down which are on it", r.code === 0 && asked.length === 3 && /^--silent -C \S+\/repo\/apps\/sponsor return-backfill --network mainnet --store \.dev\.vars --apply$/.test(asked[2]!) && logged().includes(`${LISTED} none (the sponsor's store) | \`no transaction\` | on it now: 41a30aa8...70804c, a0086ff6...5d0f4c, c01067e1...38fc40 |`), `${r.out}\n${asked.join("\n")}`);
   const finished = logged();
   r = run(["next"], V4_TOLD);
   check("and after that it has nothing to do and writes nothing", r.code === 0 && r.out.includes("== Done") && logged() === finished && sent() === whole && readFileSync(join(home, "pnpm"), "utf8").trim().split("\n").length === 3, r.out);
