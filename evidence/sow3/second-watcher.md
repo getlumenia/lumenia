@@ -269,11 +269,14 @@ checkpoints three minutes old and closed #96 itself at 04:56:14 UTC:
 Nothing waits now, and the follower's unit exits 0. Issues #95 and #98 are the owner's own planned steps
 (`mainnet-owner.md`, `governance-proof.md`) and were closed by hand with that note.
 
-**The mainnet canary runs.** Its two accounts were opened at 02:41 UTC and hold 0.3547089 USDC between them (`24ae46c4...`, 02:48:47 UTC). The
-owner started the first run on the host at 02:50:47 UTC: A to B, deposit `23522a8c...` in ledger 66088736,
-claim `f9bbd78b...` in ledger 66088737, 11 seconds from funding to claim, and 0.01 USDC on B after it. The
-timer's first own run followed at 07:39:33 UTC and sent the same cent back, B to A (deposit `b93937a2...`,
-claim `4c629200...`). The timer runs at 05:40 and 17:40 UTC plus up to two hours. Seven consecutive days of
+**The mainnet canary runs.** Its two accounts were opened at 02:41 UTC and hold 0.3547089 USDC between them
+(`24ae46c4d381a5cf4aa33e489ea31e1fd0d53c98b03ec27fcfc9d1f6962a4159`, 02:48:47 UTC). The
+owner started the first run on the host at 02:50:47 UTC: A to B, deposit
+`23522a8c6dd2773ab3e72b8a63b6f28364b38ba0ab0a426ebfd31f78365f366a` in ledger 66088736, claim
+`f9bbd78bd3c20b9c22f6a1edc7688a42bf812dc3af8fe035cd0a837eeff16438` in ledger 66088737, 11 seconds from
+funding to claim, and 0.01 USDC on B after it. The timer's first own run followed at 07:39:33 UTC and sent the
+same cent back, B to A (deposit `b93937a2f7703818d6558fca0ba650dedfed71cca4b3d9c839815d4466169d16`, claim
+`4c629200b10857547561f47aec50a1a51648baf8a2b9bb78f199e5caf5cbf1b3`). The timer runs at 05:40 and 17:40 UTC plus up to two hours. Seven consecutive days of
 its log become `canary-mainnet.md` on 2026-12-27.
 
 ## 9. Two more pages (2026-12-21 and 2026-12-22)
@@ -293,9 +296,17 @@ days are over, because the canary runs from the same checkout.
 
 **The testnet canary, issue #107, opened 2026-12-22 17:03:36 UTC, five seconds after the run failed.** The
 sponsor refused the deposit: "inner fee 122954801 exceeds cap 20000000". Testnet asked 12.3 XLM for one
-deposit at that moment, and the sponsor pays at most 2 XLM for one. No money moved. At 23:19 UTC the
-same call was priced at 0.005 XLM on testnet and 0.06 XLM on mainnet. The issue closes itself with the next
-run that passes.
+deposit at that moment, about 400 times what the canary had paid that morning (0.0294 XLM at 04:07 UTC), and
+the sponsor pays at most 2 XLM for one. No money moved.
+
+The cause was the network's price for storing a record. It rises steeply once all stored data together passes a
+target the network sets. Testnet's had passed its 7 GB that day (7,183,980,126 bytes at 17:03 UTC), and its
+operators raised the target twice the same evening, to 9 GB in ledger 6,388,230 (18:40:07 UTC) and to 11 GB in
+ledger 6,391,398 (23:04:07 UTC). At 23:19 UTC the same call was priced at 0.005 XLM on testnet and 0.06 XLM on
+mainnet, whose stored data was at 56 % of its own target and had not moved for a week. Anybody can read both
+numbers: `stellar network settings --network <net> --internal`, `soroban_state_target_size_bytes` and
+`live_soroban_state_size_window`. The nightly run of 12:49 UTC that day failed for the same reason. The issue
+closes itself with the next run that passes.
 
 The heartbeat went on beside it: 95 runs on 2026-12-19, 96 on 2026-12-20, 96 on 2026-12-21 and 93 on
 2026-12-22 to 23:17 UTC, each reading both Workers.
