@@ -56,7 +56,8 @@ owner, the pause flag and the 1.50 USDC were unchanged, and nothing was pending 
 first limits, 5 USDC for one link and 50 USDC in the escrow, in force at once: a link of 50,000,001
 units was refused by the contract (#17). The three links of 2026-07-26 went home with nobody's
 signature, and a new link of 2.700383 USDC went in under the limits, stayed its seven days and came
-home the same way.
+home the same way. The same rehearsal passed again at 23:10:25 UTC, ledger 66,137,924; what it printed
+is saved in [`security/tool-outputs/32-rehearsal-mainnet-2026-12-22.txt`](../../../security/tool-outputs/32-rehearsal-mainnet-2026-12-22.txt).
 
 The three runs before it began with the one-step install of 0.3.0 over 0.2.0. Both networks have made
 that step, so it is gone from the script and the test.
