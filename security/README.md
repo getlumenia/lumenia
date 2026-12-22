@@ -34,8 +34,8 @@ In scope:
     (`src/lib/soroban-relay.ts`, `src/lib/cctp-outbound.ts`);
   - caps and budgets;
   - the kill switch;
-  - the signer: an AWS KMS key on the testnet Worker since 2026-12-20, an environment hot key on
-    the mainnet Worker;
+  - the signer: an AWS KMS key on both Workers (testnet since 2026-12-20, mainnet since 2026-12-22;
+    an environment hot key until then);
   - the watchdog and the state-expiry keeper.
 - **The web client and the extension,** where they hold keys and sign. The threat model's
   data-flow diagram draws these boundaries.
@@ -125,15 +125,15 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
 which file.
 
-### What runs where (2026-12-20)
+### What runs where (2026-12-22)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.4.0, installed 2026-12-18 22:42:45 UTC by two of three keys after its seven-day notice. Nothing proposed. | **0.3.0**, the released file, installed 2026-12-19 23:49:15 UTC by two of three keys in one step over 0.2.0: a seven-day notice on every change of code, 7-day links, no limits, no self-returns. 0.4.0 (`f09e9f14...`) proposed 23:52:30 UTC, installable from 2026-12-26 23:52:30 UTC |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `a1cc253a` (tag `bad969d`, pinned to 0.4.0), deployed 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), and `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC | version `b3972e2c` (tag `e38d22c`, pinned to 0.3.0, 0.4.0 announced; transfers to Base open for the project's payer account alone, at most 1 USDC each), deployed 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`, the same pins, no route to Base) from 2026-12-19 23:55:15 UTC, and `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC |
-| Sponsor signer | AWS KMS key since 2026-12-20 00:49:22 UTC; the environment key stays among the Worker's secrets until the cutover's finish step, and a signer of the account after it, offline, as the rollback | environment hot key |
+| Sponsor Worker | version `7bf1381c` (tag `4ed98ec`, pinned to 0.4.0), deployed 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before it `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC, the first tagged version on KMS; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), and `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC | version `fdd817c9` (tag `a93f6f7`, pinned to 0.3.0, 0.4.0 announced, no route to Base), deployed 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`, the same pins, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`, the same pins, no route to Base) from 2026-12-19 23:55:15 UTC, and `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC |
+| Sponsor signer | AWS KMS key since 2026-12-20 00:49:22 UTC. The old environment key left the Worker on 2026-12-22 at 20:47:23 UTC; it stays a signer of the account for a week as the way back, with the owner (still in the laptop's local settings file) | AWS KMS key since 2026-12-22 21:02:52 UTC; the first fee bump it signed landed at 21:24:12. The old environment key left the Worker at 21:25:24 UTC; it stays a signer of the account for a week as the way back, with the owner |
 
 **The mainnet escrow lags this package.** It runs the released 0.3.0 since 2026-12-19: a change of its code
 waits seven days in public, but the contract holds no limits, and a link nobody claims waits until its
@@ -143,12 +143,15 @@ THREAT_MODEL.md and MONITORING_PLAN.md say, row by row, where mainnet differs.
 
 **The mainnet Worker does not lag any more.** It ran `46afaf4` from 2026-12-15, 19:42:07 UTC, and
 `329e6cb` from 2026-12-19, 23:55:15 UTC (`main`'s code pinned to the 0.3.0 installed minutes before, with
-0.4.0 announced). It runs `e38d22c` since 2026-12-20, 19:18:27 UTC (version `b3972e2c`): the same Worker
+0.4.0 announced). It ran `e38d22c` from 2026-12-20, 19:18:27 UTC (version `b3972e2c`): the same Worker
 code and pins, with transfers to Base opened for the project's payer account alone, at most 1 USDC each,
-for the owner's $1.00 proof (`evidence/sow3/deploy-check.md`; `apps/sponsor/wrangler.toml` at `e38d22c`).
-The Worker's own mint on Base stays off there: it has no minter key. The testnet Worker runs `bad969d`
-since 2026-12-20 and signs with AWS KMS; the mainnet Worker still signs with an environment key, and its
-cutover is planned from 2026-12-22 (`evidence/sow3/kms-cutover-testnet.md`). Until 2026-12-15 mainnet's ran
+for the owner's $1.00 proof, which ran on 2026-12-21 (`evidence/sow3/cctp-mainnet-proof.md`;
+`apps/sponsor/wrangler.toml` at `e38d22c`). It runs `a93f6f7` since 2026-12-22, 21:25:55 UTC (version
+`fdd817c9`): `main`'s code with the same pins and that route closed again (`evidence/sow3/deploy-check.md`).
+The Worker's own mint on Base stays off there: it has no minter key. Both Workers sign with AWS KMS,
+testnet since 2026-12-20 and mainnet since 2026-12-22, and neither holds the old key any more
+(`evidence/sow3/kms-cutover-testnet.md`, `evidence/sow3/kms-cutover-mainnet.md`); the testnet Worker runs
+`4ed98ec` since 2026-12-22 (version `7bf1381c`). Until 2026-12-15 mainnet's ran
 the 2026-10-10 build, without
 the 2026-11-10 fixes or any later one (REMEDIATION_LOG.md, PK-10). Until that evening older versions also
 went on answering, each at an address of its own; that is switched off on both networks (PK-79).
@@ -242,7 +245,7 @@ All commands run in `contracts/lumen-drop`:
   a filled-in plan internal, and so it is: MONITORING_PLAN.md is not in the repository or the tag, and
   goes to the chapter lead and to reviewers on request.
 - **Open findings are open.** REMEDIATION_LOG.md has 223 rows: 3 are open, 13 partly fixed, and 11 wait
-  for a step of the owner's. Each of those rows says what is left and why. 27 more are closed on testnet
+  for a step of the owner's. Each of those rows says what is left and why. 26 more are closed on testnet
   only.
 
 ## Reporting a vulnerability
