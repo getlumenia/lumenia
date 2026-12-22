@@ -82,7 +82,7 @@ export default function Privacy() {
             and keep.
           </p>
           <p>
-            Last updated: <time dateTime="2026-12-15">15 December 2026</time>.
+            Last updated: <time dateTime="@@MERGE-DAY@@">@@MERGE-DAY-LONG@@</time>.
           </p>
 
           <h2 id="link">What a link carries</h2>
@@ -539,8 +539,9 @@ export default function Privacy() {
             erases the key record, your links and your settings from this browser, or uninstall the
             extension. If the account was made in the extension and never backed up, it tells you first
             that forgetting it deletes the account and any money in it for good. If links you made are
-            still open, it tells you that too: the extension holds the only list of them and the only
-            way to take them back. Forgetting never moves your money: it waits on the public ledger, and
+            still open, it tells you that too: the extension holds the only list of them. What nobody
+            claims in 7 days goes back by itself to the account that sent it, so keep a backup of that account.
+            Forgetting never moves your money: it waits on the public ledger, and
             if the account is backed up, your backup on Lumenia&apos;s server can bring it back, on
             getlumenia.com or in the extension.
           </p>
