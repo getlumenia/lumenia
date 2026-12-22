@@ -20,14 +20,12 @@ the repository. Times are UTC; ledger close times are read from Horizon testnet.
 Read on the ledger after the cutover: the sponsor account has two signers, the master key and
 `GB5I7PPV...JVOXI`, each of weight 1, with thresholds 1/1/1.
 
-## Not done yet
+## Done since
 
-- **The hot key still works.** `ops/kms/cutover.sh testnet --finish` removes `SPONSOR_SECRET` from the Worker once
-  KMS has signed for long enough. The master key stays a signer of the account, kept offline by the owner.
-- **The 48-hour signing latency table** (`kms-latency.md`, written by `sign-latency --kind kms`) is due from
-  2026-12-22 00:50 UTC.
-- **Mainnet** follows the same steps after the 48 hours. Every `secret put` on mainnet must be followed by a
-  deploy from a commit with `--tag`: `ops/mainnet-owner.sh` refuses the 0.4.0 install on an untagged version.
+- **The hot key has left the Worker** (2026-12-22, the finish step at the end of this file). The master key
+  stays a signer of the account, kept offline by the owner, as the way back for one week.
+- **The 48-hour signing latency table** is in [kms-latency.md](kms-latency.md) (read 2026-12-22 01:07 UTC).
+- **Mainnet** followed on 2026-12-22: [kms-cutover-mainnet.md](kms-cutover-mainnet.md).
 
 ## The live outage drill (2026-12-20)
 
@@ -58,3 +56,22 @@ What it shows:
 - **Nothing else was disturbed.** The watchdog's next full run (02:15:21) and the return sweep's (02:18:29)
   came after the key was back. Neither halted nor paged: the last mail to the owner is still the one of
   00:45, the cutover's expected halt.
+
+## The finish step: the old key leaves the Worker (2026-12-22)
+
+After 48 hours on KMS (351 signatures, [kms-latency.md](kms-latency.md)), `bash ops/kms/cutover.sh testnet --finish`
+removed the environment key from the testnet Worker (UTC):
+
+| Time | Step | Result |
+|---|---|---|
+| 20:47:18 | `/health` before | `signer.kind: kms`, so the script went on |
+| 20:47:23 | `wrangler secret delete SPONSOR_SECRET` | done; `wrangler secret list` names 12 secrets and no `SPONSOR_SECRET` |
+| 20:47:29 | `/health` after (the untagged version the delete deployed, `fdb2194b`) | ok, `kms`, available, account `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL` from `SPONSOR_ACCOUNT_ID`, not halted |
+| 20:47:53 | tagged deploy from `main` (`4ed98ec`), version `7bf1381c` | `/health` ok, `kms`; its check is in [deploy-check.md](deploy-check.md) |
+| 20:49:22 | one real claim in a browser on getlumenia.com (`e2e/claim.spec.ts`) | transaction `000add5217c9c38a38b397c79103035ccc5b4c6f59a749dcc78202659a528afa`, ledger 6,389,781, success; its fee bump is paid by the sponsor account and carries one signature, which verifies with the KMS key `GB5I7PPVKV5AXFNPJCOH4P2WWG3UGJJBEEHMLCCH2KOPTQX7NXDJVOXI` |
+
+The Worker now holds no key that can sign for the sponsor account: every signature is a call to AWS KMS.
+The old key is still a signer of the account at weight 1 (thresholds 1/1/1), offline, as the way back for one
+week, to 2026-12-29 (`ops/RUNBOOK_SPONSOR_KEY.md`, section 2, step 8). Lowering its weight after that is a
+separate decision and is not part of the cutover.
+
