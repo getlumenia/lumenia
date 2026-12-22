@@ -275,3 +275,27 @@ claim `f9bbd78b...` in ledger 66088737, 11 seconds from funding to claim, and 0.
 timer's first own run followed at 07:39:33 UTC and sent the same cent back, B to A (deposit `b93937a2...`,
 claim `4c629200...`). The timer runs at 05:40 and 17:40 UTC plus up to two hours. Seven consecutive days of
 its log become `canary-mainnet.md` on 2026-12-27.
+
+## 9. Two more pages (2026-12-21 and 2026-12-22)
+
+**The liveness check, issue #104, opened 2026-12-21 19:11:14 UTC and closed by itself at 19:26:14.** "last
+ledger 66117548 was processed 18 minutes ago (limit 15)", on mainnet. In four runs in a row the endpoint's
+answers ended one ledger before the newest one, and the follower counts a run only when it has seen the
+newest ledger too. From the host's journal:
+
+```
+[oz-follow] mainnet: looked through ledger 66117607 of 66117608, 0 judged, 0 waiting; LumenDrop governance (mainnet) was looked through up to ledger 66117607: the newest ledger is 66117608
+```
+
+The fifth run saw its newest ledger and the page closed. No ledger was skipped: every run begins where the
+last one ended. It was a false alarm, and the rule that caused it stays as it is until the canary's seven
+days are over, because the canary runs from the same checkout.
+
+**The testnet canary, issue #107, opened 2026-12-22 17:03:36 UTC, five seconds after the run failed.** The
+sponsor refused the deposit: "inner fee 122954801 exceeds cap 20000000". Testnet asked 12.3 XLM for one
+deposit at that moment, and the sponsor pays at most 2 XLM for one. No money moved. At 23:19 UTC the
+same call was priced at 0.005 XLM on testnet and 0.06 XLM on mainnet. The issue closes itself with the next
+run that passes.
+
+The heartbeat went on beside it: 95 runs on 2026-12-19, 96 on 2026-12-20, 96 on 2026-12-21 and 93 on
+2026-12-22 to 23:17 UTC, each reading both Workers.

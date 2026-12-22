@@ -319,12 +319,11 @@ each rotation's `SetOptions`, and the drain in step 3.
 - **Going back to an earlier version of a Worker:** `npx wrangler rollback <version id>` for testnet,
   with `--env mainnet` for mainnet, and always with the id. Without one the command takes the version
   before the latest, which may not be the one that is meant: every `wrangler secret put` makes a version
-  too. From the mainnet Worker of 2026-12-15 (`550fe84f`) the way back is
-  `npx wrangler rollback dd9408b4-685c-43fe-b3bf-0bae3ad064a3 --env mainnet`, and only until LumenDrop
-  0.3.0 is installed on mainnet. After that install never go back to it: it pins the code of 0.2.0 alone
-  and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the sponsor at its next run
-  (`RUNBOOK_GOVERNANCE.md`, section 3). Until then, going back also brings back every fault fixed since
-  2026-10-10, so deploy forward again as soon as the reason is gone.
+  too. From the mainnet Worker that is pinned to 0.4.0 the way back is
+  `npx wrangler rollback fdd817c9-1725-4f2f-b100-d14ec5035119 --env mainnet` (2026-12-22): it expects 0.3.0
+  and has 0.4.0 announced, so its watchdog pages a re-pin and does not halt. Never go back to `dd9408b4`,
+  the 2026-10-10 build: it pins the code of 0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its
+  watchdog would halt the sponsor at its next run (`RUNBOOK_GOVERNANCE.md`, section 3).
 - **A replaced version has no address of its own** (`preview_urls = false` in
   `apps/sponsor/wrangler.toml`, live on both networks since 2026-12-15). Until then every version ever
   uploaded answered at one, with its old secrets and today's store, so a deploy that repaired something

@@ -30,11 +30,11 @@ crons` in `apps/sponsor/wrangler.toml`). It runs on infrastructure we already op
 
 The wasm-hash check exists because **LumenDrop 0.2.0's `upgrade` emits no event**: OpenZeppelin's
 implementation just calls `update_current_contract_wasm`, so watching events alone would miss the
-single most serious action anyone can take against the contract. Mainnet still runs 0.2.0. From
-0.3.0 on (testnet since 2026-12-11) an install goes through the seven-day timelock and emits
-`upgraded`, and the hash check confirms it. The expected hash is pinned in `LUMENDROP_WASM_HASH`; a
-mismatch HALTS the sponsor (below), except when the running wasm is the one `LUMENDROP_WASM_NEXT`
-announced: that planned install pages once ("re-pin the Worker") and never halts.
+single most serious action anyone can take against the contract. Mainnet ran it until 2026-12-19. From
+0.3.0 on (testnet since 2026-12-11, mainnet since 2026-12-19) an install goes through the seven-day
+timelock and emits `upgraded`, and the hash check confirms it. The expected hash is pinned in
+`LUMENDROP_WASM_HASH`; a mismatch HALTS the sponsor (below), except when the running wasm is the one
+`LUMENDROP_WASM_NEXT` announced: that planned install pages once ("re-pin the Worker") and never halts.
 
 Alerts go to `wrangler tail` (always) and by email when `RESEND_API_KEY` + `ALERT_NOTIFY_TO` are
 set. Cursors live in the same Upstash store as the rate limiter. With a cursor the
@@ -70,9 +70,11 @@ design. Runbook: `ops/RUNBOOK_SPONSOR_KEY.md` section 4.
 **What has run live, and what has not.** On testnet on 2026-07-25 a live `pause` produced the
 governance page naming the transaction hash (a page only: governance events never halt), and a
 deliberately wrong pinned hash produced the wasm-changed page. The forbidden-operation tripwire and
-the auto-halt itself have not run live yet: the KMS cutover's own `SetOptions` is the planned first
-proof (runbook section 2, step 3). Offline, every tripwire and the halt are held by
-`test:watchdog-offline`. Verify yours with:
+the auto-halt behind it ran live twice, both times on the KMS cutover's own `SetOptions`, as planned
+(runbook section 2, step 3): testnet on 2026-12-20 at 00:45:21 UTC and mainnet on 2026-12-22 at
+21:00:16 UTC ([testnet](../../evidence/sow3/kms-cutover-testnet.md),
+[mainnet](../../evidence/sow3/kms-cutover-mainnet.md)). A halt on a changed wasm hash has not run live.
+Offline, every tripwire and the halt are held by `test:watchdog-offline`. Verify yours with:
 
 ```bash
 SPONSOR_SECRET=S... pnpm --filter @lumenia/sponsor test:watchdog        # runs every check, prints findings
@@ -141,7 +143,7 @@ network (see "Sponsor outflow" below).
 
 | | Testnet | Mainnet |
 |---|---|---|
-| Escrow (LumenDrop) | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` (0.3.0) | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` (0.2.0) |
+| Escrow (LumenDrop) | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` (0.4.0) | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` (0.3.0) |
 | Superseded escrow with governance | `CDVZN53VEPNE4IFGOUBHOFDYF4N5XJXI5L7LWSN72HPB6ITJCHY4ST6S` (archived; watched in case it is restored) | none |
 | Sponsor account | `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL` | `GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2` |
 | Native XLM asset contract | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` | `CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA` |
@@ -170,18 +172,19 @@ resulting signatures, with positional names `0`, `1`, ... for expressions:
 | `paused`, `unpaused` | `paused(Map<String,Void>)`, `unpaused(Map<String,Void>)` | testnet 2026-12-11, ledgers 6197549/6197550 and 6198294/6198296 |
 | `upgrade_proposed` | `upgrade_proposed(Bytes32,Map<String,U64>)` | testnet ledgers 6197553 and 6197780 |
 | `upgrade_cancelled` | `upgrade_cancelled(Bytes32,Map<String,Void>)` | testnet ledger 6197778 |
-| `upgraded` | `upgraded(Bytes32,Map<String,Void>)` | not yet (same shape as `upgrade_cancelled`) |
+| `upgraded` | `upgraded(Bytes32,Map<String,Void>)` | testnet ledger 6322022 (2026-12-18) |
 | `ownership_transfer` | `ownership_transfer(Map<String,U32,Address>)` | not yet |
 | `ownership_transfer_completed`, `ownership_renounced` | `...(Map<String,Address>)` | not yet |
-| `limits_lowered`, `limits_cancelled`, `limits_applied` | `...(Map<String,I128>)` | not yet (LumenDrop 0.4.0) |
+| `limits_lowered`, `limits_cancelled`, `limits_applied` | `...(Map<String,I128>)` | the first: testnet ledger 6391386 (2026-12-22, a throwaway escrow on 0.4.0); the others not yet |
 | `limits_proposed` | `limits_proposed(Map<String,U64,I128>)` | not yet (LumenDrop 0.4.0) |
 
 "Seen on chain" means the signature was rebuilt from the real event's XDR with the same algorithm
 (name from the first topic, kinds from `StellarValue::get_type` in v1.7.0's
 `src/services/filter/filters/stellar/helpers.rs`). The others follow from the contract's event
 structs (`contracts/lumen-drop/src/lib.rs`, the OpenZeppelin `ownable`/`pausable` crates) by the
-same rules. All 12 are listed on both networks: mainnet's 0.2.0 emits only the first five, and the
-other seven start to match on their own once 0.3.0 is installed there. The deposit and claim events
+same rules. All 12 are listed on both networks. Mainnet emitted only the first five until 2026-12-19,
+when it ran 0.2.0; the three upgrade events match there since 0.3.0, and the four limits events do once
+0.4.0 is installed. The deposit and claim events
 (`deposit(Bytes32,Map<String,I128,U64,Address>)`, `claim(Bytes32,Map<String,I128,Address>)`) stay
 quiet.
 

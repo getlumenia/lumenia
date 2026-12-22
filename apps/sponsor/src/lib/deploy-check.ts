@@ -19,6 +19,8 @@
  *     uploaded answers at `<version>-<worker>...` with the secrets it came with, the one just replaced
  *     included (PK-79); asking for the new one's shows whether they are off.
  * The $0.10 claim is the owner's step (real money) and is printed as the next step, not faked.
+ *
+ * `deployVerdict` is the question before it: may this checkout be deployed at all?
  */
 
 export type DeployNetwork = "testnet" | "mainnet";
@@ -26,7 +28,7 @@ export type DeployNetwork = "testnet" | "mainnet";
 export interface HealthSnapshot {
   ok?: boolean;
   network?: string;
-  version?: { id?: string | null; timestamp?: string | null } | null;
+  version?: { id?: string | null; tag?: string | null; timestamp?: string | null } | null;
   account?: string;
   contract?: string;
   pilotMode?: boolean;
@@ -47,6 +49,52 @@ export interface DeployExpectations {
   signerKind?: "env" | "kms";
   /** What asking the version at an address of its own came back with; left out, nothing is said about it. */
   versionUrlStatus?: number | null;
+  /** The code the escrow runs, against what the deployed commit expects; left out, nothing is said about it. */
+  code?: CodePin & { commit: string | null };
+}
+
+/** The code tripwire's two settings in one commit's wrangler.toml, and what the escrow runs (null: not read). */
+export interface CodePin {
+  /** LUMENDROP_WASM_HASH: any other code halts the sponsor. */
+  expected?: string;
+  /** LUMENDROP_WASM_NEXT: the one other code that only pages, asking for a new pin. */
+  announced?: string;
+  running: string | null;
+}
+
+/** What a preflight run of the watchdog found (cli/watchdog-preflight.ts). */
+export interface PreflightRun extends CodePin {
+  /** The checks that completed, by the watchdog's own names. */
+  checked: readonly string[];
+  /** The alerts a halt answers to (`isAutoHaltTripwire`), by title. */
+  halts: readonly string[];
+  /** A first read saw other code and the second did not confirm it (`WASM_UNCONFIRMED_TITLE`). */
+  unconfirmed: boolean;
+}
+
+/** The two checks whose findings halt: "no halt" is only an answer when both were made. */
+const HALTING_CHECKS = ["sponsor-account", "escrow-wasm"] as const;
+const code12 = (hash?: string | null) => (hash ? `${hash.slice(0, 12)}...` : "nothing");
+const sameCode = (a?: string | null, b?: string | null) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Before a deploy: would the watchdog of this checkout halt the sponsor, and may it be deployed (pure)?
+ * A watchdog that could not read the ledger finds nothing, and nothing found is not "no": the halt is then
+ * unknown and the answer is to run again. A checkout that expects the code of yesterday and announces the
+ * code of today halts nothing and is still not the one to deploy: it leaves the re-pin undone.
+ */
+export function deployVerdict(r: PreflightRun): { halt: "yes" | "no" | "unknown"; deploy: boolean; why: string } {
+  if (r.halts.length > 0) return { halt: "yes", deploy: false, why: r.halts.join("; ") };
+  const missing = HALTING_CHECKS.filter((c) => !r.checked.includes(c));
+  if (missing.length > 0) return { halt: "unknown", deploy: false, why: `not looked at: ${missing.join(", ")}. Run this again` };
+  if (r.unconfirmed || !r.running) return { halt: "unknown", deploy: false, why: "the code the escrow runs could not be read twice alike. Run this again" };
+  if (sameCode(r.running, r.expected)) {
+    return { halt: "no", deploy: true, why: `it expects ${code12(r.expected)}, which the escrow runs${r.announced ? `, and announces ${code12(r.announced)}` : ""}` };
+  }
+  if (sameCode(r.running, r.announced)) {
+    return { halt: "no", deploy: false, why: `the escrow runs ${code12(r.running)} already and this checkout still expects ${code12(r.expected)}: deploy the commit that expects the new code` };
+  }
+  return { halt: "unknown", deploy: false, why: `the escrow runs ${code12(r.running)} and this checkout expects ${code12(r.expected)}. Run this again` };
 }
 
 /** The address one version would have of its own, beside the Worker's. */
@@ -91,6 +139,14 @@ export function checkHealth(h: HealthSnapshot | null, e: DeployExpectations): Ch
   if (e.signerKind) add(`the signer is ${e.signerKind}`, h.signer?.kind === e.signerKind, `kind=${String(h.signer?.kind)}`);
   if (e.account) add("the expected sponsor account", h.account === e.account, `account=${String(h.account)}`);
   if (e.contract) add("the expected escrow", h.contract === e.contract, `contract=${String(h.contract)}`);
+  if (e.code) {
+    const { commit, expected, running } = e.code;
+    add(
+      "expects the code the escrow runs",
+      sameCode(expected, running),
+      commit === null ? "the version names no commit this checkout knows (deploy with --tag)" : `commit ${commit} expects ${code12(expected)}, the escrow runs ${running ? code12(running) : "code that could not be read"}`,
+    );
+  }
   if (e.network === "mainnet") add("mainnet is in pilot mode", h.pilotMode === true, `pilotMode=${String(h.pilotMode)}`);
   add(
     "alerting is configured",
@@ -138,7 +194,8 @@ export interface WaitDeps {
 /**
  * Read /health until every check passes, a non-waitable check fails, or `timeoutMs` runs out
  * (default 35 minutes: both schedules run every 15, and Cloudflare takes up to 15 more to set a new
- * one). Returns the last reading's lines.
+ * one). An answer that was lost on the way says nothing about the deploy, so it is asked for again;
+ * the fifth in a row is the finding. Returns the last reading's lines.
  */
 export async function waitForDeploy(
   deps: WaitDeps,
@@ -148,8 +205,15 @@ export async function waitForDeploy(
   const timeoutMs = opts.timeoutMs ?? 35 * 60_000;
   const pollMs = opts.pollMs ?? 30_000;
   const start = deps.now();
+  let lost = 0;
   for (;;) {
-    const lines = checkHealth(await deps.read(), e);
+    const h = await deps.read();
+    lost = h ? 0 : lost + 1;
+    if (!h && lost < 5 && deps.now() - start < timeoutMs) {
+      await deps.sleep(pollMs);
+      continue;
+    }
+    const lines = checkHealth(h, e);
     const waited = deps.now() - start;
     if (allPassed(lines)) return { lines, waitedMs: waited, passed: true };
     if (!onlyWaiting(lines) || waited >= timeoutMs) return { lines, waitedMs: waited, passed: false };

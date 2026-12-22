@@ -9,8 +9,9 @@ a link and up to $25 a day from one sender ($50 a day across the pilot), escrow 
 
 > **Instawards follow-on, SOW 2 (2026-09-17 to 2026-10-16): see section 6** for the honest line on the
 > browser extension (D1), private links and the commitment spike (D2) and the open-mainnet hardening
-> (D3), and [EVIDENCE.md](EVIDENCE.md) for the evidence metric by metric. None of its three success
-> metrics is met yet: two need the owner's real-money runs, and the third needs the KMS cutover.
+> (D3), and [EVIDENCE.md](EVIDENCE.md) for the evidence metric by metric. Of its three success
+> metrics two still need the owner's real-money runs; the third, the KMS signer, was met on 2026-12-22, after
+> the sprint.
 
 > **Instawards sprint (25.06 -> ~24.07): see section 10** - the live sponsor service, the
 > end-to-end browser claim (binary metric MET on-chain) and the hardened anti-drain
@@ -157,7 +158,7 @@ Proves the Stellar-specific half of the CCTP bridge leg (off-ramp Path 3) on liv
 |---|---|
 | Sponsored 0-XLM onboarding + fee-bumped claim economics | PROVEN (Spike #1, testnet) |
 | Anti-drain validator rejects reserve/principal drain vectors | PROVEN (**82/82** unit on the merged tree of 2026-10-09, 71/71 at `24d0f4e`, 60/60 at the SOW 1 close-out, + **6/6** integration tests; gates the live `/feebump` - section 10) |
-| Sponsor key behind external raw-Ed25519 signer (KMS path) | PROVEN mechanically (Spike #1b); the AWS-KMS signer is **wired** - `lib/kms-signer.ts` implements the same `SponsorSigner` interface and `getServiceAsync()` selects it whenever `KMS_KEY_ID` is set, with **153/153 offline tests** on the merged tree of 2026-10-09 (142/142 at `24d0f4e`; byte-parity with the SDK's own signing - section 11; since SOW 2's D3 the sponsor account is configured apart from its signer, so the cutover is one SetOptions on the existing account). Live AWS provisioning has **not** happened, so **both** deployed Workers (testnet and the mainnet pilot) still sign with an env hot-key; the cutover is the last open part of SOW 2's metric 3 |
+| Sponsor key behind external raw-Ed25519 signer (KMS path) | PROVEN mechanically (Spike #1b); the AWS-KMS signer is **wired** - `lib/kms-signer.ts` implements the same `SponsorSigner` interface and `getServiceAsync()` selects it whenever `KMS_KEY_ID` is set, with **153/153 offline tests** on the merged tree of 2026-10-09 (142/142 at `24d0f4e`; byte-parity with the SDK's own signing - section 11; since SOW 2's D3 the sponsor account is configured apart from its signer, so the cutover is one SetOptions on the existing account). Live on both deployed Workers since December 2026: testnet from 2026-12-20, the mainnet pilot from 2026-12-22 (evidence/sow3/kms-cutover-testnet.md, evidence/sow3/kms-cutover-mainnet.md) |
 | web->sponsor XDR wire-parity + fee-bump of re-parsed tx | PROVEN (Spike #1c + live browser claim - section 10) |
 | **Live sponsor service + end-to-end walletless browser claim** | **PROVEN on-chain** (section 10: tx `b9ef1844...` - 20 USDC landed, 0 XLM held, sponsor paid the fee) |
 | Fee-abuse / rate-limit economic defense | PROVEN live - durable cross-instance 429 on the deployed service (Upstash store; section 10) + integration test |
@@ -198,7 +199,7 @@ Six deep research briefs were produced to de-risk the review-flagged unknowns. H
 ## 8. NOT DONE YET (for the next agent)
 
 - DONE: ~~`apps/web` skeleton~~ -> **built, deployed and wired** (value-first claim page -> live sponsor; section 10). Recovery/passkeys, off-ramp adapters and the Serwist SW remain stubs (SOW out-of-scope).
-- DONE: ~~`apps/sponsor` HTTP service~~ -> **live as a Cloudflare Worker** (deployed twice: testnet + the mainnet pilot) with the anti-drain gate, fee cap, canary caps and per-IP/per-account rate limit (section 10). Still open from the old sub-list: **provisioning** the KMS key (the signer is wired behind `KMS_KEY_ID`, 153/153 offline on the merged tree of 2026-10-09, but both deployments still run the env hot-key - section 11; the cutover is the owner's step under SOW 2), and putting a **timelock** in front of the mainnet contract owner, which has been a **2-of-3 multisig** since 2026-09-18 (all three keys held by one person today).
+- DONE: ~~`apps/sponsor` HTTP service~~ -> **live as a Cloudflare Worker** (deployed twice: testnet + the mainnet pilot) with the anti-drain gate, fee cap, canary caps and per-IP/per-account rate limit (section 10). The last two of the old sub-list were done in December 2026: both deployments sign with an AWS KMS key (testnet since 2026-12-20, mainnet since 2026-12-22), and every upgrade of the mainnet contract waits seven days in public since 2026-12-19. Its owner has been a **2-of-3 multisig** since 2026-09-18 (all three keys held by one person today).
 - NOT DONE: **Spike #2** (WebAuthn PRF round-trip on a real device) - requires hardware.
 - NOT DONE: **Spike #3** (WhatsApp webview claim + escape-to-browser + Argon2id fallback) - requires hardware.
 - PARTLY: **CASP / off-ramp** - the founder walked one exit to a Turkish bank by hand on 2026-08-28 (section 6), so the route is no longer theoretical. What is **not** done: any in-product path, a second run, a run by someone who is not the founder, and the MASAK first-withdrawal hold measured on a real recipient.

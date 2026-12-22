@@ -1223,6 +1223,13 @@ interface Incident {
 /** Real, dated, each with its public write-up in the repository. Newest first. */
 const INCIDENTS: Incident[] = [
   {
+    date: "22 Dec 2026",
+    title: "The secret half of an access key was seen in a screenshot",
+    body:
+      "The fee service asks a separate key service for every signature, and names itself there with an access key. On the evening the real-money service moved to that key service, a screenshot of the setup screen showed the access key's secret. Whoever had it could have asked for signatures with the fee service's key; they could not have taken that key away, and it cannot move money held for a link. A new access key was in place the same hour, and the old one was deleted 4 minutes 38 seconds later. Nothing shows that anyone else used it.",
+    links: [{ label: "Write-up", href: `${onMain("evidence/sow3/kms-cutover-mainnet.md")}#the-access-key-was-replaced-the-same-hour` }],
+  },
+  {
     date: "14 Dec 2026",
     title: "A visitor who closed the tab could stop the fee service for the visitors after them",
     body:
@@ -1378,10 +1385,11 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             next step.
           </li>
           <li>
-            <strong>The fee service&apos;s key is a hosted secret</strong> until it moves into a separate key service (the
-            &quot;What kind of key signs&quot; line above says which kind signs today). That key pays fees and opens accounts;
-            it is never a signer on anyone&apos;s account and cannot move money held for a link. A stolen key could spend the
-            service&apos;s own fee money, which the daily fee budget limits.
+            <strong>The fee service can ask for a signature at any time.</strong> Its key sits in a separate key service
+            that never hands it out (the &quot;What kind of key signs&quot; line above says which kind signs today). That
+            key pays fees and opens accounts; it is never a signer on anyone&apos;s account and cannot move money held
+            for a link. Whoever took over the fee service could spend the money it keeps for fees, until its access
+            to the key service is switched off.
           </li>
           <li>
             <strong>Your key lives in the browser your account was opened in.</strong> A backup brings it back on another
@@ -1397,8 +1405,15 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             receive it there ({baseLandingWords()}). The screen checks the shape of the address, not whose it is.
           </li>
           <li>
-            <strong>If the watchdog itself stops,</strong> a separate check on GitHub notices after about three hours without a
-            complete run. GitHub runs that check only a few times a day, so the gap can be longer.
+            <strong>If the watchdog itself stops,</strong> two separate checks notice after about three hours without a complete
+            run. One is on a machine of its own, looks every fifteen minutes and can alert us since 20 Dec 2026. The other is on
+            GitHub, which runs it only a few times a day.
+          </li>
+          <li>
+            <strong>The fee service pays at most 2 XLM for one transaction.</strong> The network sets the price, and it can jump:
+            on 22 Dec 2026 the practice network asked 12.3 XLM for one new link, and six hours later less than 0.01.
+            While it asks more than that limit, new links and claims through Lumenia are refused; no money moves, and money
+            already in links stays in the escrow.
           </li>
         </ul>
 
@@ -1455,6 +1470,11 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
           <li>
             <strong>Cloudflare Workers</strong> runs the fee service. <em>If it is down:</em> new links cannot be made and claims
             through Lumenia stop; money already in links stays in the escrow until it is back.
+          </li>
+          <li>
+            <strong>AWS Key Management Service</strong> holds the fee service&apos;s key and makes every signature with it.{" "}
+            <em>If it is down:</em> the fee service cannot sign, so new links, claims and returns through Lumenia wait; money
+            already in links stays in the escrow until it is back.
           </li>
           <li>
             <strong>Upstash</strong> keeps the fee service&apos;s counters: today&apos;s caps and budgets, and the stored halt

@@ -12,8 +12,9 @@
  *   - it closed after the expiry the escrow stored;
  *   - it made one payment, from the escrow to the stored sender: all of a one-to-one link (so nobody
  *     had claimed it), or what nobody took of a group link;
- *   - every signature on it belongs to the account that paid the fee or to the one that sourced the
- *     call, neither of them is the sender, and no authorization was attached for anybody.
+ *   - every signature on it is by a key of the account that paid the fee or of the one that sourced
+ *     the call (its own key, or one its signer list names: a sponsor on AWS KMS signs with such a
+ *     key), none is by a key of the sender, and no authorization was attached for anybody.
  *
  * Nothing here holds a key, signs or sends. All I/O is injected, so test-return-proof.ts plays the
  * escrow, the RPC and Horizon; src/cli/return-proof.ts wires the real ones.
@@ -100,6 +101,8 @@ export interface ReturnProofDeps {
   olderDeposit?(record: LinkRecord): Promise<{ hash: string; at: string } | null>;
   transaction(hash: string): Promise<HorizonTransaction | null>;
   operations(hash: string): Promise<HorizonOperation[]>;
+  /** The keys an account's signer list lets sign for it. Its own key needs no list. */
+  signers?(account: string): Promise<string[]>;
 }
 
 export interface ProofCheck {
@@ -273,7 +276,10 @@ export async function readReturnProof(input: ReturnProofInput, deps: ReturnProof
   }
 
   const passphrase = passphraseOf(input.network);
-  const known = [...new Set([tx.fee_account, tx.source_account, record.sender])];
+  const keysOf = async (account: string): Promise<string[]> => [account, ...((await deps.signers?.(account)) ?? [])];
+  const allowed = [...(await keysOf(tx.fee_account)), ...(await keysOf(tx.source_account))];
+  const senderKeys = await keysOf(record.sender);
+  const known = [...new Set([...allowed, ...senderKeys])];
   let signers: (string | null)[] = [];
   let auths = -1;
   try {
@@ -282,8 +288,8 @@ export async function readReturnProof(input: ReturnProofInput, deps: ReturnProof
   } catch {
     /* an envelope that does not decode proves nothing: both checks below fail on it */
   }
-  check("every signature on it is the fee payer's or the source account's", signers.length > 0 && signers.every((s) => s === tx.fee_account || s === tx.source_account), `${signers.filter((s) => s === null).length} of ${signers.length} unaccounted for`);
-  const senderSigned = [tx.fee_account, tx.source_account, ...signers].includes(record.sender);
+  check("every signature on it is the fee payer's or the source account's", signers.length > 0 && signers.every((s) => s !== null && allowed.includes(s)), `${signers.filter((s) => s === null).length} of ${signers.length} unaccounted for`);
+  const senderSigned = [tx.fee_account, tx.source_account].includes(record.sender) || signers.some((s) => s !== null && senderKeys.includes(s));
   check("the sender signed nothing: not the fee payer, not the source, not among the signatures", signers.length > 0 && !senderSigned, record.sender);
   check("no authorization is attached to the call", auths === 0, auths < 0 ? "the envelope did not decode" : `${auths}`);
   if (seen) {
