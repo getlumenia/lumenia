@@ -20,7 +20,7 @@
   "apps/sponsor test:protocol-tripwire": 17,
   "apps/sponsor test:sign-latency": 56,
   "apps/sponsor test:signer-health": 19,
-  "apps/sponsor test:deploy-check": 38,
+  "apps/sponsor test:deploy-check": 55,
   "apps/sponsor test:cctp-outbound": 201,
   "apps/sponsor test:cctp-base-mint": 327,
   "apps/sponsor test:cctp-proof": 35,

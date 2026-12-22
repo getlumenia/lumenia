@@ -1,7 +1,8 @@
 /**
  * BEFORE `wrangler deploy`: run the watchdog of THIS checkout once against the live network, with
  * the settings wrangler.toml commits for that Worker. It answers what deploy-check can only answer
- * afterwards: what will the first scheduled run of this code raise, and would it halt the sponsor?
+ * afterwards: what will the first scheduled run of this code raise, would it halt the sponsor, and is this
+ * the checkout to deploy? The last line is the answer (lib/deploy-check.ts, `deployVerdict`).
  *
  *   pnpm -C apps/sponsor watchdog-preflight --network mainnet
  *
@@ -11,12 +12,14 @@
  * secret (the channel accounts, the mail settings) therefore reads as empty, and "cannot deliver alerts"
  * is not counted: /health reports the mail settings.
  *
- * Exit 0: every check completed and nothing would page or halt. Exit 1 otherwise.
+ * Exit 0: deploy it. What would page is listed, and does not change that: an install pages by itself. Exit 1:
+ * it would halt the sponsor, or that could not be found out, or it expects code the escrow no longer runs.
  */
 import { Keypair } from "@stellar/stellar-sdk";
 import { loadConfig } from "../lib/config.js";
-import { isAutoHaltTripwire, runWatchdog } from "../lib/watchdog.js";
-import { networkArg, readDeployment, wranglerVars } from "./deployment.js";
+import { deployVerdict } from "../lib/deploy-check.js";
+import { isAutoHaltTripwire, runWatchdog, WASM_UNCONFIRMED_TITLE } from "../lib/watchdog.js";
+import { networkArg, readDeployment, runningCode, wranglerVars } from "./deployment.js";
 
 const CLI = "watchdog-preflight";
 const NOT_COUNTED = "Watchdog cannot deliver alerts";
@@ -36,15 +39,21 @@ async function main(): Promise<void> {
   }
 
   const { alerts, checked } = await runWatchdog(config, live.feeAccount, {});
-  const halts = alerts.filter((a) => isAutoHaltTripwire(a.title));
+  const halts = alerts.filter((a) => isAutoHaltTripwire(a.title)).map((a) => a.title);
   const pages = alerts.filter((a) => a.severity !== "info" && a.title !== NOT_COUNTED);
   const incomplete = pages.filter((a) => a.title.startsWith("Watchdog check failed"));
+  const expected = process.env.LUMENDROP_WASM_HASH;
+  const announced = process.env.LUMENDROP_WASM_NEXT;
+  const running = await runningCode([config.sorobanRpcUrl, ...(config.sorobanRpcFallbackUrls ?? [])], live.contract);
+  const verdict = deployVerdict({ expected, announced, running, checked, halts, unconfirmed: alerts.some((a) => a.title === WASM_UNCONFIRMED_TITLE) });
   console.log(`\n${network}: sponsor ${live.feeAccount}, escrow ${live.contract}`);
+  console.log(`this checkout expects ${expected || "nothing"}\n        and announces ${announced || "nothing"}\n     the escrow runs ${running ?? "code that could not be read"}`);
   console.log(`checks completed (${checked.length}): ${checked.join(", ")}`);
   console.log(`would page: ${pages.length ? pages.map((a) => a.title).join("; ") : "nothing"}`);
-  console.log(`would halt the sponsor: ${halts.length ? `YES (${halts.map((a) => a.title).join("; ")})` : "no"}`);
-  if (incomplete.length) console.log("a check did not complete: run this again before reading the result as clean");
-  process.exit(pages.length || halts.length ? 1 : 0);
+  if (incomplete.length) console.log("a check did not complete: what it would page is not in this list");
+  console.log(`would halt the sponsor: ${verdict.halt === "yes" ? "YES" : verdict.halt}`);
+  console.log(`DEPLOY THIS CHECKOUT: ${verdict.deploy ? "yes" : "NO"}, ${verdict.why}`);
+  process.exit(verdict.deploy ? 0 : 1);
 }
 
 main().catch((e: unknown) => {
