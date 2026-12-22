@@ -209,7 +209,9 @@ if (process.argv[2] === "alone") envelope.tx.signatures = [];
 envelope.tx.signatures.push({ hint: "${hintOf("second")}", signature: sign(null, createHash("sha256").update(JSON.stringify(envelope.tx.tx)).digest(), key).toString("hex") });
 process.stdout.write("XDR " + JSON.stringify(envelope));
 `);
-writeFileSync(join(bin, "sleep"), "#!/bin/sh\n");
+// A pause is a moment here, whatever was asked for: what waits for a time has to read the clock again.
+writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexec /bin/sleep 0.05\n");
+writeFileSync(join(bin, "caffeinate"), `#!/bin/sh\necho "$*" >>"${join(home, "awake")}"\n`);
 // `pnpm ... return-backfill`: what it prints, in its own columns, and where it was asked to write.
 writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env bash
 echo "$*" >>"${join(home, "pnpm")}"
@@ -232,7 +234,7 @@ read -r -a things <<<"\${LAB}"
 [ "$n" -lt "\${#things[@]}" ] || n=$((\${#things[@]} - 1))
 case "\${things[$n]}" in signs | alone) exec node "${join(home, "lab.cjs")}" "\${things[$n]}" ;; *) cat "\${things[$n]}" ;; esac
 `);
-for (const f of ["stellar", "curl", "pbcopy", "pbpaste", "sleep", "pnpm"]) chmodSync(join(bin, f), 0o755);
+for (const f of ["stellar", "curl", "pbcopy", "pbpaste", "sleep", "caffeinate", "pnpm"]) chmodSync(join(bin, f), 0o755);
 
 /* ------------------------------ running it ------------------------------ */
 
@@ -457,8 +459,11 @@ try {
   writeFileSync(join(ledger, "pending"), JSON.stringify({ ...waiting, not_before: Math.floor(Date.now() / 1000) + 3600 }));
   r = run(["next"], V4_TOLD);
   check("an hour before the notice has run it does not wait", r.code === 0 && r.out.includes("Nothing to do until then") && sent() === evening, r.out);
-  writeFileSync(join(ledger, "pending"), JSON.stringify({ ...waiting, not_before: Math.floor(Date.now() / 1000) - 5 }));
+  const open = Math.floor(Date.now() / 1000) + 6;
+  writeFileSync(join(ledger, "pending"), JSON.stringify({ ...waiting, not_before: open - 15 }));
+  rmSync(join(home, "awake"), { force: true });
   r = run(["next"], { ...V4_TOLD, OWNER_IS: "GSOMEBODYELSE" }, "\nMAINNET\n\nq\n");
+  check("it waits by the clock on the wall, however short its pauses turn out, and keeps the computer awake", Date.now() / 1000 >= open && /^-di -w \d+\n$/.test(readFileSync(join(home, "awake"), "utf8")), r.out);
   check("in the last minutes it does, for the ledger's clock too; then a Worker that expects 0.4.0 lets it be installed", r.out.includes("Waiting for that; leave this open") && sent() === `${evening}upgrade\n` && r.out.includes("== The escrow runs 0.4.0. Next, and last: its first limits, 5 USDC for one link and 50 USDC in the whole escrow"), r.out);
   check("...and an owner that is not the one it was written for is said and written down, not passed over", r.out.includes("get_owner GSOMEBODYELSE (NOT as expected") && logged().includes("get_owner GSOMEBODYELSE: NOT as expected"), r.out);
 

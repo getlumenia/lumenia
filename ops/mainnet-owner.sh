@@ -152,6 +152,11 @@ within_a_minute() { # COMMAND...
   done
   return 1
 }
+# Until a moment by the clock on the wall. One long `sleep` would stop counting while the computer sleeps.
+wait_until() { # UNIX TIME
+  local left
+  while left=$(($1 - $(date +%s))) && [ "$left" -gt 0 ]; do sleep "$((left < 5 ? left : 5))"; done
+}
 local_time() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M", time.localtime(int(sys.argv[1]))))' "$1"; }
 # After an install, what the escrow says about itself, read back and written down: nothing is pending and
 # the owner did not change (SOW 3 D1). Read-only; an answer the RPC does not give is written down as such.
@@ -700,6 +705,8 @@ next)
   read -r link_usdc escrow_usdc <<<"${LIMITS:-5 50}"
   link_units="$(units "$link_usdc")"
   escrow_units="$(units "${escrow_usdc:?LIMITS=\"PER_LINK TOTAL\", both in USDC}")"
+  # A Mac left alone goes to sleep, and this may have to wait: it is kept awake for as long as this runs.
+  if command -v caffeinate >/dev/null; then caffeinate -di -w $$ >/dev/null 2>&1 & fi
   while :; do
     live="$(installed_code)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
     if [ "$live" = "$RUNS_020" ]; then
@@ -756,7 +763,7 @@ next)
     fi
     if [ "$left" -gt 0 ]; then
       echo "== 0.4.0 is proposed. It can be installed from $(local_time "$ready") (this computer's time). Waiting for that; leave this open"
-      sleep "$left"
+      wait_until "$((ready + 15))"
     fi
     echo "== The seven days are over. Next: 0.4.0"
     step "install 0.4.0" upgrade --new_wasm_hash "$p4" --operator "$OWNER"
