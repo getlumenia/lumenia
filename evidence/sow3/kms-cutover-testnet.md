@@ -20,14 +20,12 @@ the repository. Times are UTC; ledger close times are read from Horizon testnet.
 Read on the ledger after the cutover: the sponsor account has two signers, the master key and
 `GB5I7PPV...JVOXI`, each of weight 1, with thresholds 1/1/1.
 
-## Not done yet
+## Done since
 
-- **The hot key still works.** `ops/kms/cutover.sh testnet --finish` removes `SPONSOR_SECRET` from the Worker once
-  KMS has signed for long enough. The master key stays a signer of the account, kept offline by the owner.
-- **The 48-hour signing latency table** (`kms-latency.md`, written by `sign-latency --kind kms`) is due from
-  2026-12-22 00:50 UTC.
-- **Mainnet** follows the same steps after the 48 hours. Every `secret put` on mainnet must be followed by a
-  deploy from a commit with `--tag`: `ops/mainnet-owner.sh` refuses the 0.4.0 install on an untagged version.
+- **The hot key has left the Worker** (2026-12-22, the finish step at the end of this file). The master key
+  stays a signer of the account, kept offline by the owner, as the way back for one week.
+- **The 48-hour signing latency table** is in [kms-latency.md](kms-latency.md) (read 2026-12-22 01:07 UTC).
+- **Mainnet** followed on 2026-12-22: [kms-cutover-mainnet.md](kms-cutover-mainnet.md).
 
 ## The live outage drill (2026-12-20)
 
