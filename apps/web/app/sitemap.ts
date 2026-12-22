@@ -17,14 +17,14 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getlumenia.com";
  * timestamp (that claims every page changed on every deploy).
  */
 const MODIFIED: Record<string, string> = {
-  "/": "2026-12-21", // FAQ: a request to pay opens on our address too; a backup does not bring back who you paid
-  "/how-it-works": "2026-07-15",
+  "/": "@@MERGE-DAY@@", // unclaimed money comes back by itself, for real money too
+  "/how-it-works": "@@MERGE-DAY@@", // what nobody claims in 7 days goes back by itself
   "/try": "2026-11-12", // the practice-money send section
   "/extension": "2026-10-09", // both store listings live, no "coming soon"
   "/learn": "2026-07-15",
   "/about": "2026-07-16",
   "/developers": "2026-07-16",
-  "/roadmap": "2026-10-09", // the take-back line
+  "/roadmap": "@@MERGE-DAY@@", // what nobody claims goes back to the sender by itself
   "/stats": "2026-07-18",
   "/ledger": "2026-11-12", // the public ledger of practice links, moved here from /near/ledger
   "/tools": "2026-07-16",
@@ -34,10 +34,10 @@ const MODIFIED: Record<string, string> = {
   "/tools/cost": "2026-07-18", // World Bank citation + copy soften
   "/cash-out": "2026-12-21", // a third mistake: an address copied from a list of past transfers; what the screen refuses
   "/waitlist": "2026-07-16",
-  "/brand": "2026-12-15", // the brand and every file to use, on one page
-  "/privacy": "2026-12-21", // the public ledger is also asked when the accounts you pay were opened
+  "/brand": "@@MERGE-DAY@@", // the promise says that unclaimed money goes back by itself
+  "/privacy": "@@MERGE-DAY@@", // unclaimed money goes back by itself, so the list of links is not needed for it
   "/terms": "2026-10-04", // privacy cross-link
-  "/safety": "2026-12-23", // the key service, the price limit, the second machine that alerts, the exposed access key
+  "/safety": "@@MERGE-DAY@@", // how the return list is counted
 };
 
 export default function sitemap(): MetadataRoute.Sitemap {

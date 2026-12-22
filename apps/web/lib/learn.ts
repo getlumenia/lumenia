@@ -14,12 +14,13 @@ export interface Guide {
  * REAL content dates for the guide set (all guides shipped in one commit:
  * a71741e, 2026-07-12; the take-back sentence was corrected on 2026-10-09: unclaimed
  * money never comes back by itself; on 2026-12-14 what a claim needs, and that the escrow's
- * code can still be changed). Used by the Article JSON-LD and the
+ * code can still be changed; on @@MERGE-DAY@@ that unclaimed money does come back by itself, since
+ * LumenDrop 0.4.0 runs for real money too). Used by the Article JSON-LD and the
  * sitemap. When a guide's copy meaningfully changes, bump GUIDES_UPDATED (or
  * promote these to per-guide fields) — never fabricate freshness.
  */
 export const GUIDES_PUBLISHED = "2026-07-12";
-export const GUIDES_UPDATED = "2026-12-14";
+export const GUIDES_UPDATED = "@@MERGE-DAY@@";
 
 export const GUIDES: Guide[] = [
   {
