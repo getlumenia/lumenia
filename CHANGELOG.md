@@ -21,7 +21,7 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
-### SOW 3: the mainnet steps (2026-12-19 to 2026-12-22)
+### SOW 3: the mainnet steps (2026-12-19 to @@MAINNET-0.4.0-DATE@@)
 
 What the older entries below call the owner's and still owed. Each line has its record in
 [evidence/sow3/README.md](evidence/sow3/README.md).
@@ -47,8 +47,13 @@ What the older entries below call the owner's and still owed. Each line has its 
   ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)). That evening the
   owner's one command ran from start to end on testnet, with real transactions
   ([evidence/sow3/install-night-rehearsal.md](evidence/sow3/install-night-rehearsal.md)).
-- **Still owed on mainnet:** LumenDrop 0.4.0 (returns with nobody signing, limits kept in the contract),
-  a returned link and a refused over-limit deposit there, and the canary's seven-day record.
+- **@@MAINNET-0.4.0-DATE@@, the mainnet escrow runs LumenDrop 0.4.0** (@@MAINNET-0.4.0-TIME@@ UTC, two of the owner's
+  three keys, the released and attested file, seven days after its proposal). From here a link nobody claims
+  goes back to its sender with nobody signing: our service asks every 15 minutes, and anybody else may ask.
+  The contract holds limits of its own there since @@MAINNET-LIMITS-DATE@@ @@MAINNET-LIMITS-TIME@@ UTC, 5 USDC for one
+  link and 50 USDC in the whole escrow, and refuses a link above them. The website, the README and the
+  security policy say so since then (pull request #110).
+- **Still owed on mainnet:** the record of the first links that went home, and the canary's seven-day record.
 
 #### Changed
 
