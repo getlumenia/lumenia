@@ -38,11 +38,11 @@ export function shortId(id: string): string {
 /**
  * The browser extension's version. Truth: apps/extension/package.json "version", which
  * apps/extension/build.mjs stamps into both manifests at build time (the manifests on disk say
- * 0.0.0). Both stores listed 0.1.4 when last checked, 2026-11-08 (docs/PROJECT_STATE_2026-11-08.md,
- * section 4.5). Not imported from there: the web app's production build does not see files outside
+ * 0.0.0). Both stores serve 0.1.5 since 2026-11-20
+ * (apps/extension/README.md). Not imported from there: the web app's production build does not see files outside
  * apps/web (next.config.ts), so it is copied here by hand, 2026-11-10.
  */
-export const EXTENSION_VERSION = "0.1.4";
+export const EXTENSION_VERSION = "0.1.5";
 
 /**
  * Group links: the most equal shares one link may hold. Testnet: MAX_POOL_SLOTS in
@@ -62,8 +62,8 @@ export const GROUP_SHARES_MAINNET = 6;
 export const TAKE_BACK_DAYS = 7;
 
 /**
- * The mainnet pilot: hand-approved wallets, July to August 2026, with no sponsor-paid transfer
- * since 2026-08-30. The count and the accounts come from the project's own records on 2026-08-28
+ * The mainnet pilot: hand-approved wallets, July to August 2026, with no pilot user's transfer
+ * since 2026-08-30 (since 2026-12-20 the project's own canary sends one cent twice a day). The count and the accounts come from the project's own records on 2026-08-28
  * (docs/SOW2.md section 5.2); the value, the median and the maximum from a Horizon recount on
  * 2026-09-06; the operation breakdown from the Horizon read of 2026-09-18 in
  * docs/HACKATHON_MAINNET_EVENT_CONFIG.md: 92 USDC-moving operations in sponsor-paid transactions,

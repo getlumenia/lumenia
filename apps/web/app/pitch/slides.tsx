@@ -70,7 +70,7 @@ export const SLIDES: PitchSlide[] = [
     tone: "light",
     notes: [
       "One sentence: Lumenia lets you send US dollars (USDC) as a link, and the person who opens it installs nothing.",
-      `It is deployed on Stellar mainnet as a small capped pilot, idle since ${PILOT.lastTransfer}, and open to everyone on the test network today.`,
+      `It is deployed on Stellar mainnet as a small capped pilot, with no pilot user's transfer since ${PILOT.lastTransfer}, and open to everyone on the test network today.`,
       "In the next few minutes: the problem, why now, how it works, where we are, and how we can work together.",
     ],
     body: (
@@ -354,9 +354,9 @@ export const SLIDES: PitchSlide[] = [
     tone: "light",
     notes: [
       `Say the size out loud: ${PILOT.transfers} transfers, ${PILOT.totalUsd} in total, in a hand-approved pilot capped at ${PILOT.capPerLinkUsd} per link. It proves the plumbing with real money. It is not demand: most transfers by count, though only ${PILOT.scriptedRunValueUsd} by value, were direct payments from one scripted test run, and only ${PILOT.escrowOperations} of the ${PILOT.usdcOperations} USDC operations touched the escrow.`,
-      `No sponsor-paid mainnet transfer since ${PILOT.lastTransfer}. The ledger does show inbound activity after that: a top-up, dust, and a few unsolicited sub-cent claimable balances sent to the sponsor from outside accounts in early September (four of them on 7 and 8 September). None of it is a pilot transfer. The next cohort is exactly what we are asking partners for.`,
+      `No pilot user's mainnet transfer since ${PILOT.lastTransfer}. The ledger does show activity after that: a top-up, dust, a few unsolicited sub-cent claimable balances sent to the sponsor from outside accounts in early September (four of them on 7 and 8 September), and our own since December: one cent between two of our accounts twice a day, as a check, and the $1.00 we sent to Base on 21 December. None of it is a pilot user's transfer. The next cohort is exactly what we are asking partners for.`,
       "The product is open to anyone on the test network: send, claim, group links, request money, and what comes back unclaimed.",
-      "The escrow's test evidence so far: 29 contract tests, 97% of its lines run, 51 of 52 injected bugs caught. The owner is a 2-of-3 multisig, all keys founder-held. The extension is available in both browser stores.",
+      "The escrow's test evidence so far: 65 contract tests, 95% of its lines run, all 112 injected bugs that compile caught. The owner is a 2-of-3 multisig, all keys founder-held. The extension is available in both browser stores.",
       "The open question we want partners for: does a person who receives a link go on to send one? We count that, not addresses.",
     ],
     body: (
@@ -385,10 +385,10 @@ export const SLIDES: PitchSlide[] = [
             </dd>
           </div>
           <div className="pk-stat pk-in" style={d(4)}>
-            <dt className="pk-small">Escrow contract code run by its 29 tests</dt>
+            <dt className="pk-small">Escrow contract code run by its 65 tests</dt>
             <dd>
-              <span className="pk-num">97%</span>
-              <span className="pk-body pk-ink">51 of 52 injected bugs caught</span>
+              <span className="pk-num">95%</span>
+              <span className="pk-body pk-ink">all 112 injected bugs caught</span>
             </dd>
           </div>
         </dl>
@@ -405,8 +405,9 @@ export const SLIDES: PitchSlide[] = [
         </p>
         <p className="pk-foot">
           Mainnet pilot, July to August 2026: hand-approved wallets, {PILOT.capPerLinkUsd} cap per link, largest transfer{" "}
-          {PILOT.maxUsd}. No sponsor-paid transfer since {PILOT.lastTransfer}; what the ledger shows after that is inbound
-          only (a top-up, dust and a few unsolicited sub-cent claimable balances from outside accounts). Count from our own
+          {PILOT.maxUsd}. No pilot user&apos;s transfer since {PILOT.lastTransfer}; what the ledger shows after that
+          is inbound (a top-up, dust and a few unsolicited sub-cent claimable balances from outside accounts) and,
+          since 20 Dec 2026, our own check of one cent twice a day and the $1.00 we sent to Base. Count from our own
           records on {PILOT.transfersCountedOn}; {PILOT.usdcOperations} sponsor-paid USDC operations can be re-counted on
           Horizon, and the value comes from a Horizon recount on {PILOT.valueRecountedOn}. Most transfers by count, only{" "}
           {PILOT.scriptedRunValueUsd} by value, were direct payments from one scripted test run; {PILOT.escrowOperations} of
