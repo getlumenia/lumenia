@@ -21,6 +21,29 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
+### SOW 3: the mainnet steps (2026-12-19 to 2026-12-22)
+
+What the older entries below call the owner's and still owed. Each line has its record in
+[evidence/sow3/README.md](evidence/sow3/README.md).
+
+- **2026-12-19, the mainnet escrow runs LumenDrop 0.3.0** (23:49:15 UTC, two of the owner's three keys, the
+  released and attested file). From here every change of its code waits seven days in public. 0.4.0 was
+  proposed at 23:52:30 UTC and can be installed from 2026-12-26 23:52:30 UTC; until then a link nobody
+  claims on mainnet still waits for its sender, and the contract holds no limits there.
+- **2026-12-20, the testnet sponsor signs with AWS KMS** (00:49:22 UTC). With the key disabled for 86 seconds
+  every signing request was refused with a 503 and nothing was sent. The second watcher can page, the
+  mainnet canary runs twice a day, and the mainnet halt was timed.
+- **2026-12-21, one real $1.00 claim landed on Base** (burned on Stellar at 17:34:25 UTC, minted on Base 8
+  seconds later, 0.947405 USDC received after Circle's fee). The route was open for the project's payer
+  account alone and is closed again.
+- **2026-12-22, the mainnet sponsor signs with AWS KMS** (`/health` from 21:02:52 UTC; the first fee bumps
+  the KMS key signed landed at 21:24). Both Workers then gave up the old key: testnet at 20:47:23 UTC,
+  mainnet at 21:25:24. Each sponsor account still lists its old key for one week as the way back. During
+  the mainnet cutover an AWS access key was seen in a screenshot; it was replaced and deleted the same
+  hour, and the runbook's step was changed.
+- **Still owed on mainnet:** LumenDrop 0.4.0 (returns with nobody signing, limits kept in the contract),
+  a returned link and a refused over-limit deposit there, and the canary's seven-day record.
+
 ### An account built to look like one you know (2026-12-20)
 
 Pull request #97. Measured on mainnet on 2026-12-20: ten seconds after each of our own transfers, a
