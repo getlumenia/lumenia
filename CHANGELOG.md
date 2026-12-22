@@ -61,6 +61,9 @@ What the older entries below call the owner's and still owed. Each line has its 
 - **`watchdog-preflight` ends with yes or NO.** It used to say that a deploy would not halt the sponsor when
   it had not been able to read the ledger, and when the checkout still held the old pin.
 - **`deploy-check` looks at the pin of the deployed commit** and asks again when one answer is lost.
+- **`/safety` reads the most one link may hold, and the most one sender may put into links in a day,** from
+  the service's `/health`, which reports both now. The first stood on the page as text. The mainnet service
+  reports them from its next deploy on.
 - **`/safety` names the key service, two more limits and one more incident:** AWS KMS holds the fee
   service's key; the service pays at most 2 XLM for one transaction; a second machine can alert since
   2026-12-20; and the access key above is on the list of incidents.
