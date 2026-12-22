@@ -95,18 +95,21 @@ these levels describe **real dollars**, bounded by the caps above.
   upgrade on mainnet is no longer instant: since 2026-12-19 the mainnet escrow runs LumenDrop 0.3.0, so
   new code has to be proposed on the ledger and wait seven days in public, and the proposal can be
   withdrawn ([`evidence/sow3/mainnet-owner.md`](evidence/sow3/mainnet-owner.md)).
-- The mainnet sponsor key is still an **environment hot key**. An AWS-KMS Ed25519 signer is code-complete
-  behind the same interface (153/153 offline tests on the merged tree of 2026-10-09), and since
-  2026-10-08 the sponsor account is configured apart from its signer, so the cutover adds the KMS key
-  to the existing account with one SetOptions. The cutover is scripted (`ops/kms/cloudshell-setup.sh`,
-  `ops/kms/cutover.sh`) and is the owner's step. On testnet it ran on 2026-12-20: that sponsor signs with
-  an AWS KMS key since 00:49:22 UTC, and with the key disabled for 86 seconds every signing request was
-  refused with a 503 and nothing was sent. Its old key is still among that Worker's secrets until the
-  cutover's finish step, and stays a signer of the account after it, offline, kept as the way back for a
-  week ([`evidence/sow3/kms-cutover-testnet.md`](evidence/sow3/kms-cutover-testnet.md),
-  `ops/RUNBOOK_SPONSOR_KEY.md` section 2). Mainnet follows from 2026-12-22, after 48 hours of KMS signatures
-  on testnet; until `/health` on the mainnet Worker reports `"kind": "kms"`, we do not call the mainnet
-  sponsor KMS-backed.
+- Both sponsor Workers sign with a key held in **AWS KMS**: testnet since 2026-12-20, mainnet since
+  2026-12-22. Until then each Worker held its key as an environment secret. The signer is an AWS KMS
+  Ed25519 key behind the same interface, and the sponsor account is configured apart from its signer, so each cutover added the KMS
+  key to the existing account with one SetOptions (`ops/kms/cloudshell-setup.sh`, `ops/kms/cutover.sh`;
+  the owner ran mainnet's). `/health` on both Workers reports `"kind": "kms"`. On mainnet the first fee
+  bumps the KMS key signed were read back from the ledger: one signature each, which verifies with the
+  KMS key and not with the old one. On testnet, with the key disabled for 86 seconds, every signing
+  request was refused with a 503 and nothing was sent; that outage was not drilled on mainnet
+  ([`evidence/sow3/kms-cutover-mainnet.md`](evidence/sow3/kms-cutover-mainnet.md),
+  [`evidence/sow3/kms-cutover-testnet.md`](evidence/sow3/kms-cutover-testnet.md)). What that does not
+  mean, stated plainly: a Worker can still ask KMS to sign, so whoever takes over the Worker can sign as
+  the sponsor until its AWS credentials are switched off; and each sponsor account still lists its old
+  key as a signer for one week, to 2026-12-29, kept by the owner as the way back
+  (`ops/RUNBOOK_SPONSOR_KEY.md` section 2). The record also says what went wrong during the mainnet
+  cutover: an AWS access key was seen in a screenshot and was replaced and deleted the same hour.
 - Pausing can only stop NEW escrow. Claims and reclaims are never pausable, so escrowed funds
   can always exit.
 - The link secret that authorizes a claim lives only in the URL fragment and is never sent to
