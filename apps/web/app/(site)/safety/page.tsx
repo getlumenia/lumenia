@@ -1398,8 +1398,15 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
             receive it there ({baseLandingWords()}). The screen checks the shape of the address, not whose it is.
           </li>
           <li>
-            <strong>If the watchdog itself stops,</strong> a separate check on GitHub notices after about three hours without a
-            complete run. GitHub runs that check only a few times a day, so the gap can be longer.
+            <strong>If the watchdog itself stops,</strong> two separate checks notice after about three hours without a complete
+            run. One is on a machine of its own, looks every fifteen minutes and can alert us since 20 Dec 2026. The other is on
+            GitHub, which runs it only a few times a day.
+          </li>
+          <li>
+            <strong>The fee service pays at most 2 XLM for one transaction.</strong> The network sets the price, and it can jump:
+            on 22 Dec 2026 the practice network asked 12.3 XLM for one new link, and six hours later less than 0.01.
+            While it asks more than that limit, new links and claims through Lumenia are refused; no money moves, and money
+            already in links stays in the escrow.
           </li>
         </ul>
 
