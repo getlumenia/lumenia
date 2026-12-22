@@ -65,6 +65,13 @@ Steps 2 to 4 run in `apps/sponsor`.
    logs every `Sign` - keep it on; that log is the forensic trail. Keep the access key pair in a
    password manager; it leaves it only through `read -rs` (step 2) and `wrangler secret put`
    (step 4).
+   **The values on a screen (lesson of 2026-12-22, mainnet).** In CloudShell send the setup's output
+   to a file only its user can read (`(umask 077; bash cloudshell-setup.sh <network> > kms.txt 2>&1)`)
+   and print one value at a time for the hidden prompt it goes into. CloudShell brings the OLD screen
+   back when its page is loaded again, so the one who pasted deletes the file and clears the screen
+   with its scrollback (`rm kms.txt; clear; printf '\033[3J'`) before anybody else looks at that tab.
+   A value that reached a screenshot counts as exposed: replace the pair the same hour (section 4,
+   and `evidence/sow3/kms-cutover-mainnet.md` for how it went).
 2. **Verify the live key before it touches any account:**
    ```
    read -rs KMS_KEY_ID && export KMS_KEY_ID           # the key ARN (hidden: it names the AWS account)
@@ -278,7 +285,9 @@ each rotation's `SetOptions`, and the drain in step 3.
    (`watchdog.lastRun` later than the SetOptions), `wrangler tail`, or the account's newest
    operations. When the Worker's AWS access key pair may have leaked too, a new KMS key is not
    enough (its policy names the same IAM user): create a new access key pair for that user,
-   `wrangler secret put` both halves, then deactivate the old pair in IAM.
+   set both halves in ONE `wrangler secret bulk` (two `secret put` calls leave the Worker with a
+   mismatched pair between them), check `/health` still reads the signer available, deploy again from
+   a commit with its tag, then deactivate the old pair in IAM and delete it.
 5. **Post-mortem**: CloudTrail + Horizon history of the sponsor account; write it up; adjust
    caps/limits before raising the float again.
 
