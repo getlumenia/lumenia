@@ -248,8 +248,8 @@ if (process.argv[2] === "sends") require("node:child_process").spawnSync(process
 process.stdout.write("XDR " + JSON.stringify(envelope));
 `);
 // A pause is a moment here, whatever was asked for: what waits for a time has to read the clock again. After
-// five seconds or more every node of the RPC has seen the last transaction.
-writeFileSync(join(bin, "sleep"), `#!/bin/sh\n[ "$1" -lt 5 ] || rm -rf "${ledger}/before"\nexec /bin/sleep 0.05\n`);
+// five seconds or more every node of the RPC has seen the last transaction, unless STAYS_BEHIND says otherwise.
+writeFileSync(join(bin, "sleep"), `#!/bin/sh\n[ "$1" -lt 5 ] || [ -n "$STAYS_BEHIND" ] || rm -rf "${ledger}/before"\nexec /bin/sleep 0.05\n`);
 writeFileSync(join(bin, "caffeinate"), `#!/bin/sh\necho "$*" >>"${join(home, "awake")}"\n`);
 // `pnpm ... return-backfill`: what it prints, in its own columns, and where it was asked to write.
 writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env bash
@@ -566,6 +566,14 @@ try {
     const wrong = night(env);
     check(`late, ${what}: two rounds of signatures, and nothing wrong in the record`, r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && wrong.length === 0, `${wrong.join("\n")}\n${r.out}`);
   }
+  night({});
+  const times = (name: string): number => Number(readFileSync(join(ledger, `count-${name}`), "utf8"));
+  const single = ["code", "limits", "simulate-deposit"].flatMap((name) => Array.from({ length: times(name) }, (_, i) => `${name}:${i + 1}`));
+  const misled = single.filter((one) => {
+    const wrong = night({ LATE: one, STAYS_BEHIND: "1" });
+    return r.code !== 0 || !r.out.includes("== Done") || sent() !== "upgrade\nlower_limits\n" || wrong.length > 0;
+  });
+  check(`any one of the ${single.length} answers about the code, the limits and the refusal from a node that stays behind: no third round, no wrong row`, single.length > 6 && misled.length === 0, misled.join(" "));
   for (const [what, env] of [
     ["the read-back", { LOST: "pending_upgrade:2 get_owner:1" }],
     ["the limits before they are built", { LOST: "limits:1 build-lower_limits:1" }],
