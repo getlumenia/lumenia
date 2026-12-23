@@ -986,9 +986,8 @@ function CapsRow({ s }: { s: NetworkSafety }) {
     const last = r.lastSweep?.at ? `${spanWords(now - isoAt(r.lastSweep.at))} ago` : "none recorded";
     items.push(
       <li key="r">
-        Links this service watches, to send unclaimed money back: {r.waiting} whose time is not over yet (a claimed
-        link stays on the list until then), {r.due} due now, {r.parked} that could not be sent back. Last return run:{" "}
-        {last}.
+        Links on this service&apos;s list, to send unclaimed money back: {r.waiting}, {r.due} of them due now (a claimed link
+        stays on the list until its time is over), and {r.parked} that could not be sent back. Last return run: {last}.
       </li>,
     );
   } else {
