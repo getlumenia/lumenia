@@ -51,7 +51,9 @@
 # of two the page already says "All required signatures are included" and offers "Submit transaction". It
 # does not know that this account needs two. Choose "2 Sign transaction" on the right instead, then
 # "Wallet extension", and copy the result with its box switched from JSON to XDR. In that order: an
-# envelope with no signature yet has to be simulated there first, which changes it.
+# envelope with no signature yet has to be simulated there first, which changes it. The same button is
+# there after signing: it stays unpressed, because what is sent from here is also written down here. (If it
+# was pressed, nothing is lost: `next`, run again, finds the transaction on the ledger and records it.)
 #
 # `check` and `send` do the last part for a file that was signed some other way. Both refuse an envelope
 # whose transaction differs from the one built here, one whose sequence number is used, and one that is
@@ -295,8 +297,8 @@ build_call() { # stage, then the contract call
   echo "$file"
 }
 
-# What an envelope does and who signed it, as four lines: the call, the code it names (or a dash), the
-# owner's keys that have not signed, and "ok", "no" or "later" with a sentence about its signatures and
+# What an envelope does and who signed it, as five lines: the call, the code it names (or a dash), the
+# amounts it names (or a dash), the owner's keys that have not signed, and "ok", "no" or "later" with a sentence about its signatures and
 # its sequence number. Returns 2 when it cannot tell, because an answer is missing. A signature names its key by
 # the key's last four bytes; whether it is genuine, and made for this network, node can tell.
 read_envelope() { # FILE HASH
@@ -325,6 +327,7 @@ def genuine(s):
         return True  # no node here: the network will say
 print(call["function_name"])
 print(next((a["bytes"] for a in call["args"] if isinstance(a, dict) and "bytes" in a), "-"))
+print(" and ".join("%s (%g USDC)" % (a["i128"], int(a["i128"]) / 1e7) for a in call["args"] if isinstance(a, dict) and "i128" in a) or "-")
 print(" or ".join(short(key) for hint, key in owner.items() if hint not in hints) or "-")
 foreign = [h for h in hints if h not in owner]
 names = " and ".join(short(owner[h]) for h in dict.fromkeys(hints) if h in owner)
@@ -371,7 +374,7 @@ looks_secret() { # FILE
   tr '\n\r\t' '   ' <"$1" | LC_ALL=C grep -cE '(^|[^A-Z2-7])S[A-Z2-7]{55}([^A-Z2-7]|$)|(^| )([a-z]{3,8} +){11}[a-z]{3,8}( |$)' >/dev/null
 }
 
-# Everything an envelope is asked before it is sent. Sets STAGE, CALL, CODE and OTHERS; says what is wrong
+# Everything an envelope is asked before it is sent. Sets STAGE, CALL, CODE, AMOUNTS and OTHERS; says what is wrong
 # and returns 1, or 2 when only an answer is missing and the same file can be right in a minute. With
 # `none` or `one` it carries that many signatures yet, and all the rest has to be right.
 ready_to_send() { # FILE [none|one]
@@ -393,9 +396,9 @@ ready_to_send() { # FILE [none|one]
   done
   [ -n "$STAGE" ] || { echo "   this envelope's transaction was not built by this script (or the stage was built again since): refusing"; return 1; }
   lines="$(read_envelope "$file" "$h" 2>&1)" || { rc=$?; echo "$lines"; return "$rc"; }
-  { read -r CALL; read -r CODE; read -r OTHERS; read -r verdict; } <<<"$lines"
+  { read -r CALL; read -r CODE; read -r AMOUNTS; read -r OTHERS; read -r verdict; } <<<"$lines"
   echo "   stage:      $STAGE"
-  echo "   call:       $CALL${CODE:+ $([ "$CODE" = - ] || echo "${CODE:0:12}...")}"
+  echo "   call:       $CALL$([ "$CODE" = - ] || echo " ${CODE:0:12}...")$([ "$AMOUNTS" = - ] || echo " $AMOUNTS")"
   echo "   signatures: ${verdict#* }"
   [ "${verdict%% *}" != later ] || return 2
   case "${2:-both} $verdict" in
@@ -500,19 +503,25 @@ sign_and_send() { # FILE
   cat <<TEXT
 
    It is on the clipboard. The second signature, in the browser:
-     1. open https://lab.stellar.org/transaction/import in a NEW tab, and set the network, top right, to
-        Mainnet. (A tab that was used before still holds the last transaction.)
-     2. paste. It must show $CALL$([ "$CODE" = - ] || echo " and ${CODE:0:8}"). The page says that all signatures are there; it
-        does not know this account needs two. Do NOT press "Submit transaction".
-        Choose "2 Sign transaction" on the right
-     3. "Wallet extension", "Sign with wallet", with $others open in the wallet
-     4. in "Signed transaction" switch JSON to XDR and press the copy icon
-     5. come back here. Copy nothing else in between
+     1. Open https://lab.stellar.org/transaction/import in a NEW tab. (A tab
+        that was used before still holds the last transaction.) Top right:
+        choose Mainnet, then press "Switch to mainnet".
+     2. Paste, and scroll down to "Operations". It must show
+          $CALL$([ "$CODE" = - ] || echo " and ${CODE:0:8}")$([ "$AMOUNTS" = - ] || echo ", $AMOUNTS")
+     3. On the right choose "2 Sign transaction", then "Wallet extension",
+        then "Sign with wallet". The key that is open in the wallet has to be
+          $others
+        If a list of wallets comes up, choose the one that holds that key.
+     4. In "Signed transaction" switch JSON to XDR and press the copy icon.
+     5. Come back here. Copy nothing else in between.
+     Do NOT press "Submit transaction", neither before nor after signing: it
+     is sent from here. The page says that all signatures are there; it does
+     not know that this account needs two.
 TEXT
   forget_typed
   while :; do
     read -r -p "   Press Enter when the signed XDR is on the clipboard (q stops): " answer || exit 1
-    [ "$answer" != q ] || { echo "   stopped; nothing was sent. The file with one signature: $one" >&2; exit 1; }
+    case "$answer" in q | Q) echo "   stopped; nothing was sent from here. To go on, tonight or any other day: '$0 next'. (The file with one signature: $one)" >&2; exit 1 ;; esac
     echo "   reading it..."
     pbpaste >"$back"
     with_first "$back" "$one"
