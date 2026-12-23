@@ -126,7 +126,7 @@ confirm() {
       q | Q) break ;;
     esac
   done
-  echo "   stopped; nothing was sent${KEPT:+. Both signatures are kept; to send it later: $0 send $KEPT}" >&2
+  echo "   stopped; nothing was sent${KEPT:+. Both signatures are kept; to send it later: $0 send $KEPT (or the same command again)}" >&2
   exit 1
 }
 
@@ -426,7 +426,9 @@ send_signed() { # stage, signed file, signers label
     log_row "$stage" "$who" "$h" "FAILED: $(reason "$out")"
     echo "   $stage: FAILED ($h)" >&2
     echo "   $(reason "$out")" >&2
-    case "$out" in *TxBadAuth*) rm -f "$file" ;; esac
+    # A pair of signatures is kept for an answer that did not come. What the network itself refused is refused again,
+    # whoever sends it: it is built and signed anew. A bid that was too low for that minute is the exception.
+    case "$out" in *TxInsufficientFee*) ;; *Tx[ABDFIMNST][a-z]*) rm -f "$file" ;; esac
     echo "   It can still have landed if only the answer came too late: '$0 status' says so. If it did not," >&2
     echo "   run '$0 next' again: one transaction is never applied twice, and signatures that are good are kept." >&2
     echo "   (A stage of its own: '$0 send $file'. On TxBadSeq build the stage again.)" >&2
@@ -463,6 +465,22 @@ right_so_far() { # FILE none|one
   exit 1
 }
 
+# Both signatures of an envelope, kept by a run that was stopped or cut off, and still good. What was said is in
+# $WORK/said. When an answer stays away for a minute the script ends, before the pair is thrown away for that.
+kept_pair() { # UNSIGNED FILE
+  local two="${1%.unsigned.xdr}.signed.xdr" try rc
+  [ -s "$1" ] && [ -f "$two" ] || return 1
+  for try in 1 2 3 4 5 6; do
+    rc=0
+    ready_to_send "$two" >"$WORK/said" 2>&1 || rc=$?
+    [ "$rc" = 2 ] || return "$rc"
+    [ "$try" = 6 ] || sleep 10
+  done
+  cat "$WORK/said" >&2
+  echo "   both signatures of this are kept, and nothing was sent: run '$0 next' again in a minute" >&2
+  exit 1
+}
+
 # A wallet can hand back its own signature alone: then the first one is put beside it again.
 with_first() { # FILE ONE
   [ "$("$S" tx hash --network "$NET" <"$1" 2>/dev/null)" = "$("$S" tx hash --network "$NET" <"$2" 2>/dev/null)" ] || return 0
@@ -487,7 +505,7 @@ sign_and_send() { # FILE
   two="${file%.unsigned.xdr}.signed.xdr"
   back="$WORK/back.xdr"
   right_so_far "$file" none
-  if [ -f "$two" ] && ready_to_send "$two" >"$WORK/said" && [ "$STAGE" = "$want" ]; then
+  if kept_pair "$file" && [ "$STAGE" = "$want" ]; then
     echo "   both signatures of this are here from before"
     cat "$WORK/said"
     KEPT="$two"
@@ -574,6 +592,10 @@ step() { # stage, then the contract call
   local stage="$1" file
   shift
   if [ -n "${OWNER_KEYS:-}" ]; then run_owner "$stage" "$@"; return; fi
+  # Both signatures are here from a run that was stopped or cut off: sent as they are. Built again, the simulated rent
+  # is a few stroops less, the hash is another one, and the browser round would be asked for once more.
+  file="$OUT/$(printf '%s' "$stage" | tr -c 'A-Za-z0-9._-' '_').unsigned.xdr"
+  if kept_pair "$file"; then sign_and_send "$file"; return; fi
   # Asked twice: one answer of the RPC can get lost, and that is not a no.
   file="$(build_call "$stage" "$@" || { sleep 10; build_call "$stage" "$@"; })" ||
     { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign. If it is the network, run this again in a minute" >&2; exit 1; }
