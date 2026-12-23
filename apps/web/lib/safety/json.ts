@@ -19,7 +19,9 @@ export const SAFETY_JSON_ABOUT =
   "The reads the page at `page` is drawn from: the escrow contract and its owner account from the Stellar ledger, and the fee service from its own /health. " +
   "Under `values`, a read is { ok: true, value } or { ok: false, reason }, and a contract view is { state: \"value\", value }, { state: \"absent\" } " +
   "(this version of the contract has no such function) or { state: \"error\", reason }. A key that is null was not asked for, for the reason the page gives " +
-  "(for example no proposal is pending, or the running code names no source repository). Nothing is filled in when a read fails.";
+  "(for example no proposal is pending, or the running code names no source repository). Nothing is filled in when a read fails. " +
+  "This document is kept and read again when somebody asks for it, at most once a minute, so after a quiet time the first answer is the last copy: " +
+  "`generatedAt` says when it was read, and an answer asked for a few seconds later is new.";
 
 /** Why a network carries no values. */
 export const SAFETY_JSON_UNREAD = "this network could not be read this time";
