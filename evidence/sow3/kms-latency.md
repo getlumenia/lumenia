@@ -23,6 +23,7 @@ Hourly: 2026-12-20 kms: 00h 27 @ 308.8 ms, 02h 75 @ 227.7 ms, 05h 2 @ 170 ms, 10
 The 48 hours since the testnet Worker began to sign with AWS KMS (2026-12-20 00:49:22 UTC): 351 signatures,
 mean 342 ms and 410 ms a day, the median under 500 ms and the 95th percentile under 1 s, against 0 ms for the
 environment key (above). The 20 failures of 2026-12-20 fall on the day of the deliberate outage drill, the
-one KMS outage known that day (the key was disabled from 02:13:36 to 02:15:02 UTC and every value route
-answered 503, [kms-cutover-testnet.md](kms-cutover-testnet.md)); the record counts failures per day, not per
+one KMS outage known that day (the key was disabled from 02:13:36 to 02:15:02 UTC, and the one route that was
+asked, `POST /create-account`, answered 503: [kms-cutover-testnet.md](kms-cutover-testnet.md); that every
+route that signs does the same is held by `test:kms`); the record counts failures per day, not per
 hour, so it cannot place them inside that window. 2026-12-21: no failure in 162 signatures.

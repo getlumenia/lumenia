@@ -19,7 +19,11 @@ accounts (mainnet signatures, AWS, a $1.00 transfer); nothing in the repository 
   written earlier, CI runs and Worker versions name the earlier commits, and [commit-map.md](commit-map.md)
   has both names. On 2026-12-15 the records after pull request #76 (#79, merge `440aed6`, 19:16:22 UTC) and a
   new brand page (#80, merge `598cc54`, 19:16:40 UTC) followed; CI passed on `main` (run 49625221442).
-- **The ledger's own answers are saved here.** Every transaction these files name is kept as Horizon gave it
+- **The canary's two accounts are ours and are not counted as people.** They are named in `CANARY_ACCOUNTS`, and
+  the service leaves their transfers out of every usage count (`apps/sponsor/src/lib/canary-accounts.ts`,
+  `events.ts`).
+- **The ledger's own answers are saved here.** Every transaction that reached the ledger and is named in these
+  files by its full hash is kept as Horizon gave it
   (ledger, time, who paid, envelope, result, signatures), one line of JSON each:
   [transactions-testnet.jsonl](transactions-testnet.jsonl) and
   [transactions-mainnet.jsonl](transactions-mainnet.jsonl), written by `ops/save-transactions.py`. So the

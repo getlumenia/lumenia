@@ -535,7 +535,7 @@ remains.
 - **Tamper.3.R.1**: tests and tools.
   - 23 invariants, each tied to the code and the tests that hold it
     ([INVARIANTS.md](INVARIANTS.md)).
-  - 62 unit and property tests and 95.26% line coverage of `lib.rs`.
+  - 65 tests, and 95.13% of the lines of `lib.rs` on the public runner (95.26% on a Mac).
   - All 112 viable mutants caught (2026-12-13; one was missed until a test was added for it that day).
   - Strict clippy, and checked arithmetic in the release profile
     ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md)).

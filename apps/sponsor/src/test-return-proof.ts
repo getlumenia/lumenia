@@ -160,7 +160,7 @@ console.log("[1] a good return");
   const md = formatReturnProof(r, new Date("2026-12-25T10:00:00Z"));
   ok(
     "the block carries the link, the escrow, both transactions, the wait and the signatures, in plain characters",
-    md.startsWith("## testnet PASS, link abababab, read 2026-12-25 10:00:00 UTC\n") && [LINK, ESCROW, MADE, HASH, "48 s after the expiry", "0.30 USDC", "0.0008708 XLM", "(the sponsor)", "2, none of them the sender's"].every((x) => md.includes(x)) && !md.includes("FAILED") && /^[\x20-\x7e\n]*$/.test(md),
+    md.startsWith("## testnet PASS, link abababab, read 2026-12-25 10:00:00 UTC\n") && [LINK, ESCROW, MADE, HASH, "48 s after the expiry", "0.30 USDC", "0.0008708 XLM", "(the sponsor)", `2, none of them the sender's: \`${sponsor.publicKey()}\`, \`${channel.publicKey()}\` |`].every((x) => md.includes(x)) && !md.includes("FAILED") && /^[\x20-\x7e\n]*$/.test(md),
     md,
   );
 }
@@ -177,6 +177,7 @@ console.log("[1] a good return");
   const byKms: Play = { signers: { [sponsor.publicKey()]: [sponsor.publicKey(), added.publicKey()] }, tx: { envelope_xdr: envelope({ payerSigners: [added] }) } };
   const r = await play(byKms).run();
   ok("the sponsor signing with a key added to its account (AWS KMS): passes, two signatures, none the sender's", r.pass && r.returned.signatures === 2 && !r.returned.senderSigned && r.returned.bySponsor, r.checks);
+  ok("and the block names the key that signed, not the account it signed for", formatReturnProof(r).includes(`| Signatures | 2, none of them the sender's: \`${added.publicKey()}\`, \`${channel.publicKey()}\` |`));
   ok("the same signature, when the account's list does not name that key", only(await failing({ ...byKms, signers: {} }), /every signature/));
 }
 

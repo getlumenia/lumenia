@@ -36,8 +36,9 @@ mint. Read again at 17:46 UTC, the same record says `COMPLETE`:
 | Circle's USDC on Base (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`) | 0.947405 to the recipient, 0.052595 to Circle's fee recipient |
 
 **Whose money, and how it was made.** $1.00 of the owner's own money, moved by the owner with one command
-on 2026-12-21: the project's payer account opened a USDC line (17:33:40, `acbad4eb...`) and bought exactly
-1.00 USDC with its XLM (17:33:45, `2c4c2af9...`); the approve and the burn followed at 17:34:20 and 17:34:25.
+on 2026-12-21: the project's payer account opened a USDC line (17:33:40,
+`acbad4ebf59a1638b00c93bd43540feeb16424dc0294a2d839549669e5f176cd`) and bought exactly 1.00 USDC with its XLM
+(17:33:45, `2c4c2af9559ab34c70835c5a0a6ed25bb82c8c05d5e3cdc0d4f9b22c922ab0e4`); the approve and the burn followed at 17:34:20 and 17:34:25.
 The mainnet Worker paid the fees of the approve and the burn (7,966 and 14,718 stroops on Horizon). The payer
 account paid for its own line and purchase (100 stroops each) and 8.9790067 XLM for the dollar. Inside the caps: the Worker accepted at most
 1 USDC a transfer from this account and none from any other (`apps/sponsor/wrangler.toml` at `e38d22c`).
