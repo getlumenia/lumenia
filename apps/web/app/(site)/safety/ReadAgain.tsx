@@ -7,8 +7,8 @@
  * reader who opens them next does not get an old copy of those.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { ASK_AGAIN_AFTER_MS, DATA_PATH, FEED_PATH, LAST_ANSWER_MS, copyIsOld } from "../../../lib/safety/copy-age";
+import { useEffect, useState } from "react";
+import { ASK_AFTER_MS, DATA_PATH, FEED_PATH, afterAsking, copyIsOld, readAtOf, type CopyAnswer } from "../../../lib/safety/copy-age";
 
 type Phase = "kept" | "asking" | "no-answer";
 
@@ -18,35 +18,44 @@ const WORDS: Record<Phase, string> = {
   "no-answer": "That is an old copy, and no newer one has come back: reload the page to try again.",
 };
 
+/** The copy the server has now. The request also makes it read again, as any visit does. Null: no answer in time. */
+async function serversCopy(withinMs: number): Promise<CopyAnswer | null> {
+  try {
+    const answer = await fetch(window.location.pathname, { cache: "no-store", signal: AbortSignal.timeout(withinMs) });
+    if (!answer.ok) return null;
+    return { serverMs: Date.parse(answer.headers.get("date") ?? ""), readAt: readAtOf(await answer.text()) };
+  } catch {
+    return null;
+  }
+}
+
 export function ReadAgain({ readAt }: { readAt: string }) {
   const router = useRouter();
-  const arrivedWith = useRef(readAt);
   const [phase, setPhase] = useState<Phase>("kept");
 
   useEffect(() => {
-    // Any other copy than the first one came because it was asked for. It is the newer one, whatever
-    // this computer's clock says about its age, so nothing more is asked.
-    if (readAt !== arrivedWith.current) {
-      setPhase("kept");
-      return;
-    }
-    if (!copyIsOld(readAt, Date.now())) return;
-    setPhase("asking");
-    for (const path of [DATA_PATH, FEED_PATH]) void fetch(path).catch(() => undefined);
     let timer = 0;
     let done = false;
-    const askAfterWait = (asked: number) => {
-      timer = window.setTimeout(async () => {
-        if (asked === ASK_AGAIN_AFTER_MS.length) return setPhase("no-answer");
-        // When the request of a refresh is lost, the router loads the page anew, and without a line that is
-        // the browser's own error page in place of this one. So the line is tried first.
-        const answers = await fetch(window.location.pathname, { method: "HEAD", cache: "no-store" }).then((r) => r.ok, () => false);
+    const askUntilNewer = async () => {
+      let said = false;
+      for (const wait of ASK_AFTER_MS) {
+        await new Promise<void>((next) => (timer = window.setTimeout(next, wait)));
+        // The first request has two seconds, so a slow answer does not keep the page from saying that it is old.
+        const step = afterAsking(readAt, await serversCopy(wait === 0 ? 2_000 : 15_000));
         if (done) return;
-        if (answers) router.refresh();
-        askAfterWait(asked + 1);
-      }, ASK_AGAIN_AFTER_MS[asked] ?? LAST_ANSWER_MS);
+        if (step === "not-old") return setPhase("kept");
+        // Only now, with a newer copy seen: when the request of a refresh is lost, the router loads the page
+        // anew, and without a line that is the browser's own error page in place of this one.
+        if (step === "take") router.refresh();
+        if (said) continue;
+        said = true;
+        setPhase("asking");
+        for (const path of [DATA_PATH, FEED_PATH]) void fetch(path).catch(() => undefined);
+      }
+      setPhase("no-answer");
     };
-    askAfterWait(0);
+    if (copyIsOld(readAt, Date.now())) void askUntilNewer();
+    else setPhase("kept");
     return () => {
       done = true;
       window.clearTimeout(timer);
@@ -55,7 +64,7 @@ export function ReadAgain({ readAt }: { readAt: string }) {
 
   return (
     <>
-      <span aria-live="polite" className={phase === "kept" ? undefined : "sf-old-copy"}>
+      <span aria-live="polite" className={phase === "kept" ? undefined : "sf-old-copy"} data-read-at={readAt}>
         {WORDS[phase]}
       </span>
       <noscript> Without JavaScript, reload it once to see the newest reading.</noscript>
