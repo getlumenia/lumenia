@@ -71,6 +71,7 @@ What the older entries below call the owner's and still owed. Each line has its 
   reports them from its next deploy on.
 - **`/safety` no longer denies a number it shows.** The exact values under "Today's caps and usage" ended with
   a fixed line that `/health` does not report the per-link cap, also where the page had just read it from there.
+  Under the day's total it now says that our own one-cent test links count too.
 - **`/safety` names the key service, two more limits and one more incident:** AWS KMS holds the fee
   service's key; the service pays at most 2 XLM for one new link or one claim; a second machine can alert since
   2026-12-20; and the access key above is on the list of incidents.

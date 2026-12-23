@@ -305,8 +305,12 @@ operators raised the target twice the same evening, to 9 GB in ledger 6,388,230 
 ledger 6,391,398 (23:04:07 UTC). At 23:19 UTC the same call was priced at 0.005 XLM on testnet and 0.06 XLM on
 mainnet, whose stored data was at 56 % of its own target and had not moved for a week. Anybody can read both
 numbers: `stellar network settings --network <net> --internal`, `soroban_state_target_size_bytes` and
-`live_soroban_state_size_window`. The nightly run of 12:49 UTC that day failed for the same reason. The issue
-closes itself with the next run that passes.
+`live_soroban_state_size_window`. The nightly run of 12:49 UTC that day failed for the same reason.
+
+The next run, 2026-12-23 03:50:57 UTC, passed: funded to claimed in 14.1 s (deposit
+`7a3e15a22ac76a653ea146a72dd6f8b504835a314788addc12acc586d4b5ece3`, ledger 6,394,842; claim
+`cbb3758abe6b62899fb6306e2676a5abe3b2abf649dd9816a4ce094519fda045`, ledger 6,394,843). It wrote both hashes
+into the issue and closed it at 03:51:18 UTC, with nobody involved.
 
 The heartbeat went on beside it: 95 runs on 2026-12-19, 96 on 2026-12-20, 96 on 2026-12-21 and 93 on
 2026-12-22 to 23:17 UTC, each reading both Workers.

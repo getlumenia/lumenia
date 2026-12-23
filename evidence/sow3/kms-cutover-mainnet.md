@@ -61,6 +61,12 @@ account `GBLBAKFV...YZZ2`, each carries ONE outer signature, and that signature 
 `GCZTVP3XMIR5JCHUSIPOXDKBNJTLABNEENYLGPIZTQNGLGPN47O4XIDZ` and not with the account's old key. For the
 19:09 claim it is the other way round.
 
+**The first transfer on the Worker that holds no key: 2026-12-23, 06:17:28 UTC.** The canary's scheduled run
+passed on version `fdd817c9`: deposit `06cc8eec39a2c03ae6d434d243093fb34c33ef9f6fef21e33fdf9a92f2b96150` (ledger
+66,143,048) and claim `07f118c0c4df2762c234dcecdcfc4c80e89035a583a884627cbe9f9036610066` (06:17:33, ledger
+66,143,049), 15.4 s from funding to claim. Read back in the same way: each has one outer signature, and it
+verifies with the KMS key.
+
 The mainnet Worker now holds no key that can sign for the sponsor account: every signature is a call to AWS
 KMS. The old key is still a signer of the account at weight 1 (thresholds 1/1/1), as the way back for one
 week, to 2026-12-29 (`ops/RUNBOOK_SPONSOR_KEY.md`, section 2, step 8). The owner keeps it; it is not in the

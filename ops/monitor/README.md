@@ -12,8 +12,9 @@ scheduler, no single node"):
 
 Either one alone sees value leaving the sponsor and every governance call on the escrow. A change of an
 account's signers only the Worker watchdog sees ("What these rules cannot see" below). The second watcher
-also pages when the first one stops (a stale watchdog stamp in `/health`). It runs since 2026-12-15 and has no pager
-token yet: until it has one it logs what it finds and pages nobody.
+also pages when the first one stops (a stale watchdog stamp in `/health`). It runs since 2026-12-15, and since
+2026-12-20 it has its pager token and opens a GitHub issue for what it finds
+([second-watcher.md](../../evidence/sow3/second-watcher.md), section 8).
 
 ## 1. The Worker watchdog
 

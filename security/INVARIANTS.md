@@ -67,11 +67,12 @@ escrow limits and install new code, the last only after a seven-day public notic
 - **A return needs a sender that can still receive USDC.** If the stored sender removed its
   trustline or was frozen by the issuer, the transfer fails and the money stays in the escrow until
   that account can receive again (only the sender's own key can add the trustline back). If the
-  sender's account was merged, its own key has to re-create it first, and with that key lost the
-  money never leaves. From 0.4.0 a single link past its expiry has no other exit (a group link
-  never had one), so the apps never close an account a link was sent from. One testnet link is in
-  this state today (1.00 test USDC; its sending account was closed on 2026-09-19, before that guard
-  existed); the mainnet escrow holds none ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md), rehearsal table).
+  sender's account was merged, it has to be created again first, which any funded account can do,
+  and then needs that trustline too: with the sender's own key lost the money never leaves. From
+  0.4.0 a single link past its expiry has no other exit (a group link never had one), so the apps
+  never close an account a link was sent from. One testnet link is in this state today (1.00 test
+  USDC; its sending account was closed on 2026-09-19, before that guard existed); the mainnet escrow
+  holds none ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md), rehearsal table).
 - **`claimed` does not say how.** The stored flag is the same after a claim, a take-back and a
   return; the event (`claim`, `reclaim`, `returned`) is what tells them apart.
 - **Upgrades are outside invariant 13 by design.** Until the planned renounce (after a third-party
