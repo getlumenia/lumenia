@@ -575,6 +575,7 @@ try {
   });
   check(`any one of the ${single.length} answers about the code, the limits and the refusal from a node that stays behind: no third round, no wrong row`, single.length > 6 && misled.length === 0, misled.join(" "));
   for (const [what, env] of [
+    ["the first two questions of the night", { LOST: "code:1 pending_upgrade:1" }],
     ["the read-back", { LOST: "pending_upgrade:2 get_owner:1" }],
     ["the limits before they are built", { LOST: "limits:1 build-lower_limits:1" }],
     ["the link over the limit", { LOST: "build-deposit:1 simulate-deposit:1" }],
