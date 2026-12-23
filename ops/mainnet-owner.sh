@@ -112,8 +112,11 @@ log_row() {
 # The word before anything leaves. Asked until it is there or somebody stops: a slip or an Enter too many
 # must not end a round that has both signatures. The dotted I is what a Turkish keyboard types.
 KEPT=""
+# Keys pressed while nothing was asked (an Enter to see whether it is alive) must not answer the next question.
+forget_typed() { [ ! -t 0 ] || python3 -c 'import sys, termios; termios.tcflush(sys.stdin, termios.TCIFLUSH)' 2>/dev/null || true; }
 confirm() {
   local answer
+  forget_typed
   echo "About to: $1 (MAINNET, escrow $ESCROW)."
   while read -r -p "Type MAINNET to continue (q stops): " answer; do
     case "$answer" in
@@ -155,7 +158,11 @@ within_a_minute() { # COMMAND...
 # Until a moment by the clock on the wall. One long `sleep` would stop counting while the computer sleeps.
 wait_until() { # UNIX TIME
   local left
-  while left=$(($1 - $(date +%s))) && [ "$left" -gt 0 ]; do sleep "$((left < 5 ? left : 5))"; done
+  while left=$(($1 - $(date +%s))) && [ "$left" -gt 0 ]; do
+    [ ! -t 1 ] || printf '\r   %2d min %02d s left ' "$((left / 60))" "$((left % 60))"
+    sleep "$((left < 5 ? left : 5))"
+  done
+  [ ! -t 1 ] || echo
 }
 local_time() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%d %H:%M", time.localtime(int(sys.argv[1]))))' "$1"; }
 # What the record has where a transaction would be: the ledger it was read or simulated at, when the RPC says.
@@ -499,6 +506,7 @@ sign_and_send() { # FILE
      4. in "Signed transaction" switch JSON to XDR and press the copy icon
      5. come back here. Copy nothing else in between
 TEXT
+  forget_typed
   while :; do
     read -r -p "   Press Enter when the signed XDR is on the clipboard (q stops): " answer || exit 1
     [ "$answer" != q ] || { echo "   stopped; nothing was sent. The file with one signature: $one" >&2; exit 1; }
@@ -794,6 +802,7 @@ next)
     fi
     if [ "$left" -gt 0 ]; then
       echo "== 0.4.0 is proposed. It can be installed from $(local_time "$ready") (this computer's time). Waiting for that; leave this open"
+      echo "   It goes on by itself: press nothing, and keep the lid open"
       wait_until "$((ready + 15))"
     fi
     echo "== The seven days are over. Next: 0.4.0"
