@@ -128,6 +128,10 @@ confirm() {
   exit 1
 }
 
+# The CLI, started outside the home folder: below it, it finds ~/.stellar and repeats two lines about that for every
+# identity, some fifty in one call, with a command nobody should run between two signatures.
+cli() { (cd "$WORK" && "$S" "$@"); }
+
 read_only() { "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --send=no -- "$@" 2>/dev/null; }
 
 # The hash of the code the escrow runs; nothing, and 1, when the RPC does not answer.
@@ -280,14 +284,13 @@ build_call() { # stage, then the contract call
   shift
   file="$OUT/$(printf '%s' "$stage" | tr -c 'A-Za-z0-9._-' '_').unsigned.xdr"
   rm -f "$file" "$file.hash"
-  # The CLI repeats a note about an old settings folder some fifty times, with a command nobody should run
-  # between two signatures: its reason is shown when it fails, and nothing when it does not.
-  "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --inclusion-fee "$BID" --build-only -- "$@" >"$WORK/call.raw" 2>"$WORK/call.err" ||
+  # What the CLI says is shown when it fails, its reason alone, and not at all when it does not.
+  cli contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --inclusion-fee "$BID" --build-only -- "$@" >"$WORK/call.raw" 2>"$WORK/call.err" ||
     { echo "   $(reason "$(cat "$WORK/call.err")")" >&2; return 1; }
-  "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/call.raw" >"$WORK/call.xdr" 2>"$WORK/call.err" ||
+  cli tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/call.raw" >"$WORK/call.xdr" 2>"$WORK/call.err" ||
     { echo "   $(reason "$(cat "$WORK/call.err")")" >&2; return 1; }
   [ -s "$WORK/call.xdr" ] || return 1
-  "$S" tx hash --network "$NET" <"$WORK/call.xdr" >"$WORK/call.hash" || return 1
+  cli tx hash --network "$NET" <"$WORK/call.xdr" >"$WORK/call.hash" || return 1
   cp "$WORK/call.xdr" "$file" && cp "$WORK/call.hash" "$file.hash" || return 1
   echo "$file"
 }
@@ -407,7 +410,7 @@ ready_to_send() { # FILE [none|one]
 
 send_signed() { # stage, signed file, signers label
   local stage="$1" file="$2" who="$3" h out
-  h="$("$S" tx hash --network "$NET" <"$file")"
+  h="$(cli tx hash --network "$NET" <"$file")"
   # Written down before it leaves: an interrupted wait must not look like nothing happened.
   log_row "$stage" "$who" "$h" "sent, waiting for the ledger"
   echo "   $stage: sending $h"
@@ -573,8 +576,8 @@ step() { # stage, then the contract call
 must_refuse() {
   local try no
   for try in 1 2 3 4 5 6; do
-    if "$S" contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/r.raw" 2>"$WORK/r.err" &&
-      "$S" tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/r.raw" >"$WORK/r.xdr" 2>"$WORK/r.err"; then
+    if cli contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/r.raw" 2>"$WORK/r.err" &&
+      cli tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/r.raw" >"$WORK/r.xdr" 2>"$WORK/r.err"; then
       echo "ACCEPTED"
       return
     fi
