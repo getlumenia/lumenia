@@ -629,21 +629,24 @@ step() { # stage, then the contract call
   sign_and_send "$file"
 }
 
-# What the contract answers to a call, by simulation: its error, or ACCEPTED. Only the contract's own number
-# is an answer; anything else is a question that did not arrive, and it is asked again.
-must_refuse() {
-  local try no
+# What the contract answers to a call that it has to refuse with NUMBER, by simulation: its error, or ACCEPTED.
+# A question that did not arrive is asked again, and so is another answer than that one: it can come from a node
+# that has not seen the last transaction yet. The last answer counts.
+must_refuse() { # NUMBER, then the contract call
+  local number="$1" try no answer=""
+  shift
   for try in 1 2 3 4 5 6; do
     if cli contract invoke --id "$ESCROW" --source-account "$OWNER" --network "$NET" --build-only -- "$@" >"$WORK/r.raw" 2>"$WORK/r.err" &&
       cli tx simulate --source-account "$OWNER" --network "$NET" <"$WORK/r.raw" >"$WORK/r.xdr" 2>"$WORK/r.err"; then
-      echo "ACCEPTED"
-      return
+      no="ACCEPTED"
+    else
+      no="$(grep -o -E 'Error\(Contract, #[0-9]+\)' "$WORK/r.err" | sed -n 1p)" || no=""
     fi
-    no="$(grep -o -E 'Error\(Contract, #[0-9]+\)' "$WORK/r.err" | sed -n 1p)" || no=""
-    if [ -n "$no" ]; then echo "$no"; return; fi
+    answer="${no:-$answer}"
+    [ "$no" != "Error(Contract, #$number)" ] || break
     [ "$try" = 6 ] || sleep 5
   done
-  echo "no answer: $(reason "$(cat "$WORK/r.err")")"
+  echo "${answer:-no answer: $(reason "$(cat "$WORK/r.err")")}"
 }
 
 # By simulation only, while a proposal is pending: what the timelock refuses, written to the log.
@@ -659,7 +662,7 @@ show_refusals() {
              "second proposal while one is pending|13|propose_upgrade --new_wasm_hash $other --operator $OWNER"; do
     what="${row%%|*}"; rest="${row#*|}"; code="${rest%%|*}"; call="${rest#*|}"
     # shellcheck disable=SC2086
-    got="$(must_refuse $call)"
+    got="$(must_refuse "$code" $call)"
     log_row "refusal: $what" "none (simulated)" "$at" "$( [ "$got" = "Error(Contract, #$code)" ] && echo "refused, as it must be: $got" || echo "UNEXPECTED: $got")"
     echo "   $what: $got"
   done
@@ -668,15 +671,16 @@ show_refusals() {
 # Once limits are in force: what the escrow says they are, and what it says to a link one unit over the
 # limit for one, both written to the log. The limit is checked before the token is asked for anything, so
 # whoever asks needs no USDC. Returns 1 when the escrow does not refuse it, or does not answer.
-show_limits() {
+show_limits() { # [PER_LINK TOTAL], when this run has read them before: then a node that does not know them is behind
   local now l t what got at
-  now="$(limits_now)" || { echo "the RPC does not answer, or the escrow runs a version before 0.4.0, which has no limits: read '$0 status'" >&2; return 1; }
+  [ $# = 0 ] || within_a_minute limited "$1" "$2" || { echo "the RPC does not show the limits just now" >&2; return 1; }
+  now="${*:-$(limits_now)}" || { echo "the RPC does not answer, or the escrow runs a version before 0.4.0, which has no limits: read '$0 status'" >&2; return 1; }
   [ "$now" != none ] || { echo "no limits in force: a first limits-lower comes first" >&2; return 1; }
   read -r l t <<<"$now"
   at="$(at_ledger)"
   log_row "read back the limits" "none (read)" "$at" "$(usdc "$l") USDC for one link ($l units), $(usdc "$t") USDC in the whole escrow ($t units)"
   echo "   in force: $(usdc "$l") USDC for one link, $(usdc "$t") USDC in the whole escrow"
-  got="$(must_refuse deposit --from "$OWNER" --link "$(openssl rand -hex 32)" --amount "$((l + 1))" --expiry "$(($(date +%s) + 86400))")"
+  got="$(must_refuse 17 deposit --from "$OWNER" --link "$(openssl rand -hex 32)" --amount "$((l + 1))" --expiry "$(($(date +%s) + 86400))")"
   what="a link of $((l + 1)) units, one over the limit of $l (7 decimals)"
   if [ "$got" = "Error(Contract, #17)" ]; then
     log_row "refusal: $what" "none (simulated)" "$at" "refused, as it must be: $got"
@@ -842,7 +846,7 @@ next)
       fi
       # Asked once more only when no run before this one could write the refusal down.
       if ! grep -q '^|[^|]*| refusal: a link of .*refused, as it must be' "$LOG" 2>/dev/null; then
-        show_limits || { echo "   the refusal is not on record yet: run this again in a minute" >&2; exit 1; }
+        show_limits "$l" "$t" || { echo "   the refusal is not on record yet: run this again in a minute" >&2; exit 1; }
       fi
       once_more=""
       if ! grep -qF "| $OLD_LINKS |" "$LOG" 2>/dev/null; then
