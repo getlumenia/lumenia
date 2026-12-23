@@ -163,8 +163,8 @@ to both Workers that day; each one, with the test that holds it, is in
   default; **the mainnet Worker runs `CAPS_FAIL_CLOSED=1`**, so there it creates no escrow at all
   rather than falling back to the per-drop cap alone. Live values: testnet 100 / 1000 USDC,
   mainnet **5 / 50**. On mainnet the contract has limits of its own since @@MAINNET-LIMITS-DATE@@, 5 USDC for one
-  link and 50 USDC in the whole escrow at any time, so a link above them is refused even when it does not
-  come through the sponsor.
+  link, and no new link that would take what the escrow holds above 50 USDC, so a link above them is refused
+  even when it does not come through the sponsor.
 - **Per-sender day cap** (since 2026-10-08). One sender may use at most 25 USDC of the mainnet
   day's 50 (`MAX_DAY_USDC_PER_SENDER`), reserved and released with the day counter, so one wallet
   or a looping client cannot close the day for everyone.
