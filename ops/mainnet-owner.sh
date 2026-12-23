@@ -686,7 +686,8 @@ show_limits() {
 OLD_LINKS="list the links older than the sponsor's list"
 list_old_links() {
   local listed
-  pnpm --silent -C "$ROOT/apps/sponsor" return-backfill --network "$NET" --store .dev.vars --apply >"$WORK/listed" 2>&1 || { tail -3 "$WORK/listed" | sed 's/^/      /' >&2; return 1; }
+  # From the repository: pnpm's version is taken from the folder one stands in, and another one refuses to run here.
+  (cd "$ROOT" && pnpm --silent -C "$ROOT/apps/sponsor" return-backfill --network "$NET" --store .dev.vars --apply) >"$WORK/listed" 2>&1 || { tail -3 "$WORK/listed" | sed 's/^/      /' >&2; return 1; }
   # Its rows: 41a30aa8...70804c (drop)  2026-08-02 11:35  listed  541c16ce75e1...
   if awk '$5 == "unread" { found = 1 } END { exit !found }' "$WORK/listed"; then
     echo "      one of them could not be read from the escrow" >&2
