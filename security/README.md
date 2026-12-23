@@ -125,14 +125,14 @@ has, twice, and until 2026-12-13 this table missed it (REMEDIATION_LOG.md, PK-20
 [TOOL_OUTPUTS.md](TOOL_OUTPUTS.md) gives the three full values and says which run was made with
 which file.
 
-### What runs where (2026-12-22)
+### What runs where (2026-12-23)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
 | Code running | 0.4.0, installed 2026-12-18 22:42:45 UTC by two of three keys after its seven-day notice. Nothing proposed. | **0.3.0**, the released file, installed 2026-12-19 23:49:15 UTC by two of three keys in one step over 0.2.0: a seven-day notice on every change of code, 7-day links, no limits, no self-returns. 0.4.0 (`f09e9f14...`) proposed 23:52:30 UTC, installable from 2026-12-26 23:52:30 UTC |
 | Owner | 2-of-3 account `GDASCEED...SSKI` | 2-of-3 account `GBHB3NAY...BUK2`; one person holds all three keys |
-| Sponsor Worker | version `7bf1381c` (tag `4ed98ec`, pinned to 0.4.0), deployed 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before it `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC, the first tagged version on KMS; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), and `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC | version `fdd817c9` (tag `a93f6f7`, pinned to 0.3.0, 0.4.0 announced, no route to Base), deployed 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`, the same pins, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`, the same pins, no route to Base) from 2026-12-19 23:55:15 UTC, and `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC |
+| Sponsor Worker | version `60c05426` (tag `fb4169e5`, pinned to 0.4.0), deployed 2026-12-23 02:11:15 UTC; before it `7bf1381c` (tag `4ed98ec`) from 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before that `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC, the first tagged version on KMS; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), and `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC | version `fdd817c9` (tag `a93f6f7`, pinned to 0.3.0, 0.4.0 announced, no route to Base), deployed 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`, the same pins, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`, the same pins, no route to Base) from 2026-12-19 23:55:15 UTC, and `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC |
 | Sponsor signer | AWS KMS key since 2026-12-20 00:49:22 UTC. The old environment key left the Worker on 2026-12-22 at 20:47:23 UTC; it stays a signer of the account for a week as the way back, with the owner (still in the laptop's local settings file) | AWS KMS key since 2026-12-22 21:02:52 UTC; the first fee bump it signed landed at 21:24:12. The old environment key left the Worker at 21:25:24 UTC; it stays a signer of the account for a week as the way back, with the owner |
 
 **The mainnet escrow lags this package.** It runs the released 0.3.0 since 2026-12-19: a change of its code
@@ -150,8 +150,8 @@ for the owner's $1.00 proof, which ran on 2026-12-21 (`evidence/sow3/cctp-mainne
 `fdd817c9`): `main`'s code with the same pins and that route closed again (`evidence/sow3/deploy-check.md`).
 The Worker's own mint on Base stays off there: it has no minter key. Both Workers sign with AWS KMS,
 testnet since 2026-12-20 and mainnet since 2026-12-22, and neither holds the old key any more
-(`evidence/sow3/kms-cutover-testnet.md`, `evidence/sow3/kms-cutover-mainnet.md`); the testnet Worker runs
-`4ed98ec` since 2026-12-22 (version `7bf1381c`). Until 2026-12-15 mainnet's ran
+(`evidence/sow3/kms-cutover-testnet.md`, `evidence/sow3/kms-cutover-mainnet.md`); the testnet Worker ran `4ed98ec` from 2026-12-22 (version `7bf1381c`)
+and runs `fb4169e5` since 2026-12-23 (version `60c05426`). Until 2026-12-15 mainnet's ran
 the 2026-10-10 build, without
 the 2026-11-10 fixes or any later one (REMEDIATION_LOG.md, PK-10). Until that evening older versions also
 went on answering, each at an address of its own; that is switched off on both networks (PK-79).

@@ -377,3 +377,26 @@ since is a call to AWS KMS ([kms-cutover-mainnet.md](kms-cutover-mainnet.md)). T
 asks for was not sent by hand. The real transfer of that evening is the canary's one cent at 21:24 UTC, on
 the version before this one (`148f75e9`, the same Worker code with the old key still among its secrets,
 unread). No real transfer had run on this version when this was written.
+
+## testnet, version 60c05426-f6af-42ff-aae2-823cd9d6250f, checked 2026-12-23 02:18 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=60c05426-f6af-42ff-aae2-823cd9d6250f |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit fb4169e5 expects 29828751e4a3..., the escrow runs 29828751e4a3... |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-20T00:45:25.257Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-23T02:15:21.240Z, deploy 2026-12-23T02:11:15Z |
+| one return run after the deploy | pass | last return run 2026-12-23T02:18:29.151Z |
+
+The deploy brought `main` at `fb4169e5` (pull request #113) to testnet. Its line "expects the code the escrow
+runs" is new in that pull request, and this is its first run against a live network. Right after it the live
+claim regression passed on this version, all five browser runs (02:19:35 to 02:22:21 UTC,
+[run 51226792178](https://github.com/getlumenia/lumenia/actions/runs/51226792178)).
