@@ -277,7 +277,9 @@ export default function NotificationsPage() {
                         : copy.recover.comesBackHint
                       : pool
                         ? copy.recover.groupHint
-                        : copy.recover.hint}
+                        : n.via === "v2"
+                          ? copy.recover.linkHint
+                          : copy.recover.hint}
                   </p>
                 ) : n.kind === "returned" && n.link ? (
                   <>
