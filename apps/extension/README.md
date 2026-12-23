@@ -26,6 +26,7 @@ builds" below says what each published version does differently from this source
 
 | Version | Where | Public since | Built from | Package sha256 | The links it makes |
 |---|---|---|---|---|---|
+| 0.1.6 | Chrome Web Store | not submitted yet | commit `0ac436b`, 2026-12-23, 00:31 UTC; every file in it is the same as in a build of `42f32a5` | `lumenia-chrome-0.1.6.zip`: `668479f40e8274e01660d45b37e3dd504f6a6a56b2ab65c7f90f7785541791e1` (a zip keeps the time of each file, so another build of the same files has another hash) | Private, as 0.1.3 |
 | 0.1.6 | addons.mozilla.org (listed) | submitted 2026-12-21, 17:57 UTC, in review (AMO version 6901118) | commit `42f32a5` | `lumenia-firefox-0.1.6.zip` as built: `1fe6fe352f3b3b7d11a501f9febec5895affec4ed4217002c234c694d1bb56ab` | Private, as 0.1.3 |
 | 0.1.5 | addons.mozilla.org (listed) | 2026-11-18 (AMO version 6729614) | commit `281d58f` | `lumenia-firefox-0.1.5.zip` as built: `38f9a15c925f3650633806d5f6b64b5723cbc0fc488a2602319f2bd032848bbd` | Private, as 0.1.3 |
 | 0.1.5 | Chrome Web Store | 2026-11-20 | commit `281d58f` | `lumenia-chrome-0.1.5.zip` as built: `dc7df950d603baf5bd46313c0e533ec5f2f1945a1c4b9d080250d3465c5a10d7` | Private, as 0.1.3 |
