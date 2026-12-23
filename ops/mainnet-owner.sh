@@ -436,6 +436,18 @@ send_signed() { # stage, signed file, signers label
   fi
 }
 
+# A run that was cut off after sending, or a transaction sent from the page itself, leaves its row open or has none.
+# The next run asks the ledger about the envelope it built, and writes down what it finds.
+settle() { # STAGE
+  local name h
+  name="$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
+  h="$(cat "$OUT/$name.unsigned.xdr.hash" 2>/dev/null)" || return 0
+  ! grep -F "| \`$h\` | ok" "$LOG" >/dev/null 2>&1 || return 0
+  curl -fsS --max-time 20 "$HORIZON/transactions/$h" 2>/dev/null | python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin)["successful"])' 2>/dev/null || return 0
+  log_row "$name" "two of the owner's keys" "$h" "ok, read from the ledger by a later run"
+  echo "   $1: it is on the ledger ($h)"
+}
+
 # What `send` and `sign` do once an envelope is ready.
 send_ready() { # FILE, signers label
   confirm "send the signed envelope for stage '$STAGE'"
@@ -544,8 +556,14 @@ TEXT
     pbpaste >"$back"
     with_first "$back" "$one"
     rc=0
-    ready_to_send "$back" || rc=$?
+    ready_to_send "$back" >"$WORK/said" || rc=$?
+    cat "$WORK/said"
     if [ "$rc" = 0 ] && [ "$STAGE" = "$want" ]; then break; fi
+    if [ "$STAGE" = "$want" ] && grep -q 'its sequence number is used' "$WORK/said"; then
+      echo "   There is nothing more to sign for this one. If \"Submit transaction\" was pressed on the page, it is sent already," >&2
+      echo "   and nothing is lost. Run '$0 next' again: it reads the ledger and goes on from there" >&2
+      exit 1
+    fi
     if [ "$rc" = 2 ]; then
       echo "   nothing to do in Laboratory: press Enter again in a minute"
       continue
@@ -790,6 +808,8 @@ next)
     fi
     if [ "$live" = "$p4" ]; then
       now="$(within_a_minute limits_now)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+      settle "install 0.4.0"
+      grep "^|[^|]*| read back after the install |.*| runs ${p4:0:12}.*the owner unchanged |" "$LOG" >/dev/null 2>&1 || read_back "after the install" "$p4"
       if [ "$now" = none ]; then
         echo "== The escrow runs 0.4.0. Next, and last: its first limits, $link_usdc USDC for one link and $escrow_usdc USDC in the whole escrow"
         echo "   They hold at once. Smaller ones later do too; bigger ones need seven days of notice."
@@ -798,7 +818,13 @@ next)
         within_a_minute limited "$link_units" "$escrow_units" || { echo "   the RPC does not show the limits yet: run this again in a minute" >&2; exit 1; }
         continue
       fi
-      echo "== The escrow runs 0.4.0 and has its limits"
+      settle "limits-lower $link_usdc per link, $escrow_usdc in escrow"
+      read -r l t <<<"$now"
+      echo "== The escrow runs 0.4.0 and has its limits: $(usdc "$l") USDC for one link, $(usdc "$t") USDC in the whole escrow"
+      if [ -n "${LIMITS:-}" ] && [ "$now" != "$link_units $escrow_units" ]; then
+        echo "   NOT the ones asked for with LIMITS: only the first ones are set here. Smaller ones: '$0 limits-lower $link_usdc $escrow_usdc'," >&2
+        echo "   then '$0 sign'. Bigger ones: '$0 limits-propose $link_usdc $escrow_usdc', then '$0 sign', and seven days of notice" >&2
+      fi
       # Asked once more only when no run before this one could write the refusal down.
       if ! grep -q '^|[^|]*| refusal: a link of .*refused, as it must be' "$LOG" 2>/dev/null; then
         show_limits || { echo "   the refusal is not on record yet: run this again in a minute" >&2; exit 1; }
