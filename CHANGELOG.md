@@ -44,7 +44,9 @@ What the older entries below call the owner's and still owed. Each line has its 
 - **2026-12-22, the install that is due was rehearsed on the live state,** with the released file and the
   proposal that waits there: refused one second early, installed at its notice, nothing a sender is owed
   changed, the first limits in force, and the three links open since 2026-07-26 sent home
-  ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)).
+  ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)). That evening the
+  owner's one command ran from start to end on testnet, with real transactions
+  ([evidence/sow3/install-night-rehearsal.md](evidence/sow3/install-night-rehearsal.md)).
 - **Still owed on mainnet:** LumenDrop 0.4.0 (returns with nobody signing, limits kept in the contract),
   a returned link and a refused over-limit deposit there, and the canary's seven-day record.
 
@@ -53,8 +55,31 @@ What the older entries below call the owner's and still owed. Each line has its 
 - **`ops/mainnet-owner.sh next` goes on after the install:** it sets the escrow's first limits (5 USDC for
   one link, 50 USDC in the whole escrow), writes down what the escrow says they are and that it refuses a
   link one unit over, and puts the links that are older than the sponsor's list on it. Started in the last quarter of an hour before a notice ends, it waits.
+- **`ops/mainnet-owner.sh next` holds on a bad night:** the wait counts down and keeps the computer awake, keys
+  pressed too early answer nothing, a lost or late answer of the network is asked for again, a transaction that
+  landed without the script hearing of it gets its line in the record, and a kept pair of signatures is sent as it
+  is. What a run saw land it does not ask about again, so a node that is a ledger behind cannot have the same thing
+  signed a second time. The steps for the browser say where to look and what the page must show.
+- **That command waits by the clock** and keeps the Mac awake. It used to sleep for the whole time that was
+  left, and a Mac that sleeps stops that count. Its record now names the ledger of each refusal, and it says
+  at the end which mails to expect.
+- **`watchdog-preflight` ends with yes or NO.** It used to say that a deploy would not halt the sponsor when
+  it had not been able to read the ledger, and when the checkout still held the old pin.
+- **`deploy-check` looks at the pin of the deployed commit** and asks again when one answer is lost.
+- **`/safety` reads the most one link may hold, and the most one sender may put into links in a day,** from
+  the service's `/health`, which reports both now. The first stood on the page as text. The mainnet service
+  reports them from its next deploy on.
+- **`/safety` names the key service, two more limits and one more incident:** AWS KMS holds the fee
+  service's key; the service pays at most 2 XLM for one new link or one claim; a second machine can alert since
+  2026-12-20; and the access key above is on the list of incidents.
 - **The upgrade rehearsal starts from what the network has today,** the waiting proposal included, takes
   the file that was proposed (`WASM=`), and goes on through the first limits and a new link within them.
+
+#### Added
+
+- **What the ledger says about every transaction the evidence names,** saved next to it with
+  `ops/save-transactions.py`, and both Workers' `/health` of 2026-12-22 as JSON
+  ([evidence/sow3/README.md](evidence/sow3/README.md)).
 
 #### Fixed
 

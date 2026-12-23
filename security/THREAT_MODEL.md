@@ -104,9 +104,9 @@ and a mainnet one, which runs a capped, hand-approved pilot.
 - A send to a known address uses a protocol-native claimable balance (v1). It has the recipient
   as one claimant and a sender reclaim after at most 7 days as the other.
 - A recipient may land the money on Base through Circle CCTP. The recipient signs the burn and the
-  sponsor fee-bumps it. For real money it is off in the web app, and the mainnet Worker relays it
-  since 2026-12-20 19:18:27 UTC for one account alone, the project's payer, at most 1 USDC a
-  transfer (the owner's $1.00 proof).
+  sponsor fee-bumps it. For real money it is off in the web app and in the mainnet Worker, which
+  relayed it from 2026-12-20 19:18:27 to 2026-12-22 21:03:44 UTC for one account alone, the project's
+  payer, at most 1 USDC a transfer (the owner's $1.00 proof).
 
 ### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19, 2026-12-20 and 2026-12-22 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md`, `kms-cutover-testnet.md` and `kms-cutover-mainnet.md`)
 
@@ -535,7 +535,7 @@ remains.
 - **Tamper.3.R.1**: tests and tools.
   - 23 invariants, each tied to the code and the tests that hold it
     ([INVARIANTS.md](INVARIANTS.md)).
-  - 62 unit and property tests and 95.26% line coverage of `lib.rs`.
+  - 65 tests, and 95.13% of the lines of `lib.rs` on the public runner (95.26% on a Mac).
   - All 112 viable mutants caught (2026-12-13; one was missed until a test was added for it that day).
   - Strict clippy, and checked arithmetic in the release profile
     ([TOOL_OUTPUTS.md](TOOL_OUTPUTS.md)).
@@ -1236,9 +1236,9 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - It refuses Circle's own Base contracts as recipients (`apps/web/lib/base-landing.ts`,
     `apps/web/components/claim/BaseLanding.tsx`).
 - **Elevation.5.R.2**: off for real money unless switched on, in the Worker (`CCTP_BURN_ENABLED`)
-  and in the web (`NEXT_PUBLIC_BASE_LANDING`). The mainnet Worker has it on since 2026-12-20
-  19:18:27 UTC for one account alone, the project's payer, at most 1 USDC a transfer
-  (`CCTP_BURN_ONLY_FOR`, `CCTP_BURN_MAX_USDC`); the web has it off for real money.
+  and in the web (`NEXT_PUBLIC_BASE_LANDING`). The mainnet Worker had it on from 2026-12-20
+  19:18:27 to 2026-12-22 21:03:44 UTC for one account alone, the project's payer, at most 1 USDC a transfer
+  (`CCTP_BURN_ONLY_FOR`, `CCTP_BURN_MAX_USDC`), and has it off again; the web has it off for real money.
 - **Elevation.5.R.3** (on testnet since 2026-12-14, with a key made for it; no mainnet Worker has
   one): the Worker's own mint of a plain burn (`apps/sponsor/src/lib/cctp-base-mint.ts`), reviewed on
   2026-12-11 (REMEDIATION_LOG.md, section 7).

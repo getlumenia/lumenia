@@ -16,3 +16,6 @@ The mainnet escrow `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4`, o
 | 2026-12-19 23:52 | refusal: early install of the proposed hash | none (simulated) | `no transaction` | refused, as it must be: Error(Contract, #15) |
 | 2026-12-19 23:52 | refusal: install of another hash | none (simulated) | `no transaction` | refused, as it must be: Error(Contract, #16) |
 | 2026-12-19 23:52 | refusal: second proposal while one is pending | none (simulated) | `no transaction` | refused, as it must be: Error(Contract, #13) |
+| 2026-12-23 00:14 | refusal: early install of the proposed hash | none (simulated) | `ledger 66138695, no transaction` | refused, as it must be: Error(Contract, #15) |
+| 2026-12-23 00:14 | refusal: install of another hash | none (simulated) | `ledger 66138695, no transaction` | refused, as it must be: Error(Contract, #16) |
+| 2026-12-23 00:14 | refusal: second proposal while one is pending | none (simulated) | `ledger 66138695, no transaction` | refused, as it must be: Error(Contract, #13) |

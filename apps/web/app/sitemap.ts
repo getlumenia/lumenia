@@ -37,7 +37,7 @@ const MODIFIED: Record<string, string> = {
   "/brand": "2026-12-15", // the brand and every file to use, on one page
   "/privacy": "2026-12-21", // the public ledger is also asked when the accounts you pay were opened
   "/terms": "2026-10-04", // privacy cross-link
-  "/safety": "2026-12-21", // known limits: a request link names the account to pay, and what the copy check cannot see
+  "/safety": "2026-12-23", // the key service, the price limit, the second machine that alerts, the exposed access key
 };
 
 export default function sitemap(): MetadataRoute.Sitemap {

@@ -6,13 +6,16 @@
  *   pnpm -C apps/sponsor deploy-check --network testnet --since 2026-12-11T19:30:00Z --write
  *   pnpm -C apps/sponsor deploy-check --network mainnet --version <id from wrangler> --signer env --write
  *
- * --since defaults to the version's own upload time; --timeout-min to 35.
+ * --since defaults to the version's own upload time; --timeout-min to 35. The commit the version names (its
+ * tag) has to expect the code the escrow runs: a deploy of the old pin is not the re-pin it was meant to be.
  */
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatChecks, versionUrl, waitForDeploy, type DeployExpectations, type HealthSnapshot } from "../lib/deploy-check.js";
-import { SPONSOR_URL, argFail, argValue, networkArg } from "./deployment.js";
+import { defaultSorobanRpc } from "../lib/config.js";
+import { SPONSOR_URL, argFail, argValue, networkArg, runningCode, wranglerVars } from "./deployment.js";
 
 const CLI = "deploy-check";
 const network = networkArg(CLI);
@@ -35,13 +38,35 @@ async function read(): Promise<HealthSnapshot | null> {
   }
 }
 
+/** Ask up to three times: one lost answer is not an answer. */
+async function twiceMore<T>(ask: () => Promise<T | null>): Promise<T | null> {
+  for (let n = 0; ; n++) {
+    const got = await ask();
+    if (got !== null || n === 2) return got;
+    await new Promise((ok) => setTimeout(ok, 3_000));
+  }
+}
+
+/** The code settings of the commit a version names, or null when this checkout does not know that commit. */
+function settingsAt(commit: string | null | undefined): Record<string, string> | null {
+  if (!commit || !/^[0-9a-f]{7,40}$/.test(commit)) return null;
+  try {
+    return wranglerVars(network, execFileSync("git", ["-C", ROOT, "show", `${commit}:apps/sponsor/wrangler.toml`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    return null;
+  }
+}
+
 async function main(): Promise<void> {
-  const first = await read();
+  const first = await twiceMore(read);
   const sinceArg = argValue("--since");
   const since = sinceArg ? Date.parse(sinceArg) : first?.version?.timestamp ? Date.parse(first.version.timestamp) : Number.NaN;
   if (!Number.isFinite(since)) argFail(CLI, "no --since and /health reports no version timestamp");
   const running = first?.version?.id;
-  const own = running ? await fetch(`${versionUrl(base, running)}/health`, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status, () => null) : null;
+  const own = running ? await twiceMore(() => fetch(`${versionUrl(base, running)}/health`, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status, () => null)) : null;
+  const commit = first?.version?.tag ?? null;
+  const settings = settingsAt(commit);
+  const escrow = argValue("--contract") ?? first?.contract;
   const e: DeployExpectations = {
     network,
     since,
@@ -50,6 +75,12 @@ async function main(): Promise<void> {
     account: argValue("--account"),
     contract: argValue("--contract"),
     signerKind: signer as DeployExpectations["signerKind"],
+    code: {
+      commit: settings ? commit : null,
+      expected: settings?.LUMENDROP_WASM_HASH,
+      announced: settings?.LUMENDROP_WASM_NEXT,
+      running: escrow ? await twiceMore(() => runningCode([defaultSorobanRpc(network)], escrow)) : null,
+    },
   };
   console.log(`checking ${base} (deploy ${new Date(since).toISOString()}), waiting up to ${timeoutMin} min for a full watchdog run and a return run`);
   const r = await waitForDeploy(

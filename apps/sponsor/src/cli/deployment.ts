@@ -6,14 +6,16 @@
  *   feePaidTransactions  the history of an account on Horizon, newest first, bounded by a date and a
  *                        page count: every relayed deposit is a fee-bump that account paid for
  *   wranglerVar(s)       what wrangler.toml gives the Worker of one network
+ *   runningCode          the sha256 of the code an escrow runs, read from the ledger
  *   argValue / argFail   the two argv helpers every one of these CLIs repeats
  *
  * Used by return-backfill (list links deposited before the return index existed) and
  * escrow-snapshot (write an escrow's live state for the contract's upgrade rehearsal).
  */
 import { readFileSync } from "node:fs";
-import { Horizon } from "@stellar/stellar-sdk";
+import { Horizon, rpc, xdr } from "@stellar/stellar-sdk";
 import type { StellarNetwork } from "../lib/config.js";
+import { readInstance } from "../lib/escrow-snapshot.js";
 
 export const SPONSOR_URL: Record<StellarNetwork, string> = {
   testnet: "https://lumenia-sponsor.avakit.workers.dev",
@@ -48,6 +50,20 @@ export function wranglerVars(network: StellarNetwork, toml: string = readFileSyn
   if (at < 0) return {};
   const block = `\n${toml}`.slice(at + header.length).split(/\n\[/)[0]!;
   return Object.fromEntries([...block.matchAll(/^([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*"([^"]*)"[ \t]*$/gm)].map((m) => [m[1]!, m[2]!]));
+}
+
+/** The sha256 of the code a contract runs, from the first of these endpoints that has it; null when none had. */
+export async function runningCode(rpcUrls: readonly string[], contract: string): Promise<string | null> {
+  for (const url of rpcUrls) {
+    try {
+      const entry = await new rpc.Server(url).getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance());
+      const hash = readInstance(entry.val).wasmHash?.toString("hex");
+      if (hash) return hash;
+    } catch {
+      // the next endpoint is asked
+    }
+  }
+  return null;
 }
 
 export function argValue(name: string): string | undefined {

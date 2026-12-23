@@ -37,7 +37,7 @@ But a service that hands out reserves and pays fees is a natural target: if an a
 ## Honest scope (testnet sprint)
 
 - The live rate limit was proven with a real concurrent burst against the deployed service (2026-07-11): 12 simultaneous `/create-account` requests for one account → exactly 5×200 (the per-account cap) + 7×429, across serverless instances. Full **abuse-at-scale** handling (bot farms, IP rotation, proof-of-humanity) remains the mainnet upgrade — explicitly out of scope for this SOW.
-- The sponsor key is an **env hot-key** for testnet; a KMS raw-signer drops in behind the same interface later (mechanically proven by Spike #1b).
+- The sponsor key was an **env hot-key** in that sprint. Since December 2026 it is an AWS KMS key that signs behind the same interface, on both networks (testnet since 2026-12-20, mainnet since 2026-12-22).
 
 ## Re-run the tests
 

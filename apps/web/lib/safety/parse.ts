@@ -96,6 +96,9 @@ export interface HealthView {
   fees: { day: string | null; spentXlm: string | null; grossXlm: string | null; maxXlm: string | null } | null;
   counters: {
     day: string | null;
+    /** The most one link may hold, and the most one sender may put into links in a day; null from a build that does not report them. */
+    maxDropUsdc: string | null;
+    maxDaySenderUsdc: string | null;
     maxDayUsdc: string | null;
     escrowUsdc: string | null;
     accounts: number | null;
@@ -149,6 +152,8 @@ export function parseHealth(raw: unknown): HealthView | null {
     counters: counters
       ? {
           day: day(counters.day),
+          maxDropUsdc: decimal(counters.maxDropUsdc),
+          maxDaySenderUsdc: decimal(counters.maxDaySenderUsdc),
           maxDayUsdc: decimal(counters.maxDayUsdc),
           escrowUsdc: decimal(counters.escrowUsdc),
           accounts: count(counters.accounts),

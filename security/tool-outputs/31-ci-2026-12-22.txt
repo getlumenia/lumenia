@@ -1,0 +1,49 @@
+# Raw output, recorded 2026-12-22 for security/TOOL_OUTPUTS.md: the result lines of CI run 51190770260 on main (0ac436b), as the public runner printed them. Nothing was edited; the lines between them are left out.
+# command: gh run view 51190770260 --repo getlumenia/lumenia --log | grep -E 'PASS test-|TESTS PASS|test result: ok|lib\.rs  |TOTAL  |reproduced the pin for 0' | cut -f3-
+# started: 2026-12-22T22:50:27Z
+
+2026-12-22T22:51:21.9994282Z reproduced the pin for 0.4.0: f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc
+2026-12-22T22:51:24.8666584Z  ✅ ANTI-DRAIN TESTS PASS (104/104)
+2026-12-22T22:51:33.7586719Z  ✅ KMS SIGNER TESTS PASS (158/158)
+2026-12-22T22:51:42.0713097Z  ✅ CANARY CAP TESTS PASS (321/321)
+2026-12-22T22:51:46.0800090Z  ✅ CHANNEL-LEASE TESTS PASS (39/39)
+2026-12-22T22:51:53.5363811Z  ✅ PILOT GUARD TESTS PASS (272/272)
+2026-12-22T22:51:58.9454234Z  ✅ V2 RELAY GUARD TESTS PASS (242/242)
+2026-12-22T22:52:10.3315496Z  ✅ PRACTICE MONEY TESTS PASS (34/34)
+2026-12-22T22:52:11.7132587Z  ✅ V2 RETURN TESTS PASS (159/159)
+2026-12-22T22:52:12.8931265Z PASS test-return-proof: 59/59
+2026-12-22T22:52:13.4884102Z  ✅ BUILD ATTESTATION TESTS PASS (44/44)
+2026-12-22T22:52:14.7933290Z  EXPIRY KEEPER TESTS PASS (75/75)
+2026-12-22T22:52:15.4055699Z  HALT DRILL TESTS PASS (38/38)
+2026-12-22T22:52:16.1672035Z  PROTOCOL TRIPWIRE TESTS PASS (17/17)
+2026-12-22T22:52:16.9859113Z  SIGN LATENCY TESTS PASS (56/56)
+2026-12-22T22:52:17.8302722Z  SIGNER HEALTH TESTS PASS (19/19)
+2026-12-22T22:52:20.7614343Z  DEPLOY CHECK TESTS PASS (38/38)
+2026-12-22T22:52:22.4929678Z PASS test-cctp-outbound: 201/201
+2026-12-22T22:52:30.8344725Z PASS test-cctp-base-mint: 327/327
+2026-12-22T22:52:31.7400825Z PASS test-cctp-proof: 35/35
+2026-12-22T22:52:34.2039251Z  FAILOVER TESTS PASS (109/109)
+2026-12-22T22:52:35.7730445Z PASS test-canary-report: 17/17
+2026-12-22T22:52:36.5595559Z  OWNER WATCH TESTS PASS (104/104)
+2026-12-22T22:53:12.4667856Z  OZ FOLLOW TESTS PASS (117/117)
+2026-12-22T22:53:14.4443001Z  HEARTBEAT WORKFLOW TESTS PASS (59/59)
+2026-12-22T22:53:23.8270411Z  WATCHDOG OFFLINE TESTS PASS (762/762)
+2026-12-22T22:53:39.6209991Z  ✅ SEND REFUSAL TESTS PASS (39/39)
+2026-12-22T22:54:18.2528261Z  ✅ V2 RELAY GUARD TESTS PASS (242/242)
+2026-12-22T22:54:27.6848611Z  ✅ CANARY CAP TESTS PASS (321/321)
+2026-12-22T22:54:37.0007362Z  WATCHDOG OFFLINE TESTS PASS (762/762)
+2026-12-22T22:54:45.2353851Z  ✅ KMS SIGNER TESTS PASS (158/158)
+2026-12-22T22:54:48.7100453Z  ✅ PILOT GUARD TESTS PASS (272/272)
+2026-12-22T22:54:49.5484625Z  ✅ ANTI-DRAIN TESTS PASS (104/104)
+2026-12-22T22:51:17.6429459Z test result: ok. 62 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 6.43s
+2026-12-22T22:51:17.6859505Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+2026-12-22T22:51:18.2614863Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-22T22:51:38.1968745Z test result: ok. 62 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 7.58s
+2026-12-22T22:51:38.3469705Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+2026-12-22T22:51:38.4632878Z lib.rs                            292                22    92.47%          38                11    71.05%         226                11    95.13%           0                 0         -
+2026-12-22T22:51:38.4634709Z TOTAL                            3081               159    94.84%         120                12    90.00%        1433                63    95.60%           0                 0         -
+2026-12-22T22:50:57.4856457Z test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+2026-12-22T22:50:58.0583398Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-22T22:51:46.8832205Z test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+2026-12-22T22:53:25.2099627Z test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 98.32s
+2026-12-22T22:53:25.3406445Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

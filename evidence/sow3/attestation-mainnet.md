@@ -287,11 +287,30 @@ exists and verifies (section 3). It is found when the repository is named from o
 proposal. The repository's checker read it there at 18:14:07 UTC (`--wasm-hash f09e9f14...`):
 
 - 34,602 bytes, `source_repo github:getlumenia/lumenia`, release pin LumenDrop 0.4.0;
+- the attestation's page: <https://github.com/getlumenia/lumenia/attestations/81184545>;
 - attested by `contract-release.yml` at `refs/tags/lumen-drop-v0.4.0`;
 - commit `2e3a8e8a6f06a06220c3c3407795908bfba9707d`, run 49367060377.
 
 0.4.0 can be installed from 2026-12-26 23:52:30 UTC. After that, Lab and StellarExpert have what
-SEP-55 needs. Whether they then show the build as verified is not tested here.
+SEP-55 needs.
+
+**What they show for this file was read on testnet on 2026-12-23, 00:29 UTC.** The escrow of the install
+rehearsal, `CCN5IJ4JOQAERO65J7MQ6YDBHGUH7LCHX2FDVSWPTEHKILDU6OWBAAIM`
+([install-night-rehearsal.md](install-night-rehearsal.md)), runs the released 0.4.0, byte for byte:
+
+- **Stellar Lab** shows the badge "Verified Build" and says: "This contract's deployed Wasm matches a GitHub
+  Actions build attestation from the source repository the contract declares, as described in SEP-55. It
+  confirms build provenance, not source code correctness or safety." Its Source code line links to
+  getlumenia/lumenia, and its Build info tab names the commit `2e3a8e8a6f06a06220c3c3407795908bfba9707d`,
+  run 49367060377 and `.github/workflows/contract-release.yml`
+  ([attestation-testnet-lab.png](attestation-testnet-lab.png)). The second badge, "Unverified Source Code",
+  is no result: Lab puts it on every contract that names a repository (`ContractInfo.tsx` in
+  stellar/laboratory, read the same day), because it does not check source code.
+- **StellarExpert** shows the hash, both versions and the four calls, and no mark for or against.
+
+Lab asks GitHub from the reader's browser, without a login. GitHub answers sixty such questions an hour for
+one address and refuses the next, and then Lab says "Unverified Build" for any contract: a reader who sees
+that should try again an hour later.
 
 ## 7. What did not work, or differs from the brief
 

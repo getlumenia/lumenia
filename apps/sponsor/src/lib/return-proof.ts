@@ -134,6 +134,8 @@ export interface ReturnProof {
     payer: string;
     feeStroops: string;
     signatures: number;
+    /** Whose they are, the fee payer's first: null for a key that neither account lists. */
+    signers: (string | null)[];
     /** The stored sender is the source, the fee payer or among the signatures. Never, in a return. */
     senderSigned: boolean;
     /** The deployment's own account paid: its sweep, or an ask through /v2-return. */
@@ -323,6 +325,7 @@ export async function readReturnProof(input: ReturnProofInput, deps: ReturnProof
       payer: tx.fee_account,
       feeStroops: String(tx.fee_charged),
       signatures: signers.length,
+      signers,
       senderSigned,
       bySponsor: !!input.sponsorAccount && tx.fee_account === input.sponsorAccount,
     },
@@ -357,7 +360,7 @@ export function formatReturnProof(p: ReturnProof, now: Date = new Date()): strin
     ["Returned", `${utc(r.at)}, ${span(r.after)} after the expiry, ledger ${r.ledger}, tx \`${r.hash}\``],
     ["Paid back", `${usdOf(r.amount)} USDC to \`${r.to}\``],
     ["Sent by", `source \`${r.source}\`, fee ${usdOf(BigInt(r.feeStroops))} XLM paid by \`${r.payer}\`${r.bySponsor ? " (the sponsor)" : ""}`],
-    ["Signatures", `${r.signatures}, ${r.senderSigned ? "THE SENDER'S AMONG THEM" : "none of them the sender's"}`],
+    ["Signatures", `${r.signatures}, ${r.senderSigned ? "THE SENDER'S AMONG THEM" : "none of them the sender's"}: ${r.signers.map((s) => (s ? `\`${s}\`` : "an unknown key")).join(", ") || "none could be read"}`],
   ];
   return [
     `## ${p.network} ${p.pass ? "PASS" : "FAIL"}, link ${p.linkHex.slice(0, 8)}, read ${utc(now.toISOString())}`,

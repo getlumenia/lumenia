@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allPassed, checkHealth, formatChecks, onlyWaiting, versionUrl, waitForDeploy, type HealthSnapshot } from "./lib/deploy-check.js";
+import { allPassed, checkHealth, deployVerdict, formatChecks, onlyWaiting, versionUrl, waitForDeploy, type HealthSnapshot, type PreflightRun } from "./lib/deploy-check.js";
 
 let pass = 0;
 let fail = 0;
@@ -129,6 +129,16 @@ async function main(): Promise<void> {
   check("a partial run (lastRun only) does not count", failed(healthy({ watchdog: { lastRun: after(15), lastFullRun: after(-5) } })).includes("one full watchdog run after the deploy"));
   check("a halt is not something to wait for", !onlyWaiting(checkHealth(healthy({ halt: { halted: true }, watchdog: { lastFullRun: after(-5) } }), { network: "mainnet", since: DEPLOY })));
 
+  const OLD = "a".repeat(64);
+  const NEW = "f".repeat(64);
+  const pin = (code: { commit?: string | null; expected?: string; announced?: string; running: string | null }) =>
+    checkHealth(healthy(), { network: "mainnet", since: DEPLOY, code: { commit: "abc1234", ...code } }).find((l) => l.name === "expects the code the escrow runs");
+  check("a deploy that expects the code the escrow runs passes, and names its commit", pin({ expected: NEW, running: NEW })?.ok === true && /commit abc1234 expects f{12}/.test(pin({ expected: NEW, running: NEW })?.detail ?? ""));
+  check("the old pin fails, though it announces the new code and halts nothing", pin({ expected: OLD, announced: NEW, running: NEW })?.ok === false);
+  check("a version whose commit this checkout does not know fails, and says what was left out", pin({ commit: null, running: NEW })?.ok === false && /--tag/.test(pin({ commit: null, running: NEW })?.detail ?? ""));
+  check("code that could not be read is not taken for the expected one", pin({ expected: NEW, running: null })?.ok === false && pin({ running: null })?.ok === false);
+  check("a pin in capitals is the same hash", pin({ expected: NEW.toUpperCase(), running: NEW })?.ok === true);
+
   console.log("[2] waiting for the watchdog");
   let clock = DEPLOY + 60_000;
   let reads = 0;
@@ -157,6 +167,16 @@ async function main(): Promise<void> {
     { network: "mainnet", since: DEPLOY },
   );
   check("a hard failure stops at once, no waiting", !r3.passed && reads3 === 1);
+  const answers = async (list: Array<HealthSnapshot | null>) => {
+    let n = 0;
+    clock = DEPLOY;
+    const r = await waitForDeploy({ read: async () => list[Math.min(n++, list.length - 1)]!, now: () => clock, sleep: async (ms) => void (clock += ms) }, { network: "mainnet", since: DEPLOY });
+    return { ...r, reads: n };
+  };
+  const lostOnce = await answers([healthy({ watchdog: { lastRun: after(-5), lastFullRun: after(-5) } }), null, null, null, null, healthy()]);
+  check("four lost answers in a row are asked again, and the check goes on", lostOnce.passed && lostOnce.reads === 6);
+  const gone = await answers([null]);
+  check("the fifth in a row is the finding", !gone.passed && gone.reads === 5 && gone.lines.map((l) => l.name).join() === "/health answers");
 
   console.log("[3] the evidence table");
   const t = formatChecks(checkHealth(healthy({ halt: { halted: true, reason: "a|b" } }), { network: "mainnet", since: DEPLOY }));
@@ -165,6 +185,20 @@ async function main(): Promise<void> {
   check("failures read FAIL", /\| not halted \| FAIL \|/.test(t));
 
   await spendingChecks();
+
+  console.log("[5] before the deploy: may this checkout go out?");
+  const run = (over: Partial<PreflightRun> = {}): PreflightRun => ({ expected: NEW, running: NEW, checked: ["sponsor-account", "escrow-governance", "escrow-wasm"], halts: [], unconfirmed: false, ...over });
+  const said = (over: Partial<PreflightRun> = {}) => deployVerdict(run(over));
+  check("the code it expects runs: yes", said().halt === "no" && said().deploy);
+  check("the same with the next release announced, as before an install", said({ expected: OLD, announced: NEW, running: OLD }).deploy);
+  check("a halting finding: no, with its name", said({ halts: ["Escrow WASM CHANGED"] }).halt === "yes" && !said({ halts: ["Escrow WASM CHANGED"] }).deploy && /WASM CHANGED/.test(said({ halts: ["Escrow WASM CHANGED"] }).why));
+  check("the code was not compared: unknown, not no", said({ checked: ["sponsor-account"] }).halt === "unknown" && !said({ checked: ["sponsor-account"] }).deploy && /escrow-wasm/.test(said({ checked: ["sponsor-account"] }).why));
+  check("the sponsor's own operations were not read: unknown as well", said({ checked: ["escrow-wasm"] }).halt === "unknown" && !said({ checked: ["escrow-wasm"] }).deploy);
+  check("a mismatch the second read did not confirm: unknown", said({ unconfirmed: true }).halt === "unknown" && !said({ unconfirmed: true }).deploy);
+  check("no answer about the running code: unknown", said({ running: null }).halt === "unknown" && !said({ running: null }).deploy);
+  check("the old pin after the install halts nothing and is not the one to deploy", said({ expected: OLD, announced: NEW }).halt === "no" && !said({ expected: OLD, announced: NEW }).deploy && /still expects a{12}/.test(said({ expected: OLD, announced: NEW }).why));
+  check("the new pin before the install, seen by the second reader alone: no deploy", !said({ expected: NEW, running: OLD }).deploy && said({ expected: NEW, running: OLD }).halt === "unknown");
+  check("nothing pinned at all: no deploy", !said({ expected: undefined }).deploy);
 
   console.log(fail === 0 ? `\n DEPLOY CHECK TESTS PASS (${pass}/${pass})` : `\n DEPLOY CHECK TESTS: ${fail} FAILED (${pass} passed)`);
   if (fail > 0) process.exit(1);

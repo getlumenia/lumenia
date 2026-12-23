@@ -23,8 +23,8 @@ The risk that *is* real once a sponsor is on a public URL is strangers spending 
 covered by what already ships: the anti-drain validator, rate limits, the canary caps below, and
 the kill-switch. Keep the float small and the caps low, and the worst case stays a rounding error.
 
-**Still open:** the timelock on `upgrade` and the KMS cutover (the decision packet's items), and
-the audit. They come before other people's money sits in the contract at any real size.
+**Still open:** the audit. It comes before other people's money sits in the contract at any real size. The
+timelock on `upgrade` runs since 2026-12-19 and the KMS signer since 2026-12-22.
 
 ## Cost
 

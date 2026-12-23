@@ -8,23 +8,26 @@
 
 ## 1. Current state
 
+- **Both Workers sign with AWS KMS:** testnet since 2026-12-20 00:49:22 UTC, mainnet since 2026-12-22 21:02:52
+  UTC (`evidence/sow3/kms-cutover-testnet.md`, `kms-cutover-mainnet.md`). Neither holds `SPONSOR_SECRET` any
+  more (deleted 2026-12-22, testnet 20:47:23 UTC, mainnet 21:25:24 UTC). The old key of each sponsor account is
+  still its signer at weight 1, to 2026-12-29, as the way back (section 3).
 - Signer seam: `apps/sponsor/src/lib/signer.ts` (`SponsorSigner`, sync or async `sign`).
 - **The account is not the signer** (SOW 2, D3): `SponsorConfig.sponsorAccountId`
   (`lib/config.ts`, env `SPONSOR_ACCOUNT_ID`) is the address that sources operations, pays
   fee-bumps and owns the sponsored reserves; `signer.publicKey()` is only the key that signs. Both
-  Workers name the account since 2026-12-15 (`wrangler.toml`); until the cutover below it is still the
-  address of the key that signs. With no `SPONSOR_ACCOUNT_ID` the two are the same by definition. In KMS mode `SPONSOR_ACCOUNT_ID` is REQUIRED: without it
+  Workers name the account since 2026-12-15 (`wrangler.toml`), and since the cutovers the key that signs is
+  another one. With no `SPONSOR_ACCOUNT_ID` the two are the same by definition. In KMS mode `SPONSOR_ACCOUNT_ID` is REQUIRED: without it
   the Worker refuses to start (every route answers 400, `/health` included) rather than fall back
   to the hot secret's address, which stops being right the moment section 2 step 7 deletes that
   secret. `/health` reports `account`, `signer.kind` (`"env"` or `"kms"`) with `signer.publicKey`,
   and where the account came from (`accountSource`: `"SPONSOR_ACCOUNT_ID"` or `"signer"`).
-- Env hot-key signer: `EnvKeypairSigner` from the Worker secret `SPONSOR_SECRET`.
-- KMS signer: `apps/sponsor/src/lib/kms-signer.ts` - code-complete and unit-tested offline
+- KMS signer: `apps/sponsor/src/lib/kms-signer.ts`, unit-tested offline
   (`pnpm --filter @lumenia/sponsor test:kms`: byte-parity with the SDK's own signatures, the
   account/signer split through every value handler and `/health`, and the transport against a
-  stubbed KMS endpoint), activated by one on-chain SetOptions plus config (section 2). Until
-  section 2 is executed on a Worker, that Worker is "KMS-ready, not KMS-backed", and no document
-  may say otherwise.
+  stubbed KMS endpoint), activated by one on-chain SetOptions plus config (section 2).
+- Env hot-key signer: `EnvKeypairSigner` from the secret `SPONSOR_SECRET`, for local work and for the way
+  back. A Worker without section 2 is "KMS-ready, not KMS-backed", and no document may say otherwise.
 - Kill-switch: `apps/sponsor/src/lib/kill-switch.ts` - see section 4. The watchdog
   (`lib/watchdog.ts`) halts the sponsor on its own on exactly two tripwires - see section 4.
 - Halt drill: `apps/sponsor/src/lib/halt-drill.ts` + `pnpm -C apps/sponsor halt-drill` time the
@@ -319,12 +322,11 @@ each rotation's `SetOptions`, and the drain in step 3.
 - **Going back to an earlier version of a Worker:** `npx wrangler rollback <version id>` for testnet,
   with `--env mainnet` for mainnet, and always with the id. Without one the command takes the version
   before the latest, which may not be the one that is meant: every `wrangler secret put` makes a version
-  too. From the mainnet Worker of 2026-12-15 (`550fe84f`) the way back is
-  `npx wrangler rollback dd9408b4-685c-43fe-b3bf-0bae3ad064a3 --env mainnet`, and only until LumenDrop
-  0.3.0 is installed on mainnet. After that install never go back to it: it pins the code of 0.2.0 alone
-  and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the sponsor at its next run
-  (`RUNBOOK_GOVERNANCE.md`, section 3). Until then, going back also brings back every fault fixed since
-  2026-10-10, so deploy forward again as soon as the reason is gone.
+  too. From the mainnet Worker that is pinned to 0.4.0 the way back is
+  `npx wrangler rollback fdd817c9-1725-4f2f-b100-d14ec5035119 --env mainnet` (2026-12-22): it expects 0.3.0
+  and has 0.4.0 announced, so its watchdog pages a re-pin and does not halt. Never go back to `dd9408b4`,
+  the 2026-10-10 build: it pins the code of 0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its
+  watchdog would halt the sponsor at its next run (`RUNBOOK_GOVERNANCE.md`, section 3).
 - **A replaced version has no address of its own** (`preview_urls = false` in
   `apps/sponsor/wrangler.toml`, live on both networks since 2026-12-15). Until then every version ever
   uploaded answered at one, with its old secrets and today's store, so a deploy that repaired something

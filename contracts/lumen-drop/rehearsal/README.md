@@ -31,7 +31,10 @@ and prints a NOTE when they differ, so a missed record shows up.
 
 **What it does not prove.** The host is the soroban-sdk's (protocol 26 today), not the network's
 (the snapshot records the network's protocol). Time moves past the seven days, the ledger sequence
-does not, so no entry's TTL runs out inside the test. A group link's per-payout flags are not
+does not, so no entry's TTL runs out inside the test. On the ledger the records of mainnet's three open links
+have run out: they were archived on 2026-11-29, and a call that needs such a record restores it in the same
+transaction, as the sweep did for two links on testnet (`evidence/sow3/returns-testnet.md`, `7a85102f...` and
+`176d63ee...`; mainnet's three, simulated on 2026-12-22: 0.06 XLM each, restore included). A group link's per-payout flags are not
 collected and no claim is replayed (a claim needs the link's secret key).
 
 The outputs (`*.snap`, `*.wasm`) are gitignored: they hold public ledger data, but bundled, and they
@@ -56,7 +59,8 @@ owner, the pause flag and the 1.50 USDC were unchanged, and nothing was pending 
 first limits, 5 USDC for one link and 50 USDC in the escrow, in force at once: a link of 50,000,001
 units was refused by the contract (#17). The three links of 2026-07-26 went home with nobody's
 signature, and a new link of 2.700383 USDC went in under the limits, stayed its seven days and came
-home the same way.
+home the same way. The same rehearsal passed again at 23:10:25 UTC, ledger 66,137,924; what it printed
+is saved in [`security/tool-outputs/32-rehearsal-mainnet-2026-12-22.txt`](../../../security/tool-outputs/32-rehearsal-mainnet-2026-12-22.txt).
 
 The three runs before it began with the one-step install of 0.3.0 over 0.2.0. Both networks have made
 that step, so it is gone from the script and the test.

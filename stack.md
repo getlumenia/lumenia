@@ -84,7 +84,7 @@ The sponsor backend is a **separate service** (not a Next API route): the hot si
   - → **The ledger escrows it, not the backend. Non-custodial.**
 - **Claim sandwich** (sponsor signs + fee-bump): `beginSponsoring → createAccount(0 XLM) → changeTrust(USDC) → endSponsoring` + the recipient's `claimClaimableBalance`. The recipient has **0 XLM**, with USDC in their own account.
 - **The secret in the link = a bearer claim-key** (NOT the recovery key), single-use.
-- **Sponsor signing:** the live signer is an **env hot-key** (behind the `SponsorSigner` interface); AWS KMS Ed25519 **raw-sign** is proven mechanically (Spike #1b) and drops in behind the same interface later — not yet wired.
+- **Sponsor signing:** both Workers sign with an AWS KMS Ed25519 key (**raw-sign**, behind the `SponsorSigner` interface; proven mechanically by Spike #1b): testnet since 2026-12-20, mainnet since 2026-12-22.
 - **v1-claim / v2-send hybrid (2026-07-22):** the frozen `/c/[id]` claim stays classic CB (v1); the default shareable **link-send is now v2 Soroban `LumenDrop`** (late-bound payout, no per-recipient reserve), while classic direct-pay to an address stays v1.
 - ❌ The deterministic-address pattern is not brought into v1 (smart-wallet = v2).
 
