@@ -859,8 +859,9 @@ next)
         list_old_links || { once_more=" But run '$0 next' once more in a few minutes, for the old links."; echo "   not on the list yet. Nothing is lost by that" >&2; }
       fi
       echo "== Done. Nothing is left to sign.$once_more Next, and not yours: the mainnet Worker is deployed again with the new hash"
-      echo "   Mails about this come by themselves: the events \"upgraded\" and \"limits_lowered\", and perhaps links that are"
-      echo "   overdue. They ask whether it was you. It was: do nothing. Another subject, or one with CRITICAL in it, needs a look"
+      echo "   Mails about this come by themselves: the events \"upgraded\" and \"limits_lowered\", \"re-pin the Worker\" (that is the"
+      echo "   deploy above), and perhaps links that are overdue. They ask whether it was you. It was: do nothing."
+      echo "   Another subject, or one with CRITICAL in it, needs a look"
       exit 0
     fi
     [ "$live" = "$p3" ] || { echo "the escrow runs code this script does not know, ${live:0:12}...: stop, and find out who installed it" >&2; exit 1; }

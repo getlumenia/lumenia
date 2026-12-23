@@ -546,6 +546,7 @@ try {
   writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
   r = run(["next"], V4_TOLD, "\nMAINNET\n\nMAINNET\n");
   check("the whole of that night in one go: two rounds of two signatures, and every line of the record", r.code === 0 && sent() === "upgrade\nlower_limits\n" && r.out.includes("== Done") && ["install_0.4.0", "read back after the install", "limits-lower_5_per_link__50_in_escrow", "read back the limits", "refusal: a link of", "list the links older than the sponsor's list"].every((stage) => logged().includes(`| ${stage}`)) && !logged().includes("UNEXPECTED") && !logged().includes("FAILED"), `${r.out}\n${logged()}`);
+  check("its last lines name every mail of the night, so that none of them looks like an alarm", ["upgraded", "limits_lowered", "re-pin the Worker", "overdue"].every((mail) => r.out.slice(r.out.indexOf("== Done")).includes(mail)), r.out);
 
   console.log("\nan answer that comes late, or not at all, on that night");
   const night = (env: Record<string, string>): string[] => {
