@@ -1113,11 +1113,16 @@ async function main() {
     counters.day === NOW_DAY && counters.escrowUsdc === "25" && counters.accounts === 2 && counters.maxDayUsdc === "1000" && counters.maxDayAccounts === 500,
     JSON.stringify(counters),
   );
+  check("the caps for one link and for one sender's day are the ones the routes enforce", counters.maxDropUsdc === "100" && counters.maxDaySenderUsdc === "1000", JSON.stringify(counters));
   check("the reading was one pipeline of two GETs and nothing else", readKv.pipelines.length === writesBefore + 1 && readKv.pipelines.at(-1)!.every((c) => c[0] === "GET"));
   check("an untouched day reads as zero, not null", (await readDayCounters(OTHER_DAY)).escrowUsdc === "0" && (await readDayCounters(OTHER_DAY)).accounts === 0);
   installFakeKv({ fail: true });
   const unreadableCounters = await readDayCounters(NOW);
   check("an unreadable store reads as null counters with the limits still present", unreadableCounters.escrowUsdc === null && unreadableCounters.accounts === null && unreadableCounters.maxDayAccounts === 500);
+  process.env.STELLAR_NETWORK = "mainnet";
+  const pilotCounters = await readDayCounters(NOW);
+  check("on mainnet they are the pilot's: 5 a link, 25 a sender's day, 50 a day", pilotCounters.maxDropUsdc === "5" && pilotCounters.maxDaySenderUsdc === "25" && pilotCounters.maxDayUsdc === "50", JSON.stringify(pilotCounters));
+  delete process.env.STELLAR_NETWORK;
   clearKv();
   check("no store configured: the same honest nulls", (await readDayCounters(NOW)).escrowUsdc === null);
 

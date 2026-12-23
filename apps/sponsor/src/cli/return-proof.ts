@@ -39,7 +39,7 @@ import {
   type LinkEvent,
   type LinkRecord,
 } from "../lib/return-proof.js";
-import { argFail, argValue, feePaidTransactions, networkArg, readDeployment } from "./deployment.js";
+import { argFail, argValue, networkArg, readDeployment, relayedTransactions } from "./deployment.js";
 
 const CLI = "return-proof";
 const HASH = /^[0-9a-f]{64}$/i;
@@ -138,7 +138,7 @@ async function main(): Promise<void> {
         if (maxPages === 0) return null;
         console.log("  its deposit is older than the events the RPC keeps: reading the sponsor's history for it");
         const until = r.expiry * 1000;
-        for await (const t of feePaidTransactions(new Horizon.Server(horizonUrl), dep.feeAccount, { sinceMs: until - LONGEST_LINK_MS, maxPages, log: (l) => console.log(l) })) {
+        for await (const t of relayedTransactions(new Horizon.Server(horizonUrl), dep.feeAccounts, { sinceMs: until - LONGEST_LINK_MS, maxPages, log: (l) => console.log(l) })) {
           if (!depositsInEnvelope(t.envelopeXdr, dep.contract).some((d) => d.linkHex === linkHex)) continue;
           const tx = await horizon<HorizonTransaction>(`/transactions/${t.hash}`);
           return tx ? { hash: t.hash, at: tx.created_at } : null;
@@ -147,6 +147,10 @@ async function main(): Promise<void> {
       },
       transaction: (h) => horizon<HorizonTransaction>(`/transactions/${h}`),
       operations: async (h) => (await horizon<{ _embedded: { records: HorizonOperation[] } }>(`/transactions/${h}/operations?limit=200`))?._embedded.records ?? [],
+      signers: async (account) =>
+        ((await horizon<{ signers: { key: string; weight: number; type: string }[] }>(`/accounts/${account}`))?.signers ?? [])
+          .filter((s) => s.type === "ed25519_public_key" && s.weight > 0)
+          .map((s) => s.key),
     },
   );
 

@@ -43,9 +43,11 @@ downloaded and checked.
   envelope to `evidence/sow3/mainnet-owner/` and stops. With one signature of two, Stellar
   Laboratory's page already says "All required signatures are included" and offers "Submit
   transaction": it does not know that this account needs two.
-  - `next` (since 2026-12-15) is the one to use on the way to 0.4.0: it reads the ledger, says which of
-    the steps in sections 3 and 4 comes next, and takes it, both signatures included. It can be run
-    again after anything, and it is what to run again when the notice is over.
+  - `next` (since 2026-12-15) is the one to use on the way to 0.4.0 and its first limits: it reads the
+    ledger, says which of the steps in sections 3 and 5 comes next, and takes it, both signatures
+    included. It can be run again after anything, and it is what to run again when the notice is over;
+    in the last quarter of an hour before that it waits by itself. The first limits are 5 USDC for one
+    link and 50 USDC in the whole escrow; `LIMITS="PER_LINK TOTAL"` in front of it takes others.
   - `sign` takes the newest envelope through both signatures: the first key signs
     here, the text goes to the clipboard, the second key signs in Laboratory, and the script reads the
     result from the clipboard itself, checks it and sends it after `MAINNET` is typed.
@@ -93,26 +95,44 @@ downloaded and checked.
    after that; propose again). Under 0.3.0 rules it waits until installed or cancelled. The watchdog
    pages "Escrow governance event: upgraded" and "Escrow runs the announced new code: re-pin the
    Worker", and does not halt.
-9. **Re-pin:** set `LUMENDROP_WASM_HASH` to the new hash, delete `LUMENDROP_WASM_NEXT`, deploy.
-   Note the install transaction next to the version in `release-pins.txt`.
-10. **Once 0.4.0 runs on mainnet: the texts.** The branch `web/returns-live-text` holds the public
+   If the RPC stays away for more than a few minutes, waiting is safe. The same command also works through a
+   second provider (its reads, the simulation and the hash were tried on 2026-12-22, sending was not):
+   `STELLAR_RPC_URL=https://soroban-rpc.mainnet.stellar.gateway.fm STELLAR_NETWORK_PASSPHRASE="Public Global Stellar Network ; September 2015" ops/mainnet-owner.sh next`
+9. **Re-pin, only after the install:** set `LUMENDROP_WASM_HASH` to the new hash, delete
+   `LUMENDROP_WASM_NEXT`, commit. From that commit `pnpm -C apps/sponsor watchdog-preflight --network <net>`
+   has to end with `DEPLOY THIS CHECKOUT: yes`; then deploy. The same pin deployed while the escrow still
+   runs the old code halts the sponsor at the next quarter hour, claims and take-backs included, and while
+   it is halted `ops/mainnet-owner.sh` does not install. The preflight says NO to that, NO to the old pin
+   once the new code runs, and NO when it could not read the ledger: then run it again. There is no
+   hurry: with the announced hash the watchdog only pages, at most once in six hours, and everything works.
+   Afterwards `deploy-check` asks the same of the deployed commit. Note the install transaction next to the
+   version in `release-pins.txt`.
+10. **Once 0.4.0 runs on mainnet: the links older than the sweep's list.** The Worker lists a link when it
+   relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 are older and still open.
+   `next` puts them on the list once the limits are set. By hand: `pnpm -C apps/sponsor return-backfill
+   --network mainnet` is a dry run and should find those three; the same with `--store .dev.vars --apply`
+   lists them. All three have to read `listed` or `already-listed`: a run that could not read one from the
+   escrow says NOT COMPLETE and exits 1, and is run again half a minute later. The next sweeps (minutes 3, 18, 33 and 48 of every
+   hour, two links a run) send them home. Then, for each one, `pnpm -C apps/sponsor return-proof --network
+   mainnet --link <id> --deposit <its deposit> --write` writes `evidence/sow3/returns-mainnet.md`. Until
+   the second of those sweeps the watchdog may mail once that expired links are overdue: it is right.
+11. **The texts.** The branch `web/returns-live-text` holds the public
    pages, the README and SECURITY.md in the words that are true from then on: a link nobody claims
-   goes back by itself, and every change of the code waits seven days. Set that day's date for `/`,
-   `/roadmap` and `/privacy` in `apps/web/app/sitemap.ts` and for the guides in
-   `apps/web/lib/learn.ts` (`GUIDES_UPDATED`), then merge it. Inside the app nothing has to change:
+   goes back by itself, and every change of the code waits seven days. Fill its tokens: the
+   UTC date and time of the install and of the limits, from `evidence/sow3/mainnet-owner.md`, and the day of
+   the merge. `git grep -nI '@@[A-Z0-9]'` has to print nothing. Then merge it. Inside the app nothing has to change:
    those screens ask the escrow.
 
 **The first mainnet install (0.2.0 to 0.3.0) is the exception:** 0.2.0 installs in one step,
 with no notice. `ops/mainnet-owner.sh install-030` does it (two keys), after steps 1 to 3 and 7
-for 0.3.0. It is the last instant upgrade the escrow accepts: from then on every change takes
-steps 1 to 9. Steps 1 and 7 are done for it: 0.3.0 was released on 2026-12-14, and the mainnet Worker
-announces it since 2026-12-15, 19:42:07 UTC. The whole way from 0.2.0 to 0.4.0 was rehearsed that evening
+for 0.3.0. It was the last instant upgrade the escrow accepts, done on 2026-12-19 at 23:49:15 UTC: since then
+every change takes steps 1 to 9. The whole way from 0.2.0 to 0.4.0 was rehearsed that evening
 with the two released files on that day's mainnet state (`contracts/lumen-drop/rehearsal/README.md`).
 
-**After that install the mainnet Worker must never go back to version `dd9408b4`,** the 2026-10-10 build.
-It pins the code of 0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the
-sponsor at its next run. Until the install it is the version to go back to (the command is in
-`RUNBOOK_SPONSOR_KEY.md`, section 5); after it, correct what is wrong and deploy again.
+**The mainnet Worker must never go back to version `dd9408b4`,** the 2026-10-10 build. It pins the code of
+0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the sponsor at its next run.
+The version to go back to, before and after the install of 0.4.0, is `fdd817c9` (the command is in
+`RUNBOOK_SPONSOR_KEY.md`, section 5).
 
 ## 4. Cancel a proposal
 
@@ -129,9 +149,11 @@ its own full seven days.
   with the same two values, no sooner than seven days and no later than 14 days after
   `not_before` (#25 `LimitsLapsed`). `cancel_limits` withdraws it. The watchdog pages
   "limits_proposed" at CRITICAL: a raise is the one limits change a stolen owner key would want.
-- With the script: `ops/mainnet-owner.sh limits` reads both; `limits-lower`, `limits-propose` and
-  `limits-apply` take USDC amounts (`limits-propose 25 500`: 25 per link, 500 in escrow);
-  `limits-cancel` withdraws a raise. Each needs two keys, like every owner call.
+- With the script: `next` sets the first ones right after the install (section 2) and writes down what
+  the escrow says they are and that it refuses a link one unit over (#17 `OverLinkLimit`), which
+  `limits-refusal` does again at any time, by simulation only. `ops/mainnet-owner.sh limits` reads both;
+  `limits-lower`, `limits-propose` and `limits-apply` take USDC amounts (`limits-propose 25 500`: 25 per
+  link, 500 in escrow); `limits-cancel` withdraws a raise. Each needs two keys, like every owner call.
 
 ## 6. The emergency pause
 

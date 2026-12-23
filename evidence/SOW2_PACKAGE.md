@@ -1,5 +1,9 @@
 # Lumenia, SOW 2 (Instawards follow-on): the evidence package
 
+> Since then, under SOW 3: both Workers sign with an AWS KMS key (testnet since 2026-12-20, mainnet since
+> 2026-12-22, [the record](sow3/kms-cutover-mainnet.md)), and every upgrade of the mainnet escrow waits seven
+> days in public since 2026-12-19. What follows is as it was written in October.
+
 For the Stellar Turkiye ambassador chapter lead. Status as of **2026-10-10**; the rows marked
 _pending_ are filled in before the package is sent on 2026-10-16. Every link below is public:
 the code and the evidence files are in this repository, every transaction opens on stellar.expert,

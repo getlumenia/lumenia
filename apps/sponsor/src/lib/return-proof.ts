@@ -12,8 +12,9 @@
  *   - it closed after the expiry the escrow stored;
  *   - it made one payment, from the escrow to the stored sender: all of a one-to-one link (so nobody
  *     had claimed it), or what nobody took of a group link;
- *   - every signature on it belongs to the account that paid the fee or to the one that sourced the
- *     call, neither of them is the sender, and no authorization was attached for anybody.
+ *   - every signature on it is by a key of the account that paid the fee or of the one that sourced
+ *     the call (its own key, or one its signer list names: a sponsor on AWS KMS signs with such a
+ *     key), none is by a key of the sender, and no authorization was attached for anybody.
  *
  * Nothing here holds a key, signs or sends. All I/O is injected, so test-return-proof.ts plays the
  * escrow, the RPC and Horizon; src/cli/return-proof.ts wires the real ones.
@@ -100,6 +101,8 @@ export interface ReturnProofDeps {
   olderDeposit?(record: LinkRecord): Promise<{ hash: string; at: string } | null>;
   transaction(hash: string): Promise<HorizonTransaction | null>;
   operations(hash: string): Promise<HorizonOperation[]>;
+  /** The keys an account's signer list lets sign for it. Its own key needs no list. */
+  signers?(account: string): Promise<string[]>;
 }
 
 export interface ProofCheck {
@@ -131,6 +134,8 @@ export interface ReturnProof {
     payer: string;
     feeStroops: string;
     signatures: number;
+    /** Whose they are, the fee payer's first: null for a key that neither account lists. */
+    signers: (string | null)[];
     /** The stored sender is the source, the fee payer or among the signatures. Never, in a return. */
     senderSigned: boolean;
     /** The deployment's own account paid: its sweep, or an ask through /v2-return. */
@@ -273,7 +278,10 @@ export async function readReturnProof(input: ReturnProofInput, deps: ReturnProof
   }
 
   const passphrase = passphraseOf(input.network);
-  const known = [...new Set([tx.fee_account, tx.source_account, record.sender])];
+  const keysOf = async (account: string): Promise<string[]> => [account, ...((await deps.signers?.(account)) ?? [])];
+  const allowed = [...(await keysOf(tx.fee_account)), ...(await keysOf(tx.source_account))];
+  const senderKeys = await keysOf(record.sender);
+  const known = [...new Set([...allowed, ...senderKeys])];
   let signers: (string | null)[] = [];
   let auths = -1;
   try {
@@ -282,8 +290,8 @@ export async function readReturnProof(input: ReturnProofInput, deps: ReturnProof
   } catch {
     /* an envelope that does not decode proves nothing: both checks below fail on it */
   }
-  check("every signature on it is the fee payer's or the source account's", signers.length > 0 && signers.every((s) => s === tx.fee_account || s === tx.source_account), `${signers.filter((s) => s === null).length} of ${signers.length} unaccounted for`);
-  const senderSigned = [tx.fee_account, tx.source_account, ...signers].includes(record.sender);
+  check("every signature on it is the fee payer's or the source account's", signers.length > 0 && signers.every((s) => s !== null && allowed.includes(s)), `${signers.filter((s) => s === null).length} of ${signers.length} unaccounted for`);
+  const senderSigned = [tx.fee_account, tx.source_account].includes(record.sender) || signers.some((s) => s !== null && senderKeys.includes(s));
   check("the sender signed nothing: not the fee payer, not the source, not among the signatures", signers.length > 0 && !senderSigned, record.sender);
   check("no authorization is attached to the call", auths === 0, auths < 0 ? "the envelope did not decode" : `${auths}`);
   if (seen) {
@@ -317,6 +325,7 @@ export async function readReturnProof(input: ReturnProofInput, deps: ReturnProof
       payer: tx.fee_account,
       feeStroops: String(tx.fee_charged),
       signatures: signers.length,
+      signers,
       senderSigned,
       bySponsor: !!input.sponsorAccount && tx.fee_account === input.sponsorAccount,
     },
@@ -351,7 +360,7 @@ export function formatReturnProof(p: ReturnProof, now: Date = new Date()): strin
     ["Returned", `${utc(r.at)}, ${span(r.after)} after the expiry, ledger ${r.ledger}, tx \`${r.hash}\``],
     ["Paid back", `${usdOf(r.amount)} USDC to \`${r.to}\``],
     ["Sent by", `source \`${r.source}\`, fee ${usdOf(BigInt(r.feeStroops))} XLM paid by \`${r.payer}\`${r.bySponsor ? " (the sponsor)" : ""}`],
-    ["Signatures", `${r.signatures}, ${r.senderSigned ? "THE SENDER'S AMONG THEM" : "none of them the sender's"}`],
+    ["Signatures", `${r.signatures}, ${r.senderSigned ? "THE SENDER'S AMONG THEM" : "none of them the sender's"}: ${r.signers.map((s) => (s ? `\`${s}\`` : "an unknown key")).join(", ") || "none could be read"}`],
   ];
   return [
     `## ${p.network} ${p.pass ? "PASS" : "FAIL"}, link ${p.linkHex.slice(0, 8)}, read ${utc(now.toISOString())}`,

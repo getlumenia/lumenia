@@ -50,7 +50,7 @@ person who pasted, before anybody else looks at it (`ops/RUNBOOK_SPONSOR_KEY.md`
 
 | UTC | Step | Proof |
 |---|---|---|
-| 19:09:51 | For comparison, the last transfer before the cutover: the canary's claim `2b2feef8...`, its fee bump signed by the old key | Horizon; the SDK check below |
+| 19:09:51 | For comparison, the last transfer before the cutover: the canary's claim `2b2feef877404e33fea166278050fc73c426d459bc969b2157cbcca94c1e2bd6`, its fee bump signed by the old key | Horizon; the SDK check below |
 | 21:24:12 | **The first fee bump the KMS key signed on mainnet**: the canary's deposit [`9c8ea5db...`](https://stellar.expert/explorer/public/tx/9c8ea5dbad0a618de92f11963d4636f8b9e6c8ecc3b1e56c614fc3de24f94708), ledger 66,136,650. The owner started this run by hand (one cent between the canary's two accounts, B to A) | `second-watcher` log: outcome ok, 19.6 s from funding to claim, sponsor version `4ed98ec` |
 | 21:24:22 | Its claim [`55ae789b...`](https://stellar.expert/explorer/public/tx/55ae789ba879864c86ae21a6d25f41356c145f1502360cf1340f493babc99298), ledger 66,136,652 | the same |
 | 21:25:24 | `ops/kms/cutover.sh mainnet --finish`: `SPONSOR_SECRET` deleted from the mainnet Worker | `wrangler secret list` names 11 secrets and no `SPONSOR_SECRET`; `/health` after it: ok, `kms`, available, not halted |

@@ -150,13 +150,14 @@ suite, the browser spec, or both.
 | A settled link was explained as "claimed, or you took it back" | "or it came back to you" |
 | The escrow's limits had no words: Send said "try again", and Group could print the raw error | The words in section 4, in the app, the extension and the agent tools |
 | The extension's card for a new link did not say when the money comes back | It does, and its list of links says the same |
-| The public pages say that an unclaimed link does not come back by itself | Still true on mainnet, so still there. The change is prepared on the branch `web/returns-live-text` and goes live after the mainnet install (`ops/RUNBOOK_GOVERNANCE.md` section 3, step 10) |
+| The public pages say that an unclaimed link does not come back by itself | Still true on mainnet, so still there. The change is prepared on the branch `web/returns-live-text` and goes live after the mainnet install (`ops/RUNBOOK_GOVERNANCE.md` section 3, step 11) |
 
 ## 6. Still to do
 
 - **The shared testnet escrow.** Done on 2026-12-18: the install with two of three keys (22:42:45
-  UTC), `governance-proof after`, and the sweep's first returns (`returns-testnet.md`). Under way:
-  this spec against the deployed Worker on its own schedule, with a recording. Left for the full
-  seven days: one link made on getlumenia.com (`8eb9d28f...`), which expires 2026-12-25 22:52:23 UTC.
+  UTC), `governance-proof after`, and the sweep's first returns (`returns-testnet.md`). Done on
+  2026-12-19: this spec on getlumenia.com against the deployed Worker on its own schedule, with a
+  recording ([returns-testnet.mp4](returns-testnet.mp4)). Two links that waited the full seven days came
+  home on 2026-12-21; a third, made on getlumenia.com (`8eb9d28f...`), expires 2026-12-25 22:52:23 UTC.
 - **Mainnet (owner).** The install of 0.4.0 at least seven days after its proposal, one link nobody
   opens, and `pnpm -C apps/sponsor return-proof --network mainnet --link ... --write` for it.

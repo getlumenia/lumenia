@@ -49,6 +49,7 @@ import { stillAgreed, whatLeavingTakes, type Leaving } from "../../lib/leave-dev
 import { shortAddress } from "../../lib/account-label";
 import { mainnetConfig, testnetConfig, type NetworkId } from "../../lib/network";
 import { escrowSendsLinksHome, holdDollarsAnywhere } from "../../lib/on-demand";
+import type { ReturnSupport } from "../../lib/lumendrop";
 
 const CONFIRM_WORD = "REMOVE";
 
@@ -64,15 +65,18 @@ function networksWithLinks(): NetworkId[] {
   });
 }
 
-/** Does the escrow of EVERY one of these networks send what nobody claims home by itself? Anything but a "yes" is a no. */
-async function allSendLinksHome(nets: NetworkId[]): Promise<boolean> {
+/**
+ * Does the escrow of EVERY one of these networks send what nobody claims home by itself? One "no" makes it a
+ * no; an escrow that could not be asked makes it "unknown", which says neither.
+ */
+async function allSendLinksHome(nets: NetworkId[]): Promise<ReturnSupport> {
   const answers = await Promise.all(
     nets.map((id) => {
       const net = id === "public" ? mainnetConfig() : testnetConfig();
       return net ? escrowSendsLinksHome(net).catch(() => "unknown" as const) : ("unknown" as const);
     }),
   );
-  return answers.every((a) => a === "yes");
+  return answers.includes("no") ? "no" : answers.includes("unknown") ? "unknown" : "yes";
 }
 
 export function DisconnectButton() {
@@ -82,8 +86,8 @@ export function DisconnectButton() {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [hasLinks, setHasLinks] = useState(false);
-  /** What nobody claims comes back to this account by itself, on every network this browser sent links on. */
-  const [linksComeHome, setLinksComeHome] = useState(false);
+  /** Whether what nobody claims comes back to this account by itself, on every network this browser sent links on. */
+  const [linksComeHome, setLinksComeHome] = useState<ReturnSupport>("unknown");
   /** What the sheet is asking about; null until it has been read. */
   const [leaving, setLeaving] = useState<Leaving | null>(null);
   /** The active account, when the server has just said that its backup is not this account's. */
@@ -183,9 +187,11 @@ export function DisconnectButton() {
       )}
       {hasLinks && (
         <p className="text-sm text-ink-soft">
-          {linksComeHome
+          {linksComeHome === "yes"
             ? "The list of links you sent stays on this browser. What nobody claims in time comes back to this account by itself, on whichever phone you open it."
-            : "Links you sent from this browser can only be taken back from this browser. If any are still unclaimed, bring this account back here, not on another phone, to take them back."}{" "}
+            : linksComeHome === "no"
+              ? "Links you sent from this browser can only be taken back from this browser. If any are still unclaimed, bring this account back here, not on another phone, to take them back."
+              : "What nobody claims may come back to this account by itself. What does not can only be taken back from this browser, so if any of your links are still unclaimed, bring this account back here, not on another phone."}{" "}
           This browser will not show the links themselves again, so first copy any you still have to share.
         </p>
       )}

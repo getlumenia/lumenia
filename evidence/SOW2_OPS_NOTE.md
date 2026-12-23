@@ -1,5 +1,9 @@
 # SOW 2 D3 operations note: the retirement switch, the KMS signer, the watchdog heartbeat
 
+> Since then, under SOW 3: both Workers sign with an AWS KMS key (testnet since 2026-12-20, mainnet since
+> 2026-12-22, [the record](sow3/kms-cutover-mainnet.md)), and every upgrade of the mainnet escrow waits seven
+> days in public since 2026-12-19. What follows is as it was written in October.
+
 Status: **2026-10-10. Code done and tested, and deployed on both Workers on 2026-10-08 (the mainnet
 one with `PILOT_MODE=1` kept); the watchdog heartbeat is live (section 3).** The release merged on
 2026-10-09 is deployed on 2026-10-09: the testnet Worker as version `213a2832` (08:49 UTC) and the mainnet Worker as version `baaeaae0` (08:52 UTC, `PILOT_MODE=1` kept), both tagged `215cfb2`, so each Worker names its sponsor account as the cutover script

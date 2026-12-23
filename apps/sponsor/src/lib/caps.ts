@@ -822,6 +822,10 @@ export interface DayCountersReading {
   escrowUsdc: string | null;
   /** Sponsored onboardings handed out so far today; null when the store could not be read. */
   accounts: number | null;
+  /** The most one link (or one group pot) may hold. */
+  maxDropUsdc: string;
+  /** The most one sender may put into links in a day. */
+  maxDaySenderUsdc: string;
   maxDayUsdc: string;
   maxDayAccounts: number;
 }
@@ -833,7 +837,13 @@ export interface DayCountersReading {
 export async function readDayCounters(now = Date.now()): Promise<DayCountersReading> {
   const caps = capsFromEnv();
   const budget = onboardingBudgetFromEnv();
-  const base = { day: utcDay(now), maxDayUsdc: stroopsToUsdc(caps.maxDayStroops), maxDayAccounts: budget.maxDayAccounts };
+  const base = {
+    day: utcDay(now),
+    maxDropUsdc: stroopsToUsdc(caps.maxDropStroops),
+    maxDaySenderUsdc: stroopsToUsdc(caps.maxDaySenderStroops ?? caps.maxDayStroops),
+    maxDayUsdc: stroopsToUsdc(caps.maxDayStroops),
+    maxDayAccounts: budget.maxDayAccounts,
+  };
   const kv = kvConfigFromEnv();
   if (!kv) return { ...base, escrowUsdc: null, accounts: null };
   try {

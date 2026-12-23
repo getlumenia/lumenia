@@ -76,17 +76,38 @@ const open = (text) => {
   if (!text.startsWith("XDR ")) { process.stderr.write("error: failed to decode XDR\\n"); process.exit(1); }
   return JSON.parse(text.slice(4));
 };
-const now = () => (fs.existsSync(ledger + "/installed") ? fs.readFileSync(ledger + "/installed", "utf8") : ${JSON.stringify(OLD)});
+// The public RPC is several nodes. LATE names an answer that comes from the ledger before the last transaction, LOST
+// one that does not come: "limits:2" is the second time that this run asks for the limits.
+let from = ledger;
+const asked = (name) => {
+  const count = ledger + "/count-" + name;
+  const n = (fs.existsSync(count) ? Number(fs.readFileSync(count, "utf8")) : 0) + 1;
+  fs.writeFileSync(count, String(n));
+  const named = (list) => (list || "").split(" ").some((one) => one === name + ":" + n || one === name + ":always");
+  if (named(process.env.LOST)) { process.stderr.write("A local config was found at \\"/somebody/.stellar\\" but is no longer read.\\n     Run stellar config migrate to move it\\nerror: HTTP error: status code 429\\n"); process.exit(1); }
+  if (named(process.env.LATE) && fs.existsSync(ledger + "/before")) from = ledger + "/before";
+};
+const remember = () => {
+  fs.rmSync(ledger + "/before", { recursive: true, force: true });
+  fs.mkdirSync(ledger + "/before");
+  for (const f of ["installed", "pending", "limits"]) if (fs.existsSync(ledger + "/" + f)) fs.copyFileSync(ledger + "/" + f, ledger + "/before/" + f);
+};
+const now = () => (fs.existsSync(from + "/installed") ? fs.readFileSync(from + "/installed", "utf8") : ${JSON.stringify(OLD)});
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const codes = Object.fromEntries(${JSON.stringify([OLD, V3, V4])}.map((text) => [digest(text), text]));
 const flag = (name) => argv[argv.indexOf(name) + 1];
 const account = JSON.parse(fs.readFileSync(process.env.ACCOUNT, "utf8"));
-const pending = () => (fs.existsSync(ledger + "/pending") ? JSON.parse(fs.readFileSync(ledger + "/pending", "utf8")) : null);
+const kept = (name) => (fs.existsSync(from + "/" + name) ? JSON.parse(fs.readFileSync(from + "/" + name, "utf8")) : null);
+const pending = () => kept("pending");
+const runsLimits = () => digest(now()) === digest(${JSON.stringify(V4)});
 const callOf = (envelope) => envelope.tx.tx.operations[0].body.invoke_host_function.host_function.invoke_contract;
-/** What the contract itself says no to: a second proposal, another code than the proposed one, an install too early. */
+/** What the contract itself says no to: a second proposal, another code than the proposed one, an install too early, a link over the limit. */
 const refusal = (call) => {
   if (!call || digest(now()) === digest(${JSON.stringify(OLD)})) return null;
   const waiting = pending();
+  const limits = kept("limits");
+  if (call.function_name === "deposit" && !limits) return 13; // the token's own: whoever asks holds no USDC
+  if (call.function_name === "deposit" && !process.env.TAKES_ALL && Number(call.args[2].i128) > Number(limits.per_link)) return 17;
   if (call.function_name === "propose_upgrade" && waiting) return 13;
   if (call.function_name !== "upgrade") return null;
   if (!waiting) return 14;
@@ -95,12 +116,18 @@ const refusal = (call) => {
 };
 const [a, b] = argv;
 if (process.env.RPC === "down" && (a === "contract" || b === "simulate")) { process.stderr.write("error: networking\\n"); process.exit(1); }
+if (a === "ledger" && b === "latest") {
+  if (process.env.RPC === "down") process.exit(1);
+  process.stdout.write(JSON.stringify({ id: "00", protocolVersion: 30, sequence: 66200000 }) + "\\n");
+  process.exit(0);
+}
 if (a === "keys" && b === "address") {
   if (argv[2] !== process.env.PAYER_IS) { process.stderr.write("error: invalid signing key or identity name\\n"); process.exit(1); }
   process.stdout.write("GPAYER\\n");
   process.exit(0);
 }
 if (a === "contract" && b === "fetch") {
+  if (argv.includes("--id")) asked("code");
   if (argv.includes("--wasm-hash") && !fs.existsSync(ledger + "/code-" + flag("--wasm-hash"))) { process.stderr.write("error: Contract Code not found\\n"); process.exit(1); }
   fs.writeFileSync(flag("--out-file"), argv.includes("--wasm-hash") ? codes[flag("--wasm-hash")] : now());
   process.exit(0);
@@ -117,21 +144,31 @@ if (a === "contract" && b === "upload") {
 if (a === "contract" && b === "invoke") {
   const call = argv.slice(argv.indexOf("--", 2) + 1);
   const args = [];
-  for (let i = 1; i < call.length; i += 2) args.push(call[i] === "--new_wasm_hash" ? { bytes: call[i + 1] } : { address: call[i + 1] });
+  const kinds = { "--new_wasm_hash": "bytes", "--link": "bytes", "--per_link": "i128", "--total": "i128", "--amount": "i128", "--expiry": "u64" };
+  for (let i = 1; i < call.length; i += 2) args.push({ [kinds[call[i]] || "address"]: call[i + 1] });
   if (!argv.includes("--build-only")) {
+    asked(call[0]);
     if (call[0] === "pending_upgrade" && digest(now()) === digest(${JSON.stringify(OLD)})) process.exit(1);
-    process.stdout.write(JSON.stringify(call[0] === "pending_upgrade" ? pending() : call[0] === "get_owner" ? process.env.OWNER_IS || "GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2" : null) + "\\n");
+    if (call[0] === "limits" && !runsLimits()) process.exit(1);
+    process.stdout.write(JSON.stringify(call[0] === "pending_upgrade" || call[0] === "limits" ? kept(call[0].replace("_upgrade", "")) : call[0] === "get_owner" ? process.env.OWNER_IS || "GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2" : null) + "\\n");
     process.exit(0);
   }
   if (process.env.BUILD === "fails") { process.stderr.write("error: account not found\\n"); process.exit(1); }
+  asked("build-" + call[0]);
+  if (from !== ledger) account.sequence = String(Number(account.sequence) - 1);
   process.stdout.write("XDR " + JSON.stringify({ tx: { tx: { seq_num: String(Number(account.sequence) + 1), operations: [{ body: { invoke_host_function: { host_function: { invoke_contract: { contract_address: "C", function_name: call[0], args } } } } }] }, signatures: [] } }) + "\\n");
   process.exit(0);
 }
 if (a === "tx" && b === "simulate") {
   const text = stdin();
   if (process.env.SIMULATE === "fails") { process.stderr.write("error: HostError: Error(Storage, MissingValue)\\n"); process.exit(1); }
+  asked("simulate-" + (callOf(open(text)) || { function_name: "upload" }).function_name);
   const no = refusal(callOf(open(text)));
   if (no) { process.stderr.write("error: transaction simulation failed: HostError: Error(Contract, #" + no + ")\\n"); process.exit(1); }
+  // The rent in the fee falls with every ledger that closes, and with it the hash is another one.
+  const rent = fs.existsSync(ledger + "/rent") ? Number(fs.readFileSync(ledger + "/rent", "utf8")) : 0;
+  if (rent) fs.writeFileSync(ledger + "/rent", String(rent - 1));
+  if (rent) { const envelope = open(text); envelope.tx.tx.fee = rent; process.stdout.write("XDR " + JSON.stringify(envelope) + "\\n"); process.exit(0); }
   process.stdout.write(text);
   process.exit(0);
 }
@@ -150,16 +187,21 @@ if (a === "tx" && b === "encode") { process.stdout.write("XDR " + JSON.stringify
 if (a === "tx" && b === "decode") { process.stdout.write(JSON.stringify(open(stdin())) + "\\n"); process.exit(0); }
 if (a === "tx" && b === "send") {
   const envelope = open(stdin());
-  if (process.env.SEND) { process.stderr.write("A local config was found at \\"/somebody/.stellar\\" but is no longer read.\\n     Run stellar config migrate to move it\\nerror: " + process.env.SEND + "\\n"); process.exit(1); }
+  const answer = () => { process.stderr.write("A local config was found at \\"/somebody/.stellar\\" but is no longer read.\\n     Run stellar config migrate to move it\\nerror: " + process.env.SEND + "\\n"); process.exit(1); };
+  if (process.env.SEND && !process.env.LANDS) answer();
   const call = callOf(envelope);
+  remember();
+  fs.appendFileSync(ledger + "/landed", digest(JSON.stringify(envelope.tx.tx)) + "\\n");
   fs.appendFileSync(ledger + "/sent", call.function_name + "\\n");
   if (call.function_name === "upgrade") {
     fs.writeFileSync(ledger + "/installed", codes[call.args[0].bytes]);
     fs.rmSync(ledger + "/pending", { force: true });
   }
+  if (call.function_name === "lower_limits") fs.writeFileSync(ledger + "/limits", JSON.stringify({ per_link: call.args[0].i128, total: call.args[1].i128 }));
   if (call.function_name === "propose_upgrade") fs.writeFileSync(ledger + "/pending", JSON.stringify({ not_before: Math.floor(Date.now() / 1000) + 604800, proposed_at: 1, wasm_hash: call.args[0].bytes }));
   account.sequence = envelope.tx.tx.seq_num;
   fs.writeFileSync(process.env.ACCOUNT, JSON.stringify(account));
+  if (process.env.SEND) answer();
   process.exit(0);
 }
 process.stderr.write("the stand-in does not know: " + argv.join(" ") + "\\n");
@@ -186,6 +228,7 @@ case "$*" in
     n=$(cat "${join(home, "asked")}" 2>/dev/null || echo 0); echo $((n + 1)) >"${join(home, "asked")}"
     [ "\${HORIZON_AWAY_AT:-}" != $((n + 1)) ] || exit 22
     case "\${HORIZON_IS:-up}" in up) cat "${join(home, "account.json")}" ;; html) echo "<html>busy</html>" ;; *) exit 22 ;; esac ;;
+  *horizon.stellar.org/transactions/*) last="\${*: -1}"; grep -q -x "\${last##*/}" "${join(ledger, "landed")}" 2>/dev/null || exit 22; printf '{"successful":true}' ;;
   *lumenia-sponsor-mainnet*/health) [ "\${HEALTH:-up}" = up ] || exit 22; printf '{"halt":{"halted":%s},"version":{"tag":"%s"}}' "\${HALTED:-false}" "\${TAG}" ;;
   *) exit 22 ;;
 esac
@@ -193,28 +236,50 @@ esac
 );
 // The clipboard: what is copied is kept, and what is read back is what Laboratory would have put there: the
 // things named in LAB, one after another, the last one again and again. `signs` is the copied text with the
-// second key's signature added, `alone` the same with that signature only, anything else a file.
+// second key's signature added, `alone` the same with that signature only, `sends` the first with the page's own
+// "Submit transaction" pressed after it, anything else a file.
 writeFileSync(join(bin, "pbcopy"), `#!/usr/bin/env bash\ncat >"${join(home, "copied")}"\n`);
 writeFileSync(join(home, "lab.cjs"), `const { createHash, createPrivateKey, sign } = require("node:crypto");
 const envelope = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(join(home, "copied"))}, "utf8").slice(4));
 const key = createPrivateKey({ key: Buffer.from("302e020100300506032b657004220420${KEYS.second.rawSecretKey().toString("hex")}", "hex"), format: "der", type: "pkcs8" });
 if (process.argv[2] === "alone") envelope.tx.signatures = [];
 envelope.tx.signatures.push({ hint: "${hintOf("second")}", signature: sign(null, createHash("sha256").update(JSON.stringify(envelope.tx.tx)).digest(), key).toString("hex") });
+if (process.argv[2] === "sends") require("node:child_process").spawnSync(process.env.STELLAR, ["tx", "send"], { input: "XDR " + JSON.stringify(envelope) });
 process.stdout.write("XDR " + JSON.stringify(envelope));
 `);
-writeFileSync(join(bin, "sleep"), "#!/bin/sh\n");
+// A pause is a moment here, whatever was asked for: what waits for a time has to read the clock again. After
+// five seconds or more every node of the RPC has seen the last transaction.
+writeFileSync(join(bin, "sleep"), `#!/bin/sh\n[ "$1" -lt 5 ] || rm -rf "${ledger}/before"\nexec /bin/sleep 0.05\n`);
+writeFileSync(join(bin, "caffeinate"), `#!/bin/sh\necho "$*" >>"${join(home, "awake")}"\n`);
+// `pnpm ... return-backfill`: what it prints, in its own columns, and where it was asked to write.
+writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env bash
+echo "$*" >>"${join(home, "pnpm")}"
+[ "\${BACKFILL:-}" != fails ] || { echo "return-backfill: fetch failed" >&2; exit 1; }
+cat <<ROWS
+return-backfill APPLY: mainnet, escrow C
+  320 transactions read, 16 deposits into this escrow found
+    \${BACKFILL:-listed}          3
+    settled         13
+
+  link (kind)                 expiry (UTC)          action           tx
+  41a30aa8...70804c (drop)  2026-08-02 11:35      \${BACKFILL:-listed}           541c16ce75e1...
+  a0086ff6...5d0f4c (drop)  2026-08-02 11:38      already-listed   63ffe0fa8af5...
+  c01067e1...38fc40 (drop)  2026-08-02 11:38      \${BACKFILL:-listed}           a26279cd032a...
+ROWS
+`);
 writeFileSync(join(bin, "pbpaste"), `#!/usr/bin/env bash
 n=$(cat "${join(home, "reads")}" 2>/dev/null || echo 0); echo $((n + 1)) >"${join(home, "reads")}"
 read -r -a things <<<"\${LAB}"
 [ "$n" -lt "\${#things[@]}" ] || n=$((\${#things[@]} - 1))
-case "\${things[$n]}" in signs | alone) exec node "${join(home, "lab.cjs")}" "\${things[$n]}" ;; *) cat "\${things[$n]}" ;; esac
+case "\${things[$n]}" in signs | alone | sends) exec node "${join(home, "lab.cjs")}" "\${things[$n]}" ;; *) cat "\${things[$n]}" ;; esac
 `);
-for (const f of ["stellar", "curl", "pbcopy", "pbpaste", "sleep"]) chmodSync(join(bin, f), 0o755);
+for (const f of ["stellar", "curl", "pbcopy", "pbpaste", "sleep", "caffeinate", "pnpm"]) chmodSync(join(bin, f), 0o755);
 
 /* ------------------------------ running it ------------------------------ */
 
 function run(args: string[], env: Record<string, string> = {}, typed = ""): { code: number | null; out: string } {
   for (const f of ["reads", "asked"]) rmSync(join(home, f), { force: true });
+  for (const f of readdirSync(ledger)) if (f.startsWith("count-")) rmSync(join(ledger, f));
   const r = spawnSync("bash", [join(repo, "ops/mainnet-owner.sh"), ...args], {
     cwd: home,
     encoding: "utf8",
@@ -332,7 +397,7 @@ try {
   const log = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
   check("the log has the failure and the success, each with its transaction", /FAILED: transaction submission timeout/.test(log) && !log.includes("/somebody/") && /\| signed elsewhere \| `[0-9a-f]{64}` \| ok \|/.test(log), log);
   check("...and each was written down before it left, so an interrupted wait leaves a trace", (log.match(/sent, waiting for the ledger/g) ?? []).length === 2, log);
-  check("...and after the install the escrow's own answers are written down: nothing pending, the owner unchanged", /\| read back after the install \| none \(read\) \| `no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2: nothing pending, the owner unchanged \|/.test(log) && r.out.includes("read back: pending_upgrade null"), log);
+  check("...and after the install the escrow's own answers are written down: nothing pending, the owner unchanged", /\| read back after the install \| none \(read\) \| `ledger 66200000, no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY2ADZ3XAGJNO6UN6GWT2D3PC4DXEQ2SVBGPIX6N6RS4PRBUK2: nothing pending, the owner unchanged \|/.test(log) && r.out.includes("read back: pending_upgrade null"), log);
 
   console.log("\nthe proposal after it");
   r = run(["propose", "0.4.0"]);
@@ -352,7 +417,7 @@ try {
   check("...a tab that still holds the last transaction is called that", r.out.includes(`that is ${INSTALL}, and this is about propose_0.4.0: the tab still holds the last transaction`), r.out);
   const copied = JSON.parse(readFileSync(join(home, "copied"), "utf8").slice(4)) as { tx: { signatures: Array<{ hint: string }> } };
   check("what it put on the clipboard is the newest envelope with the first key's signature", copied.tx.signatures.length === 1 && copied.tx.signatures[0]!.hint === hintOf("first"));
-  check("it says what the page must show, who signs there, and not to press the page's own button", r.out.includes(`It must show propose_upgrade and ${sha(V4).slice(0, 8)}`) && r.out.includes(`with ${nameOf("second")} or ${nameOf("third")} open`) && r.out.includes('Do NOT press "Submit transaction"') && r.out.includes("in a NEW tab"), r.out);
+  check("it says what the page must show, who signs there, and not to press the page's own button", r.out.includes(`It must show\n          propose_upgrade and ${sha(V4).slice(0, 8)}\n`) && r.out.includes(`has to be\n          ${nameOf("second")} or ${nameOf("third")}\n`) && r.out.includes('Do NOT press "Submit transaction"') && r.out.includes("in a NEW tab"), r.out);
   run(["pause"]);
   rmSync(join(home, "copied"));
   r = run(["sign"], { OWNER_KEY: "mallory" });
@@ -394,7 +459,7 @@ try {
 
   console.log("\nthe next step, whatever it is");
   const fresh = (): void => {
-    for (const f of readdirSync(ledger)) rmSync(join(ledger, f));
+    for (const f of readdirSync(ledger)) rmSync(join(ledger, f), { recursive: true });
     for (const f of readdirSync(OUT)) if (f.includes(".xdr")) rmSync(join(OUT, f));
     rmSync(join(home, "copied"), { force: true });
     account("7");
@@ -420,8 +485,8 @@ try {
   check("run again it pays for nothing twice, installs 0.3.0 and proposes 0.4.0, with two signatures each", r.code === 0 && sent() === evening && existsSync(join(ledger, "pending")), r.out);
   check("...shows the three refusals, and says when to come back", ["#15", "#16", "#13"].every((n) => r.out.includes(n)) && !r.out.includes("UNEXPECTED") && r.out.includes("It can be installed from 20"), r.out);
   const told = readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8");
-  check("...with every step in the log, each written down before it left", (told.match(/refused, as it must be/g) ?? []).length === 3 && /\| upload 0\.3\.0 \| lumenia-payer \(payer\) \| `wasm [0-9a-f]{64}` \| sent, waiting for the ledger \|/.test(told) && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
-  check("...and the 0.3.0 install is read back before the proposal: nothing pending, the owner unchanged", (told.slice(mark).match(/\| read back after the install \| none \(read\) \| `no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g) ?? []).length === 1 && told.slice(mark).indexOf("read back after the install") < told.slice(mark).lastIndexOf("propose"), told);
+  check("...with every step in the log, each written down before it left", (told.match(/\| none \(simulated\) \| `ledger 66200000, no transaction` \| refused, as it must be/g) ?? []).length === 3 && /\| upload 0\.3\.0 \| lumenia-payer \(payer\) \| `wasm [0-9a-f]{64}` \| sent, waiting for the ledger \|/.test(told) && /\| lumenia-owner here, the second key in Laboratory \| `[0-9a-f]{64}` \| ok \|/.test(told) && /\| upload 0\.4\.0 \| lumenia-payer \(payer\) \|/.test(told), told);
+  check("...and the 0.3.0 install is read back before the proposal: nothing pending, the owner unchanged", (told.slice(mark).match(/\| read back after the install \| none \(read\) \| `ledger 66200000, no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g) ?? []).length === 1 && told.slice(mark).indexOf("read back after the install") < told.slice(mark).lastIndexOf("propose"), told);
   r = run(["next"]);
   check("before the notice has run there is nothing to do, and it says so", r.code === 0 && r.out.includes("Nothing to do until then") && sent() === evening, r.out);
   const waiting = JSON.parse(readFileSync(join(ledger, "pending"), "utf8")) as { not_before: number; wasm_hash: string };
@@ -429,9 +494,140 @@ try {
   r = run(["next"], {}, "\nMAINNET\n");
   check("after it, a Worker that does not expect 0.4.0 stops it before anybody signs", r.code === 1 && r.out.includes("would halt the sponsor") && !r.out.includes("the first signature") && sent() === evening, r.out);
   settings(sha(V4));
-  r = run(["next"], { TAG: git("rev-parse", "--short", "HEAD"), OWNER_IS: "GSOMEBODYELSE" }, "\nMAINNET\n");
-  check("a Worker that does: 0.4.0 is installed, and it says what is left", r.code === 0 && sent() === `${evening}upgrade\n` && r.out.includes("== The escrow runs 0.4.0") && r.out.includes("limits-lower"), r.out);
-  check("...and an owner that is not the one it was written for is said and written down, not passed over", r.out.includes("get_owner GSOMEBODYELSE (NOT as expected") && readFileSync(join(repo, "evidence/sow3/mainnet-owner.md"), "utf8").includes("get_owner GSOMEBODYELSE: NOT as expected"), r.out);
+  const V4_TOLD = { TAG: git("rev-parse", "--short", "HEAD") };
+  const RECORD = join(repo, "evidence/sow3/mainnet-owner.md");
+  const logged = (): string => (existsSync(RECORD) ? readFileSync(RECORD, "utf8") : "");
+  writeFileSync(join(ledger, "pending"), JSON.stringify({ ...waiting, not_before: Math.floor(Date.now() / 1000) + 3600 }));
+  r = run(["next"], V4_TOLD);
+  check("an hour before the notice has run it does not wait", r.code === 0 && r.out.includes("Nothing to do until then") && sent() === evening, r.out);
+  const open = Math.floor(Date.now() / 1000) + 6;
+  writeFileSync(join(ledger, "pending"), JSON.stringify({ ...waiting, not_before: open - 15 }));
+  rmSync(join(home, "awake"), { force: true });
+  r = run(["next"], { ...V4_TOLD, OWNER_IS: "GSOMEBODYELSE" }, "\nMAINNET\n\nq\n");
+  check("it waits by the clock on the wall, however short its pauses turn out, and keeps the computer awake", Date.now() / 1000 >= open && /^-di -w \d+\n$/.test(readFileSync(join(home, "awake"), "utf8")), r.out);
+  check("in the last minutes it does, for the ledger's clock too; then a Worker that expects 0.4.0 lets it be installed", r.out.includes("Waiting for that; leave this open") && r.out.includes("press nothing, and keep the lid open") && sent() === `${evening}upgrade\n` && r.out.includes("== The escrow runs 0.4.0. Next, and last: its first limits, 5 USDC for one link and 50 USDC in the whole escrow"), r.out);
+  check("...and an owner that is not the one it was written for is said and written down, not passed over", r.out.includes("get_owner GSOMEBODYELSE (NOT as expected") && logged().includes("get_owner GSOMEBODYELSE: NOT as expected"), r.out);
+
+  console.log("\nthe first limits, in the same run");
+  check("they are signed by two keys like everything else, and q leaves them unsent", r.code === 1 && r.out.includes("It must show\n          lower_limits, 50000000 (5 USDC) and 500000000 (50 USDC)\n") && r.out.includes("call:       lower_limits 50000000 (5 USDC) and 500000000 (50 USDC)\n") && r.out.includes("stopped; nothing was sent. Both signatures are kept") && !existsSync(join(ledger, "limits")), r.out);
+  r = run(["limits-refusal"], V4_TOLD);
+  check("before they are in force there is no refusal to write down", r.code === 1 && r.out.includes("no limits in force") && !logged().includes("a link of"), r.out);
+  for (const [wrong, why] of [["five 50", "not an amount: five"], ["5", "both in USDC"], ["5 50 1", "not an amount: 50 1"], ["50 5", "50 for one link is more than 5 in the whole escrow"]] as const) {
+    r = run(["next"], { ...V4_TOLD, LIMITS: wrong }, "\nMAINNET\n");
+    check(`"${wrong}" are not two amounts in the right order, and nothing is built with them`, r.code !== 0 && r.out.includes(why) && sent() === `${evening}upgrade\n`, r.out);
+  }
+  r = run(["next"], { ...V4_TOLD, LIMITS: "2.5 40" }, "\nq\n");
+  const others = JSON.parse(readFileSync(unsigned("limits-lower_2.5_per_link__40_in_escrow"), "utf8").slice(4)) as { tx: { tx: { operations: Array<{ body: { invoke_host_function: { host_function: { invoke_contract: { args: unknown[] } } } } }> } } };
+  check("other numbers are taken when they are given", JSON.stringify(others.tx.tx.operations[0]!.body.invoke_host_function.host_function.invoke_contract.args.slice(0, 2)) === '[{"i128":"25000000"},{"i128":"400000000"}]' && r.out.includes("2.5 USDC for one link and 40 USDC in the whole escrow"), r.out);
+  r = run(["next"], { ...V4_TOLD, TAKES_ALL: "1" }, "MAINNET\n");
+  const whole = `${evening}upgrade\nlower_limits\n`;
+  check("run again, the kept signatures are sent; an escrow that takes a link over its limit is not called done", r.code === 1 && r.out.includes("are here from before") && sent() === whole && r.out.includes("UNEXPECTED: ACCEPTED") && !r.out.includes("== Done"), r.out);
+  r = run(["next"], { ...V4_TOLD, RPC: "down" });
+  check("nor is one that does not answer", r.code === 1 && r.out.includes("run this again in a minute") && !r.out.includes("== Done"), r.out);
+  const LISTED = "| list the links older than the sponsor's list |";
+  r = run(["next"], { ...V4_TOLD, BACKFILL: "fails" });
+  check("the next run writes down the limits and the refusal, and is done", r.code === 0 && sent() === whole && r.out.includes("== Done. Nothing is left to sign") && /\| read back the limits \| none \(read\) \| `ledger 66200000, no transaction` \| 5 USDC for one link \(50000000 units\), 50 USDC in the whole escrow \(500000000 units\) \|/.test(logged()) && /\| refusal: a link of 50000001 units, one over the limit of 50000000 \(7 decimals\) \| none \(simulated\) \| `ledger 66200000, no transaction` \| refused, as it must be: Error\(Contract, #17\) \|/.test(logged()), r.out);
+  check("...also when the links from before the sponsor's list could not be put on it, which it says", r.out.includes("fetch failed") && r.out.includes("not on the list yet. Nothing is lost") && r.out.includes("next' once more in a few minutes, for the old links") && !logged().includes(LISTED), r.out);
+  r = run(["next"], { ...V4_TOLD, BACKFILL: "unread" });
+  check("a link the escrow did not answer for is not passed over", r.code === 0 && r.out.includes("could not be read from the escrow") && !logged().includes(LISTED), r.out);
+  r = run(["next"], V4_TOLD);
+  const asked = readFileSync(join(home, "pnpm"), "utf8").trim().split("\n");
+  check("the next run lists them, in the store of both Workers, and writes down which are on it", r.code === 0 && asked.length === 3 && /^--silent -C \S+\/repo\/apps\/sponsor return-backfill --network mainnet --store \.dev\.vars --apply$/.test(asked[2]!) && logged().includes(`${LISTED} none (the sponsor's store) | \`no transaction\` | on it now: 41a30aa8...70804c, a0086ff6...5d0f4c, c01067e1...38fc40 |`), `${r.out}\n${asked.join("\n")}`);
+  const finished = logged();
+  r = run(["next"], V4_TOLD);
+  check("and after that it has nothing to do and writes nothing", r.code === 0 && r.out.includes("== Done") && logged() === finished && sent() === whole && readFileSync(join(home, "pnpm"), "utf8").trim().split("\n").length === 3, r.out);
+  r = run(["next"], { ...V4_TOLD, LIMITS: "2 20" });
+  check("other limits, asked for when there are some already, are not passed over in silence", r.code === 0 && r.out.includes("has its limits: 5 USDC for one link, 50 USDC in the whole escrow") && r.out.includes("NOT the 2 and 20 of this run") && r.out.includes("limits-lower PER_LINK TOTAL'") && logged() === finished && sent() === whole, r.out);
+  r = run(["limits-refusal"], V4_TOLD);
+  check("the refusal can still be asked for by itself", r.code === 0 && r.out.includes("Error(Contract, #17)") && logged().length > finished.length, r.out);
+  fresh();
+  rmSync(join(repo, "evidence/sow3/mainnet-owner.md"));
+  writeFileSync(join(ledger, "installed"), V3);
+  writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
+  r = run(["next"], V4_TOLD, "\nMAINNET\n\nMAINNET\n");
+  check("the whole of that night in one go: two rounds of two signatures, and every line of the record", r.code === 0 && sent() === "upgrade\nlower_limits\n" && r.out.includes("== Done") && ["install_0.4.0", "read back after the install", "limits-lower_5_per_link__50_in_escrow", "read back the limits", "refusal: a link of", "list the links older than the sponsor's list"].every((stage) => logged().includes(`| ${stage}`)) && !logged().includes("UNEXPECTED") && !logged().includes("FAILED"), `${r.out}\n${logged()}`);
+
+  console.log("\nan answer that comes late, or not at all, on that night");
+  const night = (env: Record<string, string>): string[] => {
+    fresh();
+    rmSync(join(repo, "evidence/sow3/mainnet-owner.md"), { force: true });
+    writeFileSync(join(ledger, "installed"), V3);
+    writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
+    r = run(["next"], { ...V4_TOLD, ...env }, "\nMAINNET\n\nMAINNET\n\nMAINNET\n");
+    return logged().split("\n").filter((row) => /UNEXPECTED|NOT as expected|no answer/.test(row));
+  };
+  for (const [what, env] of [
+    ["the proposal, asked for right after the install", { LATE: "pending_upgrade:2" }],
+    ["the limits, asked for right after the install", { LATE: "limits:1" }],
+    ["the owner's sequence number, right after the install", { LATE: "build-lower_limits:1" }],
+    ["the limits, asked for right after they were set", { LATE: "limits:2" }],
+    ["the link over the limit, right after they were set", { LATE: "limits:2 limits:3 limits:4 simulate-deposit:1" }],
+  ] as const) {
+    const wrong = night(env);
+    check(`late, ${what}: two rounds of signatures, and nothing wrong in the record`, r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && wrong.length === 0, `${wrong.join("\n")}\n${r.out}`);
+  }
+  for (const [what, env] of [
+    ["the read-back", { LOST: "pending_upgrade:2 get_owner:1" }],
+    ["the limits before they are built", { LOST: "limits:1 build-lower_limits:1" }],
+    ["the link over the limit", { LOST: "build-deposit:1 simulate-deposit:1" }],
+  ] as const) {
+    const wrong = night(env);
+    check(`lost, ${what}: asked again, and nothing wrong in the record`, r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && wrong.length === 0, `${wrong.join("\n")}\n${r.out}`);
+  }
+  const silent = night({ LOST: "simulate-deposit:always" });
+  check("an answer that never comes is written down as that, without the CLI's note about a private folder", r.code === 1 && silent.length === 1 && silent[0]!.includes("UNEXPECTED: no answer: status code 429") && !logged().includes("/somebody/") && !r.out.includes("/somebody/"), `${silent.join("\n")}\n${r.out}`);
+  r = run(["next"], V4_TOLD);
+  check("...and the next run writes the refusal down", r.code === 0 && r.out.includes("== Done") && /refusal: a link of .*refused, as it must be/.test(logged()), r.out);
+  check("between the two rounds it says what the mail about the install is", (night({}), r.out.indexOf("It was: do nothing") > 0 && r.out.indexOf("It was: do nothing") < r.out.indexOf("Next, and last: its first limits")), r.out);
+
+  console.log("\na night that is cut off, or goes another way");
+  const LATER = (stage: string): RegExp => new RegExp(`\\| ${stage.replace(/\./g, "\\.")} \\| two of the owner's keys \\| \`[0-9a-f]{64}\` \\| ok, read from the ledger by a later run \\|`, "g");
+  const BACK = /\| read back after the install \| none \(read\) \| `ledger 66200000, no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g;
+  const byPage = (stage: string): RegExp => new RegExp(`\\| ${stage.replace(/\./g, "\\.")} \\| lumenia-owner here, the second key in Laboratory \\| \`[0-9a-f]{64}\` \\| ok, submitted in Laboratory \\|`, "g");
+  fresh();
+  rmSync(RECORD, { force: true });
+  writeFileSync(join(ledger, "installed"), V3);
+  writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
+  r = run(["next"], { ...V4_TOLD, LAB: "sends" }, "\n\n");
+  check("the page's own Submit button, pressed after signing, in both rounds: nothing is asked for twice, and it is done", r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && !r.out.includes("not ready.") && !r.out.includes("Type MAINNET"), r.out);
+  check("...with both in the record, and the escrow read back", ["install_0.4.0", "limits-lower_5_per_link__50_in_escrow"].every((stage) => (logged().match(byPage(stage)) ?? []).length === 1) && (logged().match(BACK) ?? []).length === 1 && !/FAILED|UNEXPECTED|NOT as expected/.test(logged()), logged());
+  night({ SEND: "transaction submission failed: Some(TransactionResult { fee_charged: 0, result: TxBadSeq, ext: V0 })", LANDS: "1" });
+  check("pressed after the text was copied: the network calls the number wrong here", r.code === 1 && sent() === "upgrade\n" && /\| install_0\.4\.0 \|.*FAILED: .*TxBadSeq/.test(logged()), logged());
+  r = run(["next"], V4_TOLD, "\nMAINNET\n");
+  check("...and the next run writes the install down and goes on with the limits", r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && (logged().match(LATER("install_0.4.0")) ?? []).length === 1 && (logged().match(BACK) ?? []).length === 1, `${logged()}\n${r.out}`);
+  r = run(["status"], V4_TOLD);
+  check("`status` says which limits are in force", r.code === 0 && r.out.includes('limits {"per_link":"50000000","total":"500000000"}'), r.out);
+  night({ SEND: "transaction submission timeout", LANDS: "1" });
+  check("it landed and the answer was lost: the record says that it failed", r.code === 1 && sent() === "upgrade\n" && /\| install_0\.4\.0 \|.*FAILED: transaction submission timeout/.test(logged()), logged());
+  r = run(["next"], V4_TOLD, "\nMAINNET\n");
+  check("...until the next run, which asks the ledger and writes down what it says", r.code === 0 && sent() === "upgrade\nlower_limits\n" && (logged().match(LATER("install_0.4.0")) ?? []).length === 1 && (logged().match(BACK) ?? []).length === 1, `${logged()}\n${r.out}`);
+  const settled = logged();
+  r = run(["next"], V4_TOLD);
+  check("...once", r.code === 0 && logged() === settled, logged());
+  const halfway = (env: Record<string, string>): void => {
+    fresh();
+    rmSync(join(repo, "evidence/sow3/mainnet-owner.md"), { force: true });
+    writeFileSync(join(ledger, "installed"), V4);
+    writeFileSync(join(ledger, "rent"), "58823");
+    r = run(["next"], { ...V4_TOLD, ...env }, "\nMAINNET\n");
+  };
+  halfway({ SEND: "transaction submission timeout" });
+  const pairOf = join(OUT, "limits-lower_5_per_link__50_in_escrow.signed.xdr");
+  check("a send without an answer that did not land keeps both signatures", r.code === 1 && sent() === "" && existsSync(pairOf), r.out);
+  r = run(["next"], { ...V4_TOLD, HORIZON_AWAY_AT: "1" }, "MAINNET\n");
+  check("...and the next run sends that pair, although the rent and with it the hash would be another one today", r.code === 0 && sent() === "lower_limits\n" && r.out.includes("are here from before") && !r.out.includes("lab.stellar.org") && Number(readFileSync(join(ledger, "rent"), "utf8")) === 58822, `${readFileSync(join(ledger, "rent"), "utf8")} ${r.out}`);
+  halfway({ SEND: "transaction submission timeout" });
+  r = run(["next"], { ...V4_TOLD, HORIZON_IS: "down" }, "MAINNET\n");
+  check("...a Horizon that stays away does not cost the pair", r.code === 1 && sent() === "" && existsSync(pairOf) && r.out.includes("both signatures of this are kept") && !r.out.includes("lab.stellar.org"), r.out);
+  for (const [what, result] of [["a bid that was too low for that minute", "TxInsufficientFee"], ["a node that is behind and calls the number wrong", "TxBadSeq"]] as const) {
+    halfway({ SEND: `transaction submission failed: Some(TransactionResult { fee_charged: 0, result: ${result}, ext: V0 })` });
+    check(`${what} keeps them too`, r.code === 1 && existsSync(pairOf), r.out);
+  }
+  halfway({ SEND: "transaction submission failed: Some(TransactionResult { fee_charged: 0, result: TxSorobanInvalid, ext: V0 })" });
+  check("what the network itself refuses is not kept: it would be refused again", r.code === 1 && !existsSync(pairOf), r.out);
+  r = run(["next"], V4_TOLD, "\nMAINNET\n");
+  check("...and the next run asks for new signatures", r.code === 0 && r.out.includes("lab.stellar.org") && sent() === "lower_limits\n" && r.out.includes("== Done"), r.out);
+
   fresh();
   writeFileSync(join(ledger, "installed"), V3);
   writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha("somebody's code") }));

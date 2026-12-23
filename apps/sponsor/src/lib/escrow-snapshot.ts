@@ -2,8 +2,8 @@
  * An escrow's live state, written for the contract's upgrade rehearsal (SOW 3 D2).
  *
  * contracts/lumen-drop/src/rehearsal.rs loads this file into a test environment and walks the real
- * upgrade path over what the network holds today: 0.2.0 -> 0.3.0 (one step) -> the seven-day
- * proposal -> 0.4.0, then sends every expired link home. The entries come from RPC
+ * upgrade path over what the network holds today: the proposal that waits, its install, the first
+ * limits, then every expired link sent home. The entries come from RPC
  * `getLedgerEntries` (cli/escrow-snapshot.ts); this module holds the pure parts: the storage keys,
  * exactly as the contract and the USDC contract encode them, the two reads of a stored value the
  * collection needs, and the file format.

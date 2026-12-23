@@ -16,8 +16,13 @@ written by the first deposit into the escrow, it is bumped only when the SAC's o
 crossed, and it expires on its own clock, months before the instance and the code (found
 2026-11-08: 20.5 days left on mainnet while the instance and the code had four months). If it
 archives, every claim, reclaim and exit that moves USDC out of the escrow fails until it is restored,
-exactly as with the instance. The drop entries themselves were written later with the 120-day
-minimum and outlive it.
+exactly as with the instance.
+
+**The links' own records** are written with the network's minimum of 120 days and are not extended while they
+wait. On mainnet the records of the three links of 2026-07-26 were archived on 2026-11-29. That stops nothing: a
+call that needs an archived record restores it in the same transaction. Their take-back, simulated on
+2026-12-22, costs 0.06 XLM with the restore, and on testnet the sweep has sent two such links home
+(`7a85102f...` and `176d63ee...`, `evidence/sow3/returns-testnet.md`).
 
 ## What was found on 2026-09-06
 

@@ -6,18 +6,30 @@
  *   feePaidTransactions  the history of an account on Horizon, newest first, bounded by a date and a
  *                        page count: every relayed deposit is a fee-bump that account paid for
  *   wranglerVar(s)       what wrangler.toml gives the Worker of one network
+ *   runningCode          the sha256 of the code an escrow runs, read from the ledger
  *   argValue / argFail   the two argv helpers every one of these CLIs repeats
  *
  * Used by return-backfill (list links deposited before the return index existed) and
  * escrow-snapshot (write an escrow's live state for the contract's upgrade rehearsal).
  */
 import { readFileSync } from "node:fs";
-import { Horizon } from "@stellar/stellar-sdk";
+import { Horizon, rpc, xdr } from "@stellar/stellar-sdk";
 import type { StellarNetwork } from "../lib/config.js";
+import { readInstance } from "../lib/escrow-snapshot.js";
 
 export const SPONSOR_URL: Record<StellarNetwork, string> = {
   testnet: "https://lumenia-sponsor.avakit.workers.dev",
   mainnet: "https://lumenia-sponsor-mainnet.avakit.workers.dev",
+};
+
+/**
+ * The accounts a deployment paid its relayed fees from before the one its /health names today. What they
+ * relayed is this service's to send home too, and only their own histories name it. Mainnet's first
+ * sponsor account was replaced on 2026-08-08, and three links it carried on 2026-07-26 are still open.
+ */
+const EARLIER_SPONSORS: Record<StellarNetwork, readonly string[]> = {
+  testnet: [],
+  mainnet: ["GDPKVOT7VIFJLTZR6QRLOXISA4EWORAPVHB23LSGZEBMF4KYBHJ4JWWO"],
 };
 
 /**
@@ -38,6 +50,20 @@ export function wranglerVars(network: StellarNetwork, toml: string = readFileSyn
   if (at < 0) return {};
   const block = `\n${toml}`.slice(at + header.length).split(/\n\[/)[0]!;
   return Object.fromEntries([...block.matchAll(/^([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*"([^"]*)"[ \t]*$/gm)].map((m) => [m[1]!, m[2]!]));
+}
+
+/** The sha256 of the code a contract runs, from the first of these endpoints that has it; null when none had. */
+export async function runningCode(rpcUrls: readonly string[], contract: string): Promise<string | null> {
+  for (const url of rpcUrls) {
+    try {
+      const entry = await new rpc.Server(url).getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance());
+      const hash = readInstance(entry.val).wasmHash?.toString("hex");
+      if (hash) return hash;
+    } catch {
+      // the next endpoint is asked
+    }
+  }
+  return null;
 }
 
 export function argValue(name: string): string | undefined {
@@ -64,6 +90,8 @@ export interface Deployment {
   contract: string;
   /** The account that pays the relayed fees: the sponsor account. */
   feeAccount: string;
+  /** Every account whose history can hold a deposit this service relayed: that one, then the earlier ones. */
+  feeAccounts: string[];
   usdcIssuer?: string;
 }
 
@@ -85,7 +113,8 @@ export async function readDeployment(
   const feeAccount = over.feeAccount ?? health.account ?? health.sponsorPublicKey;
   if (!contract || !/^C[A-Z2-7]{55}$/.test(contract)) argFail(cli, "no escrow contract (pass --contract)");
   if (!feeAccount || !/^G[A-Z2-7]{55}$/.test(feeAccount)) argFail(cli, "no fee account (pass --fee-account)");
-  return { network, sponsorUrl, contract, feeAccount, ...(health.usdcIssuer ? { usdcIssuer: health.usdcIssuer } : {}) };
+  const feeAccounts = over.feeAccount ? [feeAccount] : [feeAccount, ...EARLIER_SPONSORS[network]];
+  return { network, sponsorUrl, contract, feeAccount, feeAccounts, ...(health.usdcIssuer ? { usdcIssuer: health.usdcIssuer } : {}) };
 }
 
 /**
@@ -111,6 +140,11 @@ export async function* feePaidTransactions(
     if (n % 10 === 0) opts.log?.(`  ...${n * 200} transactions read`);
     page = await page.next();
   }
+}
+
+/** The same for several accounts, one after the other: the bounds hold for each of them. */
+export async function* relayedTransactions(horizon: Horizon.Server, accounts: readonly string[], opts: Parameters<typeof feePaidTransactions>[2]): ReturnType<typeof feePaidTransactions> {
+  for (const account of accounts) yield* feePaidTransactions(horizon, account, opts);
 }
 
 /** `--since YYYY-MM-DD` as milliseconds (undefined when absent), `--max-pages N` (default 250). */
