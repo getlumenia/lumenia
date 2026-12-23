@@ -427,8 +427,9 @@ send_signed() { # stage, signed file, signers label
     echo "   $stage: FAILED ($h)" >&2
     echo "   $(reason "$out")" >&2
     # A pair of signatures is kept for an answer that did not come. What the network itself refused is refused again,
-    # whoever sends it: it is built and signed anew. A bid that was too low for that minute is the exception.
-    case "$out" in *TxInsufficientFee*) ;; *Tx[ABDFIMNST][a-z]*) rm -f "$file" ;; esac
+    # whoever sends it: it is built and signed anew. Two are the exception: a bid that was too low for that minute, and
+    # a sequence number, which a node that is behind calls wrong (whether it is used is asked before every send).
+    case "$out" in *TxInsufficientFee* | *TxBadSeq*) ;; *Tx[ABDFIMNST][a-z]*) rm -f "$file" ;; esac
     echo "   It can still have landed if only the answer came too late: '$0 status' says so. If it did not," >&2
     echo "   run '$0 next' again: one transaction is never applied twice, and signatures that are good are kept." >&2
     echo "   (A stage of its own: '$0 send $file'. On TxBadSeq build the stage again.)" >&2
@@ -436,6 +437,8 @@ send_signed() { # stage, signed file, signers label
   fi
 }
 
+# Whether the ledger has this transaction, and it worked.
+landed() { [ "$(curl -fsS --max-time 20 "$HORIZON/transactions/$1" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["successful"])' 2>/dev/null)" = True ]; } # HASH
 # A run that was cut off after sending, or a transaction sent from the page itself, leaves its row open or has none.
 # The next run asks the ledger about the envelope it built, and writes down what it finds.
 settle() { # STAGE
@@ -443,7 +446,7 @@ settle() { # STAGE
   name="$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
   h="$(cat "$OUT/$name.unsigned.xdr.hash" 2>/dev/null)" || return 0
   ! grep -F "| \`$h\` | ok" "$LOG" >/dev/null 2>&1 || return 0
-  curl -fsS --max-time 20 "$HORIZON/transactions/$h" 2>/dev/null | python3 -c 'import json,sys; sys.exit(not json.load(sys.stdin)["successful"])' 2>/dev/null || return 0
+  landed "$h" || return 0
   log_row "$name" "two of the owner's keys" "$h" "ok, read from the ledger by a later run"
   echo "   $1: it is on the ledger ($h)"
 }
@@ -560,8 +563,14 @@ TEXT
     cat "$WORK/said"
     if [ "$rc" = 0 ] && [ "$STAGE" = "$want" ]; then break; fi
     if [ "$STAGE" = "$want" ] && grep -q 'its sequence number is used' "$WORK/said"; then
-      echo "   There is nothing more to sign for this one. If \"Submit transaction\" was pressed on the page, it is sent already," >&2
-      echo "   and nothing is lost. Run '$0 next' again: it reads the ledger and goes on from there" >&2
+      # "Submit transaction" pressed on the page after the wallet had signed: it went from there, and is done.
+      if landed "$(cat "$file.hash")"; then
+        log_row "$want" "$key here, the second key in Laboratory" "$(cat "$file.hash")" "ok, submitted in Laboratory"
+        echo "   $want: landed, submitted on the page. There is nothing more to sign for this one"
+        return
+      fi
+      echo "   There is nothing more to sign for this one: another transaction of the owner account took its number." >&2
+      echo "   Nothing is lost. Run '$0 next' again in a minute: it reads the ledger and goes on from there" >&2
       exit 1
     fi
     if [ "$rc" = 2 ]; then
