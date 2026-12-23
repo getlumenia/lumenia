@@ -21,6 +21,8 @@
  *       an unread network listed, and no endpoint beyond its host
  *   [m] the landing, the guides, how it works, the terms and the extension's store text, held to what
  *       this page says about who can change the escrow (P1-6, P1-44, P1-72 in the remediation log)
+ *   [n] the copy a visitor is handed: when it is too old to stand as the present, and how the page
+ *       asks for a newer one (PK-87)
  *
  * The fixtures in [a], [d], [h] and [k] are copies of real answers (captured 2026-12-11), not invented
  * values. RUN: pnpm --filter @lumenia/web test:safety   (offline, no keys, no network)
@@ -75,6 +77,7 @@ import {
 } from "./events";
 import { atomFeed, escapeXml, networkEntries, sortEntries, type FeedNetwork } from "./feed";
 import { CANARY_GRACE_S, CANARY_LATE_S, CANARY_WINDOW_LEDGERS, decodeLinkEvent, lastCanaryRun, linkEventFilters, scanCanary } from "./canary";
+import { ASK_AFTER_MS, COPY_OLD_S, DATA_PATH, FEED_PATH, afterAsking, copyIsOld, readAtOf } from "./copy-age";
 import { SAFETY_JSON_ABOUT, SAFETY_JSON_SCHEMA, SAFETY_JSON_UNREAD, hostOf, jsonSafe, safetyJson } from "./json";
 // Types only: read.ts itself needs Next's cache and the network, and this suite has neither.
 import type { NetworkSafety, SafetyNet } from "./read";
@@ -822,6 +825,34 @@ async function scanAndFeed(): Promise<void> {
       !/no power to move|cannot move it\b|[Nn]obody else(, | can touch it, )including us\b|never with us\. Our/.test(text),
     );
   }
+
+  console.log("\n[n] a copy from hours ago does not stand as the present");
+  const site = (rel: string) => readFileSync(new URL(`app/(site)/safety/${rel}`, WEB), "utf8");
+  const keptS = (rel: string) => Number(/^export const revalidate = (\d+);$/m.exec(site(rel))?.[1]);
+  const handedOut = "2026-12-23T17:47:10Z"; // what the page answered with on 2026-12-23 at 21:47:20 UTC
+  const readMs = Date.parse(handedOut);
+  ok("the copy handed out four hours after its reading is old", copyIsOld(handedOut, Date.parse("2026-12-23T21:47:20Z")));
+  ok(
+    "a copy the server still keeps is not, and the limit itself is the last moment that is not",
+    !copyIsOld(handedOut, readMs + keptS("page.tsx") * 1000) && !copyIsOld(handedOut, readMs + COPY_OLD_S * 1000) && copyIsOld(handedOut, readMs + COPY_OLD_S * 1000 + 1),
+  );
+  ok("a visitor's clock that runs behind, or a time that is none, asks for nothing", !copyIsOld(handedOut, readMs - 3_600_000) && !copyIsOld("", readMs) && !copyIsOld("soon", readMs));
+  const NEWER = "2026-12-23T21:47:23Z";
+  const serverMs = Date.parse("2026-12-23T21:47:24Z");
+  ok("the server has a newer copy: it is taken, whatever the clocks say", afterAsking(handedOut, { serverMs, readAt: NEWER }) === "take" && afterAsking(handedOut, { serverMs: NaN, readAt: NEWER }) === "take");
+  ok("the server still has the same old copy, or an older one: ask again", afterAsking(handedOut, { serverMs, readAt: handedOut }) === "ask-again" && afterAsking(NEWER, { serverMs: serverMs + 3_600_000, readAt: handedOut }) === "ask-again");
+  ok("by the server's clock the copy is recent: only the visitor's clock runs ahead, so nothing is said", copyIsOld(NEWER, serverMs + 3_600_000) && afterAsking(NEWER, { serverMs, readAt: NEWER }) === "not-old");
+  ok("a request that was lost, an answer without a time, or one that is not the page, does not end the asking", afterAsking(handedOut, null) === "ask-again" && afterAsking(NEWER, { serverMs: NaN, readAt: NEWER }) === "ask-again" && afterAsking(handedOut, { serverMs, readAt: readAtOf("<html>Checking your browser</html>") }) === "ask-again");
+  ok("the reading time is found in the page's own HTML", readAtOf(`<p>Read. <span aria-live="polite" data-read-at="${NEWER}">The page`) === NEWER);
+  const waitsMs = ASK_AFTER_MS.reduce((sum, ms) => sum + ms, 0);
+  const ceilingS = Number(/^export const maxDuration = (\d+);$/m.exec(site("page.tsx"))?.[1]);
+  ok(
+    "it asks at once, then leaves a read the time it takes, and asks a last time after the server's ceiling for one",
+    ASK_AFTER_MS[0] === 0 && (ASK_AFTER_MS[1] ?? 0) >= 3_000 && waitsMs > ceilingS * 1000 && ASK_AFTER_MS.length <= 8,
+    `${waitsMs} ms, ceiling ${ceilingS} s`,
+  );
+  ok("the page hands over when it was read, and links the data and the feed by the same paths", /<ReadAgain readAt=\{readAt\} \/>/.test(site("page.tsx")) && /data-read-at=\{readAt\}/.test(site("ReadAgain.tsx")) && DATA_PATH === "/safety/data.json" && FEED_PATH === "/safety/feed.xml");
+  ok("the data is kept as long as the page, and says of itself that a first answer can be the last copy", keptS("data.json/route.ts") === keptS("page.tsx") && /first answer is the last copy: `generatedAt` says when/.test(SAFETY_JSON_ABOUT));
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} SAFETY SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);

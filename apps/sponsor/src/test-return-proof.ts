@@ -6,9 +6,11 @@
  * a good return passes with every check; each thing that would make the sentence "nobody opened it and
  * it came back without the sender's signature" untrue fails its own check; a link with no return to
  * check says why instead of passing; the sponsor is never asked about a link with money still on it.
+ * At the end lib/events-in-steps.ts, with which the books tool (cli/escrow-books.ts) reads a week of ledgers.
  */
 import { Account, Address, Asset, Contract, Keypair, Networks, Operation, SorobanDataBuilder, TransactionBuilder, nativeToScVal, xdr, type Transaction } from "@stellar/stellar-sdk";
 import { USDC_ISSUERS } from "./lib/config.js";
+import { AGAIN, FULL, LANES, STEP, eventsInSteps } from "./lib/events-in-steps.js";
 import {
   authEntriesIn,
   formatReturnProof,
@@ -290,6 +292,66 @@ ok("authorizations: none on a return; an operation that is no contract call has 
   const tx = new TransactionBuilder(new Account(channel.publicKey(), "1"), { fee: "100", networkPassphrase: Networks.TESTNET }).addOperation(Operation.bumpSequence({ bumpTo: "5" })).setTimeout(60).build();
   return tx.toXDR();
 })(), Networks.TESTNET) === 0);
+
+console.log("[7] a week of ledgers in steps a public RPC can answer");
+{
+  const refusal = { code: -32001, message: "[-32001] request exceeded processing limit threshold" }; // as the SDK throws it: no Error
+  type Event = { id: string; ledger: number };
+  const FROM = 1_000;
+  const TO = FROM + 25_000;
+  const every = (n: number): Event[] => Array.from({ length: Math.floor((TO - FROM) / n) + 1 }, (_, i) => ({ id: `e${FROM + i * n}`, ledger: FROM + i * n }));
+  /** An RPC over `events` that refuses a look over more than `patience` ledgers. */
+  const played = (events: Event[], { patience = Infinity, fails = (_n: number): unknown => null, latest = TO + 5, inclusive = false } = {}) => {
+    const asked: Array<[number, number]> = [];
+    const waits: number[] = [];
+    let open = 0;
+    let most = 0;
+    const read = eventsInSteps<Event>(
+      async (from, end, limit) => {
+        const n = asked.push([from, end]);
+        most = Math.max(most, ++open);
+        await new Promise((next) => setImmediate(next));
+        open -= 1;
+        const failure = fails(n);
+        if (failure) throw failure;
+        if (end - from > patience) throw refusal;
+        return { events: events.filter((e) => e.ledger >= from && (inclusive ? e.ledger <= end : e.ledger < end)).slice(0, limit), latestLedger: latest };
+      },
+      FROM,
+      TO,
+      async (ms) => void waits.push(ms),
+    );
+    return { read, asked, waits, most: () => most };
+  };
+  const ids = (events: Event[]) => events.map((e) => e.id).join();
+
+  const week = every(50);
+  const calm = played(week);
+  const found = await calm.read;
+  const steps = calm.asked.slice().sort((a, b) => a[0] - b[0]);
+  ok("every event, in the ledger's order", ids(found) === ids(week) && found.length === 501, found.length);
+  ok(
+    "the steps follow each other without a gap, to the last ledger and not past it",
+    steps[0]![0] === FROM && steps.at(-1)![1] === TO + 1 && steps.every(([from, end], n) => end - from <= STEP && (n === 0 || from === steps[n - 1]![1])),
+    steps,
+  );
+  ok("no more questions at once than the lanes", calm.most() === LANES, calm.most());
+
+  const busy = played(week, { patience: 700 });
+  ok("a step the RPC refuses is cut in two until it answers, without waiting", ids(await busy.read) === ids(week) && busy.waits.length === 0 && busy.asked.length > calm.asked.length);
+  const crowd = Array.from({ length: 2_600 }, (_, i) => ({ id: `c${i}`, ledger: FROM + 9_000 + Math.floor(i / 2) }));
+  ok("so is one that comes back full, which may have left events out", ids(await played(crowd).read) === ids(crowd) && crowd.length > 2 * FULL);
+  ok("an event two neighbours both name is counted once", ids(await played(week, { inclusive: true }).read) === ids(week));
+
+  const lost = played(week, { fails: (n) => (n === 2 ? new Error("Request failed with status code 429") : null) });
+  ok("a question that failed for another reason is put again after a wait", ids(await lost.read) === ids(week) && lost.waits.join() === "1000", lost.waits);
+  const dead = played(week, { fails: () => new Error("fetch failed") });
+  ok("one that keeps failing ends the read in the RPC's own words, and nothing is left out in silence", (await rejectsWith(dead.read, /^fetch failed$/)) && dead.waits.filter((ms) => ms === 1_000 * 2 ** (AGAIN - 1)).length >= 1);
+  ok("a node that has not reached the last ledger ends it too", await rejectsWith(played(week, { latest: TO - 1 }).read, new RegExp(`has not reached ledger ${TO}$`)));
+  ok("and so does one ledger the RPC refuses by itself", await rejectsWith(played(week, { patience: 0 }).read, /processing limit threshold/));
+  const heap = Array.from({ length: FULL }, (_, i) => ({ id: `h${i}`, ledger: FROM + 3 }));
+  ok("or one that alone fills an answer", await rejectsWith(played(heap).read, new RegExp(`ledger ${FROM + 3} alone holds more events than one answer`)));
+}
 
 console.log(`\n${fail === 0 ? "PASS" : "FAIL"} test-return-proof: ${pass}/${pass + fail}`);
 if (fail) process.exit(1);
