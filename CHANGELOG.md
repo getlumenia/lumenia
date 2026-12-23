@@ -53,7 +53,9 @@ What the older entries below call the owner's and still owed. Each line has its 
   The contract holds limits of its own there since @@MAINNET-LIMITS-DATE@@ @@MAINNET-LIMITS-TIME@@ UTC, 5 USDC for one
   link and 50 USDC in the whole escrow, and refuses a link above them. The website, the README and the
   security policy say so since the merge of pull request #110.
-- **Still owed on mainnet:** the record of the first links that went home, and the canary's seven-day record.
+- **@@RETURNS-DATE@@, the first real links came home by themselves,** three of 0.50 USDC that nobody had claimed
+  ([evidence/sow3/returns-mainnet.md](evidence/sow3/returns-mainnet.md)), and the mainnet canary has its seven
+  days in a row, 2026-12-20 to 2026-12-26 ([evidence/sow3/canary-mainnet.md](evidence/sow3/canary-mainnet.md)).
 
 #### Changed
 
