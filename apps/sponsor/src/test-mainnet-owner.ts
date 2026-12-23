@@ -512,9 +512,9 @@ try {
   check("they are signed by two keys like everything else, and q leaves them unsent", r.code === 1 && r.out.includes("It must show\n          lower_limits, 50000000 (5 USDC) and 500000000 (50 USDC)\n") && r.out.includes("call:       lower_limits 50000000 (5 USDC) and 500000000 (50 USDC)\n") && r.out.includes("stopped; nothing was sent. Both signatures are kept") && !existsSync(join(ledger, "limits")), r.out);
   r = run(["limits-refusal"], V4_TOLD);
   check("before they are in force there is no refusal to write down", r.code === 1 && r.out.includes("no limits in force") && !logged().includes("a link of"), r.out);
-  for (const [wrong, why] of [["five 50", "not an amount: five"], ["5", "both in USDC"], ["5 50 1", "not an amount: 50 1"]] as const) {
+  for (const [wrong, why] of [["five 50", "not an amount: five"], ["5", "both in USDC"], ["5 50 1", "not an amount: 50 1"], ["50 5", "50 for one link is more than 5 in the whole escrow"]] as const) {
     r = run(["next"], { ...V4_TOLD, LIMITS: wrong }, "\nMAINNET\n");
-    check(`"${wrong}" is not two amounts, and nothing is built with it`, r.code !== 0 && r.out.includes(why) && sent() === `${evening}upgrade\n`, r.out);
+    check(`"${wrong}" are not two amounts in the right order, and nothing is built with them`, r.code !== 0 && r.out.includes(why) && sent() === `${evening}upgrade\n`, r.out);
   }
   r = run(["next"], { ...V4_TOLD, LIMITS: "2.5 40" }, "\nq\n");
   const others = JSON.parse(readFileSync(unsigned("limits-lower_2.5_per_link__40_in_escrow"), "utf8").slice(4)) as { tx: { tx: { operations: Array<{ body: { invoke_host_function: { host_function: { invoke_contract: { args: unknown[] } } } } }> } } };
@@ -537,7 +537,7 @@ try {
   r = run(["next"], V4_TOLD);
   check("and after that it has nothing to do and writes nothing", r.code === 0 && r.out.includes("== Done") && logged() === finished && sent() === whole && readFileSync(join(home, "pnpm"), "utf8").trim().split("\n").length === 3, r.out);
   r = run(["next"], { ...V4_TOLD, LIMITS: "2 20" });
-  check("other limits, asked for when there are some already, are not passed over in silence", r.code === 0 && r.out.includes("has its limits: 5 USDC for one link, 50 USDC in the whole escrow") && r.out.includes("NOT the ones asked for with LIMITS") && r.out.includes("limits-lower 2 20'") && logged() === finished && sent() === whole, r.out);
+  check("other limits, asked for when there are some already, are not passed over in silence", r.code === 0 && r.out.includes("has its limits: 5 USDC for one link, 50 USDC in the whole escrow") && r.out.includes("NOT the 2 and 20 of this run") && r.out.includes("limits-lower PER_LINK TOTAL'") && logged() === finished && sent() === whole, r.out);
   r = run(["limits-refusal"], V4_TOLD);
   check("the refusal can still be asked for by itself", r.code === 0 && r.out.includes("Error(Contract, #17)") && logged().length > finished.length, r.out);
   fresh();
@@ -583,14 +583,20 @@ try {
   console.log("\na night that is cut off, or goes another way");
   const LATER = (stage: string): RegExp => new RegExp(`\\| ${stage.replace(/\./g, "\\.")} \\| two of the owner's keys \\| \`[0-9a-f]{64}\` \\| ok, read from the ledger by a later run \\|`, "g");
   const BACK = /\| read back after the install \| none \(read\) \| `ledger 66200000, no transaction` \| runs [0-9a-f]{12}\.\.\., pending_upgrade null, get_owner GBHB3NAY[A-Z2-7]{48}: nothing pending, the owner unchanged \|/g;
-  night({ LAB: "sends" });
-  check("the page's own Submit button, pressed after signing: it says that, and asks for no second signature", r.code === 1 && sent() === "upgrade\n" && r.out.includes("it is sent already") && !r.out.includes("not ready.") && !logged().includes("install_0.4.0"), r.out);
+  const byPage = (stage: string): RegExp => new RegExp(`\\| ${stage.replace(/\./g, "\\.")} \\| lumenia-owner here, the second key in Laboratory \\| \`[0-9a-f]{64}\` \\| ok, submitted in Laboratory \\|`, "g");
+  fresh();
+  rmSync(RECORD, { force: true });
+  writeFileSync(join(ledger, "installed"), V3);
+  writeFileSync(join(ledger, "pending"), JSON.stringify({ not_before: 1, proposed_at: 1, wasm_hash: sha(V4) }));
+  r = run(["next"], { ...V4_TOLD, LAB: "sends" }, "\n\n");
+  check("the page's own Submit button, pressed after signing, in both rounds: nothing is asked for twice, and it is done", r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && !r.out.includes("not ready.") && !r.out.includes("Type MAINNET"), r.out);
+  check("...with both in the record, and the escrow read back", ["install_0.4.0", "limits-lower_5_per_link__50_in_escrow"].every((stage) => (logged().match(byPage(stage)) ?? []).length === 1) && (logged().match(BACK) ?? []).length === 1 && !/FAILED|UNEXPECTED|NOT as expected/.test(logged()), logged());
+  night({ SEND: "transaction submission failed: Some(TransactionResult { fee_charged: 0, result: TxBadSeq, ext: V0 })", LANDS: "1" });
+  check("pressed after the text was copied: the network calls the number wrong here", r.code === 1 && sent() === "upgrade\n" && /\| install_0\.4\.0 \|.*FAILED: .*TxBadSeq/.test(logged()), logged());
   r = run(["next"], V4_TOLD, "\nMAINNET\n");
-  check("...the next run writes the install down, reads the escrow back, and goes on with the limits", r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && (logged().match(LATER("install_0.4.0")) ?? []).length === 1 && (logged().match(BACK) ?? []).length === 1, `${logged()}\n${r.out}`);
-  night({ LAB: "signs sends" });
-  check("...the same in the second round", r.code === 1 && sent() === "upgrade\nlower_limits\n" && r.out.includes("it is sent already"), r.out);
-  r = run(["next"], V4_TOLD);
-  check("...and nothing is left to sign after it", r.code === 0 && r.out.includes("== Done") && (logged().match(LATER("limits-lower_5_per_link__50_in_escrow")) ?? []).length === 1 && (logged().match(BACK) ?? []).length === 1, `${logged()}\n${r.out}`);
+  check("...and the next run writes the install down and goes on with the limits", r.code === 0 && r.out.includes("== Done") && sent() === "upgrade\nlower_limits\n" && (logged().match(LATER("install_0.4.0")) ?? []).length === 1 && (logged().match(BACK) ?? []).length === 1, `${logged()}\n${r.out}`);
+  r = run(["status"], V4_TOLD);
+  check("`status` says which limits are in force", r.code === 0 && r.out.includes('limits {"per_link":"50000000","total":"500000000"}'), r.out);
   night({ SEND: "transaction submission timeout", LANDS: "1" });
   check("it landed and the answer was lost: the record says that it failed", r.code === 1 && sent() === "upgrade\n" && /\| install_0\.4\.0 \|.*FAILED: transaction submission timeout/.test(logged()), logged());
   r = run(["next"], V4_TOLD, "\nMAINNET\n");
@@ -613,8 +619,10 @@ try {
   halfway({ SEND: "transaction submission timeout" });
   r = run(["next"], { ...V4_TOLD, HORIZON_IS: "down" }, "MAINNET\n");
   check("...a Horizon that stays away does not cost the pair", r.code === 1 && sent() === "" && existsSync(pairOf) && r.out.includes("both signatures of this are kept") && !r.out.includes("lab.stellar.org"), r.out);
-  halfway({ SEND: "transaction submission failed: Some(TransactionResult { fee_charged: 0, result: TxInsufficientFee, ext: V0 })" });
-  check("a bid that was too low for that minute keeps them too", r.code === 1 && existsSync(pairOf), r.out);
+  for (const [what, result] of [["a bid that was too low for that minute", "TxInsufficientFee"], ["a node that is behind and calls the number wrong", "TxBadSeq"]] as const) {
+    halfway({ SEND: `transaction submission failed: Some(TransactionResult { fee_charged: 0, result: ${result}, ext: V0 })` });
+    check(`${what} keeps them too`, r.code === 1 && existsSync(pairOf), r.out);
+  }
   halfway({ SEND: "transaction submission failed: Some(TransactionResult { fee_charged: 0, result: TxSorobanInvalid, ext: V0 })" });
   check("what the network itself refuses is not kept: it would be refused again", r.code === 1 && !existsSync(pairOf), r.out);
   r = run(["next"], V4_TOLD, "\nMAINNET\n");
