@@ -304,8 +304,8 @@ rehearsal, `CCN5IJ4JOQAERO65J7MQ6YDBHGUH7LCHX2FDVSWPTEHKILDU6OWBAAIM`
   getlumenia/lumenia, and its Build info tab names the commit `2e3a8e8a6f06a06220c3c3407795908bfba9707d`,
   run 49367060377 and `.github/workflows/contract-release.yml`
   ([attestation-testnet-lab.png](attestation-testnet-lab.png)). The second badge, "Unverified Source Code",
-  is no result: Lab puts it on every contract that names a repository (`ContractInfo.tsx` in
-  stellar/laboratory, read the same day), because it does not check source code.
+  is no result: Lab puts it next to every "Verified Build" (`ContractInfo.tsx` in stellar/laboratory, read
+  the same day), because it checks where a build came from and not the source code.
 - **StellarExpert** shows the hash, both versions and the four calls, and no mark for or against.
 
 Lab asks GitHub from the reader's browser, without a login. GitHub answers sixty such questions an hour for
