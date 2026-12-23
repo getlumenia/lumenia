@@ -453,10 +453,10 @@ send_ready() { # FILE, signers label
   confirm "send the signed envelope for stage '$STAGE'"
   send_signed "$STAGE" "$1" "$2"
   [ "$CALL" = upgrade ] || return 0
-  within_a_minute runs "$CODE" || { echo "   the escrow does not run ${CODE:0:12}... yet: read '$0 status' in a minute" >&2; exit 1; }
+  within_a_minute runs "$CODE" || { echo "   the escrow does not show ${CODE:0:12}... yet: run '$0 next' again in a minute" >&2; exit 1; }
   echo "   the escrow runs ${CODE:0:12}... now"
   read_back "after the install" "$CODE"
-  echo "   for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
+  echo "   not yours, for the mainnet Worker's next deploy: LUMENDROP_WASM_HASH = \"$CODE\", and the next release or nothing in LUMENDROP_WASM_NEXT"
   echo "   A mail about this comes within a quarter of an hour and tells you to halt if it was not you. It was: do nothing"
 }
 
@@ -616,7 +616,7 @@ step() { # stage, then the contract call
   if kept_pair "$file"; then sign_and_send "$file"; return; fi
   # Asked twice: one answer of the RPC can get lost, and that is not a no.
   file="$(build_call "$stage" "$@" || { sleep 10; build_call "$stage" "$@"; })" ||
-    { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign. If it is the network, run this again in a minute" >&2; exit 1; }
+    { echo "   $stage: could not build or simulate it (the reason is above); there is nothing to sign, and nothing was sent. Run '$0 next' again in a minute" >&2; exit 1; }
   sign_and_send "$file"
 }
 
@@ -671,7 +671,7 @@ show_limits() {
   what="a link of $((l + 1)) units, one over the limit of $l (7 decimals)"
   if [ "$got" = "Error(Contract, #17)" ]; then
     log_row "refusal: $what" "none (simulated)" "$at" "refused, as it must be: $got"
-    echo "   $what: $got"
+    echo "   $what: refused, as it must be: $got"
   else
     log_row "refusal: $what" "none (simulated)" "$at" "UNEXPECTED: $got"
     echo "   $what: UNEXPECTED: $got" >&2
@@ -830,13 +830,14 @@ next)
       if ! grep -q '^|[^|]*| refusal: a link of .*refused, as it must be' "$LOG" 2>/dev/null; then
         show_limits || { echo "   the refusal is not on record yet: run this again in a minute" >&2; exit 1; }
       fi
+      once_more=""
       if ! grep -qF "| $OLD_LINKS |" "$LOG" 2>/dev/null; then
         echo "== Links from before the sponsor kept a list of what goes home by itself: they are put on it now"
-        list_old_links || echo "   not on the list yet. Nothing is lost by that: '$0 next' tries again, tonight or any other day" >&2
+        list_old_links || { once_more=" But run '$0 next' once more in a few minutes, for the old links."; echo "   not on the list yet. Nothing is lost by that" >&2; }
       fi
-      echo "== Done. Nothing is left to sign. Next, and not yours: the mainnet Worker is deployed again with the new hash"
+      echo "== Done. Nothing is left to sign.$once_more Next, and not yours: the mainnet Worker is deployed again with the new hash"
       echo "   Mails about this come by themselves: the events \"upgraded\" and \"limits_lowered\", and perhaps links that are"
-      echo "   overdue. They ask whether it was you. It was: do nothing. Only a subject with CRITICAL in it needs a look"
+      echo "   overdue. They ask whether it was you. It was: do nothing. Another subject, or one with CRITICAL in it, needs a look"
       exit 0
     fi
     [ "$live" = "$p3" ] || { echo "the escrow runs code this script does not know, ${live:0:12}...: stop, and find out who installed it" >&2; exit 1; }
