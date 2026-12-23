@@ -31,6 +31,7 @@ monitor IDs to MONITORING_PLAN.md.
 | 2026-12-15 | The mainnet Worker's deploy, the owner's next steps on the escrow and the second watcher's installation, each read that evening before it was taken, by reviewers that had written none of it; the first run of the released OpenZeppelin Monitor; and a second read of the owner's script and of the watcher, the same night | `PK-79` to `PK-83` |
 | 2026-12-20 | The address-poisoning dust seen on mainnet that night, and the read of the payment screens and of the mainnet payment records it led to | `PK-84` |
 | 2026-12-22 | The rehearsal of the mainnet install that is due on 2026-12-26, on that evening's live state, and a read of the tools it needs by a reader that had not written them | `PK-85`, `PK-86` |
+| 2026-12-23 | A look at the public risk page as a visitor finds it after some quiet hours | `PK-87` |
 
 The "Found" column gives the review that first recorded the finding.
 
@@ -197,6 +198,8 @@ installed at its notice, the first limits, the three links of 2026-07-26 sent ho
 ([rehearsal/README.md](../contracts/lumen-drop/rehearsal/README.md)). PK-85 came of its first pass, PK-86 of
 a second reader's look at the tools of that night; both were added closed. The rows that wait for 0.4.0 wait for the install itself, and none of them moved.
 
+Changed on 2026-12-23: PK-87, which is new and was added closed. No other row was re-read that day.
+
 Three notes apply to the whole log:
 
 - **Most rows were checked before their fix was committed.** The fixes were committed on
@@ -246,12 +249,12 @@ low.
 | Delta review, 2026-11-08 | 20 | 12 | 1 | 4 | 0 | 3 | 0 |
 | Sponsor, ops, CI, contract (P1, P2) | 40 | 29 | 0 | 8 | 0 | 2 | 1 |
 | Web client and extension (P1, P2) | 29 | 24 | 0 | 1 | 0 | 4 | 0 |
-| Package review, 2026-12-11, and later finds | 86 | 79 | 4 | 0 | 1 | 2 | 0 |
+| Package review, 2026-12-11, and later finds | 87 | 80 | 4 | 0 | 1 | 2 | 0 |
 | Failover review, 2026-12-11 | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
 | Base mint review, 2026-12-11, and its live re-checks | 22 | 0 | 20 | 0 | 2 | 0 | 0 |
-| **Total** | **225** | **171** | **26** | **13** | **3** | **11** | **1** |
+| **Total** | **226** | **172** | **26** | **13** | **3** | **11** | **1** |
 
-In short: of 225 rows, 197 are closed (171 wherever they apply, 26 on testnet only), 13 are partly fixed, 3
+In short: of 226 rows, 198 are closed (172 wherever they apply, 26 on testnet only), 13 are partly fixed, 3
 are open, 11 wait on an owner action, and 1 cannot be verified. Of the 26, 20 are about the Worker's own
 mint on Base, which is switched off on mainnet. Four wait for LumenDrop 0.4.0 on mainnet (PK-18, PK-22,
 PK-25, PK-26): testnet runs it since 2026-12-18, and on mainnet it was proposed on 2026-12-19 and can be
@@ -484,6 +487,7 @@ N6 and N7 were local tooling notes.
 | PK-84 | 2026-12-20 | medium | web, direct pay | Paying a request straight to an account (`/r`, then `/send?to=`) confirmed the destination by its last four characters only, and no screen in that flow showed more. A request link can name any account. On mainnet that night a stranger sent dust, ten seconds after each transfer, from addresses with the same first four and last four characters as the project's own accounts (address poisoning), so four characters cost an attacker nothing (Spoof.4). | Pull request #97, merged on 2026-12-21 (`282915b`), live on getlumenia.com since that deploy. An account that only starts and ends like one the phone knows (its own accounts, the accounts it paid, the address it sent money out to; a muxed address is compared by the account inside it) is refused before the pay button and again at the moment of paying on `/r`, `/send` and `/send-out`, and loses Pay again on `/contacts`. Of two alike, the one opened later on the ledger is the copy, dated by its sequence number, which only moves forward; an order the ledger cannot give refuses both, and a read that fails waits. A new account is shown with six characters at each end and the words that this phone has not paid it. The way out of a refusal is a money link, which needs no account. Read in four adversarial rounds; `test:lookalike` 384, and `e2e/lookalike.spec.ts` in a browser on a production build and on the live site. A read of every payment record of the project's own mainnet accounts found no payment to such an address. The same read of the 71 accounts that the mainnet sponsor was sponsoring on 2026-12-22 (70 as a whole, and one, opened from the owner's wallet, for its USDC line only; 265 payment records, read from Horizon to 2026-12-23 00:12 UTC) found none either, and no such dust. Known limits, on /safety: an account that paid this phone is not known, and an honest new account looks like a scammer's new one. | fixed |
 | PK-85 | 2026-12-22 | medium | return sweep, operator's tools | A link deposited before the sweep had a list gets onto it through `return-backfill`, which finds deposits in the history of the account that paid their fees, and it read the history of today's sponsor account alone. Mainnet's first sponsor account was replaced on 2026-08-08, and three links it carried on 2026-07-26 (0.50 USDC each) are still in the escrow. After the install of 0.4.0 the tool would have listed nothing, and the three would have stayed there with nobody told. The evidence index also said that they had not come through the sponsor. Found by the rehearsal of the mainnet install, whose snapshot had the same gap and named it: 1.50 USDC held by records it had not found. | `return-backfill`, `return-proof` and the snapshot read the earlier account's history as well (`EARLIER_SPONSORS` in `apps/sponsor/src/cli/deployment.ts`). A dry run on mainnet the same evening: 320 transactions, 16 deposits, 13 of them settled, and those three to list. `ops/mainnet-owner.sh next` runs it right after the install. The rehearsal was then repeated with them: all three went home. | fixed |
 | PK-86 | 2026-12-22 | medium | evidence tooling | `return-proof` knew three addresses that may have signed a return: the account that paid the fee, the one that sourced the call, and the sender. Since both sponsors sign with AWS KMS, their signature is by a key that was added to the account and has another address, so the tool placed it with nobody and wrote FAIL over returns that were right on the ledger. It would have done so for the mainnet returns, in the public record. No proof had been written since the testnet cutover, so nothing had shown it. | The tool asks the ledger which keys each account lets sign for it, the sender's included, so a key added to the sender's account is still found out. Read again with it: two testnet returns of 2026-12-21 that the KMS key signed pass, 9 of 9 each, and one from before the cutover still does (`test:return-proof` 59/59; [returns-testnet.md](../evidence/sow3/returns-testnet.md)). | fixed |
+| PK-87 | 2026-12-23 | medium | web, risk page | `/safety` is kept as a copy that is renewed at most once a minute, but only when somebody opens it, and the visitor whose request starts the renewal is still handed the copy from before. After a quiet time that copy is hours old: at 21:47:20 UTC the page answered with the one of 17:47, under words that say "as they stand now", and `/safety/data.json` did the same. Its time of reading stood on it, but nothing said that it was old. A first visitor after a change on mainnet, an install for example, would have read the state before it. | The page compares its time of reading with the visitor's clock. A copy older than two minutes says so in its first lines, the page asks the server again after four seconds, and the new reading takes its place without a reload; if none comes in about a minute and a half, it says that too. The renewal of the data and of the feed is started in the same go. The JSON says in its own words that a first answer after a quiet time is the last copy and that `generatedAt` dates it: a script asks twice (`apps/web/lib/safety/copy-age.ts`; `test:safety` 188). Without JavaScript the page asks for one reload. | fixed |
 
 ## 6. Findings of the 2026-12-11 failover review
 
