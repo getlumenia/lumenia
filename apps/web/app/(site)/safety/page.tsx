@@ -1026,7 +1026,6 @@ function CapsRow({ s }: { s: NetworkSafety }) {
       <Missing>not reported by this build</Missing>
     ),
   });
-  exact.push({ label: "Per-link cap", value: <Missing>not reported by /health</Missing> });
   exact.push({ label: "pilotMode", value: h.pilotMode === null ? <Missing>not reported</Missing> : String(h.pilotMode) });
 
   return (
