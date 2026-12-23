@@ -814,18 +814,22 @@ next)
   escrow_usdc="$(usdc "$escrow_units")"
   # A Mac left alone goes to sleep, and this may have to wait: it is kept awake for as long as this runs.
   if command -v caffeinate >/dev/null; then caffeinate -di -w $$ >/dev/null 2>&1 & fi
+  # What this run saw land is remembered. The RPC is several nodes: one that is behind would have the same thing
+  # signed once more.
+  seen="" limits_seen=""
   while :; do
-    live="$(installed_code)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+    live="${seen:-$(installed_code)}" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
     if [ "$live" = "$RUNS_020" ]; then
       echo "== The escrow runs 0.2.0. Next: 0.3.0, the last change that needs no notice"
       worker="$(worker_expects "$p3")" || { echo "   $worker" >&2; echo "   nothing was signed or sent" >&2; exit 1; }
       put_files 0.3.0 0.4.0
       step "install 0.3.0 (one step, over 0.2.0)" upgrade --new_wasm_hash "$p3" --operator "$OWNER"
       within_a_minute runs "$p3" || { echo "   the escrow does not run 0.3.0 yet: run this again in a minute" >&2; exit 1; }
+      seen="$p3"
       continue
     fi
     if [ "$live" = "$p4" ]; then
-      now="$(within_a_minute limits_now)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+      now="${limits_seen:-$(within_a_minute limits_now)}" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
       settle "install 0.4.0"
       grep "^|[^|]*| read back after the install |.*| runs ${p4:0:12}.*the owner unchanged |" "$LOG" >/dev/null 2>&1 || read_back "after the install" "$p4"
       if [ "$now" = none ]; then
@@ -834,6 +838,7 @@ next)
         echo "   (Other numbers: q at the next question, then LIMITS=\"PER_LINK TOTAL\" $0 next)"
         step "limits-lower $link_usdc per link, $escrow_usdc in escrow" lower_limits --per_link "$link_units" --total "$escrow_units" --operator "$OWNER"
         within_a_minute limited "$link_units" "$escrow_units" || { echo "   the RPC does not show the limits yet: run this again in a minute" >&2; exit 1; }
+        limits_seen="$link_units $escrow_units"
         continue
       fi
       settle "limits-lower $link_usdc per link, $escrow_usdc in escrow"
@@ -888,6 +893,7 @@ next)
     echo "== The seven days are over. Next: 0.4.0"
     step "install 0.4.0" upgrade --new_wasm_hash "$p4" --operator "$OWNER"
     within_a_minute runs "$p4" || { echo "   the escrow does not run 0.4.0 yet: run this again in a minute" >&2; exit 1; }
+    seen="$p4"
   done
   ;;
 check)
