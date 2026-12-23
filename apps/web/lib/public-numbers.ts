@@ -38,11 +38,11 @@ export function shortId(id: string): string {
 /**
  * The browser extension's version. Truth: apps/extension/package.json "version", which
  * apps/extension/build.mjs stamps into both manifests at build time (the manifests on disk say
- * 0.0.0). Both stores serve 0.1.5 since 2026-11-20
+ * 0.0.0). Firefox serves 0.1.6 since 2026-12-21, Chrome 0.1.5 since 2026-11-20
  * (apps/extension/README.md). Not imported from there: the web app's production build does not see files outside
  * apps/web (next.config.ts), so it is copied here by hand, 2026-11-10.
  */
-export const EXTENSION_VERSION = "0.1.5";
+export const EXTENSION_VERSION = "0.1.6 for Firefox, 0.1.5 for Chrome";
 
 /**
  * Group links: the most equal shares one link may hold. Testnet: MAX_POOL_SLOTS in
