@@ -712,6 +712,7 @@ status)
     echo "pending upgrade $(read_only pending_upgrade || echo '(the RPC does not answer just now: ask again in a minute)')"
   fi
   echo "paused $(read_only paused || echo '(the RPC does not answer just now)')"
+  echo "limits $(read_only limits || echo '(none before 0.4.0, or the RPC does not answer just now)')"
   ;;
 fetch)
   fetch_wasm "${2:?fetch VERSION}"
