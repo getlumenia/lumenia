@@ -354,7 +354,7 @@ export const SLIDES: PitchSlide[] = [
     tone: "light",
     notes: [
       `Say the size out loud: ${PILOT.transfers} transfers, ${PILOT.totalUsd} in total, in a hand-approved pilot capped at ${PILOT.capPerLinkUsd} per link. It proves the plumbing with real money. It is not demand: most transfers by count, though only ${PILOT.scriptedRunValueUsd} by value, were direct payments from one scripted test run, and only ${PILOT.escrowOperations} of the ${PILOT.usdcOperations} USDC operations touched the escrow.`,
-      `No pilot user's mainnet transfer since ${PILOT.lastTransfer}. The ledger does show activity after that: a top-up, dust, a few unsolicited sub-cent claimable balances sent to the sponsor from outside accounts in early September (four of them on 7 and 8 September), and our own since December: one cent between two of our accounts twice a day, as a check, and the $1.00 we sent to Base on 21 December. None of it is a pilot user's transfer. The next cohort is exactly what we are asking partners for.`,
+      `No pilot user's mainnet transfer since ${PILOT.lastTransfer}. The ledger does show activity after that: a top-up, dust, a few unsolicited sub-cent claimable balances sent to the sponsor from outside accounts in early September (four of them on 7 and 8 September), and our own since December: one cent between two of our accounts twice a day, as a check, the $1.00 we sent to Base on 21 December, and three old links of our own that went back to their sender ($1.50). None of it is a pilot user's transfer. The next cohort is exactly what we are asking partners for.`,
       "The product is open to anyone on the test network: send, claim, group links, request money, and what comes back unclaimed.",
       "The escrow's test evidence so far: 65 contract tests, 95% of its lines run, all 112 injected bugs that compile caught. The owner is a 2-of-3 multisig, all keys founder-held. The extension is available in both browser stores.",
       "The open question we want partners for: does a person who receives a link go on to send one? We count that, not addresses.",
@@ -407,8 +407,8 @@ export const SLIDES: PitchSlide[] = [
           Mainnet pilot, July to August 2026: hand-approved wallets, {PILOT.capPerLinkUsd} cap per link, largest transfer{" "}
           {PILOT.maxUsd}. No pilot user&apos;s transfer since {PILOT.lastTransfer}; what the ledger shows after that
           is inbound (a top-up, dust and a few unsolicited sub-cent claimable balances from outside accounts) and,
-          since 20 Dec 2026, our own check of one cent twice a day and the $1.00 we sent to Base. Count from our own
-          records on {PILOT.transfersCountedOn}; {PILOT.usdcOperations} sponsor-paid USDC operations can be re-counted on
+          since 20 Dec 2026, our own check of one cent twice a day, the $1.00 we sent to Base, and three old links of our
+          own that went back to their sender ($1.50). Count from our own records on {PILOT.transfersCountedOn}; {PILOT.usdcOperations} sponsor-paid USDC operations can be re-counted on
           Horizon, and the value comes from a Horizon recount on {PILOT.valueRecountedOn}. Most transfers by count, only{" "}
           {PILOT.scriptedRunValueUsd} by value, were direct payments from one scripted test run; {PILOT.escrowOperations} of
           the {PILOT.usdcOperations} operations touched the escrow contract. A working proof, not demand. CCTP: Base Sepolia
