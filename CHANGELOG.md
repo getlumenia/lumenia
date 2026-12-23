@@ -58,7 +58,8 @@ What the older entries below call the owner's and still owed. Each line has its 
 - **`ops/mainnet-owner.sh next` holds on a bad night:** the wait counts down and keeps the computer awake, keys
   pressed too early answer nothing, a lost or late answer of the network is asked for again, a transaction that
   landed without the script hearing of it gets its line in the record, and a kept pair of signatures is sent as it
-  is. The steps for the browser say where to look and what the page must show.
+  is. What a run saw land it does not ask about again, so a node that is a ledger behind cannot have the same thing
+  signed a second time. The steps for the browser say where to look and what the page must show.
 - **That command waits by the clock** and keeps the Mac awake. It used to sleep for the whole time that was
   left, and a Mac that sleeps stops that count. Its record now names the ledger of each refusal, and it says
   at the end which mails to expect.
