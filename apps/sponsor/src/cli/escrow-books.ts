@@ -29,7 +29,8 @@ import { Address, Asset, nativeToScVal, rpc, scValToNative } from "@stellar/stel
 import { USDC_ISSUERS, defaultSorobanRpc, passphraseFor } from "../lib/config.js";
 import { MONEY_EVENTS, keepLinks, linkOf, moneyMoved, parseBooks, unaccounted, type Movement, type TxAmount } from "../lib/escrow-books.js";
 import { sacBalanceKey } from "../lib/escrow-snapshot.js";
-import { escrowBooksKey, eventsCursorLedger, sacBalanceOf, usdcOf } from "../lib/watchdog.js";
+import { eventsInSteps } from "../lib/events-in-steps.js";
+import { escrowBooksKey, sacBalanceOf, usdcOf } from "../lib/watchdog.js";
 import { argFail, argValue, networkArg, wranglerVar } from "./deployment.js";
 import { loadStoreEnv, storeFileArg, storeFromEnv } from "./store-env.js";
 
@@ -42,17 +43,8 @@ type Filter = rpc.Api.EventFilter;
 
 /** Every event the filters match in ledgers `from` to `to`, oldest first; throws when the RPC does not reach `to`. */
 async function readEvents(server: rpc.Server, filters: Filter[], from: number, to: number): Promise<rpc.Api.EventResponse[]> {
-  const out: rpc.Api.EventResponse[] = [];
-  let cursor: string | undefined;
-  for (let calls = 0; calls < 500; calls++) {
-    const page = await server.getEvents(cursor ? { filters, cursor, limit: 200 } : { filters, startLedger: from, limit: 200 });
-    out.push(...page.events.filter((e) => e.ledger <= to && e.inSuccessfulContractCall !== false));
-    const reached = eventsCursorLedger(page.cursor);
-    if (reached === null || page.cursor === cursor) throw new Error("the RPC named no place to read on from");
-    if (reached > to || (reached === to && page.events.length < 200)) return out;
-    cursor = page.cursor;
-  }
-  throw new Error("500 reads did not reach the newest ledger");
+  const all = await eventsInSteps((startLedger, endLedger, limit) => server.getEvents({ filters, startLedger, endLedger, limit }), from, to);
+  return all.filter((e) => e.ledger <= to && e.inSuccessfulContractCall !== false);
 }
 
 async function main(): Promise<void> {
