@@ -85,6 +85,12 @@ async function main(): Promise<void> {
     }
   }
   if (!apply && (counts.get("would-list") ?? 0) > 0) console.log("\n  Nothing was written. Run again with --apply (and the store env) to list them.");
+  const unread = counts.get("unread") ?? 0;
+  if (unread > 0) {
+    // Not listed and not known to be settled: a run that leaves one out has not done its work.
+    console.log(`\n  NOT COMPLETE: ${unread} could not be read from the escrow, so nothing is known about ${unread === 1 ? "it" : "them"}. Wait half a minute and run this again.`);
+    process.exitCode = 1;
+  }
 }
 
 main().catch((e) => {
