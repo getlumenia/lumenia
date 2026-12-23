@@ -111,7 +111,8 @@ downloaded and checked.
    relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 are older and still open.
    `next` puts them on the list once the limits are set. By hand: `pnpm -C apps/sponsor return-backfill
    --network mainnet` is a dry run and should find those three; the same with `--store .dev.vars --apply`
-   lists them. The next sweeps (minutes 3, 18, 33 and 48 of every
+   lists them. All three have to read `listed` or `already-listed`: a run that could not read one from the
+   escrow says NOT COMPLETE and exits 1, and is run again half a minute later. The next sweeps (minutes 3, 18, 33 and 48 of every
    hour, two links a run) send them home. Then, for each one, `pnpm -C apps/sponsor return-proof --network
    mainnet --link <id> --deposit <its deposit> --write` writes `evidence/sow3/returns-mainnet.md`. Until
    the second of those sweeps the watchdog may mail once that expired links are overdue: it is right.
@@ -119,7 +120,7 @@ downloaded and checked.
    pages, the README and SECURITY.md in the words that are true from then on: a link nobody claims
    goes back by itself, and every change of the code waits seven days. Fill its tokens: the
    UTC date and time of the install and of the limits, from `evidence/sow3/mainnet-owner.md`, and the day of
-   the merge. `git grep -nI '@@[A-Z]'` has to print nothing. Then merge it. Inside the app nothing has to change:
+   the merge. `git grep -nI '@@[A-Z0-9]'` has to print nothing. Then merge it. Inside the app nothing has to change:
    those screens ask the escrow.
 
 **The first mainnet install (0.2.0 to 0.3.0) is the exception:** 0.2.0 installs in one step,
