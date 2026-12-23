@@ -69,9 +69,10 @@ export const TAKE_BACK_DAYS = 7;
  * docs/HACKATHON_MAINNET_EVENT_CONFIG.md: 92 USDC-moving operations in sponsor-paid transactions,
  * of which 69 direct payments, 4 escrow deposits, 7 escrow payouts, 6 v1 claimable balances created
  * and 6 claimed; 65 of the 69 payments, $0.26 in all, came from one scripted run on 2026-08-24.
- * What the ledger shows after 2026-08-30 is inbound only (a top-up, dust and a few unsolicited
+ * Between 2026-08-30 and 2026-12-20 the ledger shows inbound only (a top-up, dust and a few unsolicited
  * sub-cent claimable balances from outside accounts; docs/PROJECT_REVIEW_2026-10-20.md,
- * docs/PROJECT_STATE_2026-11-08.md section 4.2). Never print `transfers` without `totalUsd`.
+ * docs/PROJECT_STATE_2026-11-08.md section 4.2); after that the canary's cents and the $1.00 sent to Base
+ * on 2026-12-21 (evidence/sow3/cctp-mainnet-proof.md), all of it the project's own. Never print `transfers` without `totalUsd`.
  */
 export const PILOT = {
   transfers: 109,
