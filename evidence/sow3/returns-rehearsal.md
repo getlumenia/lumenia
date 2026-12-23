@@ -32,7 +32,7 @@ Nothing here says that mainnet returns links today. It does not until 0.4.0 is i
 
 `apps/web/e2e/return-home.spec.ts`, 3 of 3 passed (11.2 minutes). Nothing is stubbed. The sender is a
 person who claimed a practice link a moment before. The first scenario was then run once more and
-recorded, from sending to "Came back": [returns-rehearsal.mp4](returns-rehearsal.mp4), 67 seconds,
+recorded, from sending to "Came back": [returns-rehearsal.mp4](returns-rehearsal.mp4), 69 seconds,
 with the wait cut and said so (link `c4952d9db4e283c22d078a23e25507010bf5e3abe5f08fc86e9eb692471ccc46`,
 returned 45 s after its expiry in `4b0aca818482d2e1f8adca92ec793ff3dba5e18eb1cc9af8893248eb5ed6c6b4`).
 
