@@ -512,7 +512,8 @@ weekly job records that it could not run; see [SECURITY.md](SECURITY.md).)
   check whose source is busy or out of reach pages only once every scheduled run for 45 minutes
   found it so; the theft tripwires still halt in the first run that can see them.)
   Correction (2026-12-15): a second watcher runs on a separate host since that day. It reads both Workers'
-  `/health` every 15 minutes and cannot page yet ([evidence/sow3/second-watcher.md](evidence/sow3/second-watcher.md)).
+  `/health` every 15 minutes, and since 2026-12-20 it can page
+  ([evidence/sow3/second-watcher.md](evidence/sow3/second-watcher.md), section 8).
 - **OpenZeppelin Monitor configs** remain in `ops/monitor/` as a documented, **not-deployed** richer
   alternative. Correction (2026-12-15): their rules run on the second watcher's host since that day, on
   the ledgers they can match. A key-custody runbook exists (`ops/RUNBOOK_SPONSOR_KEY.md`).
