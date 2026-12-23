@@ -952,7 +952,7 @@ function CapsRow({ s }: { s: NetworkSafety }) {
     items.push(
       <li key="d">
         Into new links today: <strong>{moneyDec(s, c.escrowUsdc)}</strong> of the <strong>{moneyDec(s, c.maxDayUsdc)}</strong>{" "}
-        allowed per day (UTC), across everyone.
+        allowed per day (UTC), across everyone. Our own one-cent test links count too.
       </li>,
     );
   } else {
