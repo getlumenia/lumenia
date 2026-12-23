@@ -796,6 +796,9 @@ next)
   read -r link_usdc escrow_usdc <<<"${LIMITS:-5 50}"
   link_units="$(units "$link_usdc")"
   escrow_units="$(units "${escrow_usdc:?LIMITS=\"PER_LINK TOTAL\", both in USDC}")"
+  [ "$link_units" -le "$escrow_units" ] || { echo "LIMITS is \"PER_LINK TOTAL\": $link_usdc for one link is more than $escrow_usdc in the whole escrow" >&2; exit 1; }
+  link_usdc="$(usdc "$link_units")" # one spelling, so that one transaction has one name
+  escrow_usdc="$(usdc "$escrow_units")"
   # A Mac left alone goes to sleep, and this may have to wait: it is kept awake for as long as this runs.
   if command -v caffeinate >/dev/null; then caffeinate -di -w $$ >/dev/null 2>&1 & fi
   while :; do
@@ -823,9 +826,10 @@ next)
       settle "limits-lower $link_usdc per link, $escrow_usdc in escrow"
       read -r l t <<<"$now"
       echo "== The escrow runs 0.4.0 and has its limits: $(usdc "$l") USDC for one link, $(usdc "$t") USDC in the whole escrow"
-      if [ -n "${LIMITS:-}" ] && [ "$now" != "$link_units $escrow_units" ]; then
-        echo "   NOT the ones asked for with LIMITS: only the first ones are set here. Smaller ones: '$0 limits-lower $link_usdc $escrow_usdc'," >&2
-        echo "   then '$0 sign'. Bigger ones: '$0 limits-propose $link_usdc $escrow_usdc', then '$0 sign', and seven days of notice" >&2
+      if [ "$now" != "$link_units $escrow_units" ]; then
+        echo "   NOT the $link_usdc and $escrow_usdc of this run: only the first ones are set here. If nobody you know set them, stop and say so." >&2
+        echo "   Smaller ones: '$0 limits-lower PER_LINK TOTAL', then '$0 sign'. Bigger ones: '$0 limits-propose PER_LINK TOTAL'," >&2
+        echo "   then '$0 sign', and seven days of notice" >&2
       fi
       # Asked once more only when no run before this one could write the refusal down.
       if ! grep -q '^|[^|]*| refusal: a link of .*refused, as it must be' "$LOG" 2>/dev/null; then
