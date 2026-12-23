@@ -617,8 +617,8 @@ function LimitsRow({ s }: { s: NetworkSafety }) {
     const l = lim.value;
     parts.push(
       <p key="l">
-        Each link can hold at most <strong>{money(s, l.perLink)}</strong>, and the escrow at most{" "}
-        <strong>{money(s, l.total)}</strong> in total.
+        Each link can hold at most <strong>{money(s, l.perLink)}</strong>, and the contract refuses a new link that would
+        take what it holds above <strong>{money(s, l.total)}</strong>.
       </p>,
     );
     const pct = balanceUnits === null ? null : fullness(balanceUnits, l.total);
