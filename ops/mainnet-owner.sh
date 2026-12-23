@@ -818,7 +818,7 @@ next)
   # signed once more.
   seen="" limits_seen=""
   while :; do
-    live="${seen:-$(installed_code)}" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+    live="${seen:-$(within_a_minute installed_code)}" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
     if [ "$live" = "$RUNS_020" ]; then
       echo "== The escrow runs 0.2.0. Next: 0.3.0, the last change that needs no notice"
       worker="$(worker_expects "$p3")" || { echo "   $worker" >&2; echo "   nothing was signed or sent" >&2; exit 1; }
@@ -864,7 +864,7 @@ next)
       exit 0
     fi
     [ "$live" = "$p3" ] || { echo "the escrow runs code this script does not know, ${live:0:12}...: stop, and find out who installed it" >&2; exit 1; }
-    pend="$(read_only pending_upgrade)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
+    pend="$(within_a_minute read_only pending_upgrade)" || { echo "the RPC does not answer: run this again in a minute" >&2; exit 1; }
     if [ "$pend" = null ]; then
       echo "== The escrow runs 0.3.0. Next: the proposal of 0.4.0, with seven days of notice"
       put_files 0.4.0
