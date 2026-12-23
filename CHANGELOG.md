@@ -52,7 +52,7 @@ What the older entries below call the owner's and still owed. Each line has its 
   goes back to its sender with nobody signing: our service asks every 15 minutes, and anybody else may ask.
   The contract holds limits of its own there since @@MAINNET-LIMITS-DATE@@ @@MAINNET-LIMITS-TIME@@ UTC, 5 USDC for one
   link and 50 USDC in the whole escrow, and refuses a link above them. The website, the README and the
-  security policy say so since then (pull request #110).
+  security policy say so since the merge of pull request #110.
 - **Still owed on mainnet:** the record of the first links that went home, and the canary's seven-day record.
 
 #### Changed
