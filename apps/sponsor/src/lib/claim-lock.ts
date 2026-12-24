@@ -44,8 +44,11 @@ export const CLAIM_LOCK_SECONDS = 90;
 export const CLAIM_MEMORY_SECONDS = 86_400;
 /** How many of one claim's transactions are remembered: a person's own tries and the browser's repeats of them. */
 const CLAIM_POSTS = 4;
-/** How long a copy waits for the transaction of the post before it: leasing, simulating and signing take a second or three. */
-export const CLAIM_WAIT = { stepMs: 1_000, steps: 8 } as const;
+/**
+ * How long a copy waits for the transaction of the post before it: leasing, simulating and signing take a
+ * second or three, and a claim that waits for a new link takes six more (checked in lib/soroban-relay.ts).
+ */
+export const CLAIM_WAIT = { stepMs: 1_000, steps: 12 } as const;
 
 /** Both act only while the lock still holds the value this claim wrote, never on a successor's. */
 const FENCED_SET =
