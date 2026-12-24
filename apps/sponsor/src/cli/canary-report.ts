@@ -10,7 +10,8 @@
  *     --days N                   the consecutive days the evidence needs (default 7)
  *     --write                    write evidence/sow3/canary-<network>.md, replaced on every run (it is read from the whole log)
  *
- *   EXIT: 0 the days are there, 1 not yet, 2 usage.
+ *   EXIT: 0 that many consecutive days count (the heading says whether a run in them did not pass),
+ *   1 not yet, 2 usage.
  *
  * Read-only: no key, no network.
  */
