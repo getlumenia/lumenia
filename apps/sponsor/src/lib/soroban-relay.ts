@@ -13,11 +13,11 @@ import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative,
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc, valueInFeeBudget, type FeeBudget, type CapsConfig } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
-import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
+import { lookupLink, recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
 import { FailedOnLedgerError, feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
-import { CLAIM_LOCK_SECONDS, CLAIM_WAIT, takeClaimTurn } from "./claim-lock.js";
+import { CLAIM_LOCK_SECONDS, CLAIM_WAIT, signedByLinkKey, takeClaimTurn, type ClaimCall } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverRpc } from "./failover.js";
 
@@ -662,6 +662,32 @@ async function paidBefore(server: RelayRpc, hashes: string[]): Promise<RelayClai
   return open ? { hash: open, confirmed: false } : null;
 }
 
+/**
+ * How long a claim waits for a link that was made moments ago. The RPC is several servers behind one
+ * address, and one of them can be a ledger behind the others: asked there, a link whose deposit is
+ * confirmed does not exist yet (NothingHere, 2). The mainnet canary met that answer on 2026-12-24, five
+ * seconds after its deposit's ledger closed. Six seconds is one ledger and a little more.
+ */
+const CLAIM_UNSEEN_WAIT = { stepMs: 1_500, steps: 4 } as const;
+
+/** The escrow, as the server that answered sees it, holds no record of this link. */
+const saysNothingHere = (sim: rpc.Api.SimulateTransactionResponse): boolean =>
+  rpc.Api.isSimulationError(sim) && /^HostError: Error\(Contract, #2\)/.test(simErrorHead(sim.error));
+
+/**
+ * Whether a claim may wait for its link: the link's own key signed it, and this sponsor relayed the
+ * link's deposit (listed for its return from the moment it went out). Everybody else is refused at once
+ * as before, so nobody holds a channel with an invented link. A store that does not answer says no.
+ */
+async function mayWaitForLink(config: SponsorConfig, call: ClaimCall): Promise<boolean> {
+  if (!signedByLinkKey(call)) return false;
+  const kind: ReturnKind = call.method === "claim" ? "drop" : "pool";
+  return lookupLink({ network: config.network, contract: call.contract }, { kind, linkHex: call.link.toString("hex") }).then(
+    (found) => found.indexed,
+    () => false,
+  );
+}
+
 export async function relayClaimHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
@@ -683,10 +709,8 @@ export async function relayClaimHandler(
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
   // One sponsor-paid claim at a time for this link (lib/claim-lock.ts), or both would pay a fee.
-  const turn = await takeClaimTurn(
-    { network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig },
-    { ...CLAIM_WAIT, stepMs: deps.pollMs ?? pollMsOverride ?? CLAIM_WAIT.stepMs },
-  );
+  const call: ClaimCall = { network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig };
+  const turn = await takeClaimTurn(call, { ...CLAIM_WAIT, stepMs: deps.pollMs ?? pollMsOverride ?? CLAIM_WAIT.stepMs });
   if (turn.heldBy) {
     /* The same claim again (a double tap, a retry after a lost answer) whose transaction is already
      * out: answered as any undecided claim, with that transaction's hash. Never to ANOTHER payout: the
@@ -726,7 +750,15 @@ export async function relayClaimHandler(
       .setTimeout(V2_CLAIM_TIMEOUT_SECONDS)
       .build();
 
-    const sim = await server.simulateTransaction(tx);
+    let sim = await server.simulateTransaction(tx);
+    if (saysNothingHere(sim) && (await mayWaitForLink(config, call))) {
+      for (let step = 0; step < CLAIM_UNSEEN_WAIT.steps && saysNothingHere(sim); step++) {
+        await sleep(deps.pollMs ?? pollMsOverride ?? CLAIM_UNSEEN_WAIT.stepMs);
+        sim = await server.simulateTransaction(tx);
+      }
+      // Nothing was sent. The clients offer their retry on these words (see RelayBusyError).
+      if (saysNothingHere(sim)) throw new RelayBusyError("the network is busy and does not show this link yet; try again shortly");
+    }
     // The first line only: the rest is the event log, which carries the payout address in full.
     if (rpc.Api.isSimulationError(sim)) {
       // The escrow refuses a claim that it has paid. A repeat of that claim is answered with the

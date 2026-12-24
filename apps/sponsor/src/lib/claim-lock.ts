@@ -136,7 +136,7 @@ export async function takeClaimTurn(call: ClaimCall, wait: { stepMs: number; ste
 }
 
 /** Did this link's key sign exactly this claim, for this payout, on this escrow and network? */
-function signedByLinkKey(call: ClaimCall): boolean {
+export function signedByLinkKey(call: ClaimCall): boolean {
   try {
     const message = claimMessageBytes({ group: call.method === "claim_share", passphrase: call.passphrase, contract: call.contract, linkPublicKey: call.link, payout: call.payout });
     return Keypair.fromPublicKey(StrKey.encodeEd25519PublicKey(call.link)).verify(message, call.sig);
