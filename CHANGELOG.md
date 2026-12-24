@@ -54,8 +54,10 @@ What the older entries below call the owner's and still owed. Each line has its 
   link and 50 USDC in the whole escrow, and refuses a link above them. The website, the README and the
   security policy say so since the merge of pull request #110.
 - **@@RETURNS-DATE@@, the first real links came home by themselves,** three of 0.50 USDC that nobody had claimed
-  ([evidence/sow3/returns-mainnet.md](evidence/sow3/returns-mainnet.md)), and the mainnet canary has its seven
-  days in a row, 2026-12-20 to 2026-12-26 ([evidence/sow3/canary-mainnet.md](evidence/sow3/canary-mainnet.md)).
+  ([evidence/sow3/returns-mainnet.md](evidence/sow3/returns-mainnet.md)).
+- **The mainnet canary's first seven days, 2026-12-20 to 2026-12-26:** @@CANARY-COUNT@@ scheduled runs passed. What
+  became of the one that failed on 2026-12-24 is in
+  [evidence/sow3/canary-mainnet.md](evidence/sow3/canary-mainnet.md).
 
 #### Changed
 
