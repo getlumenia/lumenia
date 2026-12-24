@@ -252,12 +252,12 @@ low.
 | Delta review, 2026-11-08 | 20 | 12 | 1 | 4 | 0 | 3 | 0 |
 | Sponsor, ops, CI, contract (P1, P2) | 40 | 29 | 0 | 8 | 0 | 2 | 1 |
 | Web client and extension (P1, P2) | 29 | 24 | 0 | 1 | 0 | 4 | 0 |
-| Package review, 2026-12-11, and later finds | 88 | 81 | 4 | 0 | 1 | 2 | 0 |
+| Package review, 2026-12-11, and later finds | 89 | 82 | 4 | 0 | 1 | 2 | 0 |
 | Failover review, 2026-12-11 | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
 | Base mint review, 2026-12-11, and its live re-checks | 22 | 0 | 20 | 0 | 2 | 0 | 0 |
-| **Total** | **227** | **173** | **26** | **13** | **3** | **11** | **1** |
+| **Total** | **228** | **174** | **26** | **13** | **3** | **11** | **1** |
 
-In short: of 227 rows, 199 are closed (173 wherever they apply, 26 on testnet only), 13 are partly fixed, 3
+In short: of 228 rows, 200 are closed (174 wherever they apply, 26 on testnet only), 13 are partly fixed, 3
 are open, 11 wait on an owner action, and 1 cannot be verified. Of the 26, 20 are about the Worker's own
 mint on Base, which is switched off on mainnet. Four wait for LumenDrop 0.4.0 on mainnet (PK-18, PK-22,
 PK-25, PK-26): testnet runs it since 2026-12-18, and on mainnet it was proposed on 2026-12-19 and can be
