@@ -37,6 +37,7 @@ import type { ChannelManager } from "./lib/channels.js";
 import { CLAIM_LOCK_SECONDS } from "./lib/claim-lock.js";
 import { claimMessageBytes } from "./lib/claim-message.js";
 import { makeConfig, type SponsorConfig } from "./lib/config.js";
+import { recordLink } from "./lib/return-index.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import {
   LINK_EXPIRED_REFUSAL,
@@ -233,6 +234,8 @@ function resultCharging(feeCharged: number): xdr.TransactionResult {
 function fakeRpc(
   plan: {
     sim?: SimPlan;
+    /** How many simulations are answered by a server that has not seen the link's deposit, before `sim` is. */
+    unseen?: number;
     send?: SendPlan;
     get?: GetPlan[];
     /** What became of a transaction sent earlier, by its hash; `get` answers for every other one. */
@@ -253,7 +256,7 @@ function fakeRpc(
     },
     async simulateTransaction() {
       calls.simulate++;
-      const p = plan.sim ?? { minResourceFee: 500_000 };
+      const p = calls.simulate <= (plan.unseen ?? 0) ? { error: "HostError: Error(Contract, #2)\n\nEvent log (newest first): ..." } : (plan.sim ?? { minResourceFee: 500_000 });
       if ("error" in p) {
         return { _parsed: true, latestLedger: 1, events: [], error: p.error } as unknown as rpc.Api.SimulateTransactionResponse;
       }
@@ -341,7 +344,7 @@ function installFakeKv() {
   const run = (cmd: string[]): Reply => {
     const [op, key = "", arg = ""] = cmd;
     const lock = locks.get(key);
-    if (readOnly && op !== "GET" && op !== "LRANGE") return { error: "READONLY You can't write against a read only replica." };
+    if (readOnly && op !== "GET" && op !== "LRANGE" && op !== "ZSCORE") return { error: "READONLY You can't write against a read only replica." };
     if (op === "LPUSH") {
       lists.set(key, [arg, ...(lists.get(key) ?? [])]);
       return { result: lists.get(key)!.length };
@@ -359,6 +362,7 @@ function installFakeKv() {
       listed.push(cmd);
       return { result: 1 };
     }
+    if (op === "ZSCORE") return { result: listed.find((row) => row[1] === key && row.at(-1) === arg)?.at(-2) ?? null };
     // A lock is taken with NX, and the script that keeps its hash writes over it; a receipt is neither.
     if (op === "SET" && cmd.includes("NX")) {
       if (lock) return { result: null };
@@ -1830,6 +1834,60 @@ async function main() {
     check("a reclaim from the superseded escrow is paid for", taken === SUPERSEDED, taken);
     const refused = [await claimOn(third), await reclaimOn(third)];
     check("a claim or a reclaim on any other contract is refused before it is simulated", refused.every((r) => r === `contract not allowed: ${third}, 0 simulated`), refused.join(" / "));
+  }
+
+  console.log("\n[21] a link made moments ago, asked of a server that has not seen its deposit yet: the claim waits a few seconds");
+  {
+    const kv = installFakeKv();
+    const payout = Keypair.random().publicKey();
+    const list = (key: Keypair, kind: "drop" | "pool") =>
+      recordLink({ network: "testnet", contract: CONTRACT }, { kind, linkHex: Buffer.from(key.rawPublicKey()).toString("hex") }, Math.floor(Date.now() / 1000) + 604_800);
+    const attempt = async (input: ReturnType<typeof signedClaim>, plan: Parameters<typeof fakeRpc>[0], channels?: ChannelManager) => {
+      const net = depsFor(plan);
+      const out = await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, input, channels, net.deps));
+      return { ...out, simulated: net.calls.simulate, sent: net.calls.send, fees: kv.feeCharges(), said: `${out.message || JSON.stringify(out.returned)}, ${net.calls.simulate} simulated, ${net.calls.send} sent` };
+    };
+
+    for (const method of ["claim", "claim_share"] as const) {
+      const kind = method === "claim" ? "drop" : "pool";
+      kv.reset();
+      const fresh = Keypair.random();
+      await list(fresh, kind);
+      const seen = await attempt(signedClaim(fresh, payout, method), { unseen: 1 });
+      check(`${method}: the link shows at the second look, and the claim goes out once`, seen.returned?.confirmed === true && seen.simulated === 2 && seen.sent === 1 && seen.fees === 1, seen.said);
+
+      kv.reset();
+      const unseen = Keypair.random();
+      await list(unseen, kind);
+      const { manager, state } = oneChannel();
+      const never = await attempt(signedClaim(unseen, payout, method), { unseen: 99 }, manager);
+      check(`${method}: a link that still does not show after five looks is "busy, try again", and nothing is sent or paid`, never.busy && /network is busy/.test(never.message) && /try again shortly/.test(never.message) && never.simulated === 5 && never.sent === 0 && never.fees === 0, never.said);
+      check("  ...the channel and the link's lock are free again", state.leased === 1 && state.released === 1 && kv.locks.size === 0, `${state.leased} leased, ${state.released} released, ${kv.locks.size} locks`);
+
+      const later = await attempt(signedClaim(unseen, payout, method), { unseen: 2, sim: { error: "HostError: Error(Contract, #3)" } });
+      check("  ...and once it shows, the escrow's own answer is what is said", !later.busy && !later.returned && later.simulated === 3 && later.sent === 0, later.said);
+
+      kv.reset();
+      const invented = await attempt(signedClaim(Keypair.random(), payout, method), { unseen: 99 });
+      check(`${method}: a link this service never carried is refused at the first look`, !invented.busy && /simulation failed: HostError: Error\(Contract, #2\)$/.test(invented.message) && invented.simulated === 1, invented.said);
+      const other = Keypair.random();
+      await list(other, kind === "drop" ? "pool" : "drop");
+      const wrongKind = await attempt(signedClaim(other, payout, method), { unseen: 99 });
+      check("  ...so is one listed as the other kind of link", !wrongKind.busy && wrongKind.simulated === 1, wrongKind.said);
+      const theirs = Keypair.random();
+      await list(theirs, kind);
+      const unsigned = await attempt({ ...signedClaim(theirs, payout, method), sigHex: "cd".repeat(64) }, { unseen: 99 });
+      check("  ...and a claim that the link's own key did not sign", !unsigned.busy && unsigned.simulated === 1, unsigned.said);
+      const settled = await attempt(signedClaim(theirs, payout, method), { sim: { error: "HostError: Error(Contract, #4)" } });
+      check("  ...and every other refusal of a listed link", !settled.busy && settled.simulated === 1, settled.said);
+    }
+
+    globalThis.fetch = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    const blind = await attempt(signedClaim(Keypair.random(), payout), { unseen: 99 });
+    check("a store that does not answer waits for nothing: refused as before", !blind.busy && blind.simulated === 1 && /#2/.test(blind.message), blind.said);
+    clearKv();
   }
 
   console.log("\n============================================================");
