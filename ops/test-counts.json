@@ -9,7 +9,7 @@
   "apps/sponsor test:recovery-store": 163,
   "apps/sponsor test:identity": 102,
   "apps/sponsor test:identity-routes": 97,
-  "apps/sponsor test:soroban-relay": 259,
+  "apps/sponsor test:soroban-relay": 274,
   "apps/sponsor test:client-signed": 115,
   "apps/sponsor test:practice-money": 34,
   "apps/sponsor test:v2-return": 159,
@@ -80,6 +80,6 @@
   "apps/sponsor test:same-answer": 31,
   "apps/sponsor test:mainnet-owner": 126,
   "apps/sponsor test:oz-follow": 117,
-  "apps/sponsor test:canary-report": 29,
+  "apps/sponsor test:canary-report": 46,
   "apps/web test:lookalike": 384
 }
