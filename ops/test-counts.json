@@ -80,6 +80,6 @@
   "apps/sponsor test:same-answer": 31,
   "apps/sponsor test:mainnet-owner": 126,
   "apps/sponsor test:oz-follow": 117,
-  "apps/sponsor test:canary-report": 46,
+  "apps/sponsor test:canary-report": 47,
   "apps/web test:lookalike": 384
 }
