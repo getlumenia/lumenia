@@ -618,8 +618,8 @@ function LimitsRow({ s }: { s: NetworkSafety }) {
     const l = lim.value;
     parts.push(
       <p key="l">
-        Each link can hold at most <strong>{money(s, l.perLink)}</strong>, and the escrow at most{" "}
-        <strong>{money(s, l.total)}</strong> in total.
+        Each link can hold at most <strong>{money(s, l.perLink)}</strong>, and the contract refuses a new link that would
+        take what it holds above <strong>{money(s, l.total)}</strong>.
       </p>,
     );
     const pct = balanceUnits === null ? null : fullness(balanceUnits, l.total);
@@ -996,8 +996,8 @@ function CapsRow({ s }: { s: NetworkSafety }) {
     const last = r.lastSweep?.at ? `${spanWords(now - isoAt(r.lastSweep.at))} ago` : "none recorded";
     items.push(
       <li key="r">
-        Unclaimed links that go back to their sender: {r.waiting} waiting for their expiry, {r.due} due now, {r.parked} that
-        could not be sent back. Last return run: {last}.
+        Links on this service&apos;s list, to send unclaimed money back: {r.waiting}, {r.due} of them due now (a claimed link
+        stays on the list until its time is over), and {r.parked} that could not be sent back. Last return run: {last}.
       </li>,
     );
   } else {

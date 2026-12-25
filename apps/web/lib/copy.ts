@@ -9,10 +9,10 @@
  * "Comes back to you by itself" is approved ONLY where the escrow holding the link says it sends
  * links home (LumenDrop 0.4.0; lib/lumendrop.ts `escrowSendsLinksHome`, a read-only simulation,
  * never a setting): there a link nobody claims goes back to its sender at its expiry with nobody
- * signing anything, and `link.comesBack` / `link.groupComesBack` say so. Everywhere else, on every
- * older escrow, unclaimed money never moves by itself: after 7 days the sender MAY take it back,
- * from the browser or extension they sent it from, and until they do the link can still be claimed.
- * Those screens say it with `link.takeBack` / `link.groupTakeBack`.
+ * signing anything, and `link.comesBack` / `link.groupComesBack` say so. Both networks take new links
+ * on such an escrow (testnet since 2026-12-18, mainnet since @@MAINNET-0.4.0-DATE@@). Until it has answered, after a
+ * read that failed and on an older escrow the screens say `link.takeBack` / `link.groupTakeBack`: after
+ * 7 days the sender MAY take the money back if it has not come by itself, which is true on every escrow.
  */
 
 /**
@@ -30,12 +30,12 @@ const sendItYourselfInstead = (name: string) => `${sendItYourself(name)} Whoever
 const LINK_COPY = {
   /** Next to the "Sent as" field once a name is typed (D3): where a typed name goes. */
   nameNote: "Your name travels inside the link, after the #. Anyone who can read the chat can read it.",
-  /** A one-to-one link nobody claimed. Nothing moves by itself, and the list lives where it was sent from. */
+  /** A one-to-one link nobody claimed, when its escrow has not said that it sends links home. */
   takeBack:
-    "If nobody claims it in 7 days, you can take it back from the browser or extension you sent it from. It does not happen by itself: until you take it back, whoever holds the link can still claim it.",
+    "If nobody claims it in 7 days and it has not come back by itself, you can take it back from the browser or extension you sent it from.",
   /** A group link stops paying out when it closes; what is left waits for its sender. */
   groupTakeBack:
-    "Whatever nobody takes is yours to take back after it closes, from the browser you made it in. It does not come back by itself.",
+    "Whatever nobody takes is yours to take back after it closes, from the browser you made it in, if it has not come back by itself.",
   /**
    * A one-to-one link on an escrow that sends links home (0.4.0 only, see the note above). `when` is
    * the link's expiry in this device's own words.
@@ -239,6 +239,8 @@ export const copy = {
   recover: {
     row: (amount: string) => `${amount} you sent has not been claimed`,
     hint: "It's yours to take back. Until you do, it can still be claimed.",
+    /** The same for a link whose escrow could not be asked: past its expiry most links pay out no more. */
+    linkHint: "It's yours to take back now.",
     take: "Take it back",
     taking: "Taking it back…",
     /** The same money where the escrow sends links home (0.4.0 only, see the note at the top). */

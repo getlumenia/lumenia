@@ -21,7 +21,7 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
-### SOW 3: the mainnet steps (2026-12-19 to 2026-12-22)
+### SOW 3: the mainnet steps (2026-12-19 to @@MAINNET-0.4.0-DATE@@)
 
 What the older entries below call the owner's and still owed. Each line has its record in
 [evidence/sow3/README.md](evidence/sow3/README.md).
@@ -47,8 +47,17 @@ What the older entries below call the owner's and still owed. Each line has its 
   ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)). That evening the
   owner's one command ran from start to end on testnet, with real transactions
   ([evidence/sow3/install-night-rehearsal.md](evidence/sow3/install-night-rehearsal.md)).
-- **Still owed on mainnet:** LumenDrop 0.4.0 (returns with nobody signing, limits kept in the contract),
-  a returned link and a refused over-limit deposit there, and the canary's seven-day record.
+- **@@MAINNET-0.4.0-DATE@@, the mainnet escrow runs LumenDrop 0.4.0** (@@MAINNET-0.4.0-TIME@@ UTC, two of the owner's
+  three keys, the released and attested file, seven days after its proposal). From here a link nobody claims
+  goes back to its sender with nobody signing: our service asks every 15 minutes, and anybody else may ask.
+  The contract holds limits of its own there since @@MAINNET-LIMITS-DATE@@ @@MAINNET-LIMITS-TIME@@ UTC, 5 USDC for one
+  link and 50 USDC in the whole escrow, and refuses a link above them. The website, the README and the
+  security policy say so since the merge of pull request #110.
+- **@@RETURNS-DATE@@, the first real links came home by themselves,** three of 0.50 USDC that nobody had claimed
+  ([evidence/sow3/returns-mainnet.md](evidence/sow3/returns-mainnet.md)).
+- **The mainnet canary's first seven days, 2026-12-20 to 2026-12-26:** @@CANARY-COUNT@@ scheduled runs passed. What
+  became of the one that failed on 2026-12-24 is in
+  [evidence/sow3/canary-mainnet.md](evidence/sow3/canary-mainnet.md).
 
 #### Changed
 
@@ -67,8 +76,8 @@ What the older entries below call the owner's and still owed. Each line has its 
   it had not been able to read the ledger, and when the checkout still held the old pin.
 - **`deploy-check` looks at the pin of the deployed commit** and asks again when one answer is lost.
 - **`/safety` reads the most one link may hold, and the most one sender may put into links in a day,** from
-  the service's `/health`, which reports both now. The first stood on the page as text. The mainnet service
-  reports them from its next deploy on.
+  the service's `/health`, which reports both now, testnet's since 2026-12-23 and mainnet's since 2026-12-25.
+  Before that the page said mainnet's two as text.
 - **`/safety` no longer denies a number it shows.** The exact values under "Today's caps and usage" ended with
   a fixed line that `/health` does not report the per-link cap, also where the page had just read it from there.
   Under the day's total it now says that our own one-cent test links count too.
@@ -94,6 +103,12 @@ What the older entries below call the owner's and still owed. Each line has its 
   for both sponsors. It had called such returns failed (PK-86). Two testnet links that waited the full
   seven days and came home on 2026-12-21 are recorded with it
   ([evidence/sow3/returns-testnet.md](evidence/sow3/returns-testnet.md)).
+- **A link opened seconds after it was made is no longer refused.** One of the public network's servers can be
+  a ledger behind, and to it such a link does not exist yet. The claim screen and the service now look again
+  for up to six seconds, and if the link still does not show, the answer is that the network is busy and that
+  one can try again. The mainnet canary's first failed run, on 2026-12-24, showed it. The website and the
+  mainnet service have the fix since 2026-12-25, the testnet service since the evening before
+  (`security/REMEDIATION_LOG.md`, PK-89).
 
 ### An account built to look like one you know (2026-12-20)
 

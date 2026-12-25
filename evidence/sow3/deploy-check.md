@@ -438,3 +438,30 @@ that nobody had made was still refused, after 1.4 seconds (contract error #2).
 
 Right after that the live claim regression passed on this version, all five browser runs (21:35:15 to 21:39:08 UTC,
 [run 51671084014](https://github.com/getlumenia/lumenia/actions/runs/51671084014)).
+
+## mainnet, version 7c3e35f8-5798-4fdb-b5a6-7dfea1a60514, checked 2026-12-25 16:03 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | pass | version=7c3e35f8-5798-4fdb-b5a6-7dfea1a60514 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit 2405f61a expects a51afdd3b311..., the escrow runs a51afdd3b311... |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-22T21:00:28.877Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-25T16:00:16.868Z, deploy 2026-12-25T15:36:12Z |
+| one return run after the deploy | pass | last return run 2026-12-25T16:03:16.454Z |
+
+The deploy brought `main` at `2405f61a` (the merge of pull request #121) to mainnet, with the owner's yes: the fix of
+PK-89 (a link that was made moments ago is looked for again), and the two numbers on `/health` that testnet's service
+reports since 2026-12-23, the most one link may hold (5 USDC) and what one sender may put into links in a day (25 USDC).
+The pins did not change: 0.3.0 expected, 0.4.0 announced. A first run of this check, started 15 seconds after the deploy,
+failed on its line "runs the deployed version", because one of Cloudflare's servers still answered with the version
+before. Eight reads 70 seconds after the deploy all named the new one, and the check was started again from the beginning:
+the table above is that run.

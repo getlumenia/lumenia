@@ -96,7 +96,7 @@ export function answerWords(a: LinkAnswer, when: (unixSec: number) => string): s
       }
       return a.goesHome
         ? `Still waiting to be claimed. If nobody claims it by ${when(a.until)}, it goes back to the sender by itself.`
-        : `Still waiting to be claimed. From ${when(a.until)} the sender can take it back. It does not happen by itself: until they do, whoever holds the link can still claim it.`;
+        : `Still waiting to be claimed. From ${when(a.until)} the sender can take it back, if it has not gone back by itself.`;
     }
     case "late":
       if (a.group) {
@@ -106,7 +106,7 @@ export function answerWords(a: LinkAnswer, when: (unixSec: number) => string): s
       }
       return a.goesHome
         ? "Nobody claimed this one in time. It can't be claimed any more, and it is on its way back to the sender."
-        : "Nobody has claimed this one yet, and the sender can take it back now. Until they do, whoever holds the link can still claim it.";
+        : "Nobody has claimed this one yet, and the sender can take it back now.";
     case "done":
       return "This link is done. The money has been claimed, or it went back to the sender.";
     case "full":

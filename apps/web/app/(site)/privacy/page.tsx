@@ -82,7 +82,7 @@ export default function Privacy() {
             and keep.
           </p>
           <p>
-            Last updated: <time dateTime="2026-12-15">15 December 2026</time>.
+            Last updated: <time dateTime="@@MERGE-DAY@@">@@MERGE-DAY-LONG@@</time>.
           </p>
 
           <h2 id="link">What a link carries</h2>
@@ -179,7 +179,7 @@ export default function Privacy() {
           <ul>
             <li>
               the account that sent it, the contract that holds the money until it is claimed (the
-              escrow), the amount, the time, and the date after which the sender can take it back. For a
+              escrow), the amount, the time, and the date it goes back to the sender if nobody claims it. For a
               group link, also how many shares it holds.
             </li>
             <li>when it is claimed: the brand-new account that received the money, and when.</li>
@@ -221,7 +221,7 @@ export default function Privacy() {
             </li>
             <li>
               <strong>When you send a link:</strong> the transaction you signed. It names your account,
-              the link&apos;s id, the amount and the date you can take it back. The sponsor reads the
+              the link&apos;s id, the amount and the date the link ends. The sponsor reads the
               amount to hold its limits. On real money those are $5 a link and up to $25 a day from you
               ($50 a day across the whole pilot), and the transfer also counts against your pilot
               allowance. To hold the daily limit for each sender, both servers keep a running total of
@@ -539,8 +539,9 @@ export default function Privacy() {
             erases the key record, your links and your settings from this browser, or uninstall the
             extension. If the account was made in the extension and never backed up, it tells you first
             that forgetting it deletes the account and any money in it for good. If links you made are
-            still open, it tells you that too: the extension holds the only list of them and the only
-            way to take them back. Forgetting never moves your money: it waits on the public ledger, and
+            still open, it tells you that too: the extension holds the only list of them. What nobody
+            claims in 7 days goes back by itself to the account that sent it, so keep a backup of that account.
+            Forgetting never moves your money: it waits on the public ledger, and
             if the account is backed up, your backup on Lumenia&apos;s server can bring it back, on
             getlumenia.com or in the extension.
           </p>
@@ -562,8 +563,9 @@ export default function Privacy() {
             that browser deletes the full links and leaves the list. A payment our service turned down is
             kept beside the list until the ledger has shown what became of it. The list itself is not on our
             servers: what our sponsor keeps about a link is its id and its end date, and later what
-            became of it (see What our sponsor sees above). Your backup brings back your account, not that list: if nobody claims a link in 7
-            days, take it back from the browser you sent it from. It does not come back by itself.
+            became of it (see What our sponsor sees above). Your backup brings back your account, not
+            that list, and the money does not need the list: what nobody claims in 7 days comes back
+            to your account by itself.
           </p>
           <p>
             Our website runs on Vercel. Like any web host, it sees your IP address and the address of each

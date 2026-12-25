@@ -233,7 +233,7 @@ export function formatCanaryReport(r: CanaryReport, readAt: string): string {
 
   for (const run of r.runs.filter((x) => x.outcome !== "ok")) para(`The run of ${minuteOf(run.at)} UTC ${storyOf(run, r.runs)}`);
   for (const d of r.days) {
-    if (d.over && d.enough && d.linksInWindows < r.perDay) para(`${d.day} has its ${r.perDay} links only with the help of a run outside the windows.`);
+    if (d.over && d.enough && d.linksInWindows < r.perDay) para(`${d.day} has ${d.links} links funded and claimed; without its ${d.others === 1 ? "run" : "runs"} outside the windows it would have ${d.linksInWindows}.`);
     for (const w of d.windows) {
       const opens = minuteOf(new Date(w.opens).toISOString());
       if (w.runs.length === 0) para(`The window that opened at ${opens} UTC has no line in the log: its run did not start, or it was stopped before it wrote one.`);
