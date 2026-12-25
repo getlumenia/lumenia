@@ -12,6 +12,7 @@
  *   [c] the link opened or tapped again after a lost answer
  *   [d] which network the app reads: from the post on, whatever another tab does, and after a restore
  *   [e] a share /home has gathered in, and what is asked before this phone's keys are wiped
+ *   [f] a link made moments ago, asked of an RPC server that has not seen its deposit
  *
  * RUN: pnpm --filter @lumenia/web test:claimlost   (offline, no keys, no network)
  */
@@ -59,6 +60,8 @@ interface World {
   usd: Map<string, bigint>;
   /** Horizon answers nothing about accounts this many times more. */
   unread: number;
+  /** Until this moment (ms) the RPC has not seen the link's deposit. */
+  unseenUntil: number;
   /** The status of the one transaction a 202 names. */
   tx: "SUCCESS" | "FAILED" | "NOT_FOUND";
   opened: number;
@@ -66,7 +69,7 @@ interface World {
   relay: (payout: string, pay: () => void) => Response | "dead";
 }
 let w: World;
-const fresh = (over: Partial<World> = {}): World => ({ drop: { amount: 10_000_000n, claimed: false }, pool: null, usd: new Map(), unread: 0, tx: "SUCCESS", opened: 0, posts: [], relay: () => json(500, {}), ...over });
+const fresh = (over: Partial<World> = {}): World => ({ drop: { amount: 10_000_000n, claimed: false }, pool: null, usd: new Map(), unread: 0, unseenUntil: 0, tx: "SUCCESS", opened: 0, posts: [], relay: () => json(500, {}), ...over });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function pay(payout: string): void {
@@ -96,6 +99,7 @@ async function main(): Promise<void> {
   rpc.Server.prototype.simulateTransaction = (async (tx: Transaction | FeeBumpTransaction) => {
     const op = ("innerTransaction" in tx ? tx.innerTransaction : tx).operations[0] as Operation.InvokeHostFunction;
     const fn = op.func.invokeContract().functionName().toString();
+    if (Date.now() < w.unseenUntil) return simulated(xdr.ScVal.scvVoid());
     if (fn === "get_drop" && w.drop) return simulated(nativeToScVal({ sender, amount: w.drop.amount, expiry, claimed: w.drop.claimed }));
     if (fn === "get_pool" && w.pool)
       return simulated(nativeToScVal({ sender, amount_per: w.pool.share, remaining: BigInt(w.pool.slots - w.pool.claimed) * w.pool.share, slots: w.pool.slots, claimed: w.pool.claimed, expiry }));
@@ -415,6 +419,22 @@ async function main(): Promise<void> {
     const [arm, run] = [button.indexOf("async function arm("), button.indexOf("async function run(")];
     ok("'Remove this account from this browser' asks all that, of the keystore itself", /whatLeavingTakes\(\{ accounts: listAccounts, holdDollars: holdDollarsAnywhere, underWay: claimsUnderWay, records: backupRecords,/.test(button));
     ok("  ...when the question is put, and again before a key is touched", button.indexOf("await look(", arm) < run && button.indexOf("await look(", run) < button.indexOf("if (!stillAgreed(leaving, now))", run) && button.indexOf("if (!stillAgreed(leaving, now))", run) < button.indexOf("await clearKeystore();", run));
+  }
+
+  console.log("\n[f] a link made moments ago, and an RPC server that has not seen its deposit");
+  {
+    const paysAll = (_payout: string, paid: () => void) => (paid(), json(200, { hash: TX }));
+    w = fresh({ unseenUntil: Date.now() + 1_000, relay: paysAll });
+    const kept: string[] = [];
+    const early = await tap(Keypair.random(), false, kept);
+    ok("the first look finds nothing, a later one does: the claim goes on and is paid", early.kind === "claimed" && early.publicKey === kept[0] && w.opened === 1 && w.posts.length === 1, early);
+    w = fresh({ drop: null, pool: { slots: 2, claimed: 0, share: 5_000_000n }, unseenUntil: Date.now() + 1_000, relay: paysAll });
+    ok("  ...a share of a new pot likewise", (await tap(Keypair.random(), true)).kind === "claimed");
+    w = fresh({ drop: null });
+    const from = Date.now();
+    const none = await tap(Keypair.random());
+    const waited = Date.now() - from;
+    ok("a link that is on no escrow is called empty after six seconds, and no account was opened for it", none.kind === "no-such-drop" && w.opened === 0 && w.posts.length === 0 && waited >= 5_900 && waited < 9_000, { none, waited });
   }
 
   console.log(`\n${failed === 0 ? "PASS" : "FAIL"} CLAIM LOST SELF-TEST ${passed}/${passed + failed}\n`);

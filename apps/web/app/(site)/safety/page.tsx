@@ -50,6 +50,8 @@ import {
   type NetworkSafety,
   type SafetyNet,
 } from "../../../lib/safety/read";
+import { DATA_PATH, FEED_PATH } from "../../../lib/safety/copy-age";
+import { ReadAgain } from "./ReadAgain";
 import "../../../components/site/page.css";
 import "../../../components/site/editorial.css";
 import "./safety.css";
@@ -58,9 +60,8 @@ const PAGE_TITLE = "Safety";
 const TITLE = `${PAGE_TITLE} | Lumenia`;
 const DESCRIPTION =
   "Who can change the escrow that holds Lumenia links and how much notice a change needs, its limits, the code it runs, the fee service's caps and halt switch, and what is not finished yet. Read live from the ledger.";
-const FEED_PATH = "/safety/feed.xml";
-const DATA_PATH = "/safety/data.json";
 
+// The first visitor after a quiet time gets the copy from before: ReadAgain asks for the newer one.
 export const revalidate = 60;
 // Each source has its own few-second budget and the reads run side by side; this is the ceiling
 // for a regeneration in which several of them time out at once.
@@ -952,7 +953,7 @@ function CapsRow({ s }: { s: NetworkSafety }) {
     items.push(
       <li key="d">
         Into new links today: <strong>{moneyDec(s, c.escrowUsdc)}</strong> of the <strong>{moneyDec(s, c.maxDayUsdc)}</strong>{" "}
-        allowed per day (UTC), across everyone.
+        allowed per day (UTC), across everyone. Our own one-cent test links count too.
       </li>,
     );
   } else {
@@ -1026,7 +1027,6 @@ function CapsRow({ s }: { s: NetworkSafety }) {
       <Missing>not reported by this build</Missing>
     ),
   });
-  exact.push({ label: "Per-link cap", value: <Missing>not reported by /health</Missing> });
   exact.push({ label: "pilotMode", value: h.pilotMode === null ? <Missing>not reported</Missing> : String(h.pilotMode) });
 
   return (
@@ -1600,7 +1600,7 @@ export default async function SafetyPage() {
             value means, with the exact value underneath so you can check it yourself.
           </p>
           <p className="sf-hero-meta">
-            Read {momentWords(isoAt(readAt))}. The page reads again at most once a minute. The same values as JSON:{" "}
+            Read {momentWords(isoAt(readAt))}. <ReadAgain readAt={readAt} /> The same values as JSON:{" "}
             <a href={DATA_PATH}>{DATA_PATH}</a>.
           </p>
           <nav className="sf-jump" aria-label="On this page">

@@ -78,6 +78,9 @@ What the older entries below call the owner's and still owed. Each line has its 
 - **`/safety` reads the most one link may hold, and the most one sender may put into links in a day,** from
   the service's `/health`, which reports both now. The first stood on the page as text. The mainnet service
   reports them from its next deploy on.
+- **`/safety` no longer denies a number it shows.** The exact values under "Today's caps and usage" ended with
+  a fixed line that `/health` does not report the per-link cap, also where the page had just read it from there.
+  Under the day's total it now says that our own one-cent test links count too.
 - **`/safety` names the key service, two more limits and one more incident:** AWS KMS holds the fee
   service's key; the service pays at most 2 XLM for one new link or one claim; a second machine can alert since
   2026-12-20; and the access key above is on the list of incidents.
@@ -438,7 +441,8 @@ testnet deploy is in
 - **A 14-day window on every proposal.** An upgrade or a limits change can be applied only up to
   14 days after its notice ends, so whatever runs was announced between 7 and 21 days earlier.
 - **The sender's screens say when the money comes back**, on the web and in the extension
-  (0.1.6, in development, in neither store yet). Once it has, Home, Activity and Notifications say
+  (0.1.6, on addons.mozilla.org since 2026-12-21;
+  the Chrome Web Store still serves 0.1.5). Once it has, Home, Activity and Notifications say
   "Came back", with the transaction, instead of showing it as money received; the app asks about
   its links when it opens and when the sender comes back to an open tab.
 - **Plain words for the contract's own refusals** (more than one link can hold, more than all open

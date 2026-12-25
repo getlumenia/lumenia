@@ -377,3 +377,64 @@ since is a call to AWS KMS ([kms-cutover-mainnet.md](kms-cutover-mainnet.md)). T
 asks for was not sent by hand. The real transfer of that evening is the canary's one cent at 21:24 UTC, on
 the version before this one (`148f75e9`, the same Worker code with the old key still among its secrets,
 unread). No real transfer had run on this version when this was written.
+
+## testnet, version 60c05426-f6af-42ff-aae2-823cd9d6250f, checked 2026-12-23 02:18 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=60c05426-f6af-42ff-aae2-823cd9d6250f |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit fb4169e5 expects 29828751e4a3..., the escrow runs 29828751e4a3... |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-20T00:45:25.257Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-23T02:15:21.240Z, deploy 2026-12-23T02:11:15Z |
+| one return run after the deploy | pass | last return run 2026-12-23T02:18:29.151Z |
+
+The deploy brought `main` at `fb4169e5` (pull request #113) to testnet. Its line "expects the code the escrow
+runs" is new in that pull request, and this is its first run against a live network. Right after it the live
+claim regression passed on this version, all five browser runs (02:19:35 to 02:22:21 UTC,
+[run 51226792178](https://github.com/getlumenia/lumenia/actions/runs/51226792178)).
+
+## testnet, version b4e34198-5b9f-43a5-964d-bce6e0e083cd, checked 2026-12-24 21:35 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=b4e34198-5b9f-43a5-964d-bce6e0e083cd |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit fc79274b expects 29828751e4a3..., the escrow runs 29828751e4a3... |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-24T16:30:25.946Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-24T21:30:21.334Z, deploy 2026-12-24T21:22:45Z |
+| one return run after the deploy | pass | last return run 2026-12-24T21:33:29.996Z |
+
+The deploy brought the fix of PK-89 to testnet, from the branch of pull request #121 at `fc79274b`: the relay looks
+again for a link that was made moments ago. It was tried on this version, right after the deploy, with two practice
+accounts of ours. Eight claims were posted 1.5 to 3 seconds after their deposits had been posted, so most of them before
+the deposit was in a ledger, and all eight were paid, each in the ledger right after its deposit. The claim of a link
+that nobody had made was still refused, after 1.4 seconds (contract error #2).
+
+| Deposit (UTC on 2026-12-24, ledger) | Claim |
+|---|---|
+| `712f69a024ba9c15fc4521e9282b1791b7d3e4cdc42221f48a273edcd8bfa41e` (21:23:49, 6,424,754) | `ab57a8d17a71cb9a1021add6087b6bc2a85648155eeaa0b62e0aaa1c341e9f53` (21:23:54, 6,424,755) |
+| `9719ad4027861bc21adef96cd63e1861b9252fdbb7652753f5a3b31d1a8c1856` (21:23:59, 6,424,756) | `fa3dd8d0e15039f3071a51087abd1ada0be535fbc8c97d27c66152efc32dbaf5` (21:24:04, 6,424,757) |
+| `28799b0232958582122a5b8a3dd220811add525d205661ab9211953223e07abe` (21:24:09, 6,424,758) | `337646bd0b48ac77a6f0ca337d307aa5b2bba571ee6826e5b48d0896dd21d6bd` (21:24:14, 6,424,759) |
+| `acfc3e7de61af5db60dde8c0b31df11c897ea71371cb6cea7267668a9fc2d523` (21:24:19, 6,424,760) | `5f1e9d00c6c1aaa584e1d34a4545fb31557296a57428bbafbf0f0daf7dcb55b9` (21:24:24, 6,424,761) |
+| `8506e1417e58303baa8288fb94a63e47430aa2951c8ce500139a048ee5968c99` (21:24:49, 6,424,766) | `2e6b84f526e3d926b9bd812831c2bf227b7769c5ffea7f72b84915be4f6611ec` (21:24:54, 6,424,767) |
+| `ea3864b95dea3cf29097d2b9cdf8d2abdb97f6d85a115364b630289d22188827` (21:24:59, 6,424,768) | `316927ea385d3f280098320494bd0143114d71288551713d67e4fcaa00ac79db` (21:25:04, 6,424,769) |
+| `46c5453d7cc52d227b617980a386c5d4067a034e017c95a520fa0425d97c318c` (21:25:09, 6,424,770) | `2ab10aa3ec49a4dc947eec5ce427b0972f039ade938c99016bcaff09703074a2` (21:25:14, 6,424,771) |
+| `fc2a22f806a2b6f9b4ee49aa0b3badbdf22794ff5ead192fc717f15311300425` (21:25:19, 6,424,772) | `5d69a56e579e2808f1deecfd5b7b3776030f38264b0f2e432380b83787e90ca2` (21:25:24, 6,424,773) |
+
+Right after that the live claim regression passed on this version, all five browser runs (21:35:15 to 21:39:08 UTC,
+[run 51671084014](https://github.com/getlumenia/lumenia/actions/runs/51671084014)).

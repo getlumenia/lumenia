@@ -45,6 +45,12 @@ and the Worker it asked before it signed was mainnet's.
 
 The version that ran here waits by the clock: it looks every five seconds and keeps the Mac awake
 until it ends. Before that day the wait was one `sleep` for all the time that was left, and a Mac that
-sleeps stops that count, so the command would have gone on late. One thing was added after this run:
-the record names the ledger of each refusal and each read-back. `test:mainnet-owner` (95 checks)
-covers both.
+sleeps stops that count, so the command would have gone on late. After this run
+the record also names the ledger of each refusal and each read-back.
+
+Then four reviews looked for ways in which the night could stop halfway, and the script was changed again
+(pull request #113, on `main` since 2026-12-23 02:09 UTC). One lost answer from the network no longer ends the
+night, a complete pair of signatures is kept and sent as it is, a transaction that Laboratory sent by
+itself is taken as done, and what landed without an answer gets its line in the record. These changes came
+after the run above and were not part of it: `test:mainnet-owner` holds them offline (126 checks on
+2026-12-23).
