@@ -9,15 +9,15 @@
  * two claim methods, valid 32-byte link + 64-byte sig. The sponsor sources the tx (pays fees) and
  * can never lose value — it holds no USDC in this path.
  */
-import { rpc, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type Account, type FeeBumpTransaction } from "@stellar/stellar-sdk";
+import { rpc, Account, Address, Contract, Transaction, TransactionBuilder, scValToNative, xdr, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 import { capsFromEnv, chargeSponsorFee, checkCaps, PublicRefusal, signCharged, stroopsToUsdc, valueInFeeBudget, type FeeBudget, type CapsConfig } from "./caps.js";
 import { refuseUnsigned } from "./client-signed.js";
 import type { SponsorConfig } from "./config.js";
-import { recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
+import { isNewLink, recordLink, ReturnIndexMissingError, type ReturnKind } from "./return-index.js";
 import type { SponsorSigner } from "./signer.js";
 import { FailedOnLedgerError, feeChargedOf, isSubmitUnconfirmed, SubmitUnconfirmedError } from "./stellar.js";
 import { CHANNEL_LEASE_TTL_SECONDS, type ChannelManager } from "./channels.js";
-import { CLAIM_LOCK_SECONDS, CLAIM_WAIT, takeClaimTurn } from "./claim-lock.js";
+import { CLAIM_LOCK_SECONDS, CLAIM_WAIT, signedByLinkKey, takeClaimTurn, type ClaimCall } from "./claim-lock.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverRpc } from "./failover.js";
 
@@ -78,7 +78,7 @@ async function listForReturn(config: SponsorConfig, method: string, args: xdr.Sc
   try {
     const made = depositedLink(method, args);
     if (!made || !config.lumendropContract) return;
-    await recordLink({ network: config.network, contract: config.lumendropContract }, { kind: made.kind, linkHex: made.linkHex }, made.expiry);
+    await recordLink({ network: config.network, contract: config.lumendropContract }, { kind: made.kind, linkHex: made.linkHex }, made.expiry, true);
   } catch (e) {
     // A deployment without a store has no index at all (a local run, a suite): not a fault to report.
     if (e instanceof ReturnIndexMissingError) return;
@@ -662,6 +662,42 @@ async function paidBefore(server: RelayRpc, hashes: string[]): Promise<RelayClai
   return open ? { hash: open, confirmed: false } : null;
 }
 
+/**
+ * How long a claim waits for what was made moments ago. The RPC is several servers behind one address,
+ * and one of them can be a ledger behind the others. Asked there, a link whose deposit is confirmed does
+ * not exist yet, which is most likely what refused the mainnet canary on 2026-12-24, five seconds after
+ * its deposit's ledger closed; and an account opened for this very claim cannot take USDC yet. Six
+ * seconds is one ledger and a little more.
+ */
+export const CLAIM_UNSEEN_WAIT = { stepMs: 1_500, steps: 4 } as const;
+// A copy of a claim waits for the first one's transaction (lib/claim-lock.ts). It has to outlast this
+// wait, with five seconds left for the first one to lease a channel, sign and send.
+if (CLAIM_WAIT.stepMs * CLAIM_WAIT.steps < CLAIM_UNSEEN_WAIT.stepMs * CLAIM_UNSEEN_WAIT.steps + 5_000) {
+  throw new Error("CLAIM_WAIT must outlast CLAIM_UNSEEN_WAIT by five seconds");
+}
+
+/**
+ * What a refused simulation did not find, as far as the server that answered can see: the link (the
+ * escrow's NothingHere, 2), or the payout's trustline (the USDC contract's 13).
+ */
+function notSeenYet(sim: rpc.Api.SimulateTransactionResponse): "link" | "payout" | null {
+  if (!rpc.Api.isSimulationError(sim)) return null;
+  const code = /^HostError: Error\(Contract, #(\d+)\)/.exec(simErrorHead(sim.error))?.[1];
+  return code === "2" ? "link" : code === "13" ? "payout" : null;
+}
+
+/**
+ * Whether a claim may wait for its link: the link's own key signed it, and this service sent the link's
+ * deposit in the last minutes. Everybody else is refused at the first look, as before. (A missing payout
+ * needs no such question: the escrow pays only after it found the link and checked its key's signature.)
+ * A store that does not answer says no.
+ */
+async function isLinkNew(config: SponsorConfig, call: ClaimCall): Promise<boolean> {
+  if (!signedByLinkKey(call)) return false;
+  const kind: ReturnKind = call.method === "claim" ? "drop" : "pool";
+  return isNewLink({ network: config.network, contract: call.contract }, { kind, linkHex: call.link.toString("hex") }).catch(() => false);
+}
+
 export async function relayClaimHandler(
   config: SponsorConfig,
   signer: SponsorSigner,
@@ -683,10 +719,8 @@ export async function relayClaimHandler(
   const server = (deps.rpc ?? defaultRpc)(config.sorobanRpcUrl);
 
   // One sponsor-paid claim at a time for this link (lib/claim-lock.ts), or both would pay a fee.
-  const turn = await takeClaimTurn(
-    { network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig },
-    { ...CLAIM_WAIT, stepMs: deps.pollMs ?? pollMsOverride ?? CLAIM_WAIT.stepMs },
-  );
+  const call: ClaimCall = { network: config.network, passphrase: config.networkPassphrase, contract, method: input.method, link, payout: input.payout, sig };
+  const turn = await takeClaimTurn(call, { ...CLAIM_WAIT, stepMs: deps.pollMs ?? pollMsOverride ?? CLAIM_WAIT.stepMs });
   if (turn.heldBy) {
     /* The same claim again (a double tap, a retry after a lost answer) whose transaction is already
      * out: answered as any undecided claim, with that transaction's hash. Never to ANOTHER payout: the
@@ -702,7 +736,7 @@ export async function relayClaimHandler(
   // and FEE-BUMP with the sponsor — the sponsor stays the fee source, the channel only
   // lends its sequence. This path SERVER-submits, so the lease is released as soon as the
   // tx confirms (high reuse). No channel/lease ⇒ the sponsor-sourced fallback.
-  const lease = channels?.enabled ? await channels.lease() : null;
+  let lease = channels?.enabled ? await channels.lease() : null;
   /* A claim whose outcome is UNDECIDED (the send went unanswered, or the RPC died mid-poll) may
    * still land inside its 60 s timebound on this channel's sequence. Its lease is kept and left to
    * lapse (150 s TTL) instead of being freed at once: the next claim would otherwise build on the
@@ -712,21 +746,40 @@ export async function relayClaimHandler(
    * ledger behind has not seen a claim that landed. It lapses CLAIM_LOCK_SECONDS after the send. */
   let keepLock = false;
   try {
-    const sourcePub = lease ? lease.publicKey : config.sponsorAccountId;
-    const source = await server.getAccount(sourcePub);
-    const tx = new TransactionBuilder(source, { fee: "1000000", networkPassphrase: config.networkPassphrase })
-      .addOperation(
-        new Contract(contract).call(
-          input.method,
-          xdr.ScVal.scvBytes(link),
-          payoutScVal,
-          xdr.ScVal.scvBytes(sig),
-        ),
-      )
-      .setTimeout(V2_CLAIM_TIMEOUT_SECONDS)
-      .build();
+    const claimFrom = (source: Account): Transaction =>
+      new TransactionBuilder(source, { fee: "1000000", networkPassphrase: config.networkPassphrase })
+        .addOperation(
+          new Contract(contract).call(
+            input.method,
+            xdr.ScVal.scvBytes(link),
+            payoutScVal,
+            xdr.ScVal.scvBytes(sig),
+          ),
+        )
+        .setTimeout(V2_CLAIM_TIMEOUT_SECONDS)
+        .build();
+    let tx = claimFrom(await server.getAccount(lease ? lease.publicKey : config.sponsorAccountId));
+    let sim = await server.simulateTransaction(tx);
 
-    const sim = await server.simulateTransaction(tx);
+    const missing = notSeenYet(sim);
+    if (missing === "payout" || (missing === "link" && (await isLinkNew(config, call)))) {
+      // A server that has not seen the link has not seen this very claim pay it either.
+      const before = await paidBefore(server, await turn.sentBefore());
+      if (before) return before;
+      // The channel goes back first: a few of them serve everybody, and a simulation reads no sequence.
+      await lease?.release();
+      lease = null;
+      for (let step = 0; step < CLAIM_UNSEEN_WAIT.steps && notSeenYet(sim); step++) {
+        await sleep(deps.pollMs ?? pollMsOverride ?? CLAIM_UNSEEN_WAIT.stepMs);
+        sim = await server.simulateTransaction(claimFrom(new Account(config.sponsorAccountId, "0")));
+      }
+      // Nothing was sent. The clients offer their retry on these words (see RelayBusyError).
+      if (notSeenYet(sim) === "link") throw new RelayBusyError("the network is busy and does not show this link yet; try again shortly");
+      if (!rpc.Api.isSimulationError(sim)) {
+        lease = channels?.enabled ? await channels.lease() : null;
+        tx = claimFrom(await server.getAccount(lease ? lease.publicKey : config.sponsorAccountId));
+      }
+    }
     // The first line only: the rest is the event log, which carries the payout address in full.
     if (rpc.Api.isSimulationError(sim)) {
       // The escrow refuses a claim that it has paid. A repeat of that claim is answered with the

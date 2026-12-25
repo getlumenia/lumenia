@@ -1076,6 +1076,13 @@ export class PriorAttemptUnreadError extends Error {
   }
 }
 
+/**
+ * A link that no escrow holds is looked for again before the screen says that there is nothing on it: the
+ * RPC is several servers behind one address, and one of them can be a ledger behind the deposit of a link
+ * made moments ago. Six seconds is one ledger and a little more, the relay's own wait for such a link.
+ */
+const UNSEEN_LINK = { stepMs: 1_500, steps: 4 } as const;
+
 /** How long a spent link's own transaction is looked for: the escrow has shown its effect already. */
 const EARLIER_CLAIM_MS = 6_000;
 
@@ -1179,7 +1186,12 @@ export async function claimV2ToSponsoredAccount(opts: {
   /* Everything below this line spends a sponsor reserve and leaves an account on this device. A
      drop that can never pay out must cost neither, however many times the button is pressed - and
      the answer carries WHICH escrow replied, because that is what the signature is bound to. */
-  const { state, kind, comesBack, pays = 1n } = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  let look = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  for (let step = 0; look.state === "no-such-drop" && step < UNSEEN_LINK.steps; step++) {
+    await new Promise((r) => setTimeout(r, UNSEEN_LINK.stepMs));
+    look = await readClaimState(server, linkHex, Boolean(opts.group), net);
+  }
+  const { state, kind, comesBack, pays = 1n } = look;
   if (state !== "claimable") {
     /* SPENT, AND THIS PHONE ASKED FOR IT BEFORE. A claim whose answer was lost is the likeliest reason,
        and "this link has already been used" was what the person read whose money it was. */

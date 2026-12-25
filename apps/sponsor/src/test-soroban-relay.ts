@@ -34,11 +34,13 @@ import { wranglerVar } from "./cli/deployment.js";
 import { answerEval, type Reply } from "./cli/fenced-script.js";
 import { FEE_BUDGET_REFUSAL, isPublicRefusal } from "./lib/caps.js";
 import type { ChannelManager } from "./lib/channels.js";
-import { CLAIM_LOCK_SECONDS } from "./lib/claim-lock.js";
+import { CLAIM_LOCK_SECONDS, CLAIM_WAIT } from "./lib/claim-lock.js";
 import { claimMessageBytes } from "./lib/claim-message.js";
 import { makeConfig, type SponsorConfig } from "./lib/config.js";
+import { isNewLink, linkOfMember, recordLink } from "./lib/return-index.js";
 import { signerFromSecret, type SponsorSigner } from "./lib/signer.js";
 import {
+  CLAIM_UNSEEN_WAIT,
   LINK_EXPIRED_REFUSAL,
   feeBumpBase,
   groupClaimFailureToken,
@@ -233,6 +235,11 @@ function resultCharging(feeCharged: number): xdr.TransactionResult {
 function fakeRpc(
   plan: {
     sim?: SimPlan;
+    /** How many simulations are answered by a server a ledger behind, before `sim` is: it finds no such link (2), or no payout account (13). */
+    unseen?: number;
+    unseenCode?: number;
+    /** Called at every simulation, before it is answered. */
+    onSim?: () => void;
     send?: SendPlan;
     get?: GetPlan[];
     /** What became of a transaction sent earlier, by its hash; `get` answers for every other one. */
@@ -253,7 +260,8 @@ function fakeRpc(
     },
     async simulateTransaction() {
       calls.simulate++;
-      const p = plan.sim ?? { minResourceFee: 500_000 };
+      plan.onSim?.();
+      const p = calls.simulate <= (plan.unseen ?? 0) ? { error: `HostError: Error(Contract, #${plan.unseenCode ?? 2})\n\nEvent log (newest first): ...` } : (plan.sim ?? { minResourceFee: 500_000 });
       if ("error" in p) {
         return { _parsed: true, latestLedger: 1, events: [], error: p.error } as unknown as rpc.Api.SimulateTransactionResponse;
       }
@@ -549,8 +557,8 @@ const claimInput = () => ({
 });
 
 /** A claim the link key really signed, as the browser sends it. */
-function signedClaim(linkKey: Keypair, payout: string, method: "claim" | "claim_share" = "claim") {
-  const message = claimMessageBytes({ group: method === "claim_share", passphrase: Networks.TESTNET, contract: CONTRACT, linkPublicKey: linkKey.rawPublicKey(), payout });
+function signedClaim(linkKey: Keypair, payout: string, method: "claim" | "claim_share" = "claim", contract = CONTRACT) {
+  const message = claimMessageBytes({ group: method === "claim_share", passphrase: Networks.TESTNET, contract, linkPublicKey: linkKey.rawPublicKey(), payout });
   return { method, linkHex: Buffer.from(linkKey.rawPublicKey()).toString("hex"), payout, sigHex: Buffer.from(linkKey.sign(message)).toString("hex") };
 }
 
@@ -1830,6 +1838,109 @@ async function main() {
     check("a reclaim from the superseded escrow is paid for", taken === SUPERSEDED, taken);
     const refused = [await claimOn(third), await reclaimOn(third)];
     check("a claim or a reclaim on any other contract is refused before it is simulated", refused.every((r) => r === `contract not allowed: ${third}, 0 simulated`), refused.join(" / "));
+  }
+
+  console.log("\n[21] a claim asked of a server a ledger behind: it waits a few seconds for a link or an account made moments ago");
+  {
+    const kv = installFakeKv();
+    const payout = Keypair.random().publicKey();
+    const list = (key: Keypair, kind: "drop" | "pool", justMade = true) =>
+      recordLink({ network: "testnet", contract: CONTRACT }, { kind, linkHex: Buffer.from(key.rawPublicKey()).toString("hex") }, Math.floor(Date.now() / 1000) + 604_800, justMade);
+    const attempt = async (input: ReturnType<typeof signedClaim> & { contract?: string }, plan: Parameters<typeof fakeRpc>[0], channels?: ChannelManager, config = TESTNET) => {
+      const net = depsFor(plan);
+      const out = await outcomeOf(() => relayClaimHandler(config, realSigner, input, channels, net.deps));
+      return { ...out, simulated: net.calls.simulate, sent: net.calls.send, fees: kv.feeCharges(), said: `${out.message || JSON.stringify(out.returned)}, ${net.calls.simulate} simulated, ${net.calls.send} sent` };
+    };
+    const refusedAtOnce = (o: Awaited<ReturnType<typeof attempt>>, code = 2) =>
+      !o.busy && !o.returned && o.simulated === 1 && o.sent === 0 && new RegExp(`simulation failed: HostError: Error\\(Contract, #${code}\\)$`).test(o.message);
+    /** One channel, and how many of it are held at each look at the ledger. */
+    const watched = () => {
+      const pool = oneChannel();
+      const held: number[] = [];
+      return { ...pool, held, onSim: () => void held.push(pool.state.leased - pool.state.released) };
+    };
+
+    for (const [what, tx] of [["deposit", deposit("1000000")], ["create_drop", buildInvoke({ fn: "create_drop", args: createDropArgs(usdc(4), xdr.ScVal.scvU32(2)) })]] as const) {
+      kv.reset();
+      const made = await outcomeOf(() => relayDepositHandler(TESTNET, realSigner, { xdr: tx.toXDR(), senderPublicKey: sender.publicKey() }, depsFor().deps));
+      const row = linkOfMember(kv.listed()[0]?.at(-1));
+      check(`${what}: a link counts as new from the moment its deposit is sent`, made.returned?.confirmed === true && row !== null && (await isNewLink({ network: "testnet", contract: CONTRACT }, row)), made.message);
+    }
+
+    for (const method of ["claim", "claim_share"] as const) {
+      const kind = method === "claim" ? "drop" : "pool";
+      kv.reset();
+      const fresh = Keypair.random();
+      await list(fresh, kind);
+      const first = watched();
+      const seen = await attempt(signedClaim(fresh, payout, method), { unseen: 2, onSim: first.onSim }, first.manager);
+      check(`${method}: the link shows at the third look, and the claim goes out once`, seen.returned?.confirmed === true && seen.simulated === 3 && seen.sent === 1 && seen.fees === 1, seen.said);
+      check("  ...no channel is held while it waits, and the one it was sent on is free again", first.held.join() === "1,0,0" && first.state.leased === 2 && first.state.released === 2, `${first.held.join()} held, ${first.state.leased} leased, ${first.state.released} released`);
+
+      kv.reset();
+      const unseen = Keypair.random();
+      await list(unseen, kind);
+      const second = watched();
+      const never = await attempt(signedClaim(unseen, payout, method), { unseen: 99, onSim: second.onSim }, second.manager);
+      check(`${method}: a link that still does not show after five looks is "busy, try again", and nothing is sent or paid`, never.busy && /network is busy/.test(never.message) && /try again shortly/.test(never.message) && never.simulated === 5 && never.sent === 0 && never.fees === 0, never.said);
+      check("  ...the channel and the link's lock are free again", second.held.join() === "1,0,0,0,0" && second.state.leased === 1 && second.state.released === 1 && kv.locks.size === 0, `${second.held.join()} held, ${second.state.leased} leased, ${second.state.released} released, ${kv.locks.size} locks`);
+
+      const later = await attempt(signedClaim(unseen, payout, method), { unseen: 2, sim: { error: "HostError: Error(Contract, #3)" } });
+      check("  ...and once it shows, the escrow's own answer is what is said", !later.busy && !later.returned && later.simulated === 3 && later.sent === 0, later.said);
+
+      kv.reset();
+      const invented = await attempt(signedClaim(Keypair.random(), payout, method), { unseen: 99 });
+      check(`${method}: a link this service never carried is refused at the first look`, refusedAtOnce(invented), invented.said);
+      const other = Keypair.random();
+      await list(other, kind === "drop" ? "pool" : "drop");
+      const wrongKind = await attempt(signedClaim(other, payout, method), { unseen: 99 });
+      check("  ...so is one listed as the other kind of link", refusedAtOnce(wrongKind), wrongKind.said);
+      const old = Keypair.random();
+      await list(old, kind, false);
+      const longListed = await attempt(signedClaim(old, payout, method), { unseen: 99 });
+      check("  ...and one that is on the list and was not made just now", refusedAtOnce(longListed), longListed.said);
+      const theirs = Keypair.random();
+      await list(theirs, kind);
+      const unsigned = await attempt({ ...signedClaim(theirs, payout, method), sigHex: "cd".repeat(64) }, { unseen: 99 });
+      check("  ...and a claim that the link's own key did not sign", refusedAtOnce(unsigned), unsigned.said);
+      const settled = await attempt(signedClaim(theirs, payout, method), { sim: { error: "HostError: Error(Contract, #4)" } });
+      check("  ...and every other refusal of a new link", refusedAtOnce(settled, 4), settled.said);
+
+      kv.reset();
+      const third = watched();
+      const opened = await attempt(signedClaim(Keypair.random(), payout, method), { unseen: 1, unseenCode: 13, onSim: third.onSim }, third.manager);
+      check(`${method}: an account opened for this claim shows at the second look, whatever the link's age`, opened.returned?.confirmed === true && opened.simulated === 2 && opened.sent === 1 && third.held.join() === "1,0", opened.said);
+      const noTrustline = await attempt(signedClaim(Keypair.random(), payout, method), { unseen: 99, unseenCode: 13 });
+      check("  ...and one that really cannot take USDC is refused in the words it always was", !noTrustline.busy && !noTrustline.returned && noTrustline.simulated === 5 && noTrustline.sent === 0 && /simulation failed: HostError: Error\(Contract, #13\)$/.test(noTrustline.message), noTrustline.said);
+
+      kv.reset();
+      const twice = Keypair.random();
+      await list(twice, kind);
+      const paid = await attempt(signedClaim(twice, payout, method), {});
+      const again = await attempt(signedClaim(twice, payout, method), { unseen: 99, earlier: { [paid.hash!]: "SUCCESS" } });
+      check(`${method}: a claim that was paid already is answered with that payment at the first look`, again.returned?.confirmed === true && again.hash === paid.hash && again.simulated === 1 && again.sent === 0, again.said);
+    }
+
+    const legacy = makeConfig({ network: "testnet", sponsorSecret: sponsor.secret(), usdcIssuer: issuer.publicKey(), lumendropContract: CONTRACT, lumendropLegacyContracts: [SUPERSEDED] });
+    const here = Keypair.random();
+    await list(here, "drop");
+    const elsewhere = await attempt({ ...signedClaim(here, payout, "claim", SUPERSEDED), contract: SUPERSEDED }, { unseen: 99 }, undefined, legacy);
+    check("a claim that names the superseded escrow does not wait for a link made on the current one", refusedAtOnce(elsewhere), elsewhere.said);
+
+    const unseenFor = CLAIM_UNSEEN_WAIT.stepMs * CLAIM_UNSEEN_WAIT.steps;
+    check("the whole wait is longer than one ledger, and a copy of the claim outlasts it by five seconds", unseenFor >= 6_000 && CLAIM_WAIT.stepMs * CLAIM_WAIT.steps >= unseenFor + 5_000, `${unseenFor} ms, a copy ${CLAIM_WAIT.stepMs * CLAIM_WAIT.steps} ms`);
+    const real = depsFor({ unseen: 1, sim: { error: "HostError: Error(Contract, #3)" } });
+    const began = Date.now();
+    await outcomeOf(() => relayClaimHandler(TESTNET, realSigner, signedClaim(here, payout), undefined, { rpc: real.deps.rpc }));
+    const took = Date.now() - began;
+    check("between two looks it really pauses", real.calls.simulate === 2 && took >= CLAIM_UNSEEN_WAIT.stepMs - 50 && took < CLAIM_UNSEEN_WAIT.stepMs + 1_500, `${real.calls.simulate} looks in ${took} ms`);
+
+    globalThis.fetch = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    const blind = await attempt(signedClaim(here, payout), { unseen: 99 });
+    check("a store that does not answer waits for nothing: refused as before", refusedAtOnce(blind), blind.said);
+    clearKv();
   }
 
   console.log("\n============================================================");

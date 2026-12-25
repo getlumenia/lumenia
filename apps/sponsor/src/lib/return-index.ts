@@ -30,6 +30,8 @@
  *   v2ret:<net>:<contract>:sent:<member>  the hash of a return that was sent and not seen to land,
  *                                   so the next look can tell that it did (`SENT_TTL_SECONDS`)
  *   v2ret:<net>:<contract>:done:<member>  what became of a settled link (`RECEIPT_TTL_SECONDS`)
+ *   v2ret:<net>:<contract>:new:<member>   there while the link's deposit went out less than
+ *                                   `NEW_LINK_SECONDS` ago (a claim may be early, lib/soroban-relay.ts)
  * A row leaves the three sets, and its `sent` key goes, the moment the ledger shows nothing left to
  * return.
  *
@@ -97,6 +99,11 @@ export const receiptKey = (scope: IndexScope, link: IndexedLink): string => `${b
 /** The return of a link that was sent and not seen to land: its transaction hash, kept until the link is settled. */
 export const sentKey = (scope: IndexScope, link: IndexedLink): string => `${base(scope)}:sent:${memberOf(link)}`;
 
+/** The link was made moments ago: gone by itself after `NEW_LINK_SECONDS`. */
+export const newKey = (scope: IndexScope, link: IndexedLink): string => `${base(scope)}:new:${memberOf(link)}`;
+
+/** Five minutes: a deposit has two to land (its sender's time bound), and its claim can follow at once. */
+export const NEW_LINK_SECONDS = 300;
 /** Ninety days: long past any link's seven-day life, so the sender's app can still show the return. */
 export const RECEIPT_TTL_SECONDS = 90 * 86_400;
 /** Seven days: the RPC keeps about a week of transactions, and the next look comes five minutes after the send. */
@@ -179,11 +186,20 @@ function numberOf(reply: unknown): number | null {
 /**
  * Write a link the deposit relay just carried. `NX`: the first row is the truth (a link id cannot be
  * deposited twice, the escrow refuses it), so a replayed request can never move a row that already
- * waited or was parked. True when the row is new.
+ * waited or was parked. True when the row is new. `justMade` is for the relay's own listing, as
+ * against a link found later (cli/return-backfill.ts): `isNewLink` answers yes for a while.
  */
-export async function recordLink(scope: IndexScope, link: IndexedLink, expirySeconds: number): Promise<boolean> {
-  const [added] = await pipeline([["ZADD", dueKey(scope), "NX", seconds(expirySeconds, "expiry"), memberOf(link)]]);
+export async function recordLink(scope: IndexScope, link: IndexedLink, expirySeconds: number, justMade = false): Promise<boolean> {
+  const cmds: Array<Array<string | number>> = [["ZADD", dueKey(scope), "NX", seconds(expirySeconds, "expiry"), memberOf(link)]];
+  if (justMade) cmds.push(["SET", newKey(scope, link), 1, "EX", NEW_LINK_SECONDS]);
+  const [added] = await pipeline(cmds);
   return numberOf(added) === 1;
+}
+
+/** Whether this service sent the link's deposit in the last `NEW_LINK_SECONDS`. */
+export async function isNewLink(scope: IndexScope, link: IndexedLink): Promise<boolean> {
+  const [made] = await pipeline([["GET", newKey(scope, link)]]);
+  return numberOf(made) === 1;
 }
 
 export interface DueLink extends IndexedLink {
