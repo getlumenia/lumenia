@@ -184,7 +184,7 @@ pull request #105) the finish step took the old key out of the testnet Worker at
 `7bf1381c`, tag `4ed98ec`, from 20:47:53). On mainnet the owner's SetOptions `f0bcb69d...` added the KMS key
 to the sponsor account at 20:56:22 (ledger 66,136,316), `/health` read `kms` from 21:02:52, the canary's
 transfer of 21:24 was the first whose fees the KMS key signed for, and the finish step took the old key out
-of the mainnet Worker at 21:25:24. That Worker runs version `fdd817c9` (tag `a93f6f7`) since 21:25:55; its check passed at 21:33, with the `kms` signer, a full watchdog run and a return run after the deploy, not halted
+of the mainnet Worker at 21:25:24. That Worker ran version `fdd817c9` (tag `a93f6f7`) from 21:25:55 on; its check passed at 21:33, with the `kms` signer, a full watchdog run and a return run after the deploy, not halted
 ([kms-cutover-mainnet.md](../evidence/sow3/kms-cutover-mainnet.md),
 [deploy-check.md](../evidence/sow3/deploy-check.md)). The deploy of 21:03:44 that evening (tag `4ed98ec`)
 also closed the mainnet route to Base that had been open for the $1.00 proof. One thing went wrong and is in
