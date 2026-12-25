@@ -323,7 +323,7 @@ each rotation's `SetOptions`, and the drain in step 3.
   with `--env mainnet` for mainnet, and always with the id. Without one the command takes the version
   before the latest, which may not be the one that is meant: every `wrangler secret put` makes a version
   too. From the mainnet Worker that is pinned to 0.4.0 the way back is
-  `npx wrangler rollback fdd817c9-1725-4f2f-b100-d14ec5035119 --env mainnet` (2026-12-22): it expects 0.3.0
+  `npx wrangler rollback 7c3e35f8-5798-4fdb-b5a6-7dfea1a60514 --env mainnet` (2026-12-25): it expects 0.3.0
   and has 0.4.0 announced, so its watchdog pages a re-pin and does not halt. Never go back to `dd9408b4`,
   the 2026-10-10 build: it pins the code of 0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its
   watchdog would halt the sponsor at its next run (`RUNBOOK_GOVERNANCE.md`, section 3).

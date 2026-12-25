@@ -131,8 +131,9 @@ with the two released files on that day's mainnet state (`contracts/lumen-drop/r
 
 **The mainnet Worker must never go back to version `dd9408b4`,** the 2026-10-10 build. It pins the code of
 0.2.0 alone and does not know `LUMENDROP_WASM_NEXT`, so its watchdog would halt the sponsor at its next run.
-The version to go back to, before and after the install of 0.4.0, is `fdd817c9` (the command is in
-`RUNBOOK_SPONSOR_KEY.md`, section 5).
+The version to go back to from the Worker that is pinned to 0.4.0 is `7c3e35f8` (the command is in
+`RUNBOOK_SPONSOR_KEY.md`, section 5), and from `7c3e35f8` itself it is `fdd817c9`. Both expect 0.3.0 and
+have 0.4.0 announced.
 
 ## 4. Cancel a proposal
 
