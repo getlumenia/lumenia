@@ -438,3 +438,22 @@ that nobody had made was still refused, after 1.4 seconds (contract error #2).
 
 Right after that the live claim regression passed on this version, all five browser runs (21:35:15 to 21:39:08 UTC,
 [run 51671084014](https://github.com/getlumenia/lumenia/actions/runs/51671084014)).
+
+## mainnet, version 7c3e35f8-5798-4fdb-b5a6-7dfea1a60514, checked 2026-12-25 16:03 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | pass | version=7c3e35f8-5798-4fdb-b5a6-7dfea1a60514 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit 2405f61a expects a51afdd3b311..., the escrow runs a51afdd3b311... |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-22T21:00:28.877Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-25T16:00:16.868Z, deploy 2026-12-25T15:36:12Z |
+| one return run after the deploy | pass | last return run 2026-12-25T16:03:16.454Z |
