@@ -76,8 +76,8 @@ What the older entries below call the owner's and still owed. Each line has its 
   it had not been able to read the ledger, and when the checkout still held the old pin.
 - **`deploy-check` looks at the pin of the deployed commit** and asks again when one answer is lost.
 - **`/safety` reads the most one link may hold, and the most one sender may put into links in a day,** from
-  the service's `/health`, which reports both now. The first stood on the page as text. The mainnet service
-  reports them from its next deploy on.
+  the service's `/health`, which reports both now, testnet's since 2026-12-23 and mainnet's since 2026-12-25.
+  Before that the page said mainnet's two as text.
 - **`/safety` no longer denies a number it shows.** The exact values under "Today's caps and usage" ended with
   a fixed line that `/health` does not report the per-link cap, also where the page had just read it from there.
   Under the day's total it now says that our own one-cent test links count too.
@@ -103,6 +103,12 @@ What the older entries below call the owner's and still owed. Each line has its 
   for both sponsors. It had called such returns failed (PK-86). Two testnet links that waited the full
   seven days and came home on 2026-12-21 are recorded with it
   ([evidence/sow3/returns-testnet.md](evidence/sow3/returns-testnet.md)).
+- **A link opened seconds after it was made is no longer refused.** One of the public network's servers can be
+  a ledger behind, and to it such a link does not exist yet. The claim screen and the service now look again
+  for up to six seconds, and if the link still does not show, the answer is that the network is busy and that
+  one can try again. The mainnet canary's first failed run, on 2026-12-24, showed it. The website and the
+  mainnet service have the fix since 2026-12-25, the testnet service since the evening before
+  (`security/REMEDIATION_LOG.md`, PK-89).
 
 ### An account built to look like one you know (2026-12-20)
 
