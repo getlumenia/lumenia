@@ -60,7 +60,7 @@ export const GUIDES: Guide[] = [
     summary: "Banks hold your money. We never do.",
     body: [
       "Lumenia is not a bank and doesn't want to be one. We don't take deposits, we don't pay interest, and your money is never sitting in an account with our name on it.",
-      "Because we never hold your money, there's nothing for us to freeze, lose, or lend. It stays on a public ledger, under your recipient's key once they claim it and under yours until then.",
+      "Because we never hold your money, there's nothing for us to freeze, lose, or lend. It stays on a public ledger: locked there while the link is open, and under your recipient's key once they claim it.",
       "We're a way to move money from you to someone you love, and then we get out of the way.",
     ],
   },

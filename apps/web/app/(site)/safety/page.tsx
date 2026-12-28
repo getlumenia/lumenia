@@ -1385,7 +1385,7 @@ function StatedPlainly({ nets, reads }: { nets: SafetyNet[]; reads: Array<Networ
           </li>
           <li>
             <strong>A link works like cash.</strong> Anyone who has the whole link can claim the money, so share it only with the
-            person it is for. If nobody claims it, it can go back to the sender once it expires.
+            person it is for. If nobody claims it, it goes back to the sender by itself once it expires.
           </li>
           <li>
             <strong>A request link names the account to pay, and anyone can write one.</strong> The app refuses an account that
