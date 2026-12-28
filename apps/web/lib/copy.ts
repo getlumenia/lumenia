@@ -10,7 +10,7 @@
  * links home (LumenDrop 0.4.0; lib/lumendrop.ts `escrowSendsLinksHome`, a read-only simulation,
  * never a setting): there a link nobody claims goes back to its sender at its expiry with nobody
  * signing anything, and `link.comesBack` / `link.groupComesBack` say so. Both networks take new links
- * on such an escrow (testnet since 2026-12-18, mainnet since @@MAINNET-0.4.0-DATE@@). Until it has answered, after a
+ * on such an escrow (testnet since 2026-12-18, mainnet since 2026-12-27). Until it has answered, after a
  * read that failed and on an older escrow the screens say `link.takeBack` / `link.groupTakeBack`: after
  * 7 days the sender MAY take the money back if it has not come by itself, which is true on every escrow.
  */

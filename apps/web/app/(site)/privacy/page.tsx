@@ -82,7 +82,7 @@ export default function Privacy() {
             and keep.
           </p>
           <p>
-            Last updated: <time dateTime="@@MERGE-DAY@@">@@MERGE-DAY-LONG@@</time>.
+            Last updated: <time dateTime="2026-12-28">28 December 2026</time>.
           </p>
 
           <h2 id="link">What a link carries</h2>

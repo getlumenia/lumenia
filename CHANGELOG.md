@@ -21,7 +21,7 @@ metric by metric, is in [EVIDENCE.md](EVIDENCE.md). SOW 3 (sprint 2026-12-01 to 
 grouped the same way; what is proven and what is still owed, row by row, is in
 [evidence/sow3/README.md](evidence/sow3/README.md).
 
-### SOW 3: the mainnet steps (2026-12-19 to @@MAINNET-0.4.0-DATE@@)
+### SOW 3: the mainnet steps (2026-12-19 to 2026-12-27)
 
 What the older entries below call the owner's and still owed. Each line has its record in
 [evidence/sow3/README.md](evidence/sow3/README.md).
@@ -47,15 +47,15 @@ What the older entries below call the owner's and still owed. Each line has its 
   ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)). That evening the
   owner's one command ran from start to end on testnet, with real transactions
   ([evidence/sow3/install-night-rehearsal.md](evidence/sow3/install-night-rehearsal.md)).
-- **@@MAINNET-0.4.0-DATE@@, the mainnet escrow runs LumenDrop 0.4.0** (@@MAINNET-0.4.0-TIME@@ UTC, two of the owner's
+- **2026-12-27, the mainnet escrow runs LumenDrop 0.4.0** (18:26:33 UTC, two of the owner's
   three keys, the released and attested file, seven days after its proposal). From here a link nobody claims
   goes back to its sender with nobody signing: our service asks every 15 minutes, and anybody else may ask.
-  The contract holds limits of its own there since @@MAINNET-LIMITS-DATE@@ @@MAINNET-LIMITS-TIME@@ UTC, 5 USDC for one
+  The contract holds limits of its own there since 2026-12-27 18:27:23 UTC, 5 USDC for one
   link and 50 USDC in the whole escrow, and refuses a link above them. The website, the README and the
   security policy say so since the merge of pull request #110.
-- **@@RETURNS-DATE@@, the first real links came home by themselves,** three of 0.50 USDC that nobody had claimed
+- **2026-12-27, the first real links came home by themselves,** three of 0.50 USDC that nobody had claimed
   ([evidence/sow3/returns-mainnet.md](evidence/sow3/returns-mainnet.md)).
-- **The mainnet canary's first seven days, 2026-12-20 to 2026-12-26:** @@CANARY-COUNT@@ scheduled runs passed. What
+- **The mainnet canary's first seven days, 2026-12-20 to 2026-12-26:** 13 of 14 scheduled runs passed. What
   became of the one that failed on 2026-12-24 is in
   [evidence/sow3/canary-mainnet.md](evidence/sow3/canary-mainnet.md).
 
