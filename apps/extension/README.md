@@ -12,7 +12,8 @@ This folder is version **0.1.6**, public on addons.mozilla.org since 2026-12-21 
 Chrome Web Store yet. It adds what
 LumenDrop 0.4.0 makes possible: on an escrow that sends unclaimed links home by itself, a link reads
 "Came back" with the transaction that returned it, and the waiting note names the day it comes back.
-On every older escrow (mainnet runs one today; testnet runs 0.4.0 since 2026-12-18) it reads exactly like 0.1.5. The Chrome
+Both networks run such an escrow (testnet since 2026-12-18, mainnet since 2026-12-27); on an older one it
+reads exactly like 0.1.5. The Chrome
 Web Store serves 0.1.5, since 2026-11-20 (read there on 2026-12-23). "Published
 builds" below says what each published version does differently from this source.
 
@@ -115,9 +116,11 @@ the build reads the version from `package.json`, so the zips come out under that
   presses Send, never reads the clipboard, and sends nothing from the page (the one thing it looks
   at is the box it typed into, to tell you whether the link landed). Where it was tried, and where
   not: see "Known limits".
-- **Shows each link's status**: Waiting, Claimed, Reclaimable (unclaimed after 7 days: you can
-  take it back), Reclaimed, Closed (claimed or taken back, when we cannot tell which), Uncertain
-  (sent but not confirmed yet) or Didn't go through.
+- **Shows each link's status**: Waiting, Claimed, Came back (nobody claimed it in 7 days, so it went
+  home by itself), Reclaimable (its 7 days are over and it has not come back yet: you can take it back),
+  Reclaimed, Closed (claimed, came back or taken back, when we cannot tell which), Uncertain
+  (sent but not confirmed yet) or Didn't go through. The published 0.1.5 has no Came back: it shows
+  such a link as Claimed.
 - **Practice money by default** (Stellar testnet), changed with the Practice | Real switch that is
   always at the top of the popup. **Real money** (mainnet) only for accounts the invite-only pilot
   approved, only with a password-locked account that is backed up (one made here needs its backup
@@ -167,8 +170,9 @@ forgetting that account, once it is back, is what removes them, and the last acc
 leaves nothing behind. If the account was made here and never backed
 up, it first says that forgetting it deletes the account and any money in it for good, and offers
 the backup instead. If links you made here are still open (being made, waiting, reclaimable or
-unconfirmed), it says how many and how much, because this browser holds the only list of them and
-the only way to take them back: take them back first, or choose to forget anyway. Your money stays where it is, and your backup on getlumenia.com can
+unconfirmed), it says how many and how much, because this browser holds the only list of them.
+What nobody claims in 7 days goes back to that account by itself, so keep its backup; or take the links
+back first, or choose to forget anyway. Your money stays where it is, and your backup on getlumenia.com can
 restore the account again.
 
 ## What it sends, and to whom
@@ -284,12 +288,13 @@ the same address.
   getlumenia.com (each has its own key, backup email and real-money standing). Every screen names
   the account in use; to use the website's account here, bring it here with its email and password
   ("Use another account" in Settings).
-- The escrow marks a claim and a take-back the same way, so the list says only what it knows:
-  "Reclaimed" needs this extension's own confirmed take-back; "Claimed" means the money left the
-  escrow and no take-back of ours can be involved; "Closed" means one of the two happened and we
-  cannot tell which (a take-back was sent and its answer was lost). Your balance shows which.
-- A take-back is never automatic. After the expiry the list offers it; until you press it, whoever
-  holds the link can still claim it. The ledger archives an untouched entry after its time to live
+- The escrow marks a claim, a take-back and a return the same way, so the list says only what it knows:
+  "Came back" needs the transaction that sent it home; "Reclaimed" needs this extension's own confirmed
+  take-back; "Claimed" means the money left the escrow and neither can be involved; "Closed" means one of
+  them happened and we cannot tell which. Your balance shows which.
+- What nobody claims comes back by itself: from the expiry on nobody can claim the link, and Lumenia's
+  service asks the escrow to send the money home, as a rule within half an hour. The list also offers to
+  take it back, for the case that it has not come yet. The ledger archives an untouched entry after its time to live
   (about 7 days on practice money, about 120 days on real money), and since protocol 23 a later
   take-back restores the entry automatically in the same transaction (measured on testnet).
 - From 0.1.3, the amount is not in the link at all: the claim page reads it from the escrow. A link
@@ -309,7 +314,8 @@ the same address.
   WhatsApp Web, Telegram Web or Gmail themselves.
 - The escrow contract can be upgraded by its owner (on real money, a 2-of-3 multisig whose three
   keys one person holds today) and has not been reviewed by an outside security firm. Its current
-  code gives the owner no way to move escrowed money; an upgrade would replace that code.
+  code gives the owner no way to move escrowed money; an upgrade would replace that code, seven days after
+  it was proposed in public.
 - The real-money rules that the account must be password-locked and, when it was made here, backed
   up are checked here, exactly as the website checks them; the sponsor checks neither. The pilot
   allowlist and the caps ($5 a link and up to $25 a day from you, $50 a day across the whole pilot)
