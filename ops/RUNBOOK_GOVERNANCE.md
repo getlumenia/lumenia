@@ -110,8 +110,8 @@ downloaded and checked.
    relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 were older; listed
    this way, they went home on 2026-12-27 (`evidence/sow3/returns-mainnet.md`).
    `next` puts them on the list once the limits are set. By hand: `pnpm -C apps/sponsor return-backfill
-   --network mainnet` is a dry run and should find those three; the same with `--store .dev.vars --apply`
-   lists them. All three have to read `listed` or `already-listed`: a run that could not read one from the
+   --network mainnet` is a dry run. It found those three until they went home; today it counts them as settled and lists none of
+   them. The same with `--store .dev.vars --apply` lists what it finds. All three have to read `listed` or `already-listed`: a run that could not read one from the
    escrow says NOT COMPLETE and exits 1, and is run again half a minute later. The next sweeps (minutes 3, 18, 33 and 48 of every
    hour, two links a run) send them home. Then, for each one, `pnpm -C apps/sponsor return-proof --network
    mainnet --link <id> --deposit <its deposit> --write` writes `evidence/sow3/returns-mainnet.md`. Until

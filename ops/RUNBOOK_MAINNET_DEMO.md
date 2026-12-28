@@ -161,10 +161,11 @@ Worth sending alongside the links:
 
 ## 9. Afterwards
 
-- Claim any unclaimed links to your own wallet, or wait 7 days and reclaim them — the money is
-  never stuck either way.
+- Claim any unclaimed links to your own wallet, or wait 7 days: since 2026-12-27 an unclaimed link goes
+  back to its sender by itself.
 - Merge the demo recipient accounts back to recover the locked reserves.
-- Leave the mainnet Worker deployed or `wrangler delete --env mainnet`; it costs nothing idle.
+- Leave the mainnet Worker deployed, and never delete it: it relays every real-money claim, sends
+  expired links home and runs the watchdog.
 - The watchdog is already running on 15-minute cron against the mainnet contract and sponsor.
 
 ## 10. (Alternative goal) End-to-end cash-out — inside Lumenia, on the live site
