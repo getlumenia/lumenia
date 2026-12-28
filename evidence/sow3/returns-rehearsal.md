@@ -26,7 +26,8 @@ Three things differ from what a person will meet:
 - the escrows are private ones with a single-key owner, not the shared testnet escrow or mainnet's;
 - the sponsor's sweep was started by hand, with the scheduled minute it answers to.
 
-Nothing here says that mainnet returns links today. It does not until 0.4.0 is installed there.
+Nothing here says that mainnet returns links. It does since 0.4.0 was installed there on 2026-12-27
+([returns-mainnet.md](returns-mainnet.md)).
 
 ## 1. Three scenarios in a browser
 
@@ -150,14 +151,16 @@ suite, the browser spec, or both.
 | A settled link was explained as "claimed, or you took it back" | "or it came back to you" |
 | The escrow's limits had no words: Send said "try again", and Group could print the raw error | The words in section 4, in the app, the extension and the agent tools |
 | The extension's card for a new link did not say when the money comes back | It does, and its list of links says the same |
-| The public pages say that an unclaimed link does not come back by itself | Still true on mainnet, so still there. The change is prepared on the branch `web/returns-live-text` and goes live after the mainnet install (`ops/RUNBOOK_GOVERNANCE.md` section 3, step 11) |
+| The public pages say that an unclaimed link does not come back by itself | Changed on 2026-12-28, after the mainnet install (pull request #110) |
 
-## 6. Still to do
+## 6. After this rehearsal
 
 - **The shared testnet escrow.** Done on 2026-12-18: the install with two of three keys (22:42:45
   UTC), `governance-proof after`, and the sweep's first returns (`returns-testnet.md`). Done on
   2026-12-19: this spec on getlumenia.com against the deployed Worker on its own schedule, with a
   recording ([returns-testnet.mp4](returns-testnet.mp4)). Two links that waited the full seven days came
-  home on 2026-12-21; a third, made on getlumenia.com (`8eb9d28f...`), expires 2026-12-25 22:52:23 UTC.
-- **Mainnet (owner).** The install of 0.4.0 at least seven days after its proposal, one link nobody
-  opens, and `pnpm -C apps/sponsor return-proof --network mainnet --link ... --write` for it.
+  home on 2026-12-21; a third, made on getlumenia.com (`8eb9d28f...`), expired 2026-12-25
+  22:52:23 UTC and came home 11 min 11 s after it.
+- **Mainnet.** Done: the install of 0.4.0 on 2026-12-27, seven days after its proposal
+  ([mainnet-owner.md](mainnet-owner.md)), and three links that nobody opened, home on 2026-12-27
+  ([returns-mainnet.md](returns-mainnet.md)).

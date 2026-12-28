@@ -20,7 +20,7 @@ Hourly: 2026-12-12 env: 00h 20 @ 0 ms, 20h 11 @ 0 ms; 2026-12-13 env: 20h 5 @ 0 
 
 Hourly: 2026-12-20 kms: 00h 27 @ 308.8 ms, 02h 75 @ 227.7 ms, 05h 2 @ 170 ms, 10h 22 @ 636.7 ms, 11h 3 @ 248 ms, 15h 2 @ 169.5 ms, 17h 4 @ 32.3 ms, 18h 8 @ 59.4 ms, 19h 23 @ 384.2 ms, 22h 23 @ 621.6 ms; 2026-12-21 kms: 00h 1 @ 82 ms, 01h 8 @ 180.4 ms, 02h 1 @ 62 ms, 03h 4 @ 171.5 ms, 04h 2 @ 169 ms, 05h 3 @ 259.7 ms, 10h 1 @ 481 ms, 13h 23 @ 628.7 ms, 16h 14 @ 55.4 ms, 17h 59 @ 414.1 ms, 18h 46 @ 496.6 ms
 
-The 48 hours since the testnet Worker began to sign with AWS KMS (2026-12-20 00:49:22 UTC): 351 signatures,
+The 48 hours since the testnet Worker began to sign with AWS KMS (2026-12-20 00:49:22 UTC): 351 requests to sign, 331 of which gave a signature,
 mean 342 ms and 410 ms a day, the median under 500 ms and the 95th percentile under 1 s, against 0 ms for the
 environment key (above). The 20 failures of 2026-12-20 fall on the day of the deliberate outage drill, the
 one KMS outage known that day (the key was disabled from 02:13:36 to 02:15:02 UTC, and the one route that was
