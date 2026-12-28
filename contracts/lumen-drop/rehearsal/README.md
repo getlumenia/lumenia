@@ -31,10 +31,11 @@ and prints a NOTE when they differ, so a missed record shows up.
 
 **What it does not prove.** The host is the soroban-sdk's (protocol 26 today), not the network's
 (the snapshot records the network's protocol). Time moves past the seven days, the ledger sequence
-does not, so no entry's TTL runs out inside the test. On the ledger the records of mainnet's three open links
-have run out: they were archived on 2026-11-29, and a call that needs such a record restores it in the same
+does not, so no entry's TTL runs out inside the test. On the ledger the records of mainnet's three links
+of July had run out: they were archived on 2026-11-29. A call that needs such a record restores it in the same
 transaction, as the sweep did for two links on testnet (`evidence/sow3/returns-testnet.md`, `7a85102f...` and
-`176d63ee...`; mainnet's three, simulated on 2026-12-22: 0.06 XLM each, restore included). A group link's per-payout flags are not
+`176d63ee...`) and for those three on 2026-12-27 (`evidence/sow3/returns-mainnet.md`, 0.052 XLM each, restore
+included). A group link's per-payout flags are not
 collected and no claim is replayed (a claim needs the link's secret key).
 
 The outputs (`*.snap`, `*.wasm`) are gitignored: they hold public ledger data, but bundled, and they
@@ -50,9 +51,9 @@ are regenerated on every run.
 | 2026-12-22 | mainnet, **the proposal that waits there** | 66,137,283 | `a51afdd3...` (0.3.0) | 17 | 3 links, 1.50 USDC | 3, 1.50 USDC | 0 | pass |
 | 2026-12-22 | testnet, which runs this version (nothing to install) | 6,391,009 | `29828751...` (0.4.0) | 399 | 5 links, 2.00 USDC | 4, 1.00 USDC | 1 (the same link as in the second row) | pass |
 
-**The run of 2026-12-22** is the rehearsal of the install that is due on mainnet from 2026-12-26
-23:52:30 UTC, on a snapshot taken at 22:16:58 UTC. The escrow has run the released 0.3.0 since
-2026-12-19, and the proposal it stores is the released 0.4.0 (`f09e9f14...`, the file in
+**The run of 2026-12-22** is the rehearsal of the install that ran on mainnet on 2026-12-27 at
+18:26:33 UTC (`evidence/sow3/mainnet-owner.md`), on a snapshot taken at 22:16:58 UTC. The escrow had run the released 0.3.0 since
+2026-12-19, and the proposal it stored was the released 0.4.0 (`f09e9f14...`, the file in
 `evidence/sow3/mainnet-owner/`; its code is on the ledger, paid until ledger 68,160,109). It was
 refused one second before its notice ends (#15) and installed at that second; all 17 records, the
 owner, the pause flag and the 1.50 USDC were unchanged, and nothing was pending afterwards. Then the

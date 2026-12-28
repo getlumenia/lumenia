@@ -5,8 +5,8 @@
  * Every number here is measured and dated, and its source sits in the slide's footnote. Market
  * figures were read from the primary source on 2 November 2026. The honesty rules hold here as on
  * every surface: a transfer count never appears without its dollar value, the claim time is a
- * target, nothing is called audited, and the recipient "pays no gas" (the sponsor covers it). Money
- * never "comes back" by itself: the sender takes it back. The open testnet funnel on /events/summary
+ * target, nothing is called audited, and the recipient "pays no gas" (the sponsor covers it). Unclaimed
+ * money goes back by itself since mainnet runs LumenDrop 0.4.0. The open testnet funnel on /events/summary
  * is deliberately NOT quoted: the nightly live-claim regression runs against production and its
  * claims are counted there, so it is not user traction.
  *
@@ -70,7 +70,7 @@ export const SLIDES: PitchSlide[] = [
     tone: "light",
     notes: [
       "One sentence: Lumenia lets you send US dollars (USDC) as a link, and the person who opens it installs nothing.",
-      `It is deployed on Stellar mainnet as a small capped pilot, idle since ${PILOT.lastTransfer}, and open to everyone on the test network today.`,
+      `It is deployed on Stellar mainnet as a small capped pilot, with no pilot user's transfer since ${PILOT.lastTransfer}, and open to everyone on the test network today.`,
       "In the next few minutes: the problem, why now, how it works, where we are, and how we can work together.",
     ],
     body: (
@@ -159,7 +159,7 @@ export const SLIDES: PitchSlide[] = [
       "The money is already moving: stablecoin payments grew 45% to $482B in the first nine months of 2026 while supply barely moved. That is usage, mostly business payments so far; Allium does not break out remittances.",
       "USDC is natively issued on 38 blockchains, and it arrives on Stellar from other chains through Circle CCTP. Rules exist now too: the GENIUS Act in the US, MiCA in the EU.",
       "Our target first corridor is Europe to Türkiye. Official remittances to Türkiye were $761M in 2025, and the route costs about 4% from Germany, so our case there is reach, not price. Its peer-to-peer crypto economy grew fivefold in a year to $3.56B, and its central bank bars paying for goods and services in crypto.",
-      "Our own reading, not yet a legal opinion: Lumenia is non-custodial software, with the asterisk on the engine slide: an upgrade key without a timelock, and Circle's power as the issuer to freeze USDC. A brief for Turkish counsel is written and, as of this deck, not yet sent; real money stays invite-only until we have a written opinion.",
+      "Our own reading, not yet a legal opinion: Lumenia is non-custodial software, with the asterisk on the engine slide: an upgrade key, behind a seven-day public notice, and Circle's power as the issuer to freeze USDC. A brief for Turkish counsel is written and, as of this deck, not yet sent; real money stays invite-only until we have a written opinion.",
     ],
     body: (
       <>
@@ -276,7 +276,8 @@ export const SLIDES: PitchSlide[] = [
         <p className="pk-foot">
           Claim screens are real product screens on the test network; the chat is a test page, not a chat app. A link is
           like cash: whoever opens it first can claim it, so real-money links carry a password by default. After {TAKE_BACK_DAYS}{" "}
-          days the sender can take back an unclaimed link. Claim time is a target, not yet a published measurement.
+          days an unclaimed link closes and the money goes back to its sender by itself. Claim time is a target, not yet a
+          published measurement.
         </p>
       </>
     ),
@@ -287,9 +288,9 @@ export const SLIDES: PitchSlide[] = [
     tone: "dark",
     notes: [
       "The contract is the escrow. It releases a drop only to the account that the link's key signed for, so the relayer that submits the claim and pays the fee can refuse but never redirect.",
-      "The same contract runs group links (one link, a pot of N equal shares) and the sender's take-back after expiry. Nothing returns by itself: the sender has to take it back.",
+      "The same contract runs group links (one link, a pot of N equal shares) and the return after expiry: what nobody claims goes back to its sender by itself, and can go nowhere else.",
       "We compose on what exists: Circle's USDC, Stellar smart contracts, Stellar's account sponsorship, Circle CCTP, OpenZeppelin's contract libraries.",
-      "Be plain about the stage: the contract is upgradeable by a 2-of-3 multisig whose three keys the founder holds today, with no timelock yet, and it has no third-party audit. We are preparing the package for one. The upgrade key is the one owner power the contract's own rules cannot limit.",
+      "Be plain about the stage: the contract is upgradeable by a 2-of-3 multisig whose three keys the founder holds today, every change waits seven days in public before it can be installed, and it has no third-party audit. The package for one is ready. The upgrade key is still the one owner power that could change the rules, which is what the notice is for.",
       "The other asterisk is the dollar itself: Circle, as the regulated issuer, can freeze USDC for compliance. It cannot seize it, because clawback is off on USDC.",
     ],
     body: (
@@ -323,7 +324,7 @@ export const SLIDES: PitchSlide[] = [
           <div className="pk-relayer">
             <p className="pk-small">
               <b>Lumenia&apos;s relayer</b> pays the fee and submits the claim. It can refuse one. It cannot send the money
-              anywhere else. After the deadline the sender can take back an unclaimed link; it does not return by itself.
+              anywhere else. After the deadline an unclaimed link goes back to its sender by itself.
               Spending caps, a kill switch and a 15-minute watchdog sit on top.
             </p>
           </div>
@@ -339,8 +340,9 @@ export const SLIDES: PitchSlide[] = [
         <p className="pk-foot">
           Escrow contract{" "}
           <Src href={`https://stellar.expert/explorer/public/contract/${MAINNET_ESCROW_CONTRACT}`}>{shortId(MAINNET_ESCROW_CONTRACT)}</Src>{" "}
-          on Stellar mainnet. Upgrades need 2 of 3 owner keys, all held by the founder today, with no timelock yet: an
-          upgrade takes effect at once and new code could move escrowed funds. Not audited. Circle, as the regulated
+          on Stellar mainnet. Upgrades need 2 of 3 owner keys, all held by the founder today, and each one waits
+          seven days in public before it can be installed. New code could still move escrowed funds, which is what the
+          notice is for. Not audited. Circle, as the regulated
           issuer, can freeze USDC for compliance; it cannot seize it, because clawback is off on USDC.
         </p>
       </>
@@ -352,9 +354,9 @@ export const SLIDES: PitchSlide[] = [
     tone: "light",
     notes: [
       `Say the size out loud: ${PILOT.transfers} transfers, ${PILOT.totalUsd} in total, in a hand-approved pilot capped at ${PILOT.capPerLinkUsd} per link. It proves the plumbing with real money. It is not demand: most transfers by count, though only ${PILOT.scriptedRunValueUsd} by value, were direct payments from one scripted test run, and only ${PILOT.escrowOperations} of the ${PILOT.usdcOperations} USDC operations touched the escrow.`,
-      `No sponsor-paid mainnet transfer since ${PILOT.lastTransfer}. The ledger does show inbound activity after that: a top-up, dust, and a few unsolicited sub-cent claimable balances sent to the sponsor from outside accounts in early September (four of them on 7 and 8 September). None of it is a pilot transfer. The next cohort is exactly what we are asking partners for.`,
-      "The product is open to anyone on the test network: send, claim, group links, request money, take-back.",
-      "The escrow's test evidence so far: 29 contract tests, 97% of its lines run, 51 of 52 injected bugs caught. The owner is a 2-of-3 multisig, all keys founder-held. The extension is available in both browser stores.",
+      `No pilot user's mainnet transfer since ${PILOT.lastTransfer}. The ledger does show activity after that: a top-up, dust, a few unsolicited sub-cent claimable balances sent to the sponsor from outside accounts in early September (four of them on 7 and 8 September), and our own since December: one cent between two of our accounts twice a day, as a check, the $1.00 we sent to Base on 21 December, and three old links of our own that went back to their sender ($1.50). None of it is a pilot user's transfer. The next cohort is exactly what we are asking partners for.`,
+      "The product is open to anyone on the test network: send, claim, group links, request money, and what comes back unclaimed.",
+      "The escrow's test evidence so far: 65 contract tests, 95% of its lines run, all 112 injected bugs that compile caught. The owner is a 2-of-3 multisig, all keys founder-held. The extension is available in both browser stores.",
       "The open question we want partners for: does a person who receives a link go on to send one? We count that, not addresses.",
     ],
     body: (
@@ -383,10 +385,10 @@ export const SLIDES: PitchSlide[] = [
             </dd>
           </div>
           <div className="pk-stat pk-in" style={d(4)}>
-            <dt className="pk-small">Escrow contract code run by its 29 tests</dt>
+            <dt className="pk-small">Escrow contract code run by its 65 tests</dt>
             <dd>
-              <span className="pk-num">97%</span>
-              <span className="pk-body pk-ink">51 of 52 injected bugs caught</span>
+              <span className="pk-num">95%</span>
+              <span className="pk-body pk-ink">all 112 injected bugs caught</span>
             </dd>
           </div>
         </dl>
@@ -395,7 +397,7 @@ export const SLIDES: PitchSlide[] = [
             <b>In two browser stores</b> The extension ({EXTENSION_VERSION}) is on the Chrome Web Store and Firefox Add-ons.
           </p>
           <p className="pk-body">
-            <b>Open on testnet</b> Anyone can run the whole loop: send, claim, group links, request money, take-back.
+            <b>Open on testnet</b> Anyone can run the whole loop: send, claim, group links, request money, and what comes back unclaimed.
           </p>
         </div>
         <p className="pk-next pk-in" style={d(6)}>
@@ -403,9 +405,10 @@ export const SLIDES: PitchSlide[] = [
         </p>
         <p className="pk-foot">
           Mainnet pilot, July to August 2026: hand-approved wallets, {PILOT.capPerLinkUsd} cap per link, largest transfer{" "}
-          {PILOT.maxUsd}. No sponsor-paid transfer since {PILOT.lastTransfer}; what the ledger shows after that is inbound
-          only (a top-up, dust and a few unsolicited sub-cent claimable balances from outside accounts). Count from our own
-          records on {PILOT.transfersCountedOn}; {PILOT.usdcOperations} sponsor-paid USDC operations can be re-counted on
+          {PILOT.maxUsd}. No pilot user&apos;s transfer since {PILOT.lastTransfer}; what the ledger shows after that
+          is inbound (a top-up, dust and a few unsolicited sub-cent claimable balances from outside accounts) and,
+          since 20 Dec 2026, our own check of one cent twice a day, the $1.00 we sent to Base, and three old links of our
+          own that went back to their sender ($1.50). Count from our own records on {PILOT.transfersCountedOn}; {PILOT.usdcOperations} sponsor-paid USDC operations can be re-counted on
           Horizon, and the value comes from a Horizon recount on {PILOT.valueRecountedOn}. Most transfers by count, only{" "}
           {PILOT.scriptedRunValueUsd} by value, were direct payments from one scripted test run; {PILOT.escrowOperations} of
           the {PILOT.usdcOperations} operations touched the escrow contract. A working proof, not demand. CCTP: Base Sepolia
@@ -475,11 +478,11 @@ export const SLIDES: PitchSlide[] = [
               <span className="pk-h3">A community or an event</span>
             </span>
             <span role="cell" className="pk-body">A small group paid with one link</span>
-            <span role="cell" className="pk-body pk-muted">Equal shares from one pot. The organiser can take back what is left after the link closes</span>
+            <span role="cell" className="pk-body pk-muted">Equal shares from one pot. What is left when the link closes goes back to the organiser</span>
           </div>
         </div>
         <p className="pk-foot">
-          Money waits in the escrow contract on the ledger, not in an account of ours, until it is claimed or taken back.
+          Money waits in the escrow contract on the ledger, not in an account of ours, until it is claimed or goes back to its sender.
           During the pilot a group link on mainnet holds at most {PILOT.capPerLinkUsd} across {GROUP_SHARES_MAINNET} shares ({GROUP_SHARES_TESTNET}{" "}
           shares on testnet), and it counts addresses, not people. Integrations are built with each partner.
         </p>

@@ -61,7 +61,7 @@ What it shows:
 
 ## The finish step: the old key leaves the Worker (2026-12-22)
 
-After 48 hours on KMS (351 signatures, [kms-latency.md](kms-latency.md)), `bash ops/kms/cutover.sh testnet --finish`
+After 48 hours on KMS (351 requests to sign, [kms-latency.md](kms-latency.md)), `bash ops/kms/cutover.sh testnet --finish`
 removed the environment key from the testnet Worker (UTC):
 
 | Time | Step | Result |

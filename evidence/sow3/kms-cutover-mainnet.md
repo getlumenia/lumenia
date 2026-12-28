@@ -61,7 +61,7 @@ account `GBLBAKFV...YZZ2`, each carries ONE outer signature, and that signature 
 `GCZTVP3XMIR5JCHUSIPOXDKBNJTLABNEENYLGPIZTQNGLGPN47O4XIDZ` and not with the account's old key. For the
 19:09 claim it is the other way round.
 
-**The first transfer on the Worker that holds no key: 2026-12-23, 06:17:28 UTC.** The canary's scheduled run
+**The first transfer on the Worker without the old key: 2026-12-23, 06:17:28 UTC.** The canary's scheduled run
 passed on version `fdd817c9`: deposit `06cc8eec39a2c03ae6d434d243093fb34c33ef9f6fef21e33fdf9a92f2b96150` (ledger
 66,143,048) and claim `07f118c0c4df2762c234dcecdcfc4c80e89035a583a884627cbe9f9036610066` (06:17:33, ledger
 66,143,049), 15.4 s from funding to claim. Read back in the same way: each has one outer signature, and it

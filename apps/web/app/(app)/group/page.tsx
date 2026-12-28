@@ -821,8 +821,7 @@ export default function GroupPage() {
 
       {overCap && (
         <p className="text-sm text-ink-soft">
-          A group link holds up to {formatUsd(POT_CAP_USD)} in total. That&apos;s our limit, not the
-          contract&apos;s.
+          A group link holds up to {formatUsd(POT_CAP_USD)} in total.
         </p>
       )}
       {error && <p className="text-sm text-danger">{error}</p>}

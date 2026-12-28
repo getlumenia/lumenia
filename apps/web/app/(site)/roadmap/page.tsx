@@ -50,7 +50,7 @@ const GROUPS: Array<{ title: string; tone: "done" | "building" | "next"; label: 
       "Send money by a link; the recipient claims it walletless, with no app and no account.",
       "The recipient pays nothing to receive; we cover the network cost.",
       "Send money onward with a link of your own.",
-      "Every transfer is publicly verifiable; the sender can take back a link nobody claimed in 7 days.",
+      "Every transfer is publicly verifiable; what nobody claims in 7 days goes back to the sender by itself.",
       "Ask someone to pay you with a link, and split a bill between several people.",
       "Lock your money to you with a password, and unlock it with Face ID.",
     ],

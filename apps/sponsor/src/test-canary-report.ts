@@ -69,7 +69,7 @@ console.log("\n[2] the evening of 2026-12-24");
   ok("on schedule in a row: the four days before it", r.onSchedule?.days === 4 && r.onSchedule.to === "2026-12-23" && day("2026-12-24")?.onSchedule === false);
   ok("three links were funded and claimed that day, one of them by the windows' runs alone", day("2026-12-24")?.links === 3 && day("2026-12-24")?.linksInWindows === 1 && r.enough?.days === 7);
   ok("the failed run is told with its deposit, and with who claimed its link, how and when", md.includes(`The run of 2026-12-24 18:51 UTC failed (claim_refused). It had funded its link (\`${failed.depositHash}\`). That link was claimed 2 h 3 min later (\`${byHand.recovered?.claimHash}\`) by the run of 2026-12-24 20:55 UTC, which started outside the windows.`));
-  ok("the day is named as one that needed that run", md.includes("2026-12-24 has its 2 links only with the help of a run outside the windows.") && (md.match(/has its 2 links/g) ?? []).length === 1);
+  ok("the day is named as one that needed that run", md.includes("2026-12-24 has 3 links funded and claimed; without its run outside the windows it would have 1.") && (md.match(/outside the windows it would have/g) ?? []).length === 1);
   ok("both measures are printed, and since when there are two", md.includes("was skipped): 4 (2026-12-20 to 2026-12-23).") && md.includes("by whichever run: 7 (2026-12-20 to 2026-12-26).") && md.includes("Until the evening of 2026-12-24 this record knew the first measure alone."));
   ok("its day and its own row show it", row(md, "2026-12-24 |").includes("| 1 of 2 | 1 | 1 | 3 | no |") && row(md, "2026-12-24 18:51:31").includes(`| yes | B->A | failed (claim_refused) | \`${failed.depositHash}\` | \`${byHand.recovered?.claimHash}\` (another run) | n/a | n/a |`) && row(md, "2026-12-24 20:55:10").includes("| no | A->B | ok |"));
 
@@ -121,6 +121,7 @@ console.log("\n[4] what the log cannot tell");
   ok("a window without a line is not passed, and named", silent.md.startsWith("## mainnet, 2026-12-20 to 2026-12-26: 13 of 14 ") && silent.md.includes("The window that opened at 2026-12-25 17:40 UTC has no line in the log: its run did not start, or it was stopped before it wrote one."));
   const extra = report([...week.filter((x) => x.at !== "2026-12-25T18:31:00.000Z"), passed("2026-12-25T21:00:00.000Z")]);
   ok("a run at another time gives the day its links and not its schedule", extra.day("2026-12-25")?.links === 2 && extra.day("2026-12-25")?.onSchedule === false && !extra.r.held);
+  ok("two runs at other times are told as two", report([...week.filter((x) => x.at !== "2026-12-25T18:31:00.000Z"), passed("2026-12-25T21:00:00.000Z"), passed("2026-12-25T22:00:00.000Z")]).md.includes("2026-12-25 has 3 links funded and claimed; without its runs outside the windows it would have 1."));
   const odder = report([...week, refused("2026-12-25T21:00:00.000Z")]);
   ok("a failed run at another time takes its day off the schedule, though both windows passed", odder.day("2026-12-25")?.passed === 2 && odder.day("2026-12-25")?.onSchedule === false && odder.md.startsWith("## mainnet, 2026-12-20 to 2026-12-26: 14 of 14 ") && !odder.r.held);
   const empty = report(week.filter((x) => !x.at.startsWith("2026-12-23")));

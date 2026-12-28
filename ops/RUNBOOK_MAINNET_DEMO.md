@@ -13,8 +13,8 @@ pause in thirty seconds without co-signers. That argument is retired. Since 2026
 owner `GBHB3NAY...BUK2` is a 2-of-3 multisig (three weight-1 signers, thresholds 2/2/2; see
 `docs/OWNER_MULTISIG_RUNBOOK.md` and `docs/MAINNET_EVIDENCE.md`), so every owner action on the
 contract, `pause` included, takes two signatures: build it unsigned, sign twice, send. The exact
-commands are under "If something looks wrong" below. Since 2026-12-19 the mainnet escrow runs LumenDrop
-0.3.0, so an upgrade waits seven days after its proposal. Since 2026-12-22 the mainnet sponsor signs with
+commands are under "If something looks wrong" below. Since 2026-12-19 an upgrade of the mainnet
+escrow waits seven days after its proposal, and since 2026-12-27 it runs LumenDrop 0.4.0. Since 2026-12-22 the mainnet sponsor signs with
 an AWS KMS key and the Worker no longer has `SPONSOR_SECRET`: the lines below that set that secret
 describe the first setup and must not be run on today's Worker, where they would put a hot key back
 (`ops/RUNBOOK_SPONSOR_KEY.md`, `evidence/sow3/kms-cutover-mainnet.md`).
@@ -161,10 +161,11 @@ Worth sending alongside the links:
 
 ## 9. Afterwards
 
-- Claim any unclaimed links to your own wallet, or wait 7 days and reclaim them — the money is
-  never stuck either way.
+- Claim any unclaimed links to your own wallet, or wait 7 days: since 2026-12-27 an unclaimed link goes
+  back to its sender by itself.
 - Merge the demo recipient accounts back to recover the locked reserves.
-- Leave the mainnet Worker deployed or `wrangler delete --env mainnet`; it costs nothing idle.
+- Leave the mainnet Worker deployed, and never delete it: it relays every real-money claim, sends
+  expired links home and runs the watchdog.
 - The watchdog is already running on 15-minute cron against the mainnet contract and sponsor.
 
 ## 10. (Alternative goal) End-to-end cash-out — inside Lumenia, on the live site

@@ -290,7 +290,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
       inputSchema: {
         amount: z.string().describe('Dollars to send, e.g. "2.00"'),
         note: z.string().max(SENDER_NAME_MAX).optional().describe("Who the link is from, shown to the recipient (default: the agent's name)"),
-        expiryHours: z.number().int().min(1).max(7 * 24).optional().describe("Hours until the sender may take unclaimed money back (default and maximum 168 = 7 days, the escrow's expiry horizon)"),
+        expiryHours: z.number().int().min(1).max(7 * 24).optional().describe("Hours until the link stops paying out and unclaimed money goes back to this account (default and maximum 168 = 7 days, the escrow's expiry horizon)"),
       },
     },
     async ({ amount, note, expiryHours }) => {
@@ -360,7 +360,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
               text:
                 `Link accepted, not yet confirmed, on ${deps.networkLabel}: ${u.link}\n` +
                 `Amount ${amt.toFixed(2)} USDC from ${address}. The deposit was handed to the network and the escrow has not shown it yet. ` +
-                `Do not create another link for the same payment: send this one, and if nobody claims it call reclaim_link with linkHex ${u.linkHex} after ${expiresAt}. ` +
+                `Do not create another link for the same payment: send this one. If nobody claims it by ${expiresAt} and the money has not come back by itself, call reclaim_link with linkHex ${u.linkHex}. ` +
                 (retrySafeAfter !== null
                   ? `Only after ${new Date(retrySafeAfter).toISOString()} does an empty escrow mean nothing moved.`
                   : "The deposit carried no deadline, so an empty escrow is never proof that nothing moved."),
@@ -376,7 +376,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
             text:
               `Link ready on ${deps.networkLabel}: ${link.link}\n` +
               `Amount ${amt.toFixed(2)} USDC from ${address}. Deposit tx ${link.hash || "(confirmed by the escrow; the answer named no transaction)"}. ` +
-              `Whoever opens the link can claim; if nobody does, call reclaim_link with linkHex ${link.linkHex} after ${expiresAt}.`,
+              `Whoever opens the link can claim it until ${expiresAt}. If nobody does and the money has not come back by itself, call reclaim_link with linkHex ${link.linkHex} after that.`,
           },
         ],
         structuredContent: { link: link.link, linkHex: link.linkHex, amount: amt.toFixed(2), from, sender: address, depositHash: link.hash, confirmed: true, expiresAt, network: deps.networkLabel },
@@ -389,7 +389,7 @@ export function buildAgentServer(deps: AgentDeps): McpServer {
     {
       title: "List links whose reclaim window has opened",
       description:
-        "Links this agent funded that were not claimed before their expiry. Each can be taken back with reclaim_link. " +
+        "Links this agent funded that were not claimed before their expiry and have not come back yet. Each can be taken back with reclaim_link. " +
         "This server remembers only the links it made since it started: name the ids of earlier ones in linkHexes.",
       annotations: READS,
       inputSchema: {

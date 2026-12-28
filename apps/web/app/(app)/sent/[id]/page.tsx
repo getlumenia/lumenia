@@ -287,7 +287,7 @@ export default function SentPage() {
               closes at {closingLabel(pool.expiry)}.{" "}
               {home.kind === "comes-back"
                 ? uiCopy.link.groupComesBack
-                : "Whatever nobody takes is yours to take back then, from this browser. It does not come back by itself."}
+                : "Whatever nobody takes is yours to take back then, from this browser, if it has not come back by itself."}
             </p>
           ) : pool.status === "full" ? (
             <p className="text-sm text-ink">

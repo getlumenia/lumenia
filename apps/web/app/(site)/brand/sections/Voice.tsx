@@ -7,7 +7,7 @@ const WORDS: Array<[string, string]> = [
   ["Tap the link.", "Connect your wallet"],
   ["Held in dollars.", "Stablecoin balance"],
   ["See the public record.", "View transaction hash"],
-  ["You can take it back.", "Reclaim the escrow"],
+  ["It comes back to you by itself.", "Reclaim the escrow"],
   ["Practice money.", "Testnet tokens"],
   ["About 30 seconds is the target.", "Instant"],
 ];

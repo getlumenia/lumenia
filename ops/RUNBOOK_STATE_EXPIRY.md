@@ -2,8 +2,8 @@
 
 Soroban ledger entries expire. When the LumenDrop contract's **instance** entry or its **code**
 (wasm) entry passes its `liveUntilLedgerSeq`, the contract is archived: the escrowed USDC is not
-destroyed, but every `claim`, `claim_share`, `reclaim` and `reclaim_pool` fails until someone pays
-to restore the entries. The contract does not extend these two entries itself: its `extend_ttl`
+destroyed, but every `claim`, `claim_share`, `reclaim`, `reclaim_pool`, `return_drop` and `return_pool` fails
+until someone pays to restore the entries. The contract does not extend these two entries itself: its `extend_ttl`
 calls only touch the per-drop entries, and on mainnet the network minimum (`minPersistentTtl` =
 2,073,600 ledgers) already exceeds the contract's bump, so it is a no-op there. On testnet
 the Worker's keeper does it since 2026-12-11 (section "The keeper extends this on its own"). On mainnet
@@ -20,9 +20,9 @@ exactly as with the instance.
 
 **The links' own records** are written with the network's minimum of 120 days and are not extended while they
 wait. On mainnet the records of the three links of 2026-07-26 were archived on 2026-11-29. That stops nothing: a
-call that needs an archived record restores it in the same transaction. Their take-back, simulated on
-2026-12-22, costs 0.06 XLM with the restore, and on testnet the sweep has sent two such links home
-(`7a85102f...` and `176d63ee...`, `evidence/sow3/returns-testnet.md`).
+call that needs an archived record restores it in the same transaction. The sweep sent all three home on
+2026-12-27, for 0.052 XLM each with the restore (`evidence/sow3/returns-mainnet.md`), and on testnet it has sent
+two such links home (`7a85102f...` and `176d63ee...`, `evidence/sow3/returns-testnet.md`).
 
 ## What was found on 2026-09-06
 
@@ -30,7 +30,7 @@ call that needs an archived record restores it in the same transaction. Their ta
 |---|---|---|---|---|
 | testnet | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | instance + code | 4,645,547 / 4,645,546 (about 6 days) | **extended the same day to 7,539,961 / 7,539,962** |
 | mainnet | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` | instance | 65,729,667 | **extended 2026-09-09 to 67,352,276** (tx `58960839…`, ~174 days at 5s, about 2027-03-02) |
-| mainnet | same | code `38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a` | 65,729,642 | **extended 2026-09-09 to 66,952,291** (tx `e10204e9…`, 2,600,000 ledgers, ~150 days at 5s, about 2027-02-06). The watchdog will page again around mid-January 2027; a short top-up then costs a few XLM |
+| mainnet | same | code `38941538b964af2110a6fd2fae4c1c3de2ff6585ef0da5d1a59de2ce29edec6a` | 65,729,642 | **extended 2026-09-09 to 66,952,291** (tx `e10204e9…`, 2,600,000 ledgers, ~150 days at 5s, about 2027-02-06). This is the code of 0.2.0, which the escrow stopped running on 2026-12-19, so it needs no more rent; the code of 0.4.0 (`f09e9f14...`), which it runs since 2026-12-27, is paid until ledger 68,160,109 |
 | testnet | the three legacy ids in `LUMENDROP_LEGACY_CONTRACTS` | instance + code | 0 | **already archived**; an exit through one auto-restores at the sponsor's cost (about 1.1 to 1.5 XLM each) |
 
 When this was found, both mainnet values were still the deploy-time minimum: nobody had ever

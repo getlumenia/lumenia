@@ -144,7 +144,7 @@ network (see "Sponsor outflow" below).
 
 | | Testnet | Mainnet |
 |---|---|---|
-| Escrow (LumenDrop) | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` (0.4.0) | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` (0.3.0) |
+| Escrow (LumenDrop) | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` (0.4.0) | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` (0.4.0) |
 | Superseded escrow with governance | `CDVZN53VEPNE4IFGOUBHOFDYF4N5XJXI5L7LWSN72HPB6ITJCHY4ST6S` (archived; watched in case it is restored) | none |
 | Sponsor account | `GDQFGINJ4PMEX4GN53OHFFO657P5APN5BYEEDKRTNYC74FXUBCQTXDLL` | `GBLBAKFVTS2GSEOUK3AKOZAO3I6T34YHNJPG4DMF5JODVWJDJIPDYZZ2` |
 | Native XLM asset contract | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` | `CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA` |
@@ -173,10 +173,10 @@ resulting signatures, with positional names `0`, `1`, ... for expressions:
 | `paused`, `unpaused` | `paused(Map<String,Void>)`, `unpaused(Map<String,Void>)` | testnet 2026-12-11, ledgers 6197549/6197550 and 6198294/6198296 |
 | `upgrade_proposed` | `upgrade_proposed(Bytes32,Map<String,U64>)` | testnet ledgers 6197553 and 6197780 |
 | `upgrade_cancelled` | `upgrade_cancelled(Bytes32,Map<String,Void>)` | testnet ledger 6197778 |
-| `upgraded` | `upgraded(Bytes32,Map<String,Void>)` | testnet ledger 6322022 (2026-12-18) |
+| `upgraded` | `upgraded(Bytes32,Map<String,Void>)` | testnet ledger 6322022 (2026-12-18), mainnet ledger 66,220,903 (2026-12-27) |
 | `ownership_transfer` | `ownership_transfer(Map<String,U32,Address>)` | not yet |
 | `ownership_transfer_completed`, `ownership_renounced` | `...(Map<String,Address>)` | not yet |
-| `limits_lowered`, `limits_cancelled`, `limits_applied` | `...(Map<String,I128>)` | the first: testnet ledger 6391386 (2026-12-22, a throwaway escrow on 0.4.0); the others not yet |
+| `limits_lowered`, `limits_cancelled`, `limits_applied` | `...(Map<String,I128>)` | the first: testnet ledger 6391386 (2026-12-22, a throwaway escrow on 0.4.0), mainnet ledger 66,220,913 (2026-12-27); the others not yet |
 | `limits_proposed` | `limits_proposed(Map<String,U64,I128>)` | not yet (LumenDrop 0.4.0) |
 
 "Seen on chain" means the signature was rebuilt from the real event's XDR with the same algorithm
@@ -184,8 +184,7 @@ resulting signatures, with positional names `0`, `1`, ... for expressions:
 `src/services/filter/filters/stellar/helpers.rs`). The others follow from the contract's event
 structs (`contracts/lumen-drop/src/lib.rs`, the OpenZeppelin `ownable`/`pausable` crates) by the
 same rules. All 12 are listed on both networks. Mainnet emitted only the first five until 2026-12-19,
-when it ran 0.2.0; the three upgrade events match there since 0.3.0, and the four limits events do once
-0.4.0 is installed. The deposit and claim events
+when it ran 0.2.0; the three upgrade events match there since 0.3.0, and the four limits events since 0.4.0 (2026-12-27). The deposit and claim events
 (`deposit(Bytes32,Map<String,I128,U64,Address>)`, `claim(Bytes32,Map<String,I128,Address>)`) stay
 quiet.
 
@@ -263,7 +262,8 @@ It starts at LEDGER on every configured network, so give it an `--oz-dir` that l
 Ledgers 6197546 (the `upgrade()` that installed 0.3.0), 6197549 (`paused`), 6197550 (`unpaused`),
 6197553 (`upgrade_proposed`) and 6197778 (`upgrade_cancelled`) are all on testnet on 2026-12-11 and
 left the public RPC's seven-day window around 2026-12-18. They were replayed on 2026-12-15 on the
-watcher's host, with the released binary, and each matched. The newest real case, the 0.4.0 install on
-testnet (ledger 6322022, 2026-12-18), was matched live at 22:47:22 UTC; it stays in the window until
-about 2026-12-25. Evidence: `evidence/sow3/second-watcher.md`,
-section 6.
+watcher's host, with the released binary, and each matched. The 0.4.0 install on testnet (ledger
+6322022, 2026-12-18) was matched live at 22:47:22 UTC. The newest real case, the 0.4.0 install on mainnet
+(ledger 66220903, 2026-12-27), was matched live by the run of 18:27:06 UTC (issue #124); it stays in the
+window until about 2027-01-03. Evidence: `evidence/sow3/second-watcher.md`, section 6, and
+`evidence/sow3/watchdog-pages.md`.
