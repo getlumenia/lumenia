@@ -1,6 +1,8 @@
 # The code the mainnet escrow runs, and its build attestation
 
 SOW 3. Recorded 2026-12-20, 18:04 to 18:14 UTC. Every step was a read: nothing was signed or sent.
+The result below and sections 1 to 5 are about 0.3.0, the code mainnet ran that day. It runs 0.4.0 since
+2026-12-27: section 8 has the same check for it.
 
 This record answers one question about the mainnet escrow
 `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4`. Is the wasm it executes the public
@@ -291,8 +293,8 @@ proposal. The repository's checker read it there at 18:14:07 UTC (`--wasm-hash f
 - attested by `contract-release.yml` at `refs/tags/lumen-drop-v0.4.0`;
 - commit `2e3a8e8a6f06a06220c3c3407795908bfba9707d`, run 49367060377.
 
-0.4.0 can be installed from 2026-12-26 23:52:30 UTC. After that, Lab and StellarExpert have what
-SEP-55 needs.
+0.4.0 was installed on 2026-12-27 at 18:26:33 UTC. Read for the mainnet escrow on 2026-12-27:
+Stellar Lab says "Verified Build" and StellarExpert says nothing for or against.
 
 **What they show for this file was read on testnet on 2026-12-23, 00:29 UTC.** The escrow of the install
 rehearsal, `CCN5IJ4JOQAERO65J7MQ6YDBHGUH7LCHX2FDVSWPTEHKILDU6OWBAAIM`
@@ -316,7 +318,7 @@ that should try again an hour later.
 
 1. **The brief said the wasm carries `source_repo` and the commit in its meta. 0.3.0 does not**
    (section 2). The commit comes from the attestation and the tag.
-2. **Neither explorer shows a verification mark for the code that runs today** (sections 5 and 6).
+2. **Neither explorer showed a verification mark for 0.3.0, the code that ran that day** (sections 5 and 6).
    This record rests on gh's Sigstore verification and on GitHub's attestation page, not on the
    explorers.
 3. **`gh attestation verify` printed nothing with its output sent to a file** (exit 0): it writes its
@@ -325,6 +327,69 @@ that should try again an hour later.
 4. **Lab took two tries, and two of its views are missing.** Try 1 produced no screenshot, the Source
    code tab was not captured, and the meta tab shows only part of the meta (section 5).
 5. **The API's bundle URL is not recorded.** It is a signed link that expires within the hour.
+
+## 8. The same for 0.4.0, once mainnet ran it
+
+Read on 2026-12-27, 18:36:01 to 18:36:09 UTC, from the escrow `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4`. Every step was a read.
+
+- **The code on the ledger is the released 0.4.0:** 34,602 bytes, sha256
+  `f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc`, the 0.4.0 line of `contracts/lumen-drop/release-pins.txt`. It was fetched
+  with `stellar contract fetch` from `https://mainnet.sorobanrpc.com`.
+- **GitHub's attestation for these bytes is [#81184545](https://github.com/getlumenia/lumenia/attestations/81184545),** and
+  `gh attestation verify` passed on them at 18:36:02 UTC with the workflow, the tag, the commit and a GitHub-hosted runner
+  all enforced. The scratch path is shortened to `live.wasm`, and gh's check mark is left out:
+
+```
+gh attestation verify live.wasm --repo getlumenia/lumenia \
+  --signer-workflow getlumenia/lumenia/.github/workflows/contract-release.yml \
+  --source-ref refs/tags/lumen-drop-v0.4.0 \
+  --source-digest 2e3a8e8a6f06a06220c3c3407795908bfba9707d \
+  --deny-self-hosted-runners
+
+Loaded digest sha256:f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc for file://live.wasm
+Loaded 1 attestation from GitHub API
+
+The following policy criteria will be enforced:
+- Predicate type must match:..................... https://slsa.dev/provenance/v1
+- Source Repository Owner URI must match:........ https://github.com/getlumenia
+- Source Repository URI must match:.............. https://github.com/getlumenia/lumenia
+- Source repo digest digest must match:.......... 2e3a8e8a6f06a06220c3c3407795908bfba9707d
+- Source repo ref must match:.................... refs/tags/lumen-drop-v0.4.0
+- Subject Alternative Name must match regex:..... ^https://github.com/getlumenia/lumenia/.github/workflows/contract-release.yml
+- OIDC Issuer must match:........................ https://token.actions.githubusercontent.com
+- Action workflow Runner Environment must match : github-hosted
+
+Verification succeeded!
+
+The following 1 attestation matched the policy criteria
+
+- Attestation #1
+  - Build repo:..... getlumenia/lumenia
+  - Build workflow:. .github/workflows/contract-release.yml@refs/tags/lumen-drop-v0.4.0
+  - Signer repo:.... getlumenia/lumenia
+  - Signer workflow: .github/workflows/contract-release.yml@refs/tags/lumen-drop-v0.4.0
+```
+
+The repository's own checker (section 4), run at 18:36:07 UTC with `--require`, exited 0:
+
+```
+mainnet escrow CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4
+  running wasm  f09e9f14258250732aad9c82be0c07892e5fbff66d325cb461a0f421bbf05dcc (34602 bytes)
+  meta          binver 0.4.0, cliver 30.0.1#f2a7b74175c34585f3b30a1abf42a2d41cbcc390, rsver 1.96.0
+  source_repo   github:getlumenia/lumenia
+  release pin   LumenDrop 0.4.0 (release-pins.txt)
+  attestation   built by .github/workflows/contract-release.yml at refs/tags/lumen-drop-v0.4.0
+                commit 2e3a8e8a6f06a06220c3c3407795908bfba9707d (https://github.com/getlumenia/lumenia/commit/2e3a8e8a6f06a06220c3c3407795908bfba9707d)
+                run https://github.com/getlumenia/lumenia/actions/runs/49367060377/attempts/1
+  signature     not checked here: gh attestation verify <the wasm> --repo getlumenia/lumenia
+```
+
+**What the explorers show for the mainnet escrow, read in a browser the same evening (18:35 to 18:36 UTC):**
+
+- **Stellar Lab:** the badge "Verified Build", with the sentence quoted in section 6, the hash above and a Source code line that
+  links to getlumenia/lumenia ([attestation-mainnet-lab-0.4.0.png](attestation-mainnet-lab-0.4.0.png)). "Unverified Source Code" next to it is
+  no result, as section 6 explains.
+- **StellarExpert:** the hash, three versions, and no mark for or against.
 
 ## Repeat it
 
@@ -336,7 +401,7 @@ shasum -a 256 live.wasm
 stellar contract info meta --wasm live.wasm
 gh attestation verify live.wasm --repo getlumenia/lumenia \
   --signer-workflow getlumenia/lumenia/.github/workflows/contract-release.yml \
-  --source-ref refs/tags/lumen-drop-v0.3.0 \
-  --source-digest 27215e084aaf92df905f25781173f279bd910a0a --deny-self-hosted-runners
+  --source-ref refs/tags/lumen-drop-v0.4.0 \
+  --source-digest 2e3a8e8a6f06a06220c3c3407795908bfba9707d --deny-self-hosted-runners
 pnpm --filter @lumenia/sponsor build-attestation --network mainnet --require
 ```
