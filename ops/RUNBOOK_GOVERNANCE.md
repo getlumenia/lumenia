@@ -6,21 +6,20 @@
 > never blocks a claim or a return. Every owner call needs two of the owner account's three keys.
 > Written for both networks; the mainnet steps are run by the owner, never by an automated job.
 
-## 1. Where it stands (read from the ledger 2026-12-18; mainnet after the owner's steps of 2026-12-19)
+## 1. Where it stands (read from the ledger 2026-12-18; mainnet after the owner's steps of 2026-12-27)
 
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Running code | 0.4.0 `29828751...`, a macOS build (since 2026-12-18 22:42:45 UTC; 0.3.0 `eaa7113b...` from 2026-12-11) | 0.3.0 `a51afdd3...`, the released file, since 2026-12-19 23:49:15 UTC (0.2.0 `38941538...` until then: one-step upgrades, no notice) |
-| Pending | nothing (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18: tx `e1de6ba5...`, ledger 6,322,022) | 0.4.0 `f09e9f14...`, the release pin, proposed 2026-12-19 23:52:30 UTC (`c7640ff6...`), installable from 2026-12-26 23:52:30 UTC |
+| Running code | 0.4.0 `29828751...`, a macOS build (since 2026-12-18 22:42:45 UTC; 0.3.0 `eaa7113b...` from 2026-12-11) | 0.4.0 `f09e9f14...`, the released file, since 2026-12-27 18:26:33 UTC (0.3.0 `a51afdd3...` from 2026-12-19 23:49:15 UTC; 0.2.0 `38941538...` before: one-step upgrades, no notice) |
+| Pending | nothing (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18: tx `e1de6ba5...`, ledger 6,322,022) | nothing (the 0.4.0 proposal of 2026-12-19 was installed on 2026-12-27: tx `5d6a0a95567d40a1168602fecb8494de7869e6b9dfc46446bcf948e4a84bf93d`, ledger 66,220,903) |
+| Limits | none set | 5 USDC for one link, 50 USDC in the whole escrow, since 2026-12-27 18:27:23 UTC (`217b524647d82acae8395f2a92bb37cd3f028d82f8db35cff822a5f633ab9ede`) |
 | Owner | `GDASCEED...`, 2-of-3, thresholds 2/2/2 | `GBHB3NAY...BUK2`, 2-of-3, thresholds 2/2/2 (since 2026-09-18) |
 
-The mainnet column is the owner's record of 2026-12-19 (`evidence/sow3/mainnet-owner.md`, with the
-ledgers' close times in `evidence/sow3/watchdog-pages.md`). The mainnet Worker pins the released 0.3.0
-since its deploy at 23:55:15 UTC that night (version `6d486ae6`; the same pins in version `b3972e2c`
-since 2026-12-20 19:18:27 UTC, `evidence/sow3/deploy-check.md`) and has been told which code may come
-next (`LUMENDROP_WASM_NEXT`, section 3, step 7): the released 0.4.0 (`f09e9f14...`). Before that deploy it
-announced 0.3.0 (`a51afdd3...`), from its deploy at 19:42:07 UTC on 2026-12-15. The testnet Worker pins
+The mainnet column is the owner's record (`evidence/sow3/mainnet-owner.md`). The mainnet Worker pins the
+released 0.4.0 since its deploy at 2026-12-28 18:22:25 UTC (version `a736c483-2789-45c2-8f87-27405e62fc59`, `evidence/sow3/deploy-check.md`)
+and announces no next code; from 2026-12-19 23:55:15 UTC until then it pinned 0.3.0 and announced 0.4.0
+(`LUMENDROP_WASM_NEXT`, section 3, step 7). The testnet Worker pins
 0.4.0 since 2026-12-18 22:44:29 UTC (version `b48e3ee9`) and announces no next code.
 
 The hashes every release must reproduce are in `contracts/lumen-drop/release-pins.txt`. A version
@@ -108,7 +107,8 @@ downloaded and checked.
    Afterwards `deploy-check` asks the same of the deployed commit. Note the install transaction next to the
    version in `release-pins.txt`.
 10. **Once 0.4.0 runs on mainnet: the links older than the sweep's list.** The Worker lists a link when it
-   relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 are older and still open.
+   relays the deposit, on mainnet since 2026-12-15. Three links of 2026-07-26 were older; listed
+   this way, they went home on 2026-12-27 (`evidence/sow3/returns-mainnet.md`).
    `next` puts them on the list once the limits are set. By hand: `pnpm -C apps/sponsor return-backfill
    --network mainnet` is a dry run and should find those three; the same with `--store .dev.vars --apply`
    lists them. All three have to read `listed` or `already-listed`: a run that could not read one from the
@@ -116,12 +116,13 @@ downloaded and checked.
    hour, two links a run) send them home. Then, for each one, `pnpm -C apps/sponsor return-proof --network
    mainnet --link <id> --deposit <its deposit> --write` writes `evidence/sow3/returns-mainnet.md`. Until
    the second of those sweeps the watchdog may mail once that expired links are overdue: it is right.
-11. **The texts.** The branch `web/returns-live-text` holds the public
-   pages, the README and SECURITY.md in the words that are true from then on: a link nobody claims
-   goes back by itself, and every change of the code waits seven days. Fill its tokens: the
-   UTC date and time of the install and of the limits, from `evidence/sow3/mainnet-owner.md`, and the day of
-   the merge. `git grep -nI '@@[A-Z0-9]'` has to print nothing. Then merge it. Inside the app nothing has to change:
-   those screens ask the escrow.
+11. **The texts.** The public pages, the README and SECURITY.md say it in the words that are true from the
+   install on. For 0.4.0 they were prepared on a branch and merged on 2026-12-28 (pull request #110), after
+   the first canary run on the new code: a link nobody claims goes back by itself, and every change of the
+   code waits seven days. For a later version do the same: write them before the install, with a marker
+   for every date that is not known yet (two at signs, a name in capitals, two at signs), and merge when
+   `git grep` finds no marker any more.
+   Inside the app nothing has to change: those screens ask the escrow.
 
 **The first mainnet install (0.2.0 to 0.3.0) is the exception:** 0.2.0 installs in one step,
 with no notice. `ops/mainnet-owner.sh install-030` does it (two keys), after steps 1 to 3 and 7
