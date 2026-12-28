@@ -32,7 +32,7 @@ This model covers two things:
   mainnet route to Base was closed again; the entries that named an environment key on mainnet, the old
   key among a Worker's secrets or that open route were brought up to date that evening. On 2026-12-27
   mainnet installed 0.4.0, and the entries that named its 0.3.0, its missing limits or its missing returns
-  were brought up to date then.
+  were brought up to date with its Worker's deploy of 2026-12-28, which pins 0.4.0.
 
 It is our own work, written with AI assistance. It is not a third-party audit, and no
 third-party audit has been done yet.
@@ -113,7 +113,7 @@ and a mainnet one, which runs a capped, hand-approved pilot.
   relayed it from 2026-12-20 19:18:27 to 2026-12-22 21:03:44 UTC for one account alone, the project's
   payer, at most 1 USDC a transfer (the owner's $1.00 proof).
 
-### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19, 2026-12-20, 2026-12-22 and 2026-12-27 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md`, `kms-cutover-testnet.md` and `kms-cutover-mainnet.md`)
+### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes from 2026-12-19 to 2026-12-28 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md`, `kms-cutover-testnet.md` and `kms-cutover-mainnet.md`)
 
 Each value below was read from the network or from the Workers' public `/health`, or, for those
 changes, taken from the records named above:
@@ -129,16 +129,16 @@ changes, taken from the records named above:
 | Pending upgrade | none (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18) | none (the 0.4.0 proposal of 2026-12-19 was installed on 2026-12-27) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker (2026-12-25) | version `b4e34198` (tag `fc79274b`), deployed 2026-12-24 21:22:45 UTC; before it `60c05426` (tag `fb4169e5`) from 2026-12-23 02:11:15 UTC; before that `7bf1381c` (tag `4ed98ec`) from 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before that `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `a736c483-2789-45c2-8f87-27405e62fc59` (tag `753e4a46`: `main`'s code, pinned to 0.4.0, nothing announced, no route to Base), deployed 2026-12-28 18:22:25 UTC; before it `7c3e35f8` (tag `2405f61a`, pinned to 0.3.0 with 0.4.0 announced, with the fix of PK-89) from 2026-12-25 15:36:12 UTC; before that `fdd817c9` (tag `a93f6f7`, the same pins) from 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
-| Sponsor signing key | AWS KMS key `GB5I7PPV...JVOXI` since 2026-12-20 00:49:22 UTC, a signer of the sponsor account `GDQFGINJ...XDLL`. The account's own key left the Worker on 2026-12-22 at 20:47:23 UTC and stays a signer of the account for a week as the way back, with the owner (still in the laptop's local settings file) | AWS KMS key `GCZTVP3X...4XIDZ` since 2026-12-22 21:02:52 UTC, a signer of the sponsor account `GBLBAKFV...YZZ2`. The account's own key, the environment hot key until then, left the Worker at 21:25:24 UTC and stays a signer of the account for a week as the way back, with the owner |
+| Sponsor Worker (2026-12-28) | version `b4e34198` (tag `fc79274b`), deployed 2026-12-24 21:22:45 UTC; before it `60c05426` (tag `fb4169e5`) from 2026-12-23 02:11:15 UTC; before that `7bf1381c` (tag `4ed98ec`) from 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before that `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `a736c483-2789-45c2-8f87-27405e62fc59` (tag `753e4a46`: `main`'s code, pinned to 0.4.0, nothing announced, no route to Base), deployed 2026-12-28 18:22:25 UTC; before it `7c3e35f8` (tag `2405f61a`, pinned to 0.3.0 with 0.4.0 announced, with the fix of PK-89) from 2026-12-25 15:36:12 UTC; before that `fdd817c9` (tag `a93f6f7`, the same pins) from 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
+| Sponsor signing key | AWS KMS key `GB5I7PPV...JVOXI` since 2026-12-20 00:49:22 UTC, a signer of the sponsor account `GDQFGINJ...XDLL`. The account's own key left the Worker on 2026-12-22 at 20:47:23 UTC and stays a signer of the account as the way back until the owner lowers its weight (not before 2026-12-29), with the owner (still in the laptop's local settings file) | AWS KMS key `GCZTVP3X...4XIDZ` since 2026-12-22 21:02:52 UTC, a signer of the sponsor account `GBLBAKFV...YZZ2`. The account's own key, the environment hot key until then, left the Worker at 21:25:24 UTC and stays a signer of the account as the way back until the owner lowers its weight (not before 2026-12-29), with the owner |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
 What this means: every sponsor fix made between 2026-10-10 and the deploy of 2026-12-15 is live on
 mainnet too, and the smaller mail budget of P0-15 since the deploy of 2026-12-19. Of the escrow's
 features after 0.2.0, mainnet has those of 0.3.0 since 2026-12-19: an upgrade there needs a notice of
 seven days, and a link lasts at most seven days and an hour. Since 2026-12-27 it has those of 0.4.0 too:
-the contract holds limits, 5 USDC for one link and 50 USDC in the whole escrow, and a link nobody claims
-goes home by itself. REMEDIATION_LOG.md
+the contract holds limits, 5 USDC for one link and 50 USDC in the whole escrow, and once a link has expired
+anyone may send its money back to the sender, which the sponsor's sweep does for the links made through it. REMEDIATION_LOG.md
 marks each affected row.
 
 One address for each Worker: every version of a Worker ever uploaded had kept an address of its own
@@ -505,8 +505,8 @@ remains.
     `claim_share`; `deposit` / `create_drop`), a contract allowlist (the current escrow plus listed
     legacy ones), a simulation before payment, and a fee ceiling taken from the simulation
     (`apps/sponsor/src/lib/soroban-relay.ts`).
-  - **CCTP burns** (testnet Worker; on mainnet since 2026-12-20 19:18:27 UTC for the project's payer
-    account alone, at most 1 USDC a transfer). Every check runs before any fee
+  - **CCTP burns** (testnet Worker; on mainnet only from 2026-12-20 19:18:27 to 2026-12-22 21:03:44 UTC, for the
+    project's payer account alone, at most 1 USDC a transfer, and closed since). Every check runs before any fee
     (`apps/sponsor/src/lib/cctp-outbound.ts`):
     - one operation;
     - the pinned USDC token contract and TokenMessengerMinter;
@@ -996,7 +996,9 @@ remains.
     (DoS.8.M.1, PK-18; testnet since version `f30c0ad0`, mainnet since version `550fe84f`). The page
     tells a person; it does not make a refused return succeed.
   - Both escrows run 0.4.0 (testnet since 2026-12-18, mainnet since 2026-12-27): the sweep returns
-    expired links, and a parked or overdue one pages (PK-18).
+    expired links, and a parked or overdue one pages (PK-18). It returns only the links made through the
+    Worker, and it stops while the Worker is halted or down. Then somebody else has to make the call: anyone
+    with a Stellar account can, and the money can only go to the sender.
 
 **DoS.9, kill switch misuse or failure (High)**
 
@@ -1035,7 +1037,10 @@ remains.
     both networks ok.
   - A canary moves one cent through `/v2-deposit` and `/v2-claim` twice a day, on testnet since
     2026-12-15 and on mainnet since 2026-12-20. Its first testnet run from that host, at 19:42:50 UTC,
-    took 12.3 s from funding to claim; its first mainnet run, at 02:50:47 UTC on 2026-12-20, 11 s.
+    took 12.3 s from funding to claim; its first mainnet run, at 02:50:47 UTC on 2026-12-20, 11 s. From
+    2026-12-20 to 2026-12-26, 13 of its 14 scheduled mainnet runs passed; the one of 2026-12-24 at 18:51 UTC
+    failed, because the sponsor refused to relay the claim of a link made seconds before (PK-89,
+    `evidence/sow3/canary-mainnet.md`).
   - It had no pager token until 2026-12-20 at 02:41 UTC, and logged what it found without telling
     anybody. Since then it opens GitHub issues: the three governance pages that had waited went out that
     morning, and its liveness check opened an issue and closed it itself
@@ -1200,8 +1205,9 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
     credentials can be switched off in AWS without touching the account's signers. That was done once:
     during the mainnet cutover the first access key was seen in a screenshot and was replaced and deleted
     the same hour.
-  - The old key is still a signer of each sponsor account at weight 1 for a week, as the way back (to
-    2026-12-29). The owner keeps it, and on testnet it is still in a local settings file on the laptop.
+  - The old key is still a signer of each sponsor account at weight 1, as the way back. It is kept to
+    2026-12-29, and nothing removes it by itself on that day: lowering its weight is a separate step of the
+    owner's. The owner keeps it, and on testnet it is still in a local settings file on the laptop.
     Until its weight is lowered, its theft is the old threat unchanged
     (`ops/RUNBOOK_SPONSOR_KEY.md` sections 2 and 3).
   - AWS keeps its own record of the signing calls (CloudTrail). It was not read for this package, nobody
@@ -1311,7 +1317,8 @@ mainnet Worker's half ended on 2026-12-15 (PK-10), and the escrow's on 2026-12-2
 with its limits and its returns. Not yet for:
 
 - **Key custody:** one person holds the three owner keys. KMS signs for both sponsors (testnet since
-  2026-12-20, mainnet since 2026-12-22), and each sponsor account still lists its old key for a week.
+  2026-12-20, mainnet since 2026-12-22), and each sponsor account still lists its old key until the
+  owner lowers its weight (not before 2026-12-29).
 - **Open findings:** the quota flood (S5). A payment straight to an account that was confirmed by four
   characters (Spoof.4, PK-84) is checked since 2026-12-21; Spoof.4 says what that check cannot see. How
   seldom GitHub runs the outside heartbeat (N3) is covered since 2026-12-20, when the second watcher
