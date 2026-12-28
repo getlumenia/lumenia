@@ -213,5 +213,5 @@ The Base half of the same test, both sides of the fix, is run 6 of
 
 | Network | State of the second fault |
 |---|---|
-| Testnet | Fixed. Version `bf59be91`, deployed 2026-12-14 09:51:54 UTC from the tree of `9476cda`. The first of the three links above is not on the list: `return-backfill --apply`, which runs after the 0.4.0 install, reads the sponsor's history and lists it. |
+| Testnet | Fixed. Version `bf59be91`, deployed 2026-12-14 09:51:54 UTC from the tree of `9476cda`. The first of the three links above was not on the list that day. `return-backfill --apply`, run after the 0.4.0 install of 2026-12-18, listed the open links that were missing from it, and this one went home that evening at 22:48:35 UTC ([returns-testnet.md](returns-testnet.md)). |
 | Mainnet | **Fixed on 2026-12-15 at 19:42:07 UTC**, with the same deploy (version `550fe84f`): the work of a visitor who leaves goes on, and a link is listed when its deposit is sent. The version before it kept no return list at all. The escrow there ran LumenDrop 0.2.0 that day and ran 0.3.0 from 2026-12-19; neither returned links. Since 2026-12-27 it runs 0.4.0, which does: the three links that were still open were listed with the backfill and went home on 2026-12-27 ([returns-mainnet.md](returns-mainnet.md)). |

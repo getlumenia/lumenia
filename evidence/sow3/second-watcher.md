@@ -136,8 +136,8 @@ Steps 1, 3, 4 and 5 of this list are done (section 6).
 6. The mainnet canary, in the order of the kit README's "Enabling the mainnet canary": the two
    accounts and their XLM and cent, pilot approval, `CANARY_ACCOUNTS` on the mainnet Worker (since
    2026-12-14 an account listed there has six transactions a UTC day instead of five for life, so the
-   canary no longer runs out on its sixth day), one run by hand, then the timer. Seven consecutive days
-   of its log lines become `canary-mainnet.md`. Running since 2026-12-20 02:50 UTC (section 8).
+   canary no longer runs out on its sixth day), one run by hand, then the timer. Its log lines became
+   `canary-mainnet.md` on 2026-12-27. Running since 2026-12-20 02:50 UTC (section 8).
 
 ## 6. On a separate host (2026-12-15)
 
@@ -276,8 +276,9 @@ owner started the first run on the host at 02:50:47 UTC: A to B, deposit
 `f9bbd78bd3c20b9c22f6a1edc7688a42bf812dc3af8fe035cd0a837eeff16438` in ledger 66088737, 11 seconds from
 funding to claim, and 0.01 USDC on B after it. The timer's first own run followed at 07:39:33 UTC and sent the
 same cent back, B to A (deposit `b93937a2f7703818d6558fca0ba650dedfed71cca4b3d9c839815d4466169d16`, claim
-`4c629200b10857547561f47aec50a1a51648baf8a2b9bb78f199e5caf5cbf1b3`). The timer runs at 05:40 and 17:40 UTC plus up to two hours. Seven consecutive days of
-its log become `canary-mainnet.md` on 2026-12-27.
+`4c629200b10857547561f47aec50a1a51648baf8a2b9bb78f199e5caf5cbf1b3`). The timer runs at 05:40 and 17:40 UTC plus up to two hours. Its log became
+[canary-mainnet.md](canary-mainnet.md) on 2026-12-27: 13 of the 14 scheduled runs of 2026-12-20 to 2026-12-26 passed, and the one of
+2026-12-24 at 18:51 UTC failed.
 
 ## 9. Two more pages (2026-12-21 and 2026-12-22)
 
