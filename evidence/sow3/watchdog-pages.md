@@ -62,3 +62,19 @@ install and would not have halted. The one watcher that saw the install itself i
 
 The mail as it arrived (`mainnet-critical-page.png`, the message only, from the operator's inbox, captured
 2026-12-20 00:02 UTC; the inbox shows local time, 03:00 in UTC+3).
+
+## Mainnet, 2026-12-27: the install of 0.4.0
+
+The owner's `ops/mainnet-owner.sh next` installed LumenDrop 0.4.0 after its seven days and set the first limits
+(`mainnet-owner.md`). Times are UTC; ledger close times are read from Horizon. The Worker that ran was `7c3e35f8` (tag
+`2405f61a`), which had announced 0.4.0 in `LUMENDROP_WASM_NEXT`: such an install pages a re-pin and does not halt the service.
+
+| Event | Ledger (closed) | Seen by | Page |
+|---|---|---|---|
+| `upgraded` to `f09e9f14...` (0.4.0) | 66,220,903 (18:26:33) | the mainnet Worker's watchdog, run of 18:30:17, mailed 18:30:21 (3 min 48 s after the ledger); the second watcher, run of 18:27:06 | "Escrow governance event: upgraded", with the hash and the block; the second watcher's page is issue #124 |
+| The live code is no longer the pinned one, but the announced one | the same | the same run of the Worker's watchdog | "Escrow runs the announced new code: re-pin the Worker". It comes again every six hours for as long as the old pin stands; the deploy of 2026-12-28 18:22:25 UTC ended that |
+| `limits_lowered`, the first limits: 5 USDC a link, 50 USDC in total | 66,220,913 (18:27:23) | the same Worker, run of 18:30:17, mailed 18:30:21; the second watcher, run of 18:32:06 | "Escrow governance event: limits_lowered" |
+| Three links of July past their time, listed by the owner's command at 18:27 | none, it is the service's own list | the Worker's watchdog, run of 18:30:17 | "Expired links are overdue for their return" |
+
+`/health` answered `halt.halted = false` at every read of the night. The service was deployed again at 2026-12-28 18:22:25 UTC with
+0.4.0 as its pin (version `a736c483-2789-45c2-8f87-27405e62fc59`), and the run after it, at 18:30:17, found the code it expects.
