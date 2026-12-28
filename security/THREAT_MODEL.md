@@ -30,15 +30,17 @@ This model covers two things:
   its route to Base is off, were brought up to date after its deploy of 2026-12-20 19:18:27 UTC. On
   2026-12-22 the mainnet sponsor began to sign with AWS KMS, both Workers gave up the old key, and the
   mainnet route to Base was closed again; the entries that named an environment key on mainnet, the old
-  key among a Worker's secrets or that open route were brought up to date that evening.
+  key among a Worker's secrets or that open route were brought up to date that evening. On 2026-12-27
+  mainnet installed 0.4.0, and the entries that named its 0.3.0, its missing limits or its missing returns
+  were brought up to date then.
 
 It is our own work, written with AI assistance. It is not a third-party audit, and no
 third-party audit has been done yet.
 
 Each mitigation carries one of these status words:
 
-- **contract**: enforced by the LumenDrop 0.4.0 bytecode. Where mainnet's 0.3.0 (0.2.0 until
-  2026-12-19) differs, the text says so.
+- **contract**: enforced by the LumenDrop 0.4.0 bytecode. Mainnet runs it since
+  2026-12-27 (0.3.0 from 2026-12-19, 0.2.0 before).
 - **both Workers**: live on the testnet and the mainnet sponsor. "Mainnet since" with a date says when
   the mainnet sponsor got it.
 - **testnet Worker**: live on the testnet sponsor only: switched off on mainnet (the Worker's own mint on
@@ -51,8 +53,10 @@ Each mitigation carries one of these status words:
   `dd9408b4`, commit `c961c69`). The mainnet sponsor ran `46afaf4` from then (version `550fe84f`) and
   `329e6cb` from 2026-12-19 (version `6d486ae6`), pinned to 0.3.0 with 0.4.0 announced, and ran
   `e38d22c` from 2026-12-20 19:18:27 UTC (version `b3972e2c`): the same Worker code and pins, with
-  that route to Base. Since 2026-12-22 21:25:55 UTC it runs `a93f6f7` (version `fdd817c9`): `main`'s code,
-  the same pins, that route closed again, and the KMS signer. The testnet sponsor ran `4ed98ec` from
+  that route to Base. From 2026-12-22 21:25:55 UTC it ran `a93f6f7` (version `fdd817c9`): `main`'s code,
+  the same pins, that route closed again, and the KMS signer. From 2026-12-25 15:36:12 UTC it ran
+  `2405f61a` (version `7c3e35f8`): the same pins, with the fix of PK-89. Since 2026-12-28 18:22:25 UTC it runs `753e4a46`
+  (version `a736c483-2789-45c2-8f87-27405e62fc59`), pinned to 0.4.0. The testnet sponsor ran `4ed98ec` from
   2026-12-22 20:47:53 UTC (version `7bf1381c`) and `fb4169e5` from 2026-12-23 02:11:15 UTC (version
   `60c05426`), and runs `fc79274b` since 2026-12-24 21:22:45 UTC (version `b4e34198`), with its own 0.4.0 pin.
 - **web**: in the web app on `main`, which the web host deploys.
@@ -109,7 +113,7 @@ and a mainnet one, which runs a capped, hand-approved pilot.
   relayed it from 2026-12-20 19:18:27 to 2026-12-22 21:03:44 UTC for one account alone, the project's
   payer, at most 1 USDC a transfer (the owner's $1.00 proof).
 
-### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19, 2026-12-20 and 2026-12-22 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md`, `kms-cutover-testnet.md` and `kms-cutover-mainnet.md`)
+### 1.2 Deployment state (2026-12-11; testnet rows read again on 2026-12-18; the changes of 2026-12-19, 2026-12-20, 2026-12-22 and 2026-12-27 from `evidence/sow3/mainnet-owner.md`, `watchdog-pages.md`, `deploy-check.md`, `kms-cutover-testnet.md` and `kms-cutover-mainnet.md`)
 
 Each value below was read from the network or from the Workers' public `/health`, or, for those
 changes, taken from the records named above:
@@ -121,20 +125,20 @@ changes, taken from the records named above:
 | | Testnet | Mainnet |
 |---|---|---|
 | Escrow | `CAMCI5VPRLQUL6H4QKLZ6X7ASLVCEYBYWS7N3QG7JVOA25HCY2TN3HP3` | `CAC5JYQ2XEEVJ54EXC7KCG6MTARO5CSUQ2WNKSOM6FALCCU5UTEIWGR4` |
-| Running code | LumenDrop 0.4.0, sha256 `29828751...9b06`, installed 2026-12-18 22:42:45 UTC (0.3.0, `eaa7113b...89e1`, from 2026-12-11) | LumenDrop 0.3.0, the released file, sha256 `a51afdd3...1366`, installed 2026-12-19 23:49:15 UTC in one step over 0.2.0 (`38941538...ec6a`) by two of three keys |
-| Pending upgrade | none (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18) | 0.4.0, the release pin `f09e9f14...5dcc`, proposed 2026-12-19 23:52:30 UTC (`c7640ff6...`), installable from 2026-12-26 23:52:30 UTC |
+| Running code | LumenDrop 0.4.0, sha256 `29828751...9b06`, installed 2026-12-18 22:42:45 UTC (0.3.0, `eaa7113b...89e1`, from 2026-12-11) | LumenDrop 0.4.0, the released file, sha256 `f09e9f14...5dcc`, installed 2026-12-27 18:26:33 UTC by two of three keys after its seven days of notice; limits of 5 USDC for one link and 50 USDC in the whole escrow since 2026-12-27 (0.3.0, `a51afdd3...1366`, from 2026-12-19; 0.2.0, `38941538...ec6a`, before) |
+| Pending upgrade | none (the 0.4.0 proposal of 2026-12-11 was installed on 2026-12-18) | none (the 0.4.0 proposal of 2026-12-19 was installed on 2026-12-27) |
 | Owner | `GDASCEED...SSKI`: thresholds 2/2/2, three signers of weight 1 | `GBHB3NAY...BUK2`: thresholds 2/2/2, three signers of weight 1 |
 | Paused | no | no |
-| Sponsor Worker (2026-12-25) | version `b4e34198` (tag `fc79274b`), deployed 2026-12-24 21:22:45 UTC; before it `60c05426` (tag `fb4169e5`) from 2026-12-23 02:11:15 UTC; before that `7bf1381c` (tag `4ed98ec`) from 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before that `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `fdd817c9` (tag `a93f6f7`: `main`'s code, pinned to 0.3.0 with 0.4.0 announced, no route to Base), deployed 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
+| Sponsor Worker (2026-12-25) | version `b4e34198` (tag `fc79274b`), deployed 2026-12-24 21:22:45 UTC; before it `60c05426` (tag `fb4169e5`) from 2026-12-23 02:11:15 UTC; before that `7bf1381c` (tag `4ed98ec`) from 2026-12-22 20:47:53 UTC, right after the old key left the Worker; before that `a1cc253a` (tag `bad969d`) from 2026-12-20 00:52:16 UTC; before it, from 00:49:21, the versions the three `wrangler secret put` calls of the KMS cutover made (the last `bd43003e`: the code of `0ea5978` with the KMS secrets, which signed the first KMS fee bump), `b48e3ee9` (tag `0ea5978`) from 2026-12-18 22:44:29 UTC, `6b82a096` (tag `8036bba`) from 2026-12-15 22:29:14 UTC, and that day `a34fc434` (tag `46afaf4`) from 19:39:46 UTC | version `a736c483-2789-45c2-8f87-27405e62fc59` (tag `753e4a46`: `main`'s code, pinned to 0.4.0, nothing announced, no route to Base), deployed 2026-12-28 18:22:25 UTC; before it `7c3e35f8` (tag `2405f61a`, pinned to 0.3.0 with 0.4.0 announced, with the fix of PK-89) from 2026-12-25 15:36:12 UTC; before that `fdd817c9` (tag `a93f6f7`, the same pins) from 2026-12-22 21:25:55 UTC, right after the old key left the Worker; that evening before it `148f75e9` and `509617d4` (both tag `4ed98ec`, from 21:14:01 and 21:03:44) and the versions the secret changes of the KMS cutover deployed by themselves; before them `b3972e2c` (tag `e38d22c`: the code and pins of `329e6cb`, with transfers to Base open for the project's payer account alone, at most 1 USDC each) from 2026-12-20 19:18:27 UTC; before it `6d486ae6` (tag `329e6cb`) from 2026-12-19 23:55:15 UTC, `550fe84f` (tag `46afaf4`) from 2026-12-15 19:42:07 UTC, and `dd9408b4` (commit `c961c69`) from 2026-10-10 13:16:32 UTC |
 | Sponsor signing key | AWS KMS key `GB5I7PPV...JVOXI` since 2026-12-20 00:49:22 UTC, a signer of the sponsor account `GDQFGINJ...XDLL`. The account's own key left the Worker on 2026-12-22 at 20:47:23 UTC and stays a signer of the account for a week as the way back, with the owner (still in the laptop's local settings file) | AWS KMS key `GCZTVP3X...4XIDZ` since 2026-12-22 21:02:52 UTC, a signer of the sponsor account `GBLBAKFV...YZZ2`. The account's own key, the environment hot key until then, left the Worker at 21:25:24 UTC and stays a signer of the account for a week as the way back, with the owner |
 | Pilot mode | off | on: hand-approved wallets only, $5 per link, $50 per day, $25 per sender per day, caps fail closed |
 
 What this means: every sponsor fix made between 2026-10-10 and the deploy of 2026-12-15 is live on
 mainnet too, and the smaller mail budget of P0-15 since the deploy of 2026-12-19. Of the escrow's
 features after 0.2.0, mainnet has those of 0.3.0 since 2026-12-19: an upgrade there needs a notice of
-seven days, and a link lasts at most seven days and an hour. The contract still holds no limits there,
-and a link nobody claims does not go home by itself, until 0.4.0 is installed: it was proposed on
-2026-12-19 at 23:52:30 UTC and can be installed from 2026-12-26 23:52:30 UTC. REMEDIATION_LOG.md
+seven days, and a link lasts at most seven days and an hour. Since 2026-12-27 it has those of 0.4.0 too:
+the contract holds limits, 5 USDC for one link and 50 USDC in the whole escrow, and a link nobody claims
+goes home by itself. REMEDIATION_LOG.md
 marks each affected row.
 
 One address for each Worker: every version of a Worker ever uploaded had kept an address of its own
@@ -239,7 +243,7 @@ Trust boundaries:
 
 | ID | Asset |
 |---|---|
-| A1 | USDC held by the escrow. The mainnet snapshots of 2026-12-11 (ledger 65,943,801) and 2026-12-15 (ledger 66,014,218) hold 1.50 USDC in 3 open links, and the mainnet pilot caps a link at $5. |
+| A1 | USDC held by the escrow. The mainnet snapshots of 2026-12-11 (ledger 65,943,801) and 2026-12-15 (ledger 66,014,218) hold 1.50 USDC in 3 open links, which went back to their sender on 2026-12-27; the mainnet pilot caps a link at $5, and since 2026-12-27 the contract does too. |
 | A2 | Link secrets and claim passwords. |
 | A3 | Users' account keys, in the browser keystore and in backup boxes, and the money in those accounts. |
 | A4 | The sponsor key, the channel-account keys and the sponsor's XLM float. |
@@ -373,8 +377,8 @@ remains.
     `contracts/lumen-drop/src/lib.rs`).
   - From 0.4.0, a single link cannot be claimed at or after its expiry, and anyone can send it
     back to the sender (`return_drop`).
-  - Mainnet's 0.3.0 (since 2026-12-19) differs: it holds expiry to the same bound, but an expired
-    link stays claimable until the sender reclaims it. The 0.2.0 before it accepted 30 days.
+  - Mainnet has this since 2026-12-27. Its 0.3.0, from 2026-12-19, held expiry to the same bound, but
+    an expired link stayed claimable until the sender reclaimed it. The 0.2.0 before it accepted 30 days.
 - **Spoof.1.R.4** (both Workers, mainnet values): bounded value on mainnet.
   - Hand-approved wallets only.
   - $5 per link, $50 per day, $25 per sender per day.
@@ -608,8 +612,8 @@ remains.
 - **Residual (open):** whoever can write the store can do the following, on both networks, because one store
   serves both and either Worker's token opens it:
   - halt every value route or clear a halt (DoS.9);
-  - reset caps counters and budgets, which lifts the off-chain caps (mainnet's 0.3.0 has no limits
-    of its own);
+  - reset caps counters and budgets, which lifts the off-chain caps (on mainnet the contract still
+    holds 5 USDC for one link and 50 USDC in the whole escrow; on testnet no such limit is set);
   - edit the pilot list;
   - rewrite the name registry. The registry checks a signature on every write, but a read returns
     the stored address with no proof the client can check. So a direct store write, or altered
@@ -649,8 +653,8 @@ remains.
     repeated on every SDK bump (PK-2).
   - Testnet runs the macOS build of 0.4.0 since 2026-12-18 (that of 0.3.0 before it); neither carries an
     attestation.
-    They are the same programs as the public builds and have other bytes (PK-19); mainnet is to get
-    only released files.
+    They are the same programs as the public builds and have other bytes (PK-19); mainnet has had only
+    released files since 2026-12-19.
 
 **Tamper.7, web app code tampering (Critical)**
 
@@ -828,8 +832,8 @@ remains.
 - **Info.6.R.3** (done on 2026-12-15, later than planned): deploy the mainnet Worker before
   publishing, because several rows described gaps that were live on mainnet. The package went into the
   public repository on 2026-12-13, two days before that deploy. Of the gaps that came from the
-  escrow's 0.2.0, the instant upgrade and the 30-day links closed with 0.3.0 on 2026-12-19; the missing
-  limits and returns stay live there until 0.4.0 (Elevation.1).
+  escrow's 0.2.0, the instant upgrade and the 30-day links closed with 0.3.0 on 2026-12-19, and the missing
+  limits and returns with 0.4.0 on 2026-12-27 (Elevation.1).
 
 ### Denial of service
 
@@ -853,7 +857,7 @@ remains.
   so the sponsor pays for one transaction and not for each loser.
   - Claims: one per link, and per payout for a group link, taken only by a call the link key signed
     (`apps/sponsor/src/lib/claim-lock.ts`, P1-20).
-  - Returns: one per link (`/v2-return`, PK-22). Mainnet has none to make before 0.4.0.
+  - Returns: one per link (`/v2-return`, PK-22). Mainnet has them to make since 2026-12-27.
 - **Residual:**
   - The turns live in the store. Without it, calls that race are sent and each is paid for, up to the
     day fee budget.
@@ -948,8 +952,8 @@ remains.
     budget: 250 XLM on testnet, and 0 on mainnet, where it only pages.
   - **Mainnet was extended by hand:** the instance to ledger 67,352,276, the code of 0.2.0 to
     66,952,291, and the USDC balance entry to 68,409,016 (about 2027-05-03). The keeper's mainnet dry
-    run on 2026-12-11 read 81.4, 58.3 and 142.6 days left. The 0.3.0 code that runs there since
-    2026-12-19, and the 0.4.0 code, were uploaded on 2026-12-19 at 23:45 UTC
+    run on 2026-12-11 read 81.4, 58.3 and 142.6 days left. The 0.3.0 code, and the
+    0.4.0 code that runs there since 2026-12-27, were uploaded on 2026-12-19 at 23:45 UTC
     (`evidence/sow3/mainnet-owner.md`).
   - **Status:** both Workers, mainnet since 2026-12-15. The mainnet build before it read only the
     instance and the code, and had no keeper.
@@ -991,10 +995,8 @@ remains.
     nobody. The watchdog now pages a parked link and a link more than six hours overdue
     (DoS.8.M.1, PK-18; testnet since version `f30c0ad0`, mainnet since version `550fe84f`). The page
     tells a person; it does not make a refused return succeed.
-  - Mainnet's escrow has no return yet (0.3.0 since 2026-12-19; 0.4.0, proposed there that day, can be
-    installed from 2026-12-26 23:52:30 UTC): an expired link waits there until its sender takes it
-    back, and the watchdog only notes it and pages nobody. Testnet's escrow runs 0.4.0 since 2026-12-18:
-    the sweep returns such links, and a parked or overdue one pages (PK-18).
+  - Both escrows run 0.4.0 (testnet since 2026-12-18, mainnet since 2026-12-27): the sweep returns
+    expired links, and a parked or overdue one pages (PK-18).
 
 **DoS.9, kill switch misuse or failure (High)**
 
@@ -1112,8 +1114,8 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
 **Elevation.1, owner quorum compromise or a malicious upgrade (Critical)**
 
 - **Elevation.1.R.1**: the owner is a 2-of-3 account on both networks (Horizon, 2026-12-11).
-- **Elevation.1.R.2** (contract; testnet runs 0.4.0 since 2026-12-18 22:42:45 UTC, installed after
-  its seven-day notice, with nothing pending): two-step upgrades with a 7-day notice, from 0.3.0 (invariants 11, 15
+- **Elevation.1.R.2** (contract; testnet runs 0.4.0 since 2026-12-18 22:42:45 UTC and mainnet since
+  2026-12-27 18:26:33 UTC, each installed after its seven-day notice, with nothing pending): two-step upgrades with a 7-day notice, from 0.3.0 (invariants 11, 15
   to 17 and 23).
   - `propose_upgrade` records the hash and `not_before`. Only one proposal can be pending at a
     time.
@@ -1128,7 +1130,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
 - **Elevation.1.R.4**: watching (MONITORING_PLAN.md).
   - `upgrade_proposed` and `limits_proposed` page CRITICAL.
   - Any change of the running code hash halts the sponsor, unless it was announced in
-    `LUMENDROP_WASM_NEXT` (testnet: none since its 0.4.0 re-pin of 2026-12-18; mainnet: the released 0.4.0 since its 0.3.0 re-pin of 2026-12-19, and the released 0.3.0 from 2026-12-15 until then).
+    `LUMENDROP_WASM_NEXT` (testnet: none since its 0.4.0 re-pin of 2026-12-18; mainnet: none since its 0.4.0 re-pin of 2026-12-28 18:22:25 UTC; the released 0.4.0 from 2026-12-19 until then, and the released 0.3.0 from 2026-12-15 to 2026-12-19).
     An announced change is paged.
   - Pause and ownership events page.
   - Status: both Workers, mainnet since 2026-12-15. The mainnet build before it had the code-hash halt,
@@ -1149,7 +1151,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - **Mainnet ran 0.2.0 until 2026-12-19.** Two of three keys could install new code at once, with no
     notice and no event; the last such install was that of 0.3.0 itself, at 23:49:15 UTC that day. Since
     then a change of code there waits seven days in public, as on testnet: 0.4.0 was proposed at
-    23:52:30 UTC and can be installed from 2026-12-26 23:52:30 UTC (`evidence/sow3/mainnet-owner.md`,
+    23:52:30 UTC and installed on 2026-12-27 at 18:26:33 UTC (`evidence/sow3/mainnet-owner.md`,
     `evidence/sow3/watchdog-pages.md`).
   - **One person controls all three signer keys.**
   - **The mainnet owner's key history is not documented.** The owner account's `home_domain` names
@@ -1304,11 +1306,10 @@ Yes. These are logged in REMEDIATION_LOG.md:
 
 **Did the treatments address the issues?**
 
-For the contract and the sponsor's value paths, largely yes, in code. Not yet for:
+For the contract and the sponsor's value paths, largely yes, in code. The deployment lag is closed: the
+mainnet Worker's half ended on 2026-12-15 (PK-10), and the escrow's on 2026-12-27, when it got 0.4.0
+with its limits and its returns. Not yet for:
 
-- **The deployment lag:** the mainnet escrow runs LumenDrop 0.3.0 since 2026-12-19, with the notice and
-  without the limits and the returns, which wait for 0.4.0 (installable there from 2026-12-26 23:52:30
-  UTC). The Worker's half of this lag ended on 2026-12-15 (PK-10).
 - **Key custody:** one person holds the three owner keys. KMS signs for both sponsors (testnet since
   2026-12-20, mainnet since 2026-12-22), and each sponsor account still lists its old key for a week.
 - **Open findings:** the quota flood (S5). A payment straight to an account that was confirmed by four
@@ -1323,8 +1324,8 @@ Yes. Writing the monitoring plan and the package index turned up three more, all
 - a halt set through the store paged nothing (DoS.9, PK-17; the heartbeat workflow on `main` reports it
   since 2026-12-14);
 - the return sweep paged nobody about links it cannot return (DoS.8, PK-18; the watchdog pages
-  them, on testnet since 2026-12-12; mainnet has the check since 2026-12-15, and no returns before
-  0.4.0);
+  them, on testnet since 2026-12-12; mainnet has the check since 2026-12-15, and returns to watch
+  since 2026-12-27);
 - the wasm pins came from macOS builds, whose bytes the public Linux runner does not reproduce. CI
   now rebuilds with the release's compiler on every push, the pins carry the runner's hashes, and
   the builds testnet has are checked to be the same programs (Tamper.6, PK-19).
