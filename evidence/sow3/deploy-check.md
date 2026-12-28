@@ -465,3 +465,22 @@ The pins did not change: 0.3.0 expected, 0.4.0 announced. A first run of this ch
 failed on its line "runs the deployed version", because one of Cloudflare's servers still answered with the version
 before. Eight reads 70 seconds after the deploy all named the new one, and the check was started again from the beginning:
 the table above is that run.
+
+## mainnet, version a736c483-2789-45c2-8f87-27405e62fc59, checked 2026-12-28 18:37 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=mainnet |
+| runs the deployed version | pass | version=a736c483-2789-45c2-8f87-27405e62fc59 |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit 753e4a46 expects f09e9f142582..., the escrow runs f09e9f142582... |
+| mainnet is in pilot mode | pass | pilotMode=true |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2026-12-28T13:00:20.261Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2026-12-28T18:30:17.011Z, deploy 2026-12-28T18:22:25Z |
+| one return run after the deploy | pass | last return run 2026-12-28T18:33:16.258Z |
