@@ -50,9 +50,9 @@ are regenerated on every run.
 | 2026-12-22 | mainnet, **the proposal that waits there** | 66,137,283 | `a51afdd3...` (0.3.0) | 17 | 3 links, 1.50 USDC | 3, 1.50 USDC | 0 | pass |
 | 2026-12-22 | testnet, which runs this version (nothing to install) | 6,391,009 | `29828751...` (0.4.0) | 399 | 5 links, 2.00 USDC | 4, 1.00 USDC | 1 (the same link as in the second row) | pass |
 
-**The run of 2026-12-22** is the rehearsal of the install that is due on mainnet from 2026-12-26
-23:52:30 UTC, on a snapshot taken at 22:16:58 UTC. The escrow has run the released 0.3.0 since
-2026-12-19, and the proposal it stores is the released 0.4.0 (`f09e9f14...`, the file in
+**The run of 2026-12-22** is the rehearsal of the install that ran on mainnet on 2026-12-27 at
+18:26:33 UTC (`evidence/sow3/mainnet-owner.md`), on a snapshot taken at 22:16:58 UTC. The escrow had run the released 0.3.0 since
+2026-12-19, and the proposal it stored was the released 0.4.0 (`f09e9f14...`, the file in
 `evidence/sow3/mainnet-owner/`; its code is on the ledger, paid until ledger 68,160,109). It was
 refused one second before its notice ends (#15) and installed at that second; all 17 records, the
 owner, the pause flag and the 1.50 USDC were unchanged, and nothing was pending afterwards. Then the

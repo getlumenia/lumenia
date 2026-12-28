@@ -24,10 +24,10 @@ execute seven days later, with the same hash** (the timelock, since 0.3.0). Paus
   for 0.3.0 and 0.4.0 are pinned in [`release-pins.txt`](release-pins.txt) (testnet runs macOS
   builds of the same source, named there as comments; mainnet runs the released files themselves)
   and the hash of 0.2.0, mainnet's code until 2026-12-19, is recorded in `EVIDENCE.md`.
-  Read from the ledger on 2026-12-18 (testnet) and @@MAINNET-0.4.0-DATE@@ (mainnet): **testnet runs 0.4.0 (this
+  Read from the ledger on 2026-12-18 (testnet) and 2026-12-27 (mainnet): **testnet runs 0.4.0 (this
   source: self-returning links and the limits, wasm `29828751...`), installed 2026-12-18 22:42:45 UTC
   after its seven-day notice, with nothing proposed; mainnet runs 0.4.0 as well (the released wasm
-  `f09e9f14...`), installed @@MAINNET-0.4.0-DATE@@ after its seven-day notice (proposed 2026-12-19 23:52:30 UTC)
+  `f09e9f14...`), installed 2026-12-27 after its seven-day notice (proposed 2026-12-19 23:52:30 UTC)
   over 0.3.0 (the released wasm `a51afdd3...`, installed 2026-12-19 23:49:15 UTC in one step over 0.2.0,
   wasm `38941538...`), with nothing proposed.** (Mainnet:
   `evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`,
@@ -165,8 +165,8 @@ and 0.4.0 instead of a local build (the uploads paid by a payer account), instal
 with two of three owner keys (see *First install of the timelock itself* below), then ran step 2 for
 0.4.0 the same way, at 23:52:30 UTC; the refusals of step 3 (an early install, a different hash, a
 second proposal) were simulated right after, and each was refused (#15, #16, #13)
-(`evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`). Step 4 ran there on @@MAINNET-0.4.0-DATE@@ at
-@@MAINNET-0.4.0-TIME@@ UTC: 0.4.0 was installed with two of three keys, and its first limits were set
+(`evidence/sow3/mainnet-owner.md`, `evidence/sow3/watchdog-pages.md`). Step 4 ran there on 2026-12-27 at
+18:26:33 UTC: 0.4.0 was installed with two of three keys, and its first limits were set
 after it, 5 USDC for one link and 50 USDC in the whole escrow (`evidence/sow3/mainnet-owner.md`).
 
 1. **Build and upload the new wasm.** `stellar contract build --locked`, then
@@ -381,7 +381,7 @@ source-verify a deployed hash, build with the CLI and rustc that deployment reco
 0.2.0 escrow built from that source with stellar-cli 25.2.0 and rustc 1.96.0, with that stamp
 normalized by `ops/wasm-normalize-cliver.py`, is byte-identical to the mainnet pin of that time,
 `38941538...ec6a` (21,323 bytes). The 0.3.0 that mainnet ran from then to
-@@MAINNET-0.4.0-DATE@@ was the release's own file: the code read from the ledger hashed to the release pin
+2026-12-27 was the release's own file: the code read from the ledger hashed to the release pin
 `a51afdd3...`, and GitHub's attestation for that digest verifies (`evidence/sow3/attestation-mainnet.md`).
 So is the 0.4.0 it runs since (`f09e9f14...`).
 
