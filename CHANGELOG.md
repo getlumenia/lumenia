@@ -33,16 +33,17 @@ What the older entries below call the owner's and still owed. Each line has its 
 - **2026-12-20, the testnet sponsor signs with AWS KMS** (00:49:22 UTC). With the key disabled for 86 seconds
   every signing request was refused with a 503 and nothing was sent. The second watcher can page, the
   mainnet canary runs twice a day, and the mainnet halt was timed.
-- **2026-12-21, one real $1.00 claim landed on Base** (burned on Stellar at 17:34:25 UTC, minted on Base 8
-  seconds later, 0.947405 USDC received after Circle's fee). The route was open for the project's payer
+- **2026-12-21, $1.00 of our own money landed on Base,** sent by one command and not from a link (burned on
+  Stellar at 17:34:25 UTC, minted on Base 8 seconds later, 0.947405 USDC received after Circle's fee). The route was open for the project's payer
   account alone and is closed again.
 - **2026-12-22, the mainnet sponsor signs with AWS KMS** (`/health` from 21:02:52 UTC; the first fee bumps
   the KMS key signed landed at 21:24). Both Workers then gave up the old key: testnet at 20:47:23 UTC,
-  mainnet at 21:25:24. Each sponsor account still lists its old key for one week as the way back. During
+  mainnet at 21:25:24. Each sponsor account still lists its old key as the way back, for
+  one week at least. During
   the mainnet cutover an AWS access key was seen in a screenshot; it was replaced and deleted the same
   hour, and the runbook's step was changed.
-- **2026-12-22, the install that is due was rehearsed on the live state,** with the released file and the
-  proposal that waits there: refused one second early, installed at its notice, nothing a sender is owed
+- **2026-12-22, the install of 0.4.0 was rehearsed on the live state,** with the released file and the
+  proposal that waited there: refused one second early, installed at its notice, nothing a sender is owed
   changed, the first limits in force, and the three links open since 2026-07-26 sent home
   ([contracts/lumen-drop/rehearsal/README.md](contracts/lumen-drop/rehearsal/README.md)). That evening the
   owner's one command ran from start to end on testnet, with real transactions
@@ -97,7 +98,8 @@ What the older entries below call the owner's and still owed. Each line has its 
 
 - **Links carried by an earlier sponsor account are found.** `return-backfill`, `return-proof` and the
   escrow snapshot read only the history of today's account. Mainnet's first one was replaced on
-  2026-08-08, and three links it carried are still open; the sweep would never have heard of them
+  2026-08-08, and three links it carried were still open then (they went home on 2026-12-27);
+  the sweep would never have heard of them
   (`security/REMEDIATION_LOG.md`, PK-85).
 - **`return-proof` recognises a signature made with a key that was added to an account,** as AWS KMS signs
   for both sponsors. It had called such returns failed (PK-86). Two testnet links that waited the full

@@ -86,8 +86,9 @@ these levels describe **real dollars**, bounded by the caps above.
 - A professional audit is planned via the Stellar/Soroban security audit support program, which
   requires an SCF award first. The mainnet pilot runs **ahead** of that audit, which is why it is
   allowlisted and capped.
-- The escrow contract is currently **upgradeable behind an owner** (upgrade + pause-new-escrow
-  only; no owner path can move escrowed funds) and is intended to become **immutable after the
+- The escrow contract is currently **upgradeable behind an owner** (upgrade, pause new
+  escrow and, since 0.4.0, set the limits for new links; no owner path in today's code can move escrowed
+  funds) and is intended to become **immutable after the
   audit** by shipping a final wasm with the upgrade entrypoint removed. The honest residual: an
   owner who shipped a malicious wasm would be the one way around that, so the mainnet owner has
   been a **2-of-3 multisig** since 2026-09-18, separate from the always-online sponsor key since
@@ -106,8 +107,8 @@ these levels describe **real dollars**, bounded by the caps above.
   [`evidence/sow3/kms-cutover-testnet.md`](evidence/sow3/kms-cutover-testnet.md)). What that does not
   mean, stated plainly: a Worker can still ask KMS to sign, so whoever takes over the Worker can sign as
   the sponsor until its AWS credentials are switched off; and each sponsor account still lists its old
-  key as a signer for one week, to 2026-12-29, kept by the owner as the way back
-  (`ops/RUNBOOK_SPONSOR_KEY.md` section 2). The record also says what went wrong during the mainnet
+  key as a signer, kept by the owner as the way back until the owner lowers its weight, not before
+  2026-12-29 (`ops/RUNBOOK_SPONSOR_KEY.md` section 2). The record also says what went wrong during the mainnet
   cutover: an AWS access key was seen in a screenshot and was replaced and deleted the same hour.
 - Pausing can only stop NEW escrow. Claims, returns and reclaims are never pausable, so escrowed funds
   can always exit.
