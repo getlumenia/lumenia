@@ -48,7 +48,7 @@
   "apps/web test:swap": 94,
   "apps/web test:extseam": 268,
   "apps/web test:walletkit": 23,
-  "apps/web test:agentmcp": 165,
+  "apps/web test:agentmcp": 78,
   "apps/web test:linkprivacy": 84,
   "apps/web test:claimmeta": 65,
   "apps/web test:claimledger": 143,
