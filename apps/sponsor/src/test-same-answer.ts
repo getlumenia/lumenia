@@ -202,7 +202,11 @@ async function main(): Promise<void> {
       check("  ...until a later look saw it land", landed.status === 200 && (await held((await keyOf("testnet", "/cctp-relay", burn))!)).answer?.status === 200);
     }
     check("the money routes have their own way (lib/posted-once.ts, lib/claim-lock.ts) and are not in this one", ["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim", "/v2-claim", "/cctp-burn", "/recovery-fetch", "/recovery-otp"].every((p) => !worksOnce(p)));
-    const shape = await told("/handle-claim", signed("shape"), ok({ error: "name?" }, 400));
+    /* An answer is kept for this very request first. Without one the 400 below would come back as
+       itself whatever the rule for a 400 is, and the check would hold nothing. */
+    const wrong = signed("shape");
+    await told("/handle-claim", wrong, ok({ ok: true }));
+    const shape = await told("/handle-claim", wrong, ok({ error: "name?" }, 400));
     check("a request of the wrong shape hides nothing, except where 'already minted' is a 400 too", shape.status === 400);
   }
 
