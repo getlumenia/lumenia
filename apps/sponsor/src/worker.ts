@@ -44,7 +44,6 @@ import {
   type NearRelayDeps,
 } from "./lib/near-relay.js";
 import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
-import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
 import { PostedBeforeError, postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
 import { keyOf, toldOnce, worksOnce } from "./lib/same-answer.js";
@@ -1921,15 +1920,12 @@ const handlers = {
     hydrateEnv(env);
     /* Each job has an invocation of its own, so its subrequests never share a budget with the
        watchdog's (lib/schedule.ts decides which job a trigger runs). The two sweeps can only ever
-       send money home: v2 links to their senders, practice links to the practice balance. */
+       send money home: v2 links to their senders, old demo links to the practice account. */
     const fired = event as { cron?: unknown; scheduledTime?: unknown } | null;
     const job = scheduledJob(fired?.cron, fired?.scheduledTime);
-    if (job === "near-practice-sweep") {
-      // Testnet's two jobs about practice money: old demo links first (about four requests), then NEAR's.
-      const sweep = withSubrequestMeter(async () => {
-        await runDemoSweep();
-        await runPracticeSweep();
-      });
+    if (job === "demo-sweep") {
+      // Testnet's job about practice money: old demo links go back to the practice account (about four requests).
+      const sweep = withSubrequestMeter(() => runDemoSweep());
       ctx.waitUntil(sweep);
       await sweep;
       return;
@@ -2066,30 +2062,6 @@ async function runExpiryKeeper(): Promise<void> {
     if (mailed.length > 0) console.log(`[keeper] mailed: ${mailed.map((a) => a.title).join(", ")}`);
   } catch (e) {
     console.error(`[keeper] ${e instanceof Error ? e.message : String(e)}`);
-  }
-}
-
-/**
- * One run of the sweep of expired links (every funder's, sent home with `return_expired`): testnet
- * Worker, NEAR configured with the relayer's key, sponsor not halted. Logs one line per decision
- * (lib/near-practice-sweep.ts) and never throws.
- */
-async function runPracticeSweep(): Promise<void> {
-  try {
-    const { config } = serviceConfigFromEnv();
-    if (config.network !== "testnet") return;
-    const near = nearConfigFromEnv();
-    if (!near.configured || !near.secret) {
-      console.log(`[near-sweep] skipped: ${near.configured ? "NEAR_RELAYER_PRIVATE_KEY is not set" : near.reason}`);
-      return;
-    }
-    if (await isHalted()) {
-      console.log("[near-sweep] skipped: the sponsor is halted");
-      return;
-    }
-    await sweepExpiredLinks({ config: near.config, secret: near.secret, rpc: nearRpc(near.config.rpcUrl) });
-  } catch (e) {
-    console.error(`[near-sweep] ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

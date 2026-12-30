@@ -30,7 +30,6 @@
  *  RUN: pnpm --filter @lumenia/sponsor test:near-relay
  * ============================================================================
  */
-import { readFileSync } from "node:fs";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   KeyPair,
@@ -67,7 +66,6 @@ import {
   type NearRpc,
 } from "./lib/near-relay.js";
 import { SWEEP_MAX_KEYS, expiredOpenDrops, outcomeSucceeded, returnGroups, sweepExpiredLinks, sweepReturnTgas } from "./lib/near-practice-sweep.js";
-import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, scheduledJob } from "./lib/schedule.js";
 import { resetServiceCache } from "./lib/service.js";
 import worker, { resetNearHealthCache } from "./worker.js";
 
@@ -1150,16 +1148,6 @@ async function main(): Promise<void> {
     const noView = await sweepExpiredLinks({ ...sweepDeps, rpc: { ...sweepRpc, viewFunction: undefined } }, { now: () => nowMs, log: () => undefined });
     check("an RPC without contract views skips the run", noView.checked === 0 && /no contract views/.test(noView.error ?? ""));
 
-    const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
-    const [testnetPart, mainnetPart] = toml.split("\n[env.mainnet]\n");
-    const minutes = Array.from({ length: 60 }, (_, m) => Date.UTC(2026, 11, 11, 9, m));
-    check(
-      "the practice sweep's minutes are on the testnet Worker's trigger and the mainnet Worker never runs it",
-      (testnetPart ?? "").includes(`"${TESTNET_SWEEP_CRON}"`) &&
-        !(mainnetPart ?? "").includes(TESTNET_SWEEP_CRON) &&
-        minutes.filter((t) => scheduledJob(TESTNET_SWEEP_CRON, t) === "near-practice-sweep").map((t) => new Date(t).getUTCMinutes()).join(",") === "7,22,37,52" &&
-        minutes.every((t) => scheduledJob(MAINNET_SWEEP_CRON, t) !== "near-practice-sweep"),
-    );
   }
 
   globalThis.fetch = realFetch;

@@ -567,7 +567,7 @@ async function main(): Promise<void> {
       KEEPER_HOURS_UTC.every((h) => scheduledJob(TESTNET_SWEEP_CRON, at(h, 48)) === "expiry-keeper" && scheduledJob(MAINNET_SWEEP_CRON, at(h, 48)) === "expiry-keeper"),
     );
     check("the same minute at another hour is still the return sweep", scheduledJob(MAINNET_SWEEP_CRON, at(4, 48)) === "return-sweep" && scheduledJob(TESTNET_SWEEP_CRON, at(22, 48)) === "return-sweep");
-    check("the keeper's hours leave the other minutes alone", scheduledJob(TESTNET_SWEEP_CRON, at(3, 37)) === "near-practice-sweep" && scheduledJob(MAINNET_SWEEP_CRON, at(3, 33)) === "return-sweep");
+    check("the keeper's hours leave the other minutes alone", scheduledJob(TESTNET_SWEEP_CRON, at(3, 37)) === "demo-sweep" && scheduledJob(MAINNET_SWEEP_CRON, at(3, 33)) === "return-sweep");
     check("the watchdog's trigger is never the keeper", scheduledJob(WATCHDOG_CRON, at(3, 45)) === "watchdog");
   }
 

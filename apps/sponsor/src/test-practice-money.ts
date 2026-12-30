@@ -17,7 +17,7 @@ import { DEFAULT_FAUCET_PER_ACCOUNT } from "./lib/faucet-budget.js";
 import { FAUCET_AMOUNT, faucetHandler } from "./lib/faucet.js";
 import { haltKey, resetHaltCache } from "./lib/kill-switch.js";
 import { PRACTICE_TX_TRIES } from "./lib/practice-tx.js";
-import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, WATCHDOG_CRON } from "./lib/schedule.js";
+import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, WATCHDOG_CRON, scheduledJob } from "./lib/schedule.js";
 import { resetServiceCache } from "./lib/service.js";
 import { signerFromSecret } from "./lib/signer.js";
 import { isSubmitUnconfirmed } from "./lib/stellar.js";
@@ -246,6 +246,14 @@ async function main(): Promise<void> {
       JSON.stringify(lines(mainnetPart)),
     );
 
+    const hour = Array.from({ length: 60 }, (_, m) => Date.UTC(2027, 0, 15, 8, m));
+    const minutesOf = (cron: string) => hour.filter((t) => scheduledJob(cron, t) === "demo-sweep").map((t) => new Date(t).getUTCMinutes()).join(",");
+    check(
+      "the job is the demo link sweep at minutes 7, 22, 37 and 52 of the testnet trigger, and at no minute of the other two",
+      minutesOf(TESTNET_SWEEP_CRON) === "7,22,37,52" && minutesOf(MAINNET_SWEEP_CRON) === "" && minutesOf(WATCHDOG_CRON) === "",
+      `${minutesOf(TESTNET_SWEEP_CRON)} / ${minutesOf(MAINNET_SWEEP_CRON)} / ${minutesOf(WATCHDOG_CRON)}`,
+    );
+
     const HORIZON = "https://horizon.wiring.test";
     const STORE = "https://store.wiring.test";
     const self = practiceKey.publicKey();
@@ -350,7 +358,11 @@ async function main(): Promise<void> {
       );
       const others = [...new Set(first.asked.map((q) => q.origin))].filter((o) => o !== HORIZON && o !== STORE);
       check("and that run asks nothing of any other host: the store for the halt, and Horizon", others.length === 0 && first.asked.some((q) => q.origin === STORE), others.join(" "));
-      check("it says what it did in one line of its own", first.said.filter((l) => /^\[demo-sweep\] looked at 3: 1 taken back in [0-9a-f]{64}$/.test(l)).length === 1, first.said.join(" | ").slice(0, 300));
+      check(
+        "it says what it did in one line, and that line is all the run says: no second job shares the slot",
+        first.said.length === 1 && /^\[demo-sweep\] looked at 3: 1 taken back in [0-9a-f]{64}$/.test(first.said[0]!),
+        first.said.join(" | ").slice(0, 300),
+      );
 
       const later: string[] = [];
       for (const minute of [22, 37, 52]) {

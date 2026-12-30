@@ -531,8 +531,8 @@ async function main() {
     check("the watchdog's trigger runs the watchdog", scheduledJob(WATCHDOG_CRON, at(15)) === "watchdog");
     const testnetJobs = [3, 7, 18, 22, 33, 37, 48, 52].map((m) => `${m}:${scheduledJob(TESTNET_SWEEP_CRON, at(m))}`).join(" ");
     check(
-      "testnet's second trigger: the return sweep at 3, 18, 33, 48 and the practice sweep at 7, 22, 37, 52",
-      testnetJobs === "3:return-sweep 7:near-practice-sweep 18:return-sweep 22:near-practice-sweep 33:return-sweep 37:near-practice-sweep 48:return-sweep 52:near-practice-sweep",
+      "testnet's second trigger: the return sweep at 3, 18, 33, 48 and the demo link sweep at 7, 22, 37, 52",
+      testnetJobs === "3:return-sweep 7:demo-sweep 18:return-sweep 22:demo-sweep 33:return-sweep 37:demo-sweep 48:return-sweep 52:demo-sweep",
       testnetJobs,
     );
     check("mainnet's second trigger only ever runs the return sweep", [3, 7, 18, 22].every((m) => scheduledJob(MAINNET_SWEEP_CRON, at(m)) === "return-sweep"));
@@ -1185,10 +1185,10 @@ async function main() {
       console.log = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
       try {
         await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2027, 0, 15, 8, 7) }, ENV, ctx);
-        const practiceRan = !kv.strings.has(sweepStampKey(SCOPE)) && !esc.links.get(s.linkHex)!.settled;
+        const returnSweepStayedOut = !kv.strings.has(sweepStampKey(SCOPE)) && !esc.links.get(s.linkHex)!.settled;
         await worker.scheduled({ cron: TESTNET_SWEEP_CRON, scheduledTime: Date.UTC(2027, 0, 15, 8, 3) }, ENV, ctx);
         console.log = realLog;
-        check("minute 7 of the shared trigger runs the practice sweep, not the return sweep", practiceRan, logs.join(" | ").slice(0, 200));
+        check("minute 7 of the shared trigger is the demo link sweep's, not the return sweep's: the due link is left", returnSweepStayedOut, logs.join(" | ").slice(0, 200));
         check("minute 3 runs the return sweep: the due link went home and the stamp was written", esc.links.get(s.linkHex)!.settled && kv.strings.has(sweepStampKey(SCOPE)) && logs.some((x) => /\[return-sweep\] looked at 1: 1 returned/.test(x)), logs.join(" | ").slice(0, 300));
         const t = esc.add(drop(), { expiry: T0 - 600 });
         await recordLink(SCOPE, t, T0 - 600);

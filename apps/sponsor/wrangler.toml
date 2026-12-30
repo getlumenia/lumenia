@@ -193,8 +193,7 @@ binding = "CF_VERSION_METADATA"
 # Triggers are shared with the mainnet Worker below, so the two sweeps share one):
 #   */15              the watchdog
 #   3,18,33,48        the return sweep: expired v2 links go back to their senders (lib/return-sweep.ts)
-#   7,22,37,52        the NEAR practice sweep: expired practice links go back to the practice
-#                     balance (lib/near-practice-sweep.ts), and old demo links to the faucet
+#   7,22,37,52        the demo link sweep: old demo links go back to the practice account
 #                     (lib/demo-sweep.ts). Testnet only.
 crons = ["*/15 * * * *", "3,7,18,22,33,37,48,52 * * * *"]
 
