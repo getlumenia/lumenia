@@ -32,7 +32,6 @@
   "apps/sponsor test:shared-read": 23,
   "apps/sponsor test:cancelled-request": 30,
   "apps/sponsor fake-kv --selftest --quiet": 92,
-  "apps/sponsor test:near-relay": 257,
   "apps/web test:recovery": 143,
   "apps/web test:claimpw": 13,
   "apps/web test:sendrefusal": 39,

@@ -3,7 +3,7 @@
  *
  * Taking a name, storing a backup, connecting a way back in and asking to join are each authorized by
  * something that is spent when it is used: a signature with a nonce, an emailed code, a ticket. Minting a
- * bridged transfer or opening a practice link can only happen once by itself. And a browser repeats a
+ * bridged transfer can only happen once by itself. And a browser repeats a
  * POST on its own when the connection died before the answer came (seen with Chromium 160, more than two
  * minutes later), and the page only sees the second answer. By then the thing was done, so the second
  * answer was a refusal: "this request was already used", "that code is wrong or has expired", for a name
@@ -22,7 +22,6 @@
  * NOT for a request whose only proof is a six-digit code (/recovery-fetch, which hands out the stored
  * box). Remembering that one would let somebody try codes against an answer already given.
  */
-import { parsePracticeRequest } from "./near-practice.js";
 import { kvConfigFromEnv } from "./rate-limit.js";
 import { storeCommands, type StoreCommand, type StoreConn } from "./store-command.js";
 
@@ -49,9 +48,7 @@ const ROUTES: Record<string, { may: (body: Body) => boolean; seconds: number; sp
   "/handle-release": { may: (b) => isSignature(b.proof), seconds: MINUTES_10 },
   "/identity-attach": { may: (b) => isSignature(inner(b, "accountProof").proof), seconds: MINUTES_10 },
   "/identity-detach-mine": { may: (b) => isSignature(b.proof), seconds: MINUTES_10 },
-  // These answer with a transaction anybody can read on the ledger.
-  "/near/relay": { may: (b) => typeof (b.signedDelegate ?? b.signed_delegate) === "string", seconds: MINUTES_10 },
-  "/near/practice-link": { may: (b) => parsePracticeRequest(b).ok, seconds: MINUTES_10 },
+  // This one answers with a transaction anybody can read on the ledger.
   "/cctp-relay": { may: (b) => typeof b.burnTxHash === "string", seconds: A_WEEK, spent400: true, alone: true },
 };
 

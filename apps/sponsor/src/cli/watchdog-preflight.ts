@@ -28,7 +28,7 @@ async function main(): Promise<void> {
   const network = networkArg(CLI);
   const live = await readDeployment(CLI, network);
   for (const name of Object.keys(process.env)) {
-    if (/^(KV_|UPSTASH_|RESEND_|ALERT_|FEEDBACK_|KMS_|AWS_|SPONSOR_|CHANNEL_|LUMENDROP_|NEAR_)/.test(name)) delete process.env[name];
+    if (/^(KV_|UPSTASH_|RESEND_|ALERT_|FEEDBACK_|KMS_|AWS_|SPONSOR_|CHANNEL_|LUMENDROP_)/.test(name)) delete process.env[name];
   }
   Object.assign(process.env, wranglerVars(network));
   // The config wants a signer. This key is made here, signs nothing and is forgotten.

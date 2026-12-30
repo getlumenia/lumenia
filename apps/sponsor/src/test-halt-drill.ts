@@ -98,7 +98,7 @@ async function main(): Promise<void> {
 
   console.log("[2] a clean drill, routes noticing the halt at different times");
   {
-    const lag = (route: string) => (route.startsWith("/v2") ? 4_000 : route.startsWith("/near") ? 2_000 : 300);
+    const lag = (route: string) => (route.startsWith("/v2") ? 4_000 : route.startsWith("/cctp") ? 2_000 : 300);
     const w = fakeWorker({ lag });
     const r = await runHaltDrill(w.deps, { reason: "halt drill test", pollMs: 250, timeoutMs: 30_000 });
     check("the drill passes", r.ok, r.notes.join("; "));

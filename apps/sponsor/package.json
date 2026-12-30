@@ -82,7 +82,6 @@
     "test:events": "tsx src/test-events.ts",
     "test:cctp": "tsx src/test-cctp-relay.ts",
     "test:cctp-outbound": "tsx src/test-cctp-outbound.ts",
-    "test:near-relay": "tsx src/test-near-relay.ts",
     "aid": "tsx src/aid.ts",
     "sign-latency": "tsx src/cli/sign-latency.ts",
     "test:sign-latency": "tsx src/test-sign-latency.ts",
@@ -110,12 +109,9 @@
     "store-scripts": "tsx src/cli/store-scripts.ts"
   },
   "dependencies": {
-    "@lumenia/near": "workspace:*",
     "@noble/hashes": "2.2.0",
     "@stellar/stellar-sdk": "16.4.1",
     "aws4fetch": "^1.0.20",
-    "borsh": "2.0.0",
-    "near-api-js": "7.4.0",
     "viem": "2.56.8"
   },
   "devDependencies": {

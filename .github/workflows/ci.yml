@@ -450,9 +450,6 @@ jobs:
           pnpm -C packages/near exec tsc --noEmit -p tsconfig.test.json
       - name: Self-tests - near package (amount + base58 + batch + budget + link + lumenia + near + oneclick + payout-csv + receipts + store + relayer policy / caps / round trip)
         run: node ops/counted.mjs packages/near test
-      - name: NEAR suites - web (test:near) + sponsor (test:near-relay)
-        run: |
-          node ops/counted.mjs apps/sponsor test:near-relay
       - name: Agent Market worker - tests + build
         run: |
           node ops/counted.mjs apps/agent-market test
