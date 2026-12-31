@@ -202,12 +202,34 @@ async function main(): Promise<void> {
       check("  ...until a later look saw it land", landed.status === 200 && (await held((await keyOf("testnet", "/cctp-relay", burn))!)).answer?.status === 200);
     }
     check("the money routes have their own way (lib/posted-once.ts, lib/claim-lock.ts) and are not in this one", ["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim", "/v2-claim", "/cctp-burn", "/recovery-fetch", "/recovery-otp"].every((p) => !worksOnce(p)));
-    /* An answer is kept for this very request first. Without one the 400 below would come back as
-       itself whatever the rule for a 400 is, and the check would hold nothing. */
-    const wrong = signed("shape");
-    await told("/handle-claim", wrong, ok({ ok: true }));
-    const shape = await told("/handle-claim", wrong, ok({ error: "name?" }, 400));
-    check("a request of the wrong shape hides nothing, except where 'already minted' is a 400 too", shape.status === 400);
+    /* The seven routes of the table that have no `spent400` (lib/same-answer.ts ROUTES), each
+       with a body its `may` accepts. Nothing here notices a route that is added to the table: it
+       needs a line of its own. An answer is kept for the very request first: without one a 400
+       would come back as itself whatever the rule for a 400 is, and the check would hold nothing.
+       Then the same request is refused twice. Above 400 it is given the kept answer, at one look.
+       At 400 it hears its own refusal, and no look is made: a request of the wrong shape hides
+       nothing there. The eighth route says "already minted" with a 400 too, and the checks above
+       hold that one. */
+    const owned = (id: string) => ({ id, owner: { proof: "A".repeat(88) } });
+    const unspent: [string, Record<string, unknown>][] = [
+      ["/recovery", owned("shape-recovery")],
+      ["/recovery-release", owned("shape-release")],
+      ["/pilot-request", owned("shape-pilot")],
+      ["/handle-claim", signed("shape-claim")],
+      ["/handle-release", signed("shape-give-up")],
+      ["/identity-attach", { way: "shape-attach", accountProof: { proof: "A".repeat(88) } }],
+      ["/identity-detach-mine", signed("shape-detach")],
+    ];
+    for (const [path, body] of unspent) {
+      const key = await keyOf("testnet", path, body);
+      await told(path, body, ok({ ok: true }));
+      asked = [];
+      const used = await told(path, body, ok({ error: "this request was already used" }, 409));
+      check(`${path}: the very same request, refused above 400, is given the answer that was kept, at one look`, key !== null && used.status === 200 && used.body.ok === true && looks() === 1 && kept().length === 0, [key !== null, used, looks()]);
+      asked = [];
+      const shape = await told(path, body, ok({ error: "shape?" }, 400));
+      check(`  ...${path}: and a 400 for it is given as itself, at no look`, shape.status === 400 && shape.body.error === "shape?" && looks() === 0 && kept().length === 0, [shape, looks()]);
+    }
   }
 
   console.log("[4] a copy that comes while the first is still being worked on");
