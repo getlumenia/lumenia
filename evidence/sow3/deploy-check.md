@@ -484,3 +484,21 @@ the table above is that run.
 | the hardened build (return index reported) | pass | returns present |
 | one full watchdog run after the deploy | pass | last full run 2026-12-28T18:30:17.011Z, deploy 2026-12-28T18:22:25Z |
 | one return run after the deploy | pass | last return run 2026-12-28T18:33:16.258Z |
+
+## testnet, version bcac8d7b-71fe-46fc-9dbd-6d1dfc48806a, checked 2027-01-01 18:00 UTC: PASS
+
+| Check | Result | Detail |
+|---|---|---|
+| /health answers ok | pass | ok=true |
+| on the expected network | pass | network=testnet |
+| runs the deployed version | pass | version=bcac8d7b-71fe-46fc-9dbd-6d1dfc48806a |
+| no version has an address of its own | pass | asked for this one: HTTP 404 |
+| not halted | pass | halted=false |
+| the signer is available | pass | kind=kms available=true |
+| the signer is kms | pass | kind=kms |
+| expects the code the escrow runs | pass | commit d89f3574 expects 29828751e4a3..., the escrow runs 29828751e4a3... |
+| alerting is configured | pass | configured |
+| the last mail to the owner was not refused | pass | accepted at 2027-01-01T16:15:22.705Z |
+| the hardened build (return index reported) | pass | returns present |
+| one full watchdog run after the deploy | pass | last full run 2027-01-01T18:00:21.373Z, deploy 2027-01-01T17:47:04Z |
+| one return run after the deploy | pass | last return run 2027-01-01T17:48:29.255Z |
