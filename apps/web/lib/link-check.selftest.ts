@@ -8,7 +8,6 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import { answerWords, checkLink, type LinkAnswer, type LinkReaders } from "./link-check";
 import { v2LinkUrl, type DropState, type PoolState } from "./lumendrop";
-import { NEAR_CLAIM_PATH } from "./near/config";
 import { testnetConfig } from "./network";
 import { notCheckedWords, readPastedLink, type PastedLink } from "./pasted-link";
 
@@ -46,7 +45,6 @@ async function main() {
   const balance = "00000000" + "ab".repeat(32);
   const first = read(`https://${HOST}/c/x?b=${balance}&a=5#${key.secret()}`);
   ok("the first kind of practice link", first.kind === "practice" && first.balanceId === balance);
-  ok("a link that is only its key says so", read(`https://${HOST}${NEAR_CLAIM_PATH}#ed25519:abc`).kind === "key-only");
 
   console.log("\n[2] the key is never read");
   const all = [made(), made({ preview: "rich" }), made({ slots: 6 }), `https://${HOST}/c/x?b=${balance}#${key.secret()}`];
@@ -133,7 +131,7 @@ async function main() {
     ["getlumenia-claim.com@", "getlumenia-claim.com"],
     ["ayse@example.org", "example.org"], // a mail address is no page, and from here it can't be told apart
     ["J.Doe", "J.Doe"],
-    ["lumenia-funder.testnet; thanks", "lumenia-funder.testnet"],
+    ["lumenia-funder.testing; thanks", "lumenia-funder.testing"],
   ]) {
     const got = beside(other);
     ok(`a real link beside ${other} gets none either, and it is named`, got.kind === "unclear" && got.word === word, JSON.stringify(got));
@@ -228,13 +226,13 @@ async function main() {
   ok("the date is the one it was handed", said.filter(({ a }) => a.state === "waiting" && a.until !== null).every(({ words }) => words.includes("Monday")));
   ok("thirteen different answers", new Set(said.map((x) => x.words)).size === states.length);
   const banned = /wallet|crypto|USDC|Stellar|blockchain|gas|on-chain|—/i;
-  const refusals = ([{ kind: "key-only" }, { kind: "elsewhere" }, { kind: "not-a-link" }, { kind: "several", foreign: true }, { kind: "several", foreign: false }, { kind: "unclear", word: "J.Doe" }] as const).map(notCheckedWords);
+  const refusals = ([{ kind: "elsewhere" }, { kind: "not-a-link" }, { kind: "several", foreign: true }, { kind: "several", foreign: false }, { kind: "unclear", word: "J.Doe" }] as const).map(notCheckedWords);
   ok("money and people only", [...said.map((x) => x.words), ...refusals].every((w) => !banned.test(w)));
   ok("every refusal has its own words", new Set(refusals).size === refusals.length);
-  ok("a page that is not ours is called that", /isn't ours/.test(refusals[1]) && /password/.test(refusals[1]));
-  ok("a word that may be an address is named, and not called a link", /"J\.Doe"/.test(refusals[5]) && /If it is a link/.test(refusals[5]));
+  ok("a page that is not ours is called that", /isn't ours/.test(refusals[0]) && /password/.test(refusals[0]));
+  ok("a word that may be an address is named, and not called a link", /"J\.Doe"/.test(refusals[4]) && /If it is a link/.test(refusals[4]));
   ok("  ...and a very long one is cut", notCheckedWords({ kind: "unclear", word: `${"a".repeat(300)}.com` }).length < 260);
-  ok("a text with one among its links says so, and names our address", /not all of them open on getlumenia\.com/.test(refusals[3]) && /password/.test(refusals[3]));
+  ok("a text with one among its links says so, and names our address", /not all of them open on getlumenia\.com/.test(refusals[2]) && /password/.test(refusals[2]));
 
   console.log(`\n${failed === 0 ? "✅" : "❌"} LINK CHECK SELF-TEST ${passed}/${passed + failed}`);
   if (failed > 0) process.exit(1);

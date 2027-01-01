@@ -706,7 +706,7 @@ async function main() {
   );
   check(
     "only a route that asks for it counts the account from every address together",
-    rateLimitKeys("203.0.113.9", "GABC", { accountPrefix: "near:", accountWide: true }).account === "acct:near:GABC",
+    rateLimitKeys("203.0.113.9", "GABC", { accountPrefix: "ret:", accountWide: true }).account === "acct:ret:GABC",
   );
   {
     const cfg = { ipCap: 2, ipWindowMs: 60_000, accountCap: 5, accountWindowMs: 60_000 };

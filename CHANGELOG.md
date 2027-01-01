@@ -584,8 +584,6 @@ On getlumenia.com since 2026-12-14.
   shared package, for protocol 30. Extension 0.1.5 (that SDK and a Forget that removes only the
   held account's links): public on addons.mozilla.org since 2026-11-18 and on the Chrome Web
   Store since 2026-11-20.
-- **2026-11-11 and 2026-11-12:** a NEAR rail next to the Stellar one: an escrow contract on NEAR,
-  a relayer inside the sponsor service and the product screens for it ([NEAR.md](NEAR.md)).
 - **2026-11-10:** fixes after our own readiness reviews of 2026-10-11 to 2026-11-08.
   - Contract: LumenDrop 0.3.0 in source, with a seven-day two-step upgrade timelock (propose,
     cancel, upgrade with the same hash) and a link expiry bounded to that delay plus a clock grace

@@ -95,10 +95,9 @@ export interface RateLimitVerdict {
  * nobody has signed for at this point, so it never bounded more than one client looping, and that
  * comes from one address; counted alone, it let anybody who knew a public key answer 429 to its
  * owner. That holds for `/recovery-check` and `/recovery-release` too, which check the signature only
- * after the limiter. `accountWide` counts it from every address together, for two routes:
- *   - `/near/relay`: the key's own signature is checked before the limiter, so nobody else can spend it;
- *   - `/v2-return`: the second key is a link, not a person. It bounds how often one expired link can
- *     be tried from many addresses, and a link whose window is spent still goes home on the sweep.
+ * after the limiter. `accountWide` counts it from every address together, for one route,
+ * `/v2-return`: the second key is a link, not a person. It bounds how often one expired link can be
+ * tried from many addresses, and a link whose window is spent still goes home on the sweep.
  */
 export interface RateLimitKeyOptions {
   ipPrefix?: string;

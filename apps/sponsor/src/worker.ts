@@ -29,22 +29,6 @@ import { readDeposit, relayClaimHandler, relayDepositHandler, relayReclaimHandle
 import { relayCctpHandler } from "./lib/cctp-relay.js";
 import { baseRpcUrlFromEnv, cctpBurnEnabled, cctpBurnQuote, readCctpBurnStatus, relayCctpBurnHandler } from "./lib/cctp-outbound.js";
 import { baseMintEnabled, notePlainBurn, runBaseMintSweep, withWorkerMint, workerMintsAvailable } from "./lib/cctp-base-mint.js";
-import {
-  NearRelayRefusal,
-  decodeForRelay,
-  describeNearPolicy,
-  nearCapStoreFromEnv,
-  nearConfigFromEnv,
-  nearHealth,
-  nearRpc,
-  relayNearHandler,
-  type DecodedForRelay,
-  type NearConfigState,
-  type NearHealthReport,
-  type NearRelayDeps,
-} from "./lib/near-relay.js";
-import { practiceConfigFromEnv, practiceLinkHandler } from "./lib/near-practice.js";
-import { sweepExpiredLinks } from "./lib/near-practice-sweep.js";
 import { refuseUnsignedEnvelope } from "./lib/client-signed.js";
 import { PostedBeforeError, postedBefore, postedOnce, refuseLongLived } from "./lib/posted-once.js";
 import { keyOf, toldOnce, worksOnce } from "./lib/same-answer.js";
@@ -389,10 +373,6 @@ const VALUE_ROUTES = new Set([
   "/cctp-relay",
   // The CCTP outbound relay pays the fee of a recipient-signed allowance or burn to Base (lib/cctp-outbound.ts).
   "/cctp-burn",
-  // The NEAR rail's relayer spends the relayer account's NEAR on gas (lib/near-relay.ts).
-  "/near/relay",
-  // ...and its practice links spend the relayer account's own USDC and gas (lib/near-practice.ts).
-  "/near/practice-link",
 ]);
 
 /**
@@ -578,46 +558,6 @@ function degradedService(): Service & { degraded: true } {
 /** Tests only: forget the cached /health readings so a suite can see a store change at once. */
 export function resetHealthCache(): void {
   healthCache.clear();
-}
-
-/* ------------------------------- the NEAR rail's plumbing ------------------------------- */
-
-type NearConfigured = Extract<NearConfigState, { configured: true }>;
-
-/** The relay's dependencies for this request: the config, the secret, an RPC for its URL and the service's store. */
-function nearDeps(near: NearConfigured, secret: string): NearRelayDeps {
-  return { config: near.config, secret, rpc: nearRpc(near.config.rpcUrl), store: nearCapStoreFromEnv() };
-}
-
-/**
- * /near/health's readings (two RPC reads and a store read), cached per isolate for a few seconds
- * like /health's store readings, with the read in flight shared, so an anonymous GET is not a free
- * amplifier onto the NEAR RPC. Keyed on the configuration, so a changed variable is never served
- * from the previous one's cache.
- */
-const NEAR_HEALTH_CACHE_MS = 5_000;
-const nearHealthCache = new SharedReads<NearHealthReport>(NEAR_HEALTH_CACHE_MS);
-
-function nearHealthReadings(near: NearConfigured, now: number): Promise<NearHealthReport> {
-  const key = JSON.stringify([near.config, near.secret !== null, kvConfigFromEnv()?.url ?? null]);
-  return nearHealthCache.get(key, () => nearHealth({ ...nearDeps(near, near.secret ?? ""), secret: near.secret }), now);
-}
-
-/** Tests only: forget the cached /near/health report. */
-export function resetNearHealthCache(): void {
-  nearHealthCache.clear();
-}
-
-/**
- * A refusal of the NEAR relay as the Worker answers it: {reason, code} and, for a cap, retryAfterS
- * with a Retry-After header (the shape the `@lumenia/near/relayer/client` reads). `error` carries
- * the same sentence, so the generic readers of this service's answers see it too.
- */
-function nearRefusal(e: NearRelayRefusal): Response {
-  const headers: Record<string, string> = { "content-type": "application/json", ...corsHeaders() };
-  if (e.retryAfterS !== undefined) headers["retry-after"] = String(e.retryAfterS);
-  const body = { error: e.message, reason: e.message, code: e.code, ...(e.retryAfterS !== undefined ? { retryAfterS: e.retryAfterS } : {}) };
-  return new Response(JSON.stringify(body), { status: e.status, headers });
 }
 
 /**
@@ -990,95 +930,6 @@ const handlers = {
           return json(200, await cctpBurnQuote(config.network, { workerMints: () => workerMintsAvailable(config) }));
         }
         return json(405, { error: "method not allowed" });
-      }
-
-      /* ------------------------------------------------------------------------------
-       * THE NEAR RAIL (NEAR HACKATHON 2026, testnet): a NEP-366 meta-transaction relayer that pays
-       * NEAR gas for exactly two calls, creating a Lumenia link (the sender's own USDC
-       * ft_transfer_call into the escrow) and a funder's reclaim, and refuses everything else with
-       * a reason (lib/near-relay.ts; the allowlist is `@lumenia/near/relayer/policy`, GET
-       * /near/policy says it in words). Beside it, /near/practice-link: the shared practice
-       * balance of /try/send, a link made from the relayer account's own USDC for a public key the
-       * browser generated (lib/near-practice.ts). Served by the TESTNET Worker only: the mainnet
-       * Worker has no NEAR variables (wrangler.toml) and answers 503 near_not_configured on all
-       * four routes, and the network check below holds even if someone sets them there.
-       * /near/relay and /near/practice-link are VALUE routes (they spend the relayer's NEAR, and
-       * the practice link its USDC), so the kill switch above halts them with the others.
-       * ---------------------------------------------------------------------------- */
-      if (url === "/near/relay" || url === "/near/health" || url === "/near/policy" || url === "/near/practice-link") {
-        if (config.network !== "testnet") return json(503, { error: "near_not_configured", reason: "the NEAR rail is served by the testnet Worker only" });
-        const near = nearConfigFromEnv();
-        if (!near.configured) return json(503, { error: "near_not_configured", reason: near.reason });
-
-        if (method === "GET" && url === "/near/policy") return json(200, describeNearPolicy(near.config));
-
-        if (method === "GET" && url === "/near/health") {
-          // Metered in its own bucket, and cached per isolate (nearHealthReadings): not an amplifier.
-          const rl = await enforceRateLimit(clientIp(request), undefined, { ipPrefix: "nearh:" });
-          if (rl.limited) return json(429, { error: rl.reason });
-          const now = Date.now();
-          const [halt, report] = await Promise.all([haltStatus(now), nearHealthReadings(near, now)]);
-          // The deployed version ties the live relayer to a commit (absent in a local run or a suite).
-          return json(report.ok ? 200 : 503, { ...report, halt, version: deployedVersion(env) });
-        }
-
-        if (method === "POST" && url === "/near/relay") {
-          if (!near.secret) return json(503, { error: "near_not_configured", reason: "NEAR_RELAYER_PRIVATE_KEY is not set on this Worker" });
-          const body = await readJson(request).catch((e: unknown): Record<string, unknown> => {
-            if (e instanceof BodyNotJson) return {}; // answered below, with the shape this route takes and its code
-            throw e;
-          });
-          const raw = body.signedDelegate ?? body.signed_delegate;
-          if (typeof raw !== "string" || raw.trim() === "") {
-            return json(400, { error: 'body must be {"signedDelegate": "<base64 borsh SignedDelegate>"}', reason: "signedDelegate is required", code: "bad_request" });
-          }
-          /* Offline first (lib/near-relay.ts): canonical borsh and the delegate's own signature,
-           * before the limiter spends a bucket and before any store or RPC call. The per-account
-           * bucket is the signing KEY, not the sender id: a forger can mint keys but cannot spend a
-           * victim's bucket, and the caps themselves are recorded only after the RPC pre-check
-           * proves the key is on the sender's account. */
-          let decoded: DecodedForRelay;
-          try {
-            decoded = decodeForRelay(raw);
-          } catch (e) {
-            if (e instanceof NearRelayRefusal) return nearRefusal(e);
-            throw e;
-          }
-          const rl = await enforceRateLimit(clientIp(request), decoded.publicKey, { ipPrefix: "near:", accountPrefix: "near:", accountWide: true });
-          if (rl.limited) return json(429, { error: rl.reason, reason: rl.reason, code: "rate_limited" });
-          try {
-            return json(200, await relayNearHandler(decoded, nearDeps(near, near.secret)));
-          } catch (e) {
-            if (e instanceof NearRelayRefusal) return nearRefusal(e);
-            throw e;
-          }
-        }
-
-        /* The shared practice balance (lib/near-practice.ts): the body is {publicKey, amountUsdc,
-         * expiresInS, memo?}, the PUBLIC key of a link the browser made; its secret never comes
-         * here. The caps are per caller address and in total, in the store, fail closed. */
-        if (method === "POST" && url === "/near/practice-link") {
-          if (!near.secret) {
-            return json(503, { error: "near_not_configured", reason: "NEAR_RELAYER_PRIVATE_KEY is not set on this Worker", code: "near_not_configured" });
-          }
-          const practice = practiceConfigFromEnv();
-          if (!practice.ok) return json(503, { error: practice.code, reason: practice.reason, code: practice.code });
-          let body: unknown;
-          try {
-            const text = await readCapped(request);
-            body = text ? (JSON.parse(text) as unknown) : undefined;
-          } catch (e) {
-            if (e instanceof BodyTooLarge) throw e;
-            body = undefined; // not JSON: the handler answers 400 bad_request and logs it
-          }
-          try {
-            return json(200, await practiceLinkHandler(body, clientIp(request), { ...nearDeps(near, near.secret), limits: practice.limits }));
-          } catch (e) {
-            if (e instanceof NearRelayRefusal) return nearRefusal(e);
-            throw e;
-          }
-        }
-        return json(405, { error: url === "/near/relay" || url === "/near/practice-link" ? "use POST with a JSON body" : "use GET" });
       }
 
       if (method === "POST" && url === "/v2-claim") {
@@ -1921,15 +1772,12 @@ const handlers = {
     hydrateEnv(env);
     /* Each job has an invocation of its own, so its subrequests never share a budget with the
        watchdog's (lib/schedule.ts decides which job a trigger runs). The two sweeps can only ever
-       send money home: v2 links to their senders, practice links to the practice balance. */
+       send money home: v2 links to their senders, old demo links to the practice account. */
     const fired = event as { cron?: unknown; scheduledTime?: unknown } | null;
     const job = scheduledJob(fired?.cron, fired?.scheduledTime);
-    if (job === "near-practice-sweep") {
-      // Testnet's two jobs about practice money: old demo links first (about four requests), then NEAR's.
-      const sweep = withSubrequestMeter(async () => {
-        await runDemoSweep();
-        await runPracticeSweep();
-      });
+    if (job === "demo-sweep") {
+      // Testnet's job about practice money: old demo links go back to the practice account (about four requests).
+      const sweep = withSubrequestMeter(() => runDemoSweep());
       ctx.waitUntil(sweep);
       await sweep;
       return;
@@ -2066,30 +1914,6 @@ async function runExpiryKeeper(): Promise<void> {
     if (mailed.length > 0) console.log(`[keeper] mailed: ${mailed.map((a) => a.title).join(", ")}`);
   } catch (e) {
     console.error(`[keeper] ${e instanceof Error ? e.message : String(e)}`);
-  }
-}
-
-/**
- * One run of the sweep of expired links (every funder's, sent home with `return_expired`): testnet
- * Worker, NEAR configured with the relayer's key, sponsor not halted. Logs one line per decision
- * (lib/near-practice-sweep.ts) and never throws.
- */
-async function runPracticeSweep(): Promise<void> {
-  try {
-    const { config } = serviceConfigFromEnv();
-    if (config.network !== "testnet") return;
-    const near = nearConfigFromEnv();
-    if (!near.configured || !near.secret) {
-      console.log(`[near-sweep] skipped: ${near.configured ? "NEAR_RELAYER_PRIVATE_KEY is not set" : near.reason}`);
-      return;
-    }
-    if (await isHalted()) {
-      console.log("[near-sweep] skipped: the sponsor is halted");
-      return;
-    }
-    await sweepExpiredLinks({ config: near.config, secret: near.secret, rpc: nearRpc(near.config.rpcUrl) });
-  } catch (e) {
-    console.error(`[near-sweep] ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

@@ -13,10 +13,6 @@ const nextConfig: NextConfig = {
     ? {}
     : { turbopack: { root: path.resolve(import.meta.dirname, "..", "..") } }),
 
-  // The NEAR rail's library is a workspace package shipped as TypeScript source (packages/near,
-  // `main: src/index.ts`); the browser imports its relayer client, so Next has to compile it.
-  transpilePackages: ["@lumenia/near"],
-
   // NOT inlining CSS (experimental.inlineCss). Lighthouse flags the three stylesheets as ~900 ms of
   // render-blocking, but inlining them was measured WORSE — Performance 94 → 88, LCP 2.94 s → 3.77 s.
   // The 18 KB moves into the document, so the HTML itself lands later and every metric waits on it.
@@ -33,15 +29,13 @@ const nextConfig: NextConfig = {
   // the explorer, or any third party. Cover the page and its /og sub-path.
   // The public try-it surface moved from /demo to /try. Keep any old /demo link
   // (shared chats, QR codes, indexed URLs) alive with a permanent redirect.
-  // The NEAR hackathon build's chain-named pages moved too (one product: a network never names a
-  // path). The old video's end card and earlier posts still point at them, so each keeps a permanent
-  // redirect to the page that replaced it. A browser carries the #fragment across a redirect.
+  // /try/send and /ledger left in January 2027. Posts and the sitemap pointed at them, so each keeps
+  // a redirect to the page above it.
   async redirects() {
     return [
       { source: "/demo", destination: "/try", permanent: true },
-      { source: "/near", destination: "/try", permanent: true },
-      { source: "/near/send", destination: "/try/send", permanent: true },
-      { source: "/near/ledger", destination: "/ledger", permanent: true },
+      { source: "/try/send", destination: "/try", permanent: true },
+      { source: "/ledger", destination: "/stats", permanent: true },
       // The brand has one page. The old working folder of studies behind /brand-kit is gone.
       { source: "/brand-kit/:path*", destination: "/brand", permanent: true },
     ];
@@ -104,13 +98,6 @@ const nextConfig: NextConfig = {
       ]),
       // Only reachable from the spike harness, which is build-gated off in production.
       ...(dev ? ["https://friendbot.stellar.org"] : []),
-      // The NEAR rail (lib/near/config.ts): its RPC (one URL or several, comma-separated), the
-      // relayer that pays a pay-forward link's gas and makes the practice balance's links (the
-      // sponsor's /near mount by default, so its origin is the sponsor's own), and the 1Click quote
-      // service the claim page asks for a dry cross-chain quote. Derived from the env the code reads.
-      ...(process.env.NEXT_PUBLIC_NEAR_RPC ?? "https://test.rpc.fastnear.com").split(",").flatMap((u) => origin(u.trim())),
-      ...origin(process.env.NEXT_PUBLIC_NEAR_RELAYER_URL ?? "https://lumenia-sponsor.avakit.workers.dev/near"),
-      "https://1click.chaindefuser.com",
     ];
     const csp = [
       "default-src 'self'",
@@ -187,25 +174,6 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/c/:id/:path*",
-        headers: [
-          { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
-        ],
-      },
-      {
-        // The claim screen of a link made with practice money (app/claim): the key rides in its
-        // #fragment like the others, so the same no-referrer and noindex.
-        source: "/claim",
-        headers: [
-          { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
-        ],
-      },
-      {
-        // The old path of that screen, kept as a client-side forward to /claim with the fragment
-        // intact. A static segment under /c, so the two entries above already cover it; written out
-        // so the rule survives if those patterns ever narrow.
-        source: "/c/near",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },

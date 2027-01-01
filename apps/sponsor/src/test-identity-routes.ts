@@ -470,6 +470,21 @@ async function main(): Promise<void> {
     ok("a broken beacon is still answered as received: it is fire and forget", beacon.status === 200, String(beacon.status));
   }
 
+  /* ------------------------- the question a browser asks before it posts ------------------------- */
+  console.log("\n[preflight] the question a browser asks before every POST from the website");
+  {
+    const ask = await worker.fetch(new Request(`${BASE}/v2-claim`, { method: "OPTIONS" }), ENV);
+    ok(
+      "OPTIONS is 204 and names the website, the methods and the header it may send",
+      ask.status === 204 &&
+        ask.headers.get("access-control-allow-origin") === "https://getlumenia.com" &&
+        ask.headers.get("access-control-allow-methods") === "GET,POST,OPTIONS" &&
+        ask.headers.get("access-control-allow-headers") === "content-type",
+      `${ask.status} ${ask.headers.get("access-control-allow-origin")}`,
+    );
+    ok("and a browser may keep that answer for two hours", ask.headers.get("access-control-max-age") === "7200", String(ask.headers.get("access-control-max-age")));
+  }
+
   /* ------------------------- mail: budgeted, and never a silent 200 ------------------------- */
   console.log("\n[mail] mail is budgeted per day, per route and per inbox, and a refusal from Resend is not a 200");
   {

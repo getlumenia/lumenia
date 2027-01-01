@@ -38,8 +38,6 @@ export const HALT_VALUE_ROUTES = [
   "/demo-link",
   "/cctp-relay",
   "/cctp-burn",
-  "/near/relay",
-  "/near/practice-link",
 ] as const;
 export const HALT_GRANT_ROUTES = ["/pilot-approve", "/pilot-reject"] as const;
 

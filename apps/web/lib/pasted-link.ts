@@ -26,8 +26,6 @@ export type PastedLink =
   | { kind: "practice"; balanceId: string }
   /** What Send, Group, the extension and the agent tool make today: /v2/c/<link id>. */
   | { kind: "escrow"; linkHex: string; group: boolean; mainnet: boolean }
-  /** /claim#<key>: a link that is nothing but its key, so there is no public part to look up. */
-  | { kind: "key-only" }
   /** A link to some other site, and no link of ours. */
   | { kind: "elsewhere" }
   /** More than one link in the text. `foreign`: at least one of them opens on some other site. */
@@ -176,7 +174,6 @@ function moneyLink(url: URL): PastedLink {
   }
   const balanceId = url.searchParams.get("b") ?? "";
   if (/^\/c\//.test(url.pathname) && /^[0-9a-f]{72}$/i.test(balanceId)) return { kind: "practice", balanceId };
-  if (/^\/claim\/?$/.test(url.pathname)) return { kind: "key-only" };
   return { kind: "not-a-link" };
 }
 
@@ -193,8 +190,6 @@ export function notCheckedWords(pasted: Exclude<PastedLink, { kind: "practice" |
       const word = pasted.word.length > 60 ? `${pasted.word.slice(0, 57)}...` : pasted.word;
       return `Part of that text looks like an address, and not one of ours: "${word}". If it is a link, don't type a password into the page behind it. To check a money link, paste it by itself.`;
     }
-    case "key-only":
-      return "This link is nothing but its key, and we don't read keys. Open it to see what is on it.";
     case "not-a-link":
       return "That doesn't look like a valid money link.";
   }

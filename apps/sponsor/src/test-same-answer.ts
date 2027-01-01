@@ -13,7 +13,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Keypair } from "@stellar/stellar-sdk";
-import { KeyPair } from "near-api-js";
 import { handleProofMessage, proofNonce } from "./lib/handles.js";
 import { idForEmail } from "./lib/recovery-otp.js";
 import { ANSWER_WAIT, keyOf, toldOnce, worksOnce, type Told } from "./lib/same-answer.js";
@@ -107,7 +106,8 @@ async function main(): Promise<void> {
   };
   const BOX = { formatVersion: 1, copies: [{ kind: "password", iv: "AAAA", ct: "BBBB", salt: "CCCC", argon: { memMiB: 48, time: 2, parallelism: 1 } }] };
   const [alice, bob] = [Keypair.random(), Keypair.random()];
-  const PRACTICE = { publicKey: KeyPair.fromRandom("ed25519").getPublicKey().toString(), amountUsdc: "0.50", expiresInS: 3600 };
+  /** A body the name routes may remember: what counts is that it carries something shaped like a signature. */
+  const signed = (name: string) => ({ name, proof: "A".repeat(88) });
 
   console.log("[1] the same request again is given the same answer");
   const claim = { name: "aysek", ...prove(alice, "claim", "aysek") };
@@ -181,11 +181,7 @@ async function main(): Promise<void> {
       await Promise.all(later);
       return out;
     };
-    for (const [path, body, seconds] of [
-      ["/near/practice-link", PRACTICE, "600"],
-      ["/near/relay", { signedDelegate: "AAAA" }, "600"],
-      ["/cctp-relay", { burnTxHash: `0x${"ab".repeat(32)}`, sourceDomain: 6 }, "604800"],
-    ] as const) {
+    for (const [path, body, seconds] of [["/cctp-relay", { burnTxHash: `0x${"ab".repeat(32)}`, sourceDomain: 6 }, "604800"]] as const) {
       asked = [];
       await told(path, body, ok({ hash: "h" }));
       const was = kept()[0];
@@ -206,8 +202,34 @@ async function main(): Promise<void> {
       check("  ...until a later look saw it land", landed.status === 200 && (await held((await keyOf("testnet", "/cctp-relay", burn))!)).answer?.status === 200);
     }
     check("the money routes have their own way (lib/posted-once.ts, lib/claim-lock.ts) and are not in this one", ["/feebump", "/send-link", "/payout", "/sweep", "/v2-deposit", "/v2-reclaim", "/v2-claim", "/cctp-burn", "/recovery-fetch", "/recovery-otp"].every((p) => !worksOnce(p)));
-    const shape = await told("/near/practice-link", PRACTICE, ok({ error: "amountUsdc?" }, 400));
-    check("a request of the wrong shape hides nothing, except where 'already minted' is a 400 too", shape.status === 400);
+    /* The seven routes of the table that have no `spent400` (lib/same-answer.ts ROUTES), each
+       with a body its `may` accepts. Nothing here notices a route that is added to the table: it
+       needs a line of its own. An answer is kept for the very request first: without one a 400
+       would come back as itself whatever the rule for a 400 is, and the check would hold nothing.
+       Then the same request is refused twice. Above 400 it is given the kept answer, at one look.
+       At 400 it hears its own refusal, and no look is made: a request of the wrong shape hides
+       nothing there. The eighth route says "already minted" with a 400 too, and the checks above
+       hold that one. */
+    const owned = (id: string) => ({ id, owner: { proof: "A".repeat(88) } });
+    const unspent: [string, Record<string, unknown>][] = [
+      ["/recovery", owned("shape-recovery")],
+      ["/recovery-release", owned("shape-release")],
+      ["/pilot-request", owned("shape-pilot")],
+      ["/handle-claim", signed("shape-claim")],
+      ["/handle-release", signed("shape-give-up")],
+      ["/identity-attach", { way: "shape-attach", accountProof: { proof: "A".repeat(88) } }],
+      ["/identity-detach-mine", signed("shape-detach")],
+    ];
+    for (const [path, body] of unspent) {
+      const key = await keyOf("testnet", path, body);
+      await told(path, body, ok({ ok: true }));
+      asked = [];
+      const used = await told(path, body, ok({ error: "this request was already used" }, 409));
+      check(`${path}: the very same request, refused above 400, is given the answer that was kept, at one look`, key !== null && used.status === 200 && used.body.ok === true && looks() === 1 && kept().length === 0, [key !== null, used, looks()]);
+      asked = [];
+      const shape = await told(path, body, ok({ error: "shape?" }, 400));
+      check(`  ...${path}: and a 400 for it is given as itself, at no look`, shape.status === 400 && shape.body.error === "shape?" && looks() === 0 && kept().length === 0, [shape, looks()]);
+    }
   }
 
   console.log("[4] a copy that comes while the first is still being worked on");
@@ -239,16 +261,16 @@ async function main(): Promise<void> {
       return { out, runs, left: await held(key) };
     };
     asked = [];
-    const relayed = await overlap("/near/relay", { signedDelegate: "BBBB" }, { status: 200, body: { hash: "n" } }, { status: 429, body: { error: "one relay per sender every 10 s" } });
-    check("refused because the first one is under way: it waits, and is given that one's answer", relayed.out[1].status === 200 && relayed.out[1].body.hash === "n", relayed);
+    const released = await overlap("/handle-release", signed("dora"), { status: 200, body: { ok: true } }, { status: 409, body: { error: "this request was already used" } });
+    check("refused because the first one is under way: it waits, and is given that one's answer", released.out[1].status === 200 && released.out[1].body.ok === true, released);
     const bridged = await overlap("/cctp-relay", { burnTxHash: `0x${"ef".repeat(32)}` }, { status: 200, body: { hash: "b" } }, { status: 200, body: { hash: "a second mint" } });
     check("a bridged transfer is not minted beside itself: the copy never runs", bridged.runs === 1 && bridged.out[1].body.hash === "b", bridged);
-    const no = await overlap("/near/relay", { signedDelegate: "CCCC" }, { status: 403, body: { error: "not allowed" } }, { status: 429, body: { error: "later" } });
+    const no = await overlap("/handle-release", signed("erin"), { status: 403, body: { error: "not allowed" } }, { status: 429, body: { error: "later" } });
     check("the first was refused: the copy hears its own refusal, and nothing is kept", no.out[0].status === 403 && no.out[1].status === 429 && no.left.answer === null && no.left.atWork === 0, no);
-    const key = (await keyOf("testnet", "/near/relay", { signedDelegate: "DDDD" }))!;
-    void toldOnce("/near/relay", key, () => new Promise<Told>(() => {}), () => {});
+    const key = (await keyOf("testnet", "/handle-release", signed("faye")))!;
+    void toldOnce("/handle-release", key, () => new Promise<Told>(() => {}), () => {});
     while ((await held(key)).atWork !== 1) await new Promise((r) => setTimeout(r, 1));
-    const tired = await toldOnce("/near/relay", key, async () => ({ status: 429, body: { error: "later" } }), () => {}, { stepMs: 1, steps: 3 });
+    const tired = await toldOnce("/handle-release", key, async () => ({ status: 429, body: { error: "later" } }), () => {}, { stepMs: 1, steps: 3 });
     check("  ...and nobody waits for ever", tired.status === 429, tired);
     check("a request at work is counted for a minute, in case it never ends", under("EXPIRE").length >= starts().length && under("EXPIRE").every((c) => c[2] === "60"), under("EXPIRE")[0]);
   }

@@ -268,8 +268,6 @@ Trust boundaries:
 
 **Out of scope:**
 
-- A testnet-only experimental payment rail that shares the Worker. Its two routes answer 503 on
-  mainnet, and it has one testnet cron slot.
 - The dead v1 bearer-link code (`createSendLink`).
 - The contract spike in `contracts/lumen-drop-commit`.
 - Legal and regulatory questions.
@@ -641,7 +639,7 @@ remains.
   2026-12-11), and a gitleaks workflow runs on pushes.
 - **Residual (open):**
   - 100 open Dependabot alerts on 2026-12-15, 3 of them critical: two in development tools, one of those
-    for Windows only, and one in a crate outside this package.
+    for Windows only, and one in a crate outside this package, which has since left the repository.
   - No Dependabot pull request has been merged since 2026-09-27; 14 are open (P1-51).
   - No required status check on `main`, so a push deploys the web app whatever CI says (P1-49).
   - In the weekly contract-security workflow Scout still cannot build, and the fuzzer's nightly
@@ -1096,7 +1094,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - A read in flight may be joined and is never needed: when its request is gone, the first request to
     notice reads again and the others join that one.
   - The kill switch, the KMS bootstrap, the signer probe, the Base mint's availability and the caches
-    behind `/health`, `/near/health` and the name lookups all use it.
+    behind `/health` and the name lookups all use it.
   - **Checked by:** `test:cancelled-request`, which cancels requests inside Cloudflare's own runtime (the
     old code fails it), and `test:shared-read`, whose last section reads the source for any other promise
     kept between requests.

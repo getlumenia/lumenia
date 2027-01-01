@@ -14,8 +14,6 @@
 import type { Metadata } from "next";
 import { Footer } from "../../../components/site/sections/Footer";
 import { loadStats } from "../../../lib/stats";
-import { getStats as loadNearStats } from "../../../lib/near/rpc";
-import { NEAR_CONTRACT_ID, NEAR_NETWORK } from "../../../lib/near/config";
 import "../../../components/site/page.css";
 import "./stats.css";
 
@@ -58,11 +56,7 @@ function ago(iso: string | null): string {
 
 export default async function StatsPage() {
   const { real, practice } = await loadStats();
-  // The practice-link escrow on the second network, asked directly (lib/near/rpc.ts, no SDK). A
-  // failed read is null, and null is shown as "refreshing", never as zeros: the same rule the two
-  // sets above live by. The network is named once, as a detail line under the tiles.
-  const near = await loadNearStats({ finality: "final", init: { next: { revalidate: 300 } } }).catch(() => null);
-  const nothingYet = real === null && practice === null && near === null;
+  const nothingYet = real === null && practice === null;
 
   return (
     <div className="pg">
@@ -144,38 +138,6 @@ export default async function StatsPage() {
                   </div>
                 </div>
               )}
-
-              <h2 className="stat-section-h">Links on the public ledger</h2>
-              <p className="stat-section-sub">
-                Practice links made from the shared practice balance, on a second test network.
-                Practice money only, read from the escrow itself: every link, amount and outcome is
-                on a public ledger anyone can open.
-              </p>
-              {near === null ? (
-                <p className="stat-refreshing">Refreshing the ledger numbers.</p>
-              ) : (
-                <div className="stat-grid">
-                  <div className="stat-tile">
-                    <span className="stat-num">{nf.format(near.drops_created)}</span>
-                    <span className="stat-label">Links created</span>
-                    <span className="stat-sub">each one held in escrow, waiting for a tap</span>
-                  </div>
-                  <div className="stat-tile">
-                    <span className="stat-num">{nf.format(near.drops_claimed)}</span>
-                    <span className="stat-label">Claimed</span>
-                    <span className="stat-sub">into an account made at the moment of the claim</span>
-                  </div>
-                  <div className="stat-tile">
-                    <span className="stat-num">{nf.format(near.drops_reclaimed)}</span>
-                    <span className="stat-label">Returned</span>
-                    <span className="stat-sub">back with its sender after the link expired</span>
-                  </div>
-                </div>
-              )}
-              <p className="stat-meta">
-                Network: NEAR {NEAR_NETWORK}, escrow account {NEAR_CONTRACT_ID}.{" "}
-                <a href="/ledger">Open the public ledger &rarr;</a>
-              </p>
 
               <p className="stat-note">
                 {/* explicit {" "} at each </strong> boundary — JSX eats the trailing space (SITE_REDESIGN §5) */}

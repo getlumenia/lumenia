@@ -15,7 +15,9 @@
  * refuses fails the whole transaction. A link somebody claims in between fails that run too, and the
  * next one reads the list again.
  *
- * It runs in the NEAR practice sweep's slot (lib/schedule.ts), before it, for about four requests.
+ * It runs in a slot of its own, minutes 7, 22, 37 and 52 of the testnet Worker's second trigger
+ * (lib/schedule.ts), for about four requests. The Worker's scheduled handler is its one caller, and
+ * test-practice-money.ts drives that handler to hold the slot.
  */
 import { Operation, type Horizon } from "@stellar/stellar-sdk";
 import type { SponsorConfig } from "./config.js";
