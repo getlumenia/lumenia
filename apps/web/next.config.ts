@@ -191,25 +191,6 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // The claim screen of a link made with practice money (app/claim): the key rides in its
-        // #fragment like the others, so the same no-referrer and noindex.
-        source: "/claim",
-        headers: [
-          { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
-        ],
-      },
-      {
-        // The old path of that screen, kept as a client-side forward to /claim with the fragment
-        // intact. A static segment under /c, so the two entries above already cover it; written out
-        // so the rule survives if those patterns ever narrow.
-        source: "/c/near",
-        headers: [
-          { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow" },
-        ],
-      },
-      {
         // Same reasoning for the v2 claim route — its #fragment is the money too.
         source: "/v2/c/:linkHex",
         headers: [
