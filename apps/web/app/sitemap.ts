@@ -19,14 +19,13 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getlumenia.com";
 const MODIFIED: Record<string, string> = {
   "/": "2026-12-28", // unclaimed money comes back by itself, for real money too
   "/how-it-works": "2027-01-01", // the one network the product runs on
-  "/try": "2026-11-12", // the practice-money send section
+  "/try": "2027-01-01", // one offer again: the link we send you
   "/extension": "2026-10-09", // both store listings live, no "coming soon"
   "/learn": "2026-07-15",
   "/about": "2026-07-16",
   "/developers": "2027-01-01", // one ledger, its two networks
   "/roadmap": "2026-12-28", // what nobody claims goes back to the sender by itself
   "/stats": "2027-01-01", // the two sets of numbers the product has: real money and practice
-  "/ledger": "2026-11-12", // the public ledger of practice links, moved here from /near/ledger
   "/tools": "2026-07-16",
   "/tools/verify": "2026-07-16",
   "/tools/link-check": "2026-12-14", // reads every kind of money link, not only the first practice ones
@@ -64,7 +63,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/developers", 0.6, "monthly"),
     page("/roadmap", 0.5, "monthly"),
     page("/stats", 0.5, "monthly"),
-    page("/ledger", 0.5, "weekly"),
     page("/tools", 0.5, "monthly"),
     page("/tools/verify", 0.4, "monthly"),
     page("/tools/link-check", 0.4, "monthly"),

@@ -33,15 +33,13 @@ const nextConfig: NextConfig = {
   // the explorer, or any third party. Cover the page and its /og sub-path.
   // The public try-it surface moved from /demo to /try. Keep any old /demo link
   // (shared chats, QR codes, indexed URLs) alive with a permanent redirect.
-  // The NEAR hackathon build's chain-named pages moved too (one product: a network never names a
-  // path). The old video's end card and earlier posts still point at them, so each keeps a permanent
-  // redirect to the page that replaced it. A browser carries the #fragment across a redirect.
+  // /try/send and /ledger left in January 2027. Posts and the sitemap pointed at them, so each keeps
+  // a redirect to the page above it.
   async redirects() {
     return [
       { source: "/demo", destination: "/try", permanent: true },
-      { source: "/near", destination: "/try", permanent: true },
-      { source: "/near/send", destination: "/try/send", permanent: true },
-      { source: "/near/ledger", destination: "/ledger", permanent: true },
+      { source: "/try/send", destination: "/try", permanent: true },
+      { source: "/ledger", destination: "/stats", permanent: true },
       // The brand has one page. The old working folder of studies behind /brand-kit is gone.
       { source: "/brand-kit/:path*", destination: "/brand", permanent: true },
     ];
