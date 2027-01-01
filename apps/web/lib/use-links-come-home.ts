@@ -12,16 +12,14 @@ import { escrowSendsLinksHome } from "./on-demand";
 /**
  * `contract` names the escrow that holds the link when the screen knows it (a superseded escrow keeps
  * its old code); omitted, the escrow taking new links on this device's network is asked. `network` is
- * only a dependency, so a network switch asks again. `enabled: false` asks nothing and answers false,
- * for a screen that is not going to say either sentence (another rail's link, a link already settled).
+ * only a dependency, so a network switch asks again.
  */
-export function useLinksComeHome(opts: { contract?: string; network?: string; enabled?: boolean } = {}): boolean {
+export function useLinksComeHome(opts: { contract?: string; network?: string } = {}): boolean {
   const [yes, setYes] = useState(false);
-  const { contract, network, enabled = true } = opts;
+  const { contract, network } = opts;
   useEffect(() => {
     let live = true;
     setYes(false);
-    if (!enabled) return;
     const net = activeNetwork();
     escrowSendsLinksHome(net, contract ?? net.contract).then(
       (answer) => {
@@ -34,6 +32,6 @@ export function useLinksComeHome(opts: { contract?: string; network?: string; en
     return () => {
       live = false;
     };
-  }, [contract, network, enabled]);
+  }, [contract, network]);
   return yes;
 }
