@@ -8,7 +8,7 @@
   "apps/sponsor test:pilot": 272,
   "apps/sponsor test:recovery-store": 163,
   "apps/sponsor test:identity": 102,
-  "apps/sponsor test:identity-routes": 97,
+  "apps/sponsor test:identity-routes": 99,
   "apps/sponsor test:soroban-relay": 274,
   "apps/sponsor test:client-signed": 115,
   "apps/sponsor test:practice-money": 50,
