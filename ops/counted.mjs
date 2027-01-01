@@ -33,12 +33,6 @@ export function countOf(output) {
     const passed = cargo.reduce((sum, m) => sum + Number(m[1]), 0);
     return { passed, made: cargo.reduce((sum, m) => sum + Number(m[2]), passed) };
   }
-  // vitest: "Tests  3 failed | 125 passed (128)"; a skipped test was not made
-  const vitest = [...text.matchAll(/^ *Tests +(.*)$/gm)].at(-1)?.[1];
-  if (vitest) {
-    const of = (word) => Number(new RegExp(`(\\d+) ${word}`).exec(vitest)?.[1] ?? 0);
-    return { passed: of("passed"), made: of("passed") + of("failed") };
-  }
   // our own suites: "... 104/104" on their last line
   const own = [...text.matchAll(/(?<![\d/.])(\d+)\/(\d+)(?![\d/])/g)].at(-1);
   return own ? { passed: Number(own[1]), made: Number(own[2]) } : null;
@@ -112,8 +106,7 @@ function selftest() {
   };
   check("our own last line", says("  ok   six a day  (6/6)\n ✅ CANARY CAP TESTS PASS (299/299)\n=====\n", 299, 299));
   check("a date, a path and a ratio with a point are not counts", countOf("2026/12/14 /a/1/2/b 0.5/1.5") === null);
-  check("vitest, in colours", says("\u001b[2m Test Files \u001b[22m 14 passed (14)\n\u001b[2m      Tests \u001b[22m \u001b[1m128 passed\u001b[39m (128)\n", 128, 128));
-  check("vitest with failures and skips", says("      Tests  3 failed | 2 skipped | 123 passed (128)\n", 123, 126));
+  check("our own last line, in colours", says("\u001b[1m CAP TESTS PASS \u001b[22m\u001b[32m(299/299)\u001b[39m\n", 299, 299));
   check("cargo, all test binaries of a crate", says("test result: ok. 62 passed; 0 failed; 2 ignored;\ntest result: ok. 3 passed; 0 failed; 0 ignored;\n", 65, 65));
   check("cargo with a failure", says("test result: FAILED. 61 passed; 1 failed; 2 ignored;\n", 61, 62));
   check("a suite that says nothing", countOf("done\n") === null);
