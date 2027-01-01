@@ -58,7 +58,6 @@
   "apps/web test:base-landing": 101,
   "apps/web test:safety": 193,
   "apps/web test:failover": 127,
-  "apps/web test:near": 304,
   "contracts/lumen-drop test": 65,
   "contracts/lumen-drop-commit test": 22,
   "apps/extension test:url": 359,

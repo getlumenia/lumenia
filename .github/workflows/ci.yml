@@ -452,7 +452,6 @@ jobs:
         run: node ops/counted.mjs packages/near test
       - name: NEAR suites - web (test:near) + sponsor (test:near-relay)
         run: |
-          node ops/counted.mjs apps/web test:near
           node ops/counted.mjs apps/sponsor test:near-relay
       - name: Agent Market worker - tests + build
         run: |

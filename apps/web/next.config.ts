@@ -13,10 +13,6 @@ const nextConfig: NextConfig = {
     ? {}
     : { turbopack: { root: path.resolve(import.meta.dirname, "..", "..") } }),
 
-  // The NEAR rail's library is a workspace package shipped as TypeScript source (packages/near,
-  // `main: src/index.ts`); the browser imports its relayer client, so Next has to compile it.
-  transpilePackages: ["@lumenia/near"],
-
   // NOT inlining CSS (experimental.inlineCss). Lighthouse flags the three stylesheets as ~900 ms of
   // render-blocking, but inlining them was measured WORSE — Performance 94 → 88, LCP 2.94 s → 3.77 s.
   // The 18 KB moves into the document, so the HTML itself lands later and every metric waits on it.
@@ -102,13 +98,6 @@ const nextConfig: NextConfig = {
       ]),
       // Only reachable from the spike harness, which is build-gated off in production.
       ...(dev ? ["https://friendbot.stellar.org"] : []),
-      // The NEAR rail (lib/near/config.ts): its RPC (one URL or several, comma-separated), the
-      // relayer that pays a pay-forward link's gas and makes the practice balance's links (the
-      // sponsor's /near mount by default, so its origin is the sponsor's own), and the 1Click quote
-      // service the claim page asks for a dry cross-chain quote. Derived from the env the code reads.
-      ...(process.env.NEXT_PUBLIC_NEAR_RPC ?? "https://test.rpc.fastnear.com").split(",").flatMap((u) => origin(u.trim())),
-      ...origin(process.env.NEXT_PUBLIC_NEAR_RELAYER_URL ?? "https://lumenia-sponsor.avakit.workers.dev/near"),
-      "https://1click.chaindefuser.com",
     ];
     const csp = [
       "default-src 'self'",

@@ -37,7 +37,7 @@ function ok(label: string, cond: boolean, detail = "") {
 const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** Packages no screen may need before its first picture. */
-const HEAVY = /^(@stellar\/stellar-sdk|@stellar\/js-xdr|@noble\/|buffer$|bignumber\.js|hash-wasm|near-api-js|viem|react-qr-code|three|@react-three\/)/;
+const HEAVY = /^(@stellar\/stellar-sdk|@stellar\/js-xdr|@noble\/|buffer$|bignumber\.js|hash-wasm|viem|react-qr-code|three|@react-three\/)/;
 
 /**
  * Three screens behind the second tap, whose every field check is done by the module that also
