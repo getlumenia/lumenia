@@ -11,10 +11,9 @@
  * the one in the git remote, and README.md and EVIDENCE.md both already publish it.
  *
  * NETWORKS. Lumenia runs on one public ledger, Stellar: its public network for real money and its
- * test network for practice money. Nowhere in the product does a person pick a network: a link
- * carries it, and it shows up in a Details line, on a receipt, and HERE. This is the one page that
- * lists both plainly: the id the code uses, the escrow contract, the explorer, who pays the fees,
- * and whether the money is real.
+ * test network for practice money. Whoever opens a link never picks one of them: the link carries
+ * it. This page lists both plainly: the id the code uses, the escrow contract, the explorer, who
+ * pays the fees, and whether the money is real.
  */
 import type { Metadata } from "next";
 import Image from "next/image";
@@ -133,8 +132,8 @@ export default function Developers() {
           </h2>
           <p className="ed-rails-p">
             One product on one public ledger, Stellar: its public network for real money and its test network
-            for practice money. People never choose a network: a link carries everything the claim needs. This
-            is the one page that names the contracts.
+            for practice money. Whoever opens a link never chooses between them: the link carries everything the
+            claim needs.
           </p>
           {rails().map((r) => (
             <article className="ed-rail" key={r.id}>
