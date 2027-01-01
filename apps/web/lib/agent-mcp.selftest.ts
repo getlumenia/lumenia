@@ -343,6 +343,13 @@ async function main() {
     const d = depsFromEnv();
     ok("a real secret -> the agent's address, on the testnet sponsor by default", d.signer.publicKey() === kp.publicKey() && /testnet/.test(d.networkLabel) && d.sponsorUrl.startsWith("https://"));
     ok("  ...with a limit of 50 a day when the operator names none", d.network === "testnet" && d.budget.limit === 50);
+    delete process.env.LUMENIA_WEB_ORIGIN;
+    const home = depsFromEnv().webOrigin;
+    ok("its links open on the website", home === "https://getlumenia.com", home);
+    process.env.LUMENIA_WEB_ORIGIN = "https://staging.getlumenia.com/";
+    const staging = depsFromEnv().webOrigin;
+    ok("  ...or on the site LUMENIA_WEB_ORIGIN names, without its last slash", staging === "https://staging.getlumenia.com", staging);
+    delete process.env.LUMENIA_WEB_ORIGIN;
     process.env.LUMENIA_AGENT_DATA_DIR = spentDir;
     process.env.LUMENIA_AGENT_DAILY_BUDGET_USDC = "12.5";
     const own = depsFromEnv();
