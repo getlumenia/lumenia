@@ -38,7 +38,6 @@
  *      links overdue for their automatic return.
  *   9. **The Worker's own key on Base** (lib/cctp-base-mint.ts), where it is set (testnet only): what
  *      it holds, and transfers that left Stellar over an hour ago and that nobody has minted on Base.
- *  10. **The NEAR relayer's balance**, where one is configured (testnet only).
  *
  * Beside those: a protocol tripwire (testnet ahead of mainnet, or a protocol newer than the one
  * verified), and a line when the store or a source could not be read. A check that could not read
@@ -73,7 +72,6 @@ import { OWED_READ_MAX, baseMintConfigFromEnv, baseMintKeys, minterAddress, read
 import { CCTP_FORWARDERS } from "./cctp-relay.js";
 import { ownerMailKey, parseOwnerMail, recordOwnerMail, type OwnerMailOutcome } from "./mail-budget.js";
 import { haltKey, haltReasonKey, setHalt, storeHaltIsSet } from "./kill-switch.js";
-import { formatNear, minNearYocto, nearConfigFromEnv } from "./near-relay.js";
 import { storeFetch } from "./store-fetch.js";
 import { subrequestsLeft } from "./subrequests.js";
 import { failoverFetch } from "./failover.js";
@@ -477,19 +475,21 @@ const ON_TIME_LEDGERS = RUN_INTERVAL_MS / 1000 / SECONDS_PER_LEDGER;
 /**
  * Subrequests the governance scan leaves, beyond `channelScanReserve`, for what follows it: the books'
  * second reading, the instance's confirming read, the code, the owner's baseline, the fee meter, the
- * return index, the Base minter's two (its store read and its Base request), the NEAR relayer and the
- * two protocol reads. (The instance and the balance with the owner's account are read before the scan.
- * A Base endpoint that turns the Worker away costs one or two requests more, out of the channel scan's
+ * return index, the Base minter's two (its store read and its Base request) and the two protocol
+ * reads: ten, and one to spare. (The eleventh was the read of a relayer account on another network,
+ * a check this watchdog no longer makes; the number is left as it was, so the scan stops where it
+ * always did. The instance and the balance with the owner's account are read before the scan. A Base
+ * endpoint that turns the Worker away costs one or two requests more, out of the channel scan's
  * share: that scan runs last and takes what is left.)
  */
 const GOVERNANCE_SCAN_RESERVE = 11;
 
 /**
  * Every check a run makes; `watchdog:<net>:lastfull` is written only when all of them completed.
- * `base-minter` and `near-relayer` complete trivially on a Worker whose environment names neither key
- * (mainnet), and `channel-accounts` on one without a channel pool.
+ * `base-minter` completes trivially on a Worker whose environment does not name its key (mainnet),
+ * and `channel-accounts` on one without a channel pool.
  */
-const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "base-minter", "near-relayer", "channel-accounts"] as const;
+const CHECKS = ["sponsor-account", "escrow-governance", "escrow-wasm", "escrow-ttl", "escrow-owner", "fee-budget", "returns", "base-minter", "channel-accounts"] as const;
 
 function networkOf(config: SponsorConfig): StellarNetwork {
   return config.networkPassphrase.includes("Public") ? "mainnet" : "testnet";
@@ -2469,52 +2469,6 @@ async function checkBaseMinter(config: SponsorConfig, alerts: Alert[], run: Run)
   return true;
 }
 
-/** The NEAR relayer's float is under NEAR_RELAYER_MIN_NEAR. The number stays out of the title (the cooldown keys off it). */
-export const NEAR_RELAYER_LOW_TITLE = "NEAR relayer balance below the floor";
-
-/**
- * The NEAR rail's relayer float (lib/near-relay.ts): the account that pays NEAR gas for relayed link
- * creations and reclaims, read through the NEAR JSON-RPC with the same retry and busy-source rules
- * as the Soroban reads (rpcCall). Only a Worker whose environment names the NEAR rail has anything
- * to check: the mainnet Worker has none, and this completes with nothing to do, so the full-run
- * stamp never waits on a rail that is not there. A page, never a halt: a relayer that cannot pay
- * refuses on its own, and a halt here would also stop the Stellar exits.
- */
-export async function checkNearRelayer(alerts: Alert[]): Promise<boolean> {
-  const near = nearConfigFromEnv();
-  if (!near.configured) return true;
-  const { rpcUrl, relayerAccountId, minNear } = near.config;
-  const view = await rpcCall<{ amount?: unknown }>(rpcUrl, "query", {
-    request_type: "view_account",
-    finality: "final",
-    account_id: relayerAccountId,
-  });
-  const amount = view.amount;
-  if (typeof amount !== "string" && typeof amount !== "number") {
-    throw new Error(`view_account ${relayerAccountId}: the RPC answered without an amount`);
-  }
-  let yocto: bigint;
-  try {
-    yocto = typeof amount === "number" ? BigInt(Math.trunc(amount)) : BigInt(amount);
-  } catch {
-    throw new Error(`view_account ${relayerAccountId}: the amount is not an integer (${String(amount).slice(0, 40)})`);
-  }
-  const held = formatNear(yocto);
-  if (yocto < minNearYocto(minNear)) {
-    alerts.push({
-      severity: "page",
-      title: NEAR_RELAYER_LOW_TITLE,
-      detail:
-        `${relayerAccountId} holds ${held} NEAR (floor ${minNear}, NEAR_RELAYER_MIN_NEAR). Top it up from the testnet ` +
-        `faucet or a funded account, or /near/relay starts failing on the relayer's own balance; the caps ` +
-        `(NEAR_RELAY_PER_DAY, NEAR_RELAY_PER_SENDER_PER_DAY) bound how fast it drains.`,
-    });
-  } else {
-    alerts.push({ severity: "info", title: "NEAR relayer balance", detail: `${relayerAccountId} holds ${held} NEAR (floor ${minNear}).` });
-  }
-  return true;
-}
-
 /* ---------------------------------- alerting ---------------------------------- */
 
 /**
@@ -2936,12 +2890,6 @@ export async function runWatchdog(
     if (await checkBaseMinter(config, alerts, run)) checked.push("base-minter");
   } catch (e) {
     checkFailed("Watchdog check failed: Base minter", "The balance of the Worker's own key on Base is unobserved until this clears", e);
-  }
-
-  try {
-    if (await checkNearRelayer(alerts)) checked.push("near-relayer");
-  } catch (e) {
-    checkFailed("Watchdog check failed: NEAR relayer", "The NEAR relayer's float is unobserved until this clears", e);
   }
 
   /* THE PROTOCOL TRIPWIRE (lib/protocol-tripwire.ts), on the testnet Worker only: the signal is the

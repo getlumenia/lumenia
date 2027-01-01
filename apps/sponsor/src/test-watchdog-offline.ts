@@ -691,8 +691,6 @@ async function fakeFetch(url: string | URL, init?: { method?: string; body?: str
     );
   }
 
-  if (u.startsWith("https://near.fake")) return json({ jsonrpc: "2.0", id: 1, result: { amount: "10000000000000000000000000" } });
-
   if (u === "https://api.resend.com/emails") {
     if (world.down.has("resend")) throw new Error("fetch failed: ECONNRESET");
     const body = JSON.parse(String(init?.body ?? "{}")) as { subject: string; text: string };
@@ -3421,7 +3419,7 @@ async function main() {
     }
 
     /* Through the Worker's own handler, with the settings each network really has: its wasm and owner
-       pins, the mail keys and, on testnet, the Base minter, the NEAR rail and the protocol tripwire. */
+       pins, the mail keys and, on testnet, the Base minter and the protocol tripwire. */
     const scheduled = async (network: "testnet" | "mainnet", channels: Keypair[], at = T0) => {
       const env: Record<string, string> = {
         STELLAR_NETWORK: network,
@@ -3432,7 +3430,7 @@ async function main() {
         SOROBAN_RPC_URL: "https://rpc.fake",
         LUMENDROP_CONTRACT: CONTRACT,
         CHANNEL_SECRETS: channels.map((c) => c.secret()).join(","),
-        ...(network === "testnet" ? { ...NEAR_ENV, ...BASE_ENV } : {}),
+        ...(network === "testnet" ? BASE_ENV : {}),
       };
       Object.assign(process.env, env);
       const pending: Array<Promise<unknown>> = [];
@@ -3448,7 +3446,6 @@ async function main() {
         Date.now = realNow;
       }
     };
-    const NEAR_ENV = { NEAR_NETWORK: "testnet", NEAR_RPC_URL: "https://near.fake", NEAR_ESCROW_ID: "escrow.testnet", NEAR_USDC_ID: "usdc.testnet", NEAR_RELAYER_ACCOUNT_ID: "relayer.testnet" };
     for (const network of ["testnet", "mainnet"] as const) {
       const { channels } = startPool(10);
       await scheduled(network, channels);
@@ -3457,7 +3454,6 @@ async function main() {
         asked(channels).length === 10 && !!kv.get(lastFullRunKey(network)) && resend.length === 0 && requests <= SUBREQUEST_BUDGET,
         `${requests} requests, ${resend.length} mails`,
       );
-      for (const name of Object.keys(NEAR_ENV)) delete process.env[name];
     }
     {
       const { channels } = startPool(10);
@@ -3493,11 +3489,12 @@ async function main() {
       await scheduled("testnet", channels, T0 + TURN);
       check(
         "...and a theft by a channel such a day's run leaves out halts on the next run, a quarter of an hour later",
-        !first.halted && first.read.length === 7 && !first.read.includes(9) && halted() && asked(channels).includes(9),
+        // Eight of the ten: one more than while this run also read a relayer account on another network.
+        !first.halted && first.read.length === 8 && !first.read.includes(9) && halted() && asked(channels).includes(9),
         `first run read ${first.read.join()}, halted ${first.halted}; then halted ${halted()}`,
       );
     }
-    for (const name of [...Object.keys(NEAR_ENV), ...Object.keys(BASE_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
+    for (const name of [...Object.keys(BASE_ENV), "CHANNEL_SECRETS"]) delete process.env[name];
   }
 
   console.log("[39] the escrow's books: its USDC balance moves by exactly what its events say, and no link is paid more than it held; either is CRITICAL, and never a halt");

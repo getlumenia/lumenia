@@ -69,7 +69,6 @@ import {
 import { SWEEP_MAX_KEYS, expiredOpenDrops, outcomeSucceeded, returnGroups, sweepExpiredLinks, sweepReturnTgas } from "./lib/near-practice-sweep.js";
 import { MAINNET_SWEEP_CRON, TESTNET_SWEEP_CRON, scheduledJob } from "./lib/schedule.js";
 import { resetServiceCache } from "./lib/service.js";
-import { NEAR_RELAYER_LOW_TITLE, checkNearRelayer, type Alert } from "./lib/watchdog.js";
 import worker, { resetNearHealthCache } from "./worker.js";
 
 let pass = 0,
@@ -307,15 +306,6 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     const cmds = JSON.parse(String(init?.body ?? "[]")) as string[][];
     pipelines.push(cmds);
     return new Response(JSON.stringify(cmds.map((c) => runCmd(c.map(String)))), { status: 200, headers: { "content-type": "application/json" } });
-  }
-  if (url === RPC_URL) {
-    // The watchdog's own JSON-RPC read (lib/watchdog.ts rpcCall), used by the [watchdog] section.
-    const req = JSON.parse(String(init?.body ?? "{}")) as { method?: string; params?: { account_id?: string } };
-    if (req.method !== "query") return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { message: `unknown method ${req.method}` } }), { status: 200 });
-    if (typeof plan.relayerAccount === "object") {
-      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { name: "HANDLER_ERROR", message: plan.relayerAccount.error } }), { status: 200 });
-    }
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { amount: plan.relayerAccount.toString(), locked: "0", code_hash: "11111111111111111111111111111111", storage_usage: 182 } }), { status: 200 });
   }
   throw new Error(`unexpected fetch ${url}`);
 }) as typeof fetch;
@@ -798,36 +788,6 @@ async function main(): Promise<void> {
     const after = await relay(await b64({ senderId: "sam.testnet", keyPair, nonce: 43n }));
     check("...and it still counted: the retry inside 10 s is 429 cooldown (the transaction may be on the network)", after.status === 429 && after.json.code === "cooldown");
   }
-
-  console.log("\n[watchdog] the NEAR relayer balance page");
-  {
-    fresh();
-    process.env.WATCHDOG_RETRY_BASE_MS = "1";
-    const alerts: Alert[] = [];
-    const saved = process.env.NEAR_ESCROW_ID;
-    delete process.env.NEAR_ESCROW_ID;
-    check("unconfigured: the check completes with nothing to say", (await checkNearRelayer(alerts)) === true && alerts.length === 0);
-    process.env.NEAR_ESCROW_ID = saved;
-    const fine: Alert[] = [];
-    check("10 NEAR against a floor of 1: an info line, no page", (await checkNearRelayer(fine)) === true && fine.length === 1 && fine[0]?.severity === "info" && /10 NEAR/.test(fine[0]?.detail ?? ""));
-    plan.relayerAccount = 5n * 10n ** 23n;
-    const low: Alert[] = [];
-    check("0.5 NEAR against a floor of 1: a page with the title, naming the account and the floor", (await checkNearRelayer(low)) === true && low[0]?.severity === "page" && low[0]?.title === NEAR_RELAYER_LOW_TITLE && low[0]?.detail.includes(RELAYER) && /0\.5 NEAR/.test(low[0]?.detail ?? ""), JSON.stringify(low));
-    process.env.NEAR_RELAYER_MIN_NEAR = "0.25";
-    const lower: Alert[] = [];
-    check("the floor is NEAR_RELAYER_MIN_NEAR (0.25): the same balance no longer pages", (await checkNearRelayer(lower)) === true && lower[0]?.severity === "info");
-    process.env.NEAR_RELAYER_MIN_NEAR = "1";
-    plan.relayerAccount = { error: "account lumenia-relayer.testnet does not exist while viewing" };
-    let thrown = "";
-    try {
-      await checkNearRelayer([]);
-    } catch (e) {
-      thrown = (e as Error).message;
-    }
-    check("an RPC error about the account throws (the run pages 'check failed'), unretried", /does not exist/.test(thrown), thrown);
-    delete process.env.WATCHDOG_RETRY_BASE_MS;
-  }
-
 
   /* ============================ /near/practice-link ============================ */
 
