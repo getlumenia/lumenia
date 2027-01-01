@@ -2,9 +2,8 @@
  * Agent MCP self-test: the tool surface an AI agent sees, driven through a real MCP client over an
  * in-memory transport, with the ledger and the sponsor replaced by stubs. Pins what the tools
  * promise (a link comes back with its id and expiry; bad amounts are refused before anything is
- * built; reclaim goes to the right drop; nothing starts without the agent's own key). The tools of
- * the removed second network are gone, and the surface check holds that none of them, and no
- * resource that could hand out a stored link, comes back.
+ * built; reclaim goes to the right drop; nothing starts without the agent's own key). The surface
+ * check holds that the four tools are the only ones, and that no resource hands out a stored link.
  *
  * RUN: pnpm --filter @lumenia/web test:agentmcp   (offline, no keys)
  */
@@ -105,15 +104,14 @@ async function main() {
   {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    ok("tools are create_payment_link, list_reclaimable, reclaim_link and agent_status: no tool of the removed second network", names.join(",") === ALL_TOOLS && !names.some((n) => /near/i.test(n)), names.join(","));
+    ok("tools are create_payment_link, list_reclaimable, reclaim_link and agent_status, and no other", names.join(",") === ALL_TOOLS, names.join(","));
     const create = tools.find((t) => t.name === "create_payment_link");
     ok("create_payment_link says the fragment is the bearer key", /bearer key/.test(create?.description ?? ""));
     ok("...and what brings unclaimed money back, on either kind of escrow", /0\.4\.0 and later/.test(create?.description ?? "") && /older escrow nothing is automatic, and reclaim_link/.test(create?.description ?? ""));
     const asks = tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort();
     ok("the tool that pays, and only that one, tells the host to ask its person first", asks.join(",") === "create_payment_link", asks.join(","));
     ok("  ...and create_payment_link says when to ask, and what may be sent in a day", /ask them first/.test(create?.description ?? "") && /1000\.00 in any 24 hours/.test(create?.description ?? ""));
-    // The removed network's server kept every link it made, key included, and offered them as a
-    // resource. This one keeps no link and offers no resource: asking for the list is refused, or empty.
+    // This server keeps no link and offers no resource: asking for the list is refused, or empty.
     const uris = await client.listResources().then(
       (r) => r.resources.map((x) => x.uri).sort().join(","),
       () => "",

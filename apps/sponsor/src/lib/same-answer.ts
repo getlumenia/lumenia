@@ -3,9 +3,9 @@
  *
  * Taking a name, storing a backup, connecting a way back in and asking to join are each authorized by
  * something that is spent when it is used: a signature with a nonce, an emailed code, a ticket. Minting a
- * bridged transfer can only happen once by itself. And a browser repeats a
- * POST on its own when the connection died before the answer came (seen with Chromium 160, more than two
- * minutes later), and the page only sees the second answer. By then the thing was done, so the second
+ * bridged transfer can only happen once by itself. And a browser repeats a POST on its own when the
+ * connection died before the answer came (seen with Chromium 160, more than two minutes later), and the
+ * page only sees the second answer. By then the thing was done, so the second
  * answer was a refusal: "this request was already used", "that code is wrong or has expired", for a name
  * that was given and a backup that was stored.
  *

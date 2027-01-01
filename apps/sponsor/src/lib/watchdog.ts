@@ -476,11 +476,9 @@ const ON_TIME_LEDGERS = RUN_INTERVAL_MS / 1000 / SECONDS_PER_LEDGER;
  * Subrequests the governance scan leaves, beyond `channelScanReserve`, for what follows it: the books'
  * second reading, the instance's confirming read, the code, the owner's baseline, the fee meter, the
  * return index, the Base minter's two (its store read and its Base request) and the two protocol
- * reads: ten, and one to spare. (The eleventh was the read of a relayer account on another network,
- * a check this watchdog no longer makes; the number is left as it was, so the scan stops where it
- * always did. The instance and the balance with the owner's account are read before the scan. A Base
- * endpoint that turns the Worker away costs one or two requests more, out of the channel scan's
- * share: that scan runs last and takes what is left.)
+ * reads: ten, and one to spare. (The instance and the balance with the owner's account are read
+ * before the scan. A Base endpoint that turns the Worker away costs one or two requests more, out of
+ * the channel scan's share: that scan runs last and takes what is left.)
  */
 const GOVERNANCE_SCAN_RESERVE = 11;
 

@@ -3489,7 +3489,7 @@ async function main() {
       await scheduled("testnet", channels, T0 + TURN);
       check(
         "...and a theft by a channel such a day's run leaves out halts on the next run, a quarter of an hour later",
-        // Eight of the ten: one more than while this run also read a relayer account on another network.
+        // Eight of the ten, and the theft sits on one of the two it left out.
         !first.halted && first.read.length === 8 && !first.read.includes(9) && halted() && asked(channels).includes(9),
         `first run read ${first.read.join()}, halted ${first.halted}; then halted ${halted()}`,
       );

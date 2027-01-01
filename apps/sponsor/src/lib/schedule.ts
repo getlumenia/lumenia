@@ -20,9 +20,7 @@
  * So mainnet has two triggers and testnet has two: its second one carries BOTH sweeps and the
  * minute of the run tells them apart. Four of the five are used, and one is left.
  *
- * The demo link sweep used to share its minutes, and its invocation, with a second sweep for links
- * on another network. That sweep is no longer in this code. The three trigger strings did not change
- * when it left, and the suite holds them to the letter (test-practice-money.ts).
+ * The suite holds the three trigger strings to the letter (test-practice-money.ts).
  *
  * `scheduledJob` is the whole decision, and it is pure: wrangler.toml holds the same three strings,
  * and the suite checks the two against each other.
