@@ -1096,7 +1096,7 @@ of 2026-12-15, 19:42:07 UTC (PK-10).
   - A read in flight may be joined and is never needed: when its request is gone, the first request to
     notice reads again and the others join that one.
   - The kill switch, the KMS bootstrap, the signer probe, the Base mint's availability and the caches
-    behind `/health`, `/near/health` and the name lookups all use it.
+    behind `/health` and the name lookups all use it.
   - **Checked by:** `test:cancelled-request`, which cancels requests inside Cloudflare's own runtime (the
     old code fails it), and `test:shared-read`, whose last section reads the source for any other promise
     kept between requests.
