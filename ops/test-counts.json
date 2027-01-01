@@ -68,7 +68,6 @@
   "apps/extension test:router": 112,
   "apps/extension test:account": 146,
   "apps/extension test:popup": 2204,
-  "contracts/lumen-drop-near/contract test": 97,
   "apps/web test:linkcheck": 126,
   "apps/sponsor test:reservation": 41,
   "apps/web test:refusedsends": 109,

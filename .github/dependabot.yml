@@ -24,14 +24,13 @@ updates:
       actions:
         patterns: ["*"]
 
-  # The deployed contracts: no routine updates. A crate's Cargo.lock is part of what its build
-  # hashes to (the escrow's is pinned in contracts/lumen-drop/release-pins.txt and checked by the
+  # The deployed contract: no routine updates. The crate's Cargo.lock is part of what its build
+  # hashes to (it is pinned in contracts/lumen-drop/release-pins.txt and checked by the
   # contract-pin job), so a bump belongs to a new contract version. Security updates still arrive:
   # this limit does not count them.
   - package-ecosystem: cargo
     directories:
       - "/contracts/lumen-drop"
-      - "/contracts/lumen-drop-near"
     schedule:
       interval: monthly
     open-pull-requests-limit: 0
