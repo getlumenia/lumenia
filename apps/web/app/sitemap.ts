@@ -23,7 +23,7 @@ const MODIFIED: Record<string, string> = {
   "/extension": "2026-10-09", // both store listings live, no "coming soon"
   "/learn": "2026-07-15",
   "/about": "2026-07-16",
-  "/developers": "2026-07-16",
+  "/developers": "2027-01-01", // one ledger, its two networks
   "/roadmap": "2026-12-28", // what nobody claims goes back to the sender by itself
   "/stats": "2027-01-01", // the two sets of numbers the product has: real money and practice
   "/ledger": "2026-11-12", // the public ledger of practice links, moved here from /near/ledger

@@ -10,11 +10,11 @@
  * button labelled "View the code on GitHub" that landed you on GitHub's homepage. The real URL is
  * the one in the git remote, and README.md and EVIDENCE.md both already publish it.
  *
- * NETWORKS. Lumenia is one product on more than one public ledger, and nowhere in the product does a
- * person pick a network: the chain is an implementation detail that shows up in a Details line, on
- * a receipt, and HERE. This is the one page that lists every rail plainly: network, the CAIP-2 style
- * id the code uses internally, the escrow or contract ids, the explorer, who pays the fees, and
- * whether it is a test network or real money.
+ * NETWORKS. Lumenia runs on one public ledger, Stellar: its public network for real money and its
+ * test network for practice money. Nowhere in the product does a person pick a network: a link
+ * carries it, and it shows up in a Details line, on a receipt, and HERE. This is the one page that
+ * lists both plainly: the id the code uses, the escrow contract, the explorer, who pays the fees,
+ * and whether the money is real.
  */
 import type { Metadata } from "next";
 import Image from "next/image";
@@ -22,7 +22,6 @@ import { IntentLink as Link } from "../../../components/site/IntentLink";
 import { Footer } from "../../../components/site/sections/Footer";
 import { testnetConfig } from "../../../lib/network";
 import { MAINNET_ESCROW_CONTRACT } from "../../../lib/public-numbers";
-import { NEAR_CONTRACT_ID, NEAR_NETWORK, explorerAccountUrl as nearExplorerAccountUrl } from "../../../lib/near/config";
 import "../../../components/site/page.css";
 import "../../../components/site/editorial.css";
 
@@ -49,7 +48,7 @@ export const metadata: Metadata = {
 
 const REPO = "https://github.com/mericcintosun/lumenia";
 
-/** The rails, as the code knows them. Ids come from the same modules the product reads, never retyped here. */
+/** The two networks, as the code knows them. Ids come from the same modules the product reads, never retyped here. */
 function rails() {
   const stellarTestnet = testnetConfig().contract;
   return [
@@ -79,20 +78,6 @@ function rails() {
       fees: "The same sponsor service, on its test deployment.",
       explorer: ["stellar.expert", `https://stellar.expert/explorer/testnet/contract/${stellarTestnet}`],
       code: ["apps/sponsor", `${REPO}/tree/main/apps/sponsor`],
-    },
-    {
-      name: "NEAR",
-      id: `near:${NEAR_NETWORK}`,
-      status: "Practice money. The shared practice balance on /try/send, the /claim screen and the /ledger. Built at NEAR HACKATHON 2026; test network only until the escrow has been reviewed.",
-      escrow: (
-        <>
-          The escrow contract <code>{NEAR_CONTRACT_ID}</code> holds the dollars (Circle's test USDC, a NEP-141 token) until the link is
-          claimed or reclaimed, and keeps a public record of every link.
-        </>
-      ),
-      fees: "The link key is a function-call key held by the escrow, so the escrow itself signs and pays the claim; a brand-new account is created in the same transaction and receives 0.05 NEAR for its first transactions. A claimed account pays a link forward through a relayer (the sponsor's /near mount) that serves only this escrow. The recipient pays no gas.",
-      explorer: ["nearblocks.io", nearExplorerAccountUrl(NEAR_CONTRACT_ID)],
-      code: ["contracts/lumen-drop-near", `${REPO}/tree/main/contracts/lumen-drop-near`],
     },
   ] as const;
 }
@@ -147,9 +132,9 @@ export default function Developers() {
             Networks
           </h2>
           <p className="ed-rails-p">
-            One product, more than one public ledger. People never choose a network: a link carries everything
-            the claim needs, and the chain shows up only in a Details line and on the receipt. This is the one
-            page that names them.
+            One product on one public ledger, Stellar: its public network for real money and its test network
+            for practice money. People never choose a network: a link carries everything the claim needs. This
+            is the one page that names the contracts.
           </p>
           {rails().map((r) => (
             <article className="ed-rail" key={r.id}>
