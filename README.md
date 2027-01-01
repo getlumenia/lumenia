@@ -4,43 +4,6 @@
 
 [![CI](https://github.com/getlumenia/lumenia/actions/workflows/ci.yml/badge.svg)](https://github.com/getlumenia/lumenia/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## NEAR HACKATHON 2026: payouts for people who aren't on NEAR yet (built 11 to 14 November 2026)
-
-**Payouts for people who aren't on NEAR yet, and the money nobody claims comes home by itself.** Pay up to 30 people in one transaction; each gets a link, and claiming it creates their named NEAR account with the USDC inside, with the escrow paying every claim fee. If nobody claims a link, the money goes back to the payer after the deadline with nobody acting: Lumenia arms each link's return timer (NEP-519 yield/resume), which NEAR itself wakes every 200 blocks, so nobody clicks, runs a server or signs anything again. On testnet a 2-minute link nobody opened was back with its payer 1 minute 52 seconds after its expiry ([219gwoLp...](https://testnet.nearblocks.io/txns/219gwoLpgAvVhNUrd7W8ktriaY5sSRA5KVXVZwmT7tdK)); on mainnet a 0.10 USDC link nobody opened was back 71 seconds after its expiry ([Am9giSif...](https://nearblocks.io/txns/Am9giSifeFPvzFmyUCmwUPL9pVaAGhRiixJjN68XfuJD)).
-
-On mainnet, `lumenia-first.near` did not exist until our 2 USDC test payout created it ([53idJThz...](https://nearblocks.io/txns/53idJThzBJomNkdLZqvuopMRWTaDXfzKHduD1paSTCTk)). The account creation is NEAR's own linkdrop: the claim calls `create_account` on the `near` account. [Keypom](https://github.com/keypom/keypom) (acquired by [Infinex](https://infinex.xyz/news/infinex-announces-acquisition-of-keypom), December 2024) generalised linkdrops to tokens; Lumenia builds payouts on the same primitive and adds the return that needs nobody. The prior art, the rivals we read and what we did not find anywhere else are in [NEAR.md](NEAR.md#prior-art-and-what-is-ours).
-
-<img src="evidence/near/claim-done.png" alt="A claimed link on Lumenia: one dollar in a brand-new account, created at the moment of the claim" width="720">
-
-**For judges and coding agents:**
-
-1. No install, about 5 seconds: `node ops/near-verify.mjs --live-only` (Node 22+, no dependencies) checks the deployed escrows on testnet and mainnet, their code hash, the hosted pages, the mainnet state behind the proofs and the proof transactions on chain (older hashes only answer on free, rate-limited archives, so it samples six; add `--all-proofs` to look every one up, a few minutes).
-2. Everything: `pnpm install --frozen-lockfile && pnpm near:verify`: contract tests, NEAR packages and the live checks, PASS or FAIL per step; about 3 minutes when the Rust crates are already in `~/.cargo` (about 2 GB of Rust build and sandbox files), longer on a machine that has never built Rust, then about 1 minute. Offline: `pnpm near:verify:offline`.
-3. Live: https://getlumenia.com/try/send (practice money on NEAR testnet, nothing to install); "2 minutes (watch it come back)" shows an unclaimed link going home by itself.
-4. Everything else, from the transaction hashes (testnet, plus a 3 USDC proof on mainnet) to the limits: [NEAR.md](NEAR.md).
-
-**What it is, in one minute.** A team owes thirty contributors, testers or prize winners, and most of them have no crypto wallet. The team pays them in one transaction and sends each person a link. Whoever opens their link in any browser picks a name and taps once: a NEAR account with that name is created, funded with the USDC, and they pay nothing; they can take the money to an account they already have instead. Whatever nobody claims goes back to the team after the deadline, by itself. The same works for one person (ten dollars to a cousin), and an AI agent can be the payer too: one tool call returns the links and a receipt per person, and people or other agents can hire that service on NEAR Agent Market.
-
-**Try it** (practice money on NEAR testnet, nothing to install): https://getlumenia.com/try/send -> "Use the shared practice balance" -> "Create a money link" -> open the link in a private window -> type a name -> "Create my account and claim $1.00". The money lands in a brand-new account; the network appears only under Details. Then make a second link with "2 minutes (watch it come back)" and do not open it: about 2 to 4 minutes later "Your links" reads "Returned to the practice balance", and nobody signed anything after the link was made. The shared practice balance makes one link at a time; "Send to many" pays up to 30 people in one transaction from your own testnet account key, and so does the agent tool (`near_pay_many`, proof in NEAR.md). [Demo video](https://getlumenia.com/media/lumenia-near-demo.mp4), 59 seconds, one live take on testnet: a payee's link claimed into a brand-new account, a second link nobody opened coming back by itself, the public ledger, the prior art and the mainnet proof ([mirror](https://lumenia-media.avakit.workers.dev/demo-1080p.mp4)).
-
-**Where the NEAR work lives:**
-
-| Folder | What it is |
-|---|---|
-| `contracts/lumen-drop-near/` | The escrow (Rust, near-sdk-rs), on testnet as `lumenia-near.testnet` and on mainnet as `lumenia.near`: single and batch links, the return timer and `return_expired` (unclaimed money home with nobody acting), sender reclaim, pause that never blocks exits, public ledger views. |
-| `packages/near/` | `@lumenia/near`: links, receipts, batch payouts, return timers, the relayer's policy and client, NEAR Intents quotes. |
-| `apps/web/app/(site)/try/send`, `apps/web/app/claim`, `apps/web/app/(site)/ledger`, `apps/web/components/near/` | The screens: send one or many (CSV export), claim, pay it forward, the public ledger. |
-| `apps/sponsor` (`/near/relay`, `/near/health`, `/near/policy`, `/near/practice-link`) | The relayer inside Lumenia's sponsor service: pays the fee only to create or take back a Lumenia link, with caps; makes practice links and arms their return timers; sends expired links home every 15 minutes. |
-| `apps/web/lib/agent-mcp.ts` (`near_*` tools) | The agent tools: pay one, pay many, status, reclaim, balances, cross-chain quote, receipts. |
-| `apps/agent-market/` | The Lumenia Payout Agent on NEAR Agent Market: https://market.near.ai/a/lumenia-payout |
-| `ops/near-verify.mjs` | The verifier behind `pnpm near:verify`. |
-
-> Only this section and [NEAR.md](NEAR.md) are judged; the rest of this README is Lumenia's Stellar product, which predates the hackathon (rule Q-002). The NEAR rail is built on it, and the new code is the diff from the tag `pre-hackathon` (the last commit before the NEAR work) to `hackathon-submission` (the submitted state): https://github.com/getlumenia/lumenia/compare/pre-hackathon...hackathon-submission. The NEAR demo runs on testnet; no audit is claimed.
-
----
-
-## Lumenia on Stellar: the live product (not part of the NEAR submission)
-
 <details>
 <summary>Rise In x Stellar Pro Hackathon, Istanbul, 19-20 Sept 2026: submitted at 5e73e3d, and where the event, post-deadline and follow-on work is listed</summary>
 
@@ -306,7 +269,7 @@ Cited by path from the official Stellar skills (https://skills.stellar.org, repo
 
 The Stellar Raven MCP and skills.stellar.org were used for the research passes before the event; the skill files above were read from the installed copies during the event build.
 
-## Quickstart for the Stellar product (not part of the NEAR submission)
+## Quickstart
 
 The three-step testnet path is under [Demo](#demo). The gate:
 
