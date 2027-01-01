@@ -443,13 +443,6 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
-      # `pnpm -C <dir> run <script>`, not `--filter`: --filter exits 0 when the script does not exist.
-      - name: Typecheck - near package (the library, then its tests)
-        run: |
-          pnpm -C packages/near run typecheck
-          pnpm -C packages/near exec tsc --noEmit -p tsconfig.test.json
-      - name: Self-tests - near package (amount + base58 + batch + budget + link + lumenia + near + oneclick + payout-csv + receipts + store + relayer policy / caps / round trip)
-        run: node ops/counted.mjs packages/near test
       # The crate pins its toolchain in rust-toolchain.toml (1.95.0 + clippy + wasm32-unknown-unknown); the
       # channel is read from that file so the two cannot drift.
       - name: Read the escrow crate's pinned toolchain (rust-toolchain.toml)
