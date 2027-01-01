@@ -25,7 +25,7 @@ const MODIFIED: Record<string, string> = {
   "/about": "2026-07-16",
   "/developers": "2026-07-16",
   "/roadmap": "2026-12-28", // what nobody claims goes back to the sender by itself
-  "/stats": "2026-07-18",
+  "/stats": "2027-01-01", // the two sets of numbers the product has: real money and practice
   "/ledger": "2026-11-12", // the public ledger of practice links, moved here from /near/ledger
   "/tools": "2026-07-16",
   "/tools/verify": "2026-07-16",
