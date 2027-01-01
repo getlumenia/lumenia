@@ -30,8 +30,7 @@ const BEATS = [
     h: "The money sits on a public ledger, not with us.",
     body: (
       <>
-        Lumenia runs on fast, low-cost public ledgers, <strong>Stellar</strong> and, since November 2026,{" "}
-        <strong>NEAR</strong>, and the money is{" "}
+        Lumenia runs on <strong>Stellar</strong>, a fast, low-cost public ledger, and the money is{" "}
         <strong>USDC</strong>, a dollar-denominated asset. Lumenia never takes custody. There is no
         Lumenia account holding your money on your behalf. Once it is claimed it sits in the
         recipient&apos;s own account, where no key of ours is a signer; until then it waits as the next
@@ -39,7 +38,7 @@ const BEATS = [
       </>
     ),
     chips: [
-      ["network", "Stellar or NEAR"],
+      ["network", "Stellar"],
       ["asset", "USDC"],
     ],
   },

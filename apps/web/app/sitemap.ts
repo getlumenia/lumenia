@@ -18,7 +18,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://getlumenia.com";
  */
 const MODIFIED: Record<string, string> = {
   "/": "2026-12-28", // unclaimed money comes back by itself, for real money too
-  "/how-it-works": "2026-12-28", // what nobody claims in 7 days goes back by itself
+  "/how-it-works": "2027-01-01", // the one network the product runs on
   "/try": "2026-11-12", // the practice-money send section
   "/extension": "2026-10-09", // both store listings live, no "coming soon"
   "/learn": "2026-07-15",
