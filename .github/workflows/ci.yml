@@ -450,10 +450,6 @@ jobs:
           pnpm -C packages/near exec tsc --noEmit -p tsconfig.test.json
       - name: Self-tests - near package (amount + base58 + batch + budget + link + lumenia + near + oneclick + payout-csv + receipts + store + relayer policy / caps / round trip)
         run: node ops/counted.mjs packages/near test
-      - name: Agent Market worker - tests + build
-        run: |
-          node ops/counted.mjs apps/agent-market test
-          pnpm -C apps/agent-market run build
       # The crate pins its toolchain in rust-toolchain.toml (1.95.0 + clippy + wasm32-unknown-unknown); the
       # channel is read from that file so the two cannot drift.
       - name: Read the escrow crate's pinned toolchain (rust-toolchain.toml)
